@@ -26,6 +26,26 @@ class DecisionTable(unittest.TestCase):
         item["trial"]["workload"] = dict(points=self.points, alternatives=dict(threshold=8192))
         self.record = item
 
+    def test_alternate_must_preserve_every_static_argument(self):
+        for explicit in (False, True):
+            proposal = choice(self.base)
+            proposal["parameters"]["threshold"] = dict(choices=[3, 6], default=3)
+            proposal["plan"][0]["args"]["policy"] = [
+                "if",
+                ["eq", "$threshold", 3],
+                "round_robin",
+                "least_loaded",
+            ]
+            if explicit:
+                proposal["trial"]["workload"] = dict(
+                    points=[
+                        dict(remaining=4, position=15, pressure=x, result=y) for x, y in [(1, 1), (4, 2)]
+                    ],
+                    alternatives={"threshold": 6},
+                )
+            with self.subTest(explicit=explicit), self.assertRaisesRegex(Invalid, "Show a decision"):
+                self.base.extend([proposal])
+
     def test_fixed_pressure(self):
         cat = self.base.extend([self.record])
         family = cat.family(self.record["name"])

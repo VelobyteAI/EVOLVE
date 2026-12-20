@@ -31,17 +31,40 @@ def describe(provider):
     return [asdict(value) for value in limits(provider)]
 
 
-def reservations(provider):
+def slot_limit(provider, choices):
+    from .group import Group
+
+    if not isinstance(provider, Group):
+        return getattr(provider, "request_limit", None)
+    require(not provider.live, "Do not change the capacity of a live group")
+    limits_by_member = slots(provider.members, choices)
+    provider.slots = tuple(n if n is not None else 65536 for n in limits_by_member)
+    total = sum(provider.slots)
+    if any(choice.codec for choice in choices):
+        total = (total - max(provider.slots) + 1) // 2
+    return min(65536, total)
+
+
+def slots(providers, choices):
+    return tuple(
+        slot_limit(p, tuple(c.regions.get(i, getattr(p, "selection", None)) for c in choices))
+        for i, p in enumerate(providers)
+    )
+
+
+def reservations(provider, maximum):
     native = limits(provider)
-    maximum = getattr(provider, "request_limit", None)
     if maximum is None:
         return native
     return (*native, Capacity(maximum, provider.contract.context, 0))
 
 
 class Ledger:
-    def __init__(self, providers):
-        self.pools = tuple(reservations(provider) for provider in providers)
+    def __init__(self, providers, choices):
+        capacities = slots(providers, choices)
+        self.pools = tuple(
+            reservations(provider, n) for provider, n in zip(providers, capacities, strict=True)
+        )
         self.left = [[entry.total for entry in values] for values in self.pools]
         self.reserved = {}
 

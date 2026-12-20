@@ -173,6 +173,8 @@ def witness(catalog, family, f):
         for example, point in demonstrations(family, trial):
             bound = f.literal_row(point)
             f.domain(family.domain, bound)
+            for k, t in before.calls[0].args.items():
+                f.check(f"{f.term(t, old)} == {f.term(call.args[k], bound)}")
             remaining, budget, pressure, position, *controls = example.inputs
             for name, value in zip(call.algorithm.inputs, controls, strict=True):
                 f.check(f"{f.term(call.args['@' + name], bound)} == {f.number(value)}")
@@ -183,8 +185,6 @@ def witness(catalog, family, f):
             f.check(
                 f"0 < {f.number(example.result)} && {f.number(example.result)} <= {f.number(min(budget, remaining))}"
             )
-        for k, t in before.calls[0].args.items():
-            f.check(f"{f.term(t, old)} == {f.term(family.calls[0].args[k], new)}")
 
 
 def emit(catalog, selected, *, admission=None):

@@ -43,7 +43,7 @@ class Fleet:
         self.prefix = Prefix(self, prefill) if "kib" in prefill else None
         self.instances = tuple(Instance(self, i, p) for i, p in enumerate(providers))
         self.max_requests = integer(max_requests, minimum=1, maximum=65536)
-        self.ledger = Ledger(providers)
+        self.ledger = Ledger(providers, (self.current,))
         self._sequence = count(1)
         self._round = 0
         self._requests = {}

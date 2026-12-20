@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
 from ..library.data import integer, require
-from .capacity import limits
+from .capacity import limits, slot_limit
 from .contract import Outcome, State
 from .layout import bind, invoke
 from .live import Selection
@@ -39,10 +39,6 @@ def leaves(provider):
 class Group:
     def __init__(self, catalog, members, plan=None, *, controller=None):
         self.members = tuple(members)
-        self.request_limit = min(
-            (p.request_limit for p in self.members if getattr(p, "request_limit", None) is not None),
-            default=None,
-        )
         self.state_capacity = tuple(
             replace(value, overlap=value.overlap + 1) for p in self.members for value in limits(p)
         )
@@ -78,6 +74,7 @@ class Group:
         self.lock = asyncio.Lock()
         self.round = 0
         self.stats = Counter()
+        self.request_limit = slot_limit(self, (self.selection,))
 
     def fail(self, error):
         self.error = error
@@ -86,8 +83,11 @@ class Group:
     def closed(self):
         return self.error is not None or any(getattr(m, "closed", False) for m in self.members)
 
+    def _eligible(self, load, exclude=None):
+        return [i for i, n in enumerate(self.slots) if i != exclude and load[i] < n]
+
     def _select(self, load, selection, prompt=(), exclude=None):
-        choices = [i for i in range(len(self.members)) if i != exclude]
+        choices = self._eligible(load, exclude)
         require(choices and not self.closed, "Group unavailable")
         if selection.policy == "least_loaded":
             return min(choices, key=lambda k: (load[k], k))
@@ -106,7 +106,7 @@ class Group:
                 self.programs,
                 selection,
                 0,
-                range(len(self.members)),
+                self._eligible(load),
                 index,
                 max(1, sum(load.values()) + 1),
                 len(row.prompt),
@@ -123,7 +123,7 @@ class Group:
         if row.prompt or not old.prepared or not selection.codec:
             return old
         index = self._select(load, selection, exclude=old.member)
-        eligible = [i for i in range(len(self.members)) if i != old.member]
+        eligible = self._eligible(load, old.member)
         index = await decision(
             self.programs, selection, 2, eligible, index, max(1, sum(load.values())), old.offset
         )

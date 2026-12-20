@@ -6,6 +6,7 @@ from evolve.library import Catalog
 from evolve.providers.reference import Reference
 from evolve.runtime.contract import Invocation, Ticket
 from evolve.runtime.fleet import Fleet
+from evolve.runtime.group import Group
 from evolve.runtime.network import Listener
 from evolve.runtime.remote import Remote
 from evolve.runtime.request import Busy
@@ -38,6 +39,38 @@ async def worker():
 
 
 class WorkerCapacity(unittest.IsolatedAsyncioTestCase):
+    async def test_nested_group_routes_to_each_available_slot(self):
+        catalog = Catalog.bundled()
+        async with worker() as a, worker() as b:
+            inner = Group(catalog, [a, b])
+            outer = Group(catalog, [inner])
+            async with Fleet(catalog, [outer]) as fleet:
+                first = fleet.submit([2, 3], limit=5)
+                second = fleet.submit([4, 5], limit=3)
+                with self.assertRaises(Busy):
+                    fleet.submit([4], limit=1)
+                self.assertEqual(len([v async for v in first]), 5)
+                self.assertEqual(len([v async for v in second]), 3)
+            x, y = await asyncio.gather(inner.restore(b"a", 1), inner.restore(b"b", 1))
+            self.assertNotEqual(x.member, y.member)
+            inner.release(x)
+            inner.release(y)
+            await inner.release_barrier()
+
+    async def test_group_preserves_a_required_migration_slot(self):
+        from evolve.runtime.fleet import capabilities, default_plan
+
+        catalog = Catalog.bundled()
+        async with worker() as a, worker() as b:
+            plan = default_plan(catalog, context=capabilities([a, b]), migrate=True)
+            group = Group(catalog, [a, b], plan)
+            async with Fleet(catalog, [group]) as fleet:
+                row = fleet.submit([1], limit=4)
+                with self.assertRaises(Busy):
+                    fleet.submit([4], limit=1)
+                self.assertEqual(len([v async for v in row]), 4)
+            self.assertEqual(group.stats["transfers"], 1)
+
     async def test_worker_limit_reaches_coordinator(self):
         async with worker() as remote:
             self.assertEqual(remote.installation()["max_requests"], 1)

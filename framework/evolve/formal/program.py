@@ -101,13 +101,9 @@ def demonstrations(family, trial):
             if not all(c.value(other) for c in family.domain.conditions):
                 continue
             changed = family.bind(other)[0]["args"]
+            if any(changed[k] != v for k, v in params.items() if not k.startswith("@")):
+                continue
             for row, _ in cases:
-                pressure = row.inputs[2]
-                if changed.get("mode") == "direct" and pressure > 1:
-                    continue
-                budget = changed.get("tokens", changed.get("quantum", row.inputs[0]))
-                if budget != row.inputs[1]:
-                    continue
                 inputs = (*row.inputs[:4], *algo.values(changed))
                 result = evaluate(definition, helpers, inputs)
                 if result != row.result:

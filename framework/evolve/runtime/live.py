@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from ..library.data import fields, frozen, integer, reference, require
 from ..library.index import Plan
+from .capacity import Ledger
 from .layout import bind
 from .programs import authorize
 
@@ -62,6 +63,7 @@ class Control:
             self.authorized[view.id] = view
         require(fleet.current.id in self.authorized, "Starting plan is outside the deployment")
         self.stats = {key: Counter() for key in self.authorized}
+        fleet.ledger = Ledger(providers, tuple(self.authorized.values()))
         fleet.control = self
 
     @staticmethod
