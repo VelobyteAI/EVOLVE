@@ -36,7 +36,7 @@ def content(parts, *, math=False):
     for line in parts:
         require(
             type(line) is str and line and line.isprintable() and line.isascii() and line.strip() == line,
-            "Invalid source line",
+            "Expected printable, nonempty ASCII lines without outer spaces. Use evolve package",
         )
     text = " ".join(parts)
     require(

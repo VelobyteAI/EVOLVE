@@ -12,6 +12,8 @@ class Request:
     stream: bool
     usage: bool
     stops: tuple[str, ...]
+    ignore_eos: bool
+    token_stops: tuple[int, ...]
 
 
 def _object(pairs):
@@ -36,6 +38,8 @@ def parse(body, model, chat):
             "top_p",
             "stream",
             "stream_options",
+            "ignore_eos",
+            "stop_token_ids",
             "stop",
             "n",
         ),
@@ -60,6 +64,11 @@ def parse(body, model, chat):
                 "Unsupported role or content",
             )
             msg["content"].encode("utf8")
+    elif type(prompt) is list:
+        require(
+            prompt and all(type(x) is int and x >= 0 for x in prompt),
+            "Expected a nonempty sequence of token IDs",
+        )
     else:
         require(type(prompt) is str and prompt, "Expected one nonempty text prompt")
         prompt.encode("utf8")
@@ -77,7 +86,11 @@ def parse(body, model, chat):
         and all(type(s) is str and 1 <= len(s) <= 256 for s in stops),
         "Expected up to four nonempty stops",
     )
-    return Request(prompt, limit, chat, stream, usage, tuple(stops))
+    ignore = obj.get("ignore_eos", False)
+    ids = obj.get("stop_token_ids", [])
+    require(type(ignore) is bool, "Expected a Boolean ignore_eos option")
+    require(type(ids) is list and all(type(x) is int and x >= 0 for x in ids), "Expected stop token IDs")
+    return Request(prompt, limit, chat, stream, usage, tuple(stops), ignore, tuple(ids))
 
 
 class Stops:

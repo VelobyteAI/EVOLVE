@@ -99,7 +99,7 @@ An `equal` record connects two compatible families using `left` and `right`. Opt
 
 ## Supply a checked decision program
 
-A primitive with selectable work or destinations can carry a `rattle` field. Define `inputs` mapping local names to unsigned control expressions. Supply `body` as a list of lines. Optional `functions` declare earlier pure helpers with `name`, `arguments`, `body` and `ensures`. Manual `proof` terms belong in their proof slots. Arithmetic uses unsigned 64-bit values. Terms can use immutable bindings, local helper calls, arithmetic, comparisons, conditionals and Boolean operators. The compiler owns the function signature, required bound and entry point. Keep definitions small and use every parameter.
+A primitive with selectable work or destinations can carry a `rattle` field. Define `inputs` mapping local names to unsigned control expressions. Supply `body` as a list of nonempty lines. `evolve package` strips leading and trailing ASCII spaces in source lines before computing the content ID. Submit the generated file unchanged. Optional `functions` declare earlier pure helpers with `name`, `arguments`, `body` and `ensures`. Manual `proof` terms belong in their proof slots. Arithmetic uses unsigned 64-bit values. Terms can use immutable bindings, local helper calls, arithmetic, comparisons, conditionals and Boolean operators. The compiler owns the function signature, required bound and entry point. Keep definitions small and use every parameter.
 
 ```json
 {
@@ -108,7 +108,7 @@ A primitive with selectable work or destinations can carry a `rattle` field. Def
 }
 ```
 
-The result must lie between one and both of `remaining` and `budget`. In a work step the arguments describe outstanding work, grant ceiling, batch pressure and one-based position. In placement or migration the first two values are the count of eligible destinations. The result indexes the ordered eligible choices starting at one. A transfer excludes its source. The existing policy supplies the preferred first option.
+The result must lie between one and both of `remaining` and `budget`. In a work step `remaining` is the outstanding work, `budget` the grant ceiling, `pressure` the number of rows in this batch and `position` the ticket’s committed token offset plus one. The first chunk of every new request starts at position one. Later chunks use the actual offset. These coordinates never encode the rank of a request in a queue. In placement or migration the first two values are the count of eligible destinations. The result indexes the ordered eligible choices starting at one. For placement the position input is prompt length. For handoff it is the committed token count. Pressure measures the number of active requests at that scope. A transfer excludes its source. The existing policy supplies the preferred first option.
 
 Use objective `adaptive` and compare identical static controls. Supply positive integers `remaining`, `position`, `first`, `second`, `first_result` and `second_result` in `trial.workload`. The last four fields give two increasing loads and distinct expected results. The gate checks the selected point, searches for an observable change for each program parameter, then requires those witnesses and the general bounds from Rattle. The reference exercise executes the compiled program. A new trusted effect or a language extension belongs in framework review.
 
