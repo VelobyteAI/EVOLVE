@@ -1,0 +1,86 @@
+{
+  "kind": "rewrite",
+  "match": [
+    "route"
+  ],
+  "name": "placement.bucket_modulo_hash",
+  "parameters": {
+    "min_len": {
+      "default": 1024,
+      "max": 16384,
+      "min": 128
+    },
+    "stride": {
+      "default": 1024,
+      "max": 8192,
+      "min": 128
+    }
+  },
+  "plan": [
+    {
+      "args": {
+        "policy": "affinity"
+      },
+      "op": "assign",
+      "rattle": {
+        "body": [
+          "let cap = min2(remaining, budget);",
+          "if position > min_len && stride > 0 { ((position / stride) % cap) + 1 } else { 1 }"
+        ],
+        "functions": [
+          {
+            "arguments": [
+              "a",
+              "b"
+            ],
+            "body": [
+              "if a <= b { a } else { b }"
+            ],
+            "ensures": [
+              "(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)"
+            ],
+            "name": "min2"
+          }
+        ],
+        "inputs": {
+          "min_len": "$min_len",
+          "stride": "$stride"
+        }
+      }
+    }
+  ],
+  "trial": {
+    "baseline": "sha256:c1d2add47e76d3a0472eea03f33924ab2680f9c78719c686cdd5f2e464a3ccae",
+    "baseline_parameters": {
+      "selection": "affinity"
+    },
+    "objective": "adaptive",
+    "parameters": {},
+    "workload": {
+      "alternatives": {
+        "min_len": 4096,
+        "stride": 512
+      },
+      "points": [
+        {
+          "position": 512,
+          "pressure": 2,
+          "remaining": 4,
+          "result": 1
+        },
+        {
+          "position": 2048,
+          "pressure": 2,
+          "remaining": 4,
+          "result": 3
+        },
+        {
+          "position": 3072,
+          "pressure": 2,
+          "remaining": 4,
+          "result": 4
+        }
+      ]
+    }
+  }
+}
