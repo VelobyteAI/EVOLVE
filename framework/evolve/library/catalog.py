@@ -4,9 +4,10 @@ from dataclasses import dataclass
 
 from .construction import Family, read_family
 from .data import canonical, frozen, identity, integer, reference, require, symbol
-from .kernel import Basis, serving
+from .kernel import Basis
 from .manifest import directory, ordered
 from .relations import Classes, Relation, read_relation, resolve
+from .sequence import serving
 
 
 def _trial(family, raw, families, basis):
@@ -33,7 +34,7 @@ def _trial(family, raw, families, basis):
         from ..formal.program import examples
 
         require(
-            basis.id == serving().id and baseline.calls[0].algorithm is None,
+            len(baseline.calls) == 1 and baseline.calls[0].decision and baseline.calls[0].algorithm is None,
             "Expected a static grant baseline",
         )
         require(
@@ -145,7 +146,7 @@ class Catalog:
 
     def equivalents(self, entry, facts=()):
         facts = frozenset(facts)
-        require(facts <= self.basis.ambient, "Unexpected equality context")
+        require(facts == self.basis.environment(facts), "Unexpected equality context")
         self.basis.check_facts(facts)
         classes = Classes(self.relations.values(), facts)
         root = classes.root(self.family(entry).id)

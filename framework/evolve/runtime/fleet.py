@@ -4,6 +4,7 @@ from itertools import count
 
 from ..library import Catalog, serving
 from ..library.data import integer, require
+from ..observation import probes
 from . import routing
 from .capacity import Ledger
 from .group import leaves
@@ -39,13 +40,14 @@ class Fleet:
         self.current = Selection.from_plan(bound)
         self.private = private
         self.control = None
-        prefill = bound.calls[1][1]
+        self.observer = None
+        prefill = bound.parameters("prefill")
         self.prefix = Prefix(self, prefill) if "kib" in prefill else None
         self.instances = tuple(Instance(self, i, p) for i, p in enumerate(providers))
         self.max_requests = integer(max_requests, minimum=1, maximum=65536)
         self.ledger = Ledger(providers, (self.current,))
-        self._sequence = count(1)
-        self._round = 0
+        self._sequence = probes.requests if probes.active else count(1)
+        self._round = count()
         self._requests = {}
         self._tasks = set()
         self.fault = None
@@ -84,13 +86,7 @@ class Fleet:
     def _prefer(self, prompt, selection, options):
         if not options:
             raise Busy("No eligible instance")
-        if selection.policy == "least_loaded":
-            return min(options, key=lambda i: (i.load, i.index))
-        if selection.policy == "affinity":
-            return options[hash(prompt[:64]) % len(options)]
-        result = options[self._round % len(options)]
-        self._round += 1
-        return result
+        return routing.prefer(options, prompt, selection.policy, lambda i: (i.load, i.index), self._round)
 
     def spawn(self, work):
         task = asyncio.create_task(work)
@@ -116,7 +112,7 @@ class Fleet:
             self.fail(error)
 
     def submit(self, prompt, *, limit, stop=()):
-        asyncio.get_running_loop()
+        begin = probes.now()
         if not self.ready:
             raise Busy("No eligible placement for the serving plan")
         if len(self._requests) >= self.max_requests:
@@ -136,10 +132,12 @@ class Fleet:
         worker = self.instances[hit.owner] if hit else self._select(prompt, self.current, extent=extent)
         stream = Stream(next(self._sequence), limit, self.cancel)
         item = Request(stream, worker.index, prompt, limit, frozenset(stop))
+        item.started_ns = begin
         item.assignment = self.current
         self.ledger.reserve(item, self.instances)
-        if self.control:
-            self.control.begin(item)
+        probes.route(begin, item, item.owner, 1)
+        if self.observer:
+            self.observer.begin(item)
         if self.controller:
             asleep = self.training is not None and self.training.phase != "serving"
             item.admission = (
@@ -153,7 +151,7 @@ class Fleet:
         worker.load += 1
         if hit:
             self.prefix.restore(worker, item, hit)
-        elif "@program" in item.assignment.plan.calls[0][1]:
+        elif "@program" in item.assignment.plan.parameters("route"):
             self.spawn(routing.assign(self, item, worker))
         else:
             worker.offer(item)
@@ -177,8 +175,9 @@ class Fleet:
         self._requests.pop(item.stream.id)
         self.ledger.release(item)
         self.metrics["retired"] += 1
-        if self.control:
-            self.control.finish(item)
+        if self.observer:
+            self.observer.finish(item)
+        probes.completed(item)
         item.finished.set()
 
     def request_move(self, request, destination):
@@ -199,6 +198,7 @@ class Fleet:
         self.spawn(self._move(item, ticket))
 
     async def _move(self, item, ticket):
+        begin = probes.now()
         source = self.instances[ticket.owner]
         candidate = None
         destination = None
@@ -249,6 +249,7 @@ class Fleet:
                 hasattr(destination.provider, "restore_packet")
             )
             self.metrics["worker_payload_bytes"] += legs * len(transfer.payload)
+            probes.route(begin, item, ticket.owner, 3)
             destination.offer(item)
         except (Exception, asyncio.CancelledError) as error:
             if candidate is not None:

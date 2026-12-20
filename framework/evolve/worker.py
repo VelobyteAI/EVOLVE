@@ -5,24 +5,58 @@ from dataclasses import asdict
 from itertools import count
 
 from .library.data import integer, require
+from .runtime.binding import step
 from .runtime.capacity import describe
 from .runtime.contract import Invocation, Ticket
 from .runtime.ownership import Ownership
 from .runtime.transfer import Transfer
-from .runtime.wire import PROTOCOL, frame, size
+from .runtime.wire import MAX_GROUP_DEPTH, PROTOCOL, frame, size
 
 
 class Worker:
     def __init__(self, provider):
         self.provider = provider
+        self.step = step(provider)
         self.next_id = count(1)
         self.states = {}
+        self.claims = {}
+        self.versions = {}
         self.ownership = Ownership(provider)
 
-    def own(self, output):
+    def room(self, msg, maximum):
+        if msg["op"] in ("restore", "restore_packet"):
+            return len(self.versions) < maximum
+        if msg["op"] != "step":
+            return True
+        incoming = 0
+        seen = set()
+        for row in msg["rows"]:
+            key = integer(row["state"], minimum=0)
+            if not key:
+                incoming += 1
+                continue
+            claim = self.claims[key]
+            live = self.versions[claim]
+            if claim in seen or max(live) != key or len(live) >= MAX_GROUP_DEPTH + 2:
+                return False
+            seen.add(claim)
+        return len(self.versions) + incoming <= maximum
+
+    def own(self, output, parent=0):
         key = next(self.next_id)
+        claim = self.claims[parent] if parent else key
         self.states[key] = output
+        self.claims[key] = claim
+        self.versions.setdefault(claim, set()).add(key)
         return key
+
+    def drop(self, key):
+        self.ownership.release(self.states.pop(key))
+        claim = self.claims.pop(key)
+        live = self.versions[claim]
+        live.remove(key)
+        if not live:
+            del self.versions[claim]
 
     def invocation(self, data):
         spec = self.provider.contract
@@ -46,21 +80,27 @@ class Worker:
                 contract=asdict(p.contract),
                 device=p.device,
                 state_capacity=describe(p),
-                binding=p.installation() if hasattr(p, "installation") else None,
+                binding=dict(component=self.step.id, executable=p.installation())
+                if hasattr(p, "installation")
+                else None,
             )
         if op == "step":
             require(0 < len(msg["rows"]) <= p.contract.capacity, "Invalid batch size")
             rows = tuple(self.invocation(item) for item in msg["rows"])
             borrowed = [id(row.state) for row in rows if row.state is not None]
             require(len(borrowed) == len(set(borrowed)), "A handle cannot be borrowed twice")
-            outputs = await p.step(rows)
+            outputs = await self.step(rows)
             self.ownership.accept(rows, outputs)
             return [
-                dict(ticket=asdict(item.ticket), state=self.own(item.state), tokens=item.tokens)
-                for item in outputs
+                dict(
+                    ticket=asdict(item.ticket),
+                    state=self.own(item.state, original["state"]),
+                    tokens=item.tokens,
+                )
+                for item, original in zip(outputs, msg["rows"], strict=True)
             ]
         if op == "release":
-            self.ownership.release(self.states.pop(msg["state"]))
+            self.drop(msg["state"])
             return None
         if op == "export_packet":
             return await Transfer.export(
@@ -107,6 +147,8 @@ class Worker:
             except Exception as error:
                 failures.append(error)
         self.states.clear()
+        self.claims.clear()
+        self.versions.clear()
         require(
             not self.ownership.quarantined and not self.ownership.held and not failures,
             "Worker failed to release state",

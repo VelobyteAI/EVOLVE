@@ -1,7 +1,8 @@
 import asyncio
 from collections import deque
 
-from .layout import invoke
+from ..observation import probes
+from .binding import placement
 from .ownership import Ownership
 
 
@@ -10,6 +11,7 @@ class Instance:
         self.fleet = fleet
         self.index = index
         self.provider = provider
+        self.invoke = placement(provider, index)
         self.queue = deque()
         self.access = asyncio.Lock()
         self.ownership = Ownership(provider, fleet.fail)
@@ -62,6 +64,8 @@ class Instance:
 
     async def _execute(self, batch):
         fleet = self.fleet
+        begin = probes.now()
+        probes.enter(begin)
         rows = tuple(item.issue(item.assignment.chunk, item.assignment.quantum) for item in batch)
         self.steps += 1
         self.rows += len(rows)
@@ -79,8 +83,11 @@ class Instance:
                     batch[0].assignment.quantum,
                     self.provider.contract,
                 )
+            prepared = probes.now()
             async with self.access:
-                results = await invoke(self.provider, self.index, rows, (item.assignment for item in batch))
+                dispatched = probes.now()
+                results = await self.invoke(rows, (item.assignment for item in batch))
+                received = probes.now()
                 deltas = self.ownership.accept(rows, results)
                 acquired = True
             if fleet.controller:
@@ -91,9 +98,14 @@ class Instance:
             if acquired:
                 for outcome in results:
                     self.ownership.release(outcome.state)
+            probes.mark(8, begin, batch[0].stream.id, len(batch))
+            probes.enter(0)
             self._failed(batch, error)
             return
 
+        if probes.expanded and len(batch) > 1:
+            for item in batch:
+                probes.emit(4, begin, received, item.stream.id, begin, self.index, item.assignment.trace)
         for item, result, delta in zip(batch, results, deltas, strict=True):
             if not item.current(result.ticket):
                 self.ownership.release(result.state)
@@ -114,6 +126,9 @@ class Instance:
                 fleet.handoff(item)
             else:
                 self.offer(item)
+
+        probes.step(begin, prepared, dispatched, received, batch[0].stream.id, self.index, len(batch))
+        probes.enter(0)
 
     def _failed(self, batch, error):
         for item in batch:

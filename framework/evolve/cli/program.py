@@ -4,17 +4,22 @@ from pathlib import Path
 
 from ..library.data import require
 from ..providers.space import BUILTINS, configured, device_name, external, installed
+from ..vendor.examples import DEFAULT
+from ..vendor.predictors import DISABLED, ORDERED, PREDICTORS
 
 
 def provider_args(parser):
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
         "--model",
-        default="reference",
-        help="reference, tiny-llama, tiny-scan, tiny-state, an installed Transformers directory or a pinned Hub ID",
+        default=DEFAULT,
+        help="a name from evolve providers, a local Transformers directory or a pinned Hub ID",
     )
     source.add_argument("--provider", help="explicit operator-installed program factory")
     parser.add_argument("--parameters", type=json.loads, default={}, help="JSON object of program controls")
+    parser.add_argument(
+        "--checkpoint", type=Path, help="local safetensors directory for a registered vendor program"
+    )
     parser.add_argument("--revision", help="full commit for a Hugging Face repository")
     parser.add_argument("--allow-download", action="store_true")
     parser.add_argument("--device")
@@ -32,9 +37,13 @@ def provider_args(parser):
 
 def add_commands(cmds):
     p = cmds.add_parser("providers", help="list trusted program entry points without importing them")
-    p.set_defaults(callback=lambda *_: dict(examples=BUILTINS, installed=sorted(installed())))
+    p.set_defaults(callback=providers)
     p = cmds.add_parser("controls", help="inspect an example or installed program's controls")
     p.add_argument("model")
+    p.add_argument("--checkpoint", type=Path)
+    p.add_argument("--revision")
+    p.add_argument("--context", type=int)
+    p.add_argument("--device", action="append")
     p.add_argument("--memory-directory", type=Path)
     p.set_defaults(callback=controls)
     p = cmds.add_parser("contract", help="inspect a bound step, including private state lifetimes")
@@ -46,11 +55,31 @@ def add_commands(cmds):
     p.set_defaults(callback=contract)
 
 
+def providers(*_):
+    from ..vendor.kernels import BACKENDS
+    from ..vendor.models import MODELS, description
+    from ..vendor.speculators.served import compatible
+
+    return dict(
+        examples=BUILTINS,
+        installed=sorted(installed()),
+        kernels=sorted(BACKENDS),
+        vendor={name: dict(description(name), auxiliaries=sorted(compatible(name))) for name in MODELS},
+    )
+
+
 def controls(args, catalog):
     source = (
         external(args.model)
         if args.model in installed()
-        else configured(args.model, devices=("cpu", "cuda"), memory_directory=args.memory_directory)
+        else configured(
+            args.model,
+            devices=args.device or ("cpu", "cuda"),
+            memory_directory=args.memory_directory,
+            checkpoint=args.checkpoint,
+            revision=args.revision,
+            context=args.context,
+        )
     )
     return source.catalog().inspect(source.name)
 
@@ -61,7 +90,14 @@ def selection(args):
     if args.provider:
         require(
             not any(
-                (args.revision, args.allow_download, args.draft_model, args.draft_revision, args.capture)
+                (
+                    args.revision,
+                    args.allow_download,
+                    args.draft_model,
+                    args.draft_revision,
+                    args.capture,
+                    getattr(args, "checkpoint", None),
+                )
             )
             and args.draft_device == "cpu"
             and args.context is None
@@ -71,11 +107,10 @@ def selection(args):
         source = external(args.provider)
     else:
         device = args.device or "cpu"
-        if args.model == "reference":
-            require(device == "cpu", "The reference program is a CPU callable")
         source = configured(
             args.model,
             devices=(device,),
+            checkpoint=getattr(args, "checkpoint", None),
             revision=args.revision,
             context=args.context,
             memory_directory=args.memory_directory,
@@ -90,7 +125,7 @@ def selection(args):
         if value is None:
             continue
         if key == "device" and not args.provider:
-            if args.model == "reference":
+            if "device" not in source.domain.parameters:
                 continue
             value = device_name(value)
         if (
@@ -100,16 +135,24 @@ def selection(args):
             and key not in source.domain.parameters
         ):
             continue
+        if (
+            key == "width"
+            and "draft" in source.domain.parameters
+            and "width" not in source.domain.parameters
+        ):
+            key = "draft"
         require(key not in params, f"Duplicate control {key!r}")
         params[key] = value
     if not args.provider:
         if args.draft_model:
             require("drafter" not in params, "Choose a single drafter")
             params["drafter"] = "model"
-        if params.get("drafter", "none") != "none":
-            params.setdefault("width", 4)
-        if params.get("drafter") == "ngram":
-            params.setdefault("order", 3)
+        if params.get("drafter", DISABLED) != DISABLED:
+            params.setdefault(
+                "draft" if "draft" in source.domain.parameters else "width", min(4, args.context or 4)
+            )
+        if params.get("drafter") == ORDERED:
+            params.setdefault("order", PREDICTORS[ORDERED].order)
     bound = source.domain.bind(params)
     space = source.catalog()
     variables = space.family(source.name).domain.parameters

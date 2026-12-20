@@ -143,8 +143,8 @@ class Store:
                 raise Conflict("Catalogue changed during index rebuild")
             postings.rebuild(db, catalog)
 
-    def publish(self, packages, *, expected):
-        current = self.load()
+    def publish(self, packages, *, expected, previous=None):
+        current = previous if previous is not None else self.load()
         if current.id != expected:
             raise Conflict("Stale snapshot")
         candidate = current.extend(packages)

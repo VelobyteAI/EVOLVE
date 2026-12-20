@@ -1,11 +1,12 @@
 import asyncio
 
-from .library import PIPELINE, serving
+from .library import serving
 from .library.data import identity, require
 from .library.index import Binder
 from .providers.reference import Reference
 from .runtime.fleet import Fleet, capabilities, default_plan
 from .runtime.trials import replace_region
+from .vendor.predictors import PLAIN
 
 PROMPT = (21, 17, 4, 21, 17, 4, 21, 17, 4)
 LIMIT = 9
@@ -41,10 +42,19 @@ async def _run(catalog, providers, plan, controller):
     return dict(plan=plan.id, output=identity(result), calls=sum(i.steps for i in fleet.instances))
 
 
+def scenario(conditions):
+    platforms = {item.removeprefix("device.") for item in conditions if item.startswith("device.")}
+    require(len(platforms) <= 1, "Conflicting device conditions")
+    platform = next(iter(platforms), "cpu")
+    replicas = [Reference(capacity=1, drafter=name) for name in PLAIN[:2]]
+    if platform != "cpu":
+        for item in replicas:
+            item.device = platform + ":simulation"
+    return replicas, platform
+
+
 async def _exercise(catalog, keys, controller=None):
     require(catalog.basis.id == serving().id, "Reference test requires the stock serving basis")
-    providers = [Reference(capacity=1, drafter="repeat"), Reference(capacity=1, drafter="suffix")]
-    cpu = capabilities(providers, private=True)
     binder = Binder(catalog)
     rows = []
     for key in sorted(keys):
@@ -53,7 +63,8 @@ async def _exercise(catalog, keys, controller=None):
         for entry in entries:
             family = catalog.family(entry)
             scope = (edge.when if edge else frozenset()) | family.needs
-            context = (cpu - {"cpu"}) | {"cuda"} if "cuda" in scope else cpu
+            providers, platform = scenario(scope)
+            context = capabilities(providers, private=True)
             private = "prefix-owner" in family.needs | family.emits
             initial = default_plan(catalog, context=context, reuse=private)
             witness = catalog.get(entry).get("trial")
@@ -62,15 +73,24 @@ async def _exercise(catalog, keys, controller=None):
                 points.append(witness["parameters"])
             for point in points:
                 plan = replace_region(binder, initial, entry, point, context)
-                start = PIPELINE.index(family.pattern[0])
+                start = catalog.basis.entry.index(family.pattern[0])
                 region = plan.calls[start : start + len(family.pattern)]
                 original = family.bind(point)
                 require(
                     original == [dict(op=op, args=dict(args)) for op, args in region],
                     "Historical binding did not preserve the selected calls",
                 )
-                sample = None if "cuda" in scope else await _run(catalog, providers, plan, controller)
-                rows.append(dict(record=key, family=entry, binding=identity(original), cpu=sample))
+                sample = await _run(catalog, providers, plan, controller)
+                rows.append(
+                    dict(
+                        record=key,
+                        family=entry,
+                        binding=identity(original),
+                        cpu=sample,
+                        modeled_device=platform,
+                        physical_target="cpu",
+                    )
+                )
     return dict(prompt=identity(PROMPT), tokens=LIMIT, samples=rows)
 
 

@@ -116,8 +116,8 @@ def records(paths):
 
 def _admit(args, catalog, *, commit):
     from ..admission import Review, assess
+    from ..participation.outbox import share
     from ..probe import verified
-    from .community import share
 
     additions = records(args.files)
     updated = catalog.extend(additions)
@@ -127,7 +127,7 @@ def _admit(args, catalog, *, commit):
         raise ValueError(f"Requires review: {exc}") from exc
     evidence, executed = verified(updated, keys=gains, admission=(catalog.id, gains))
     if commit:
-        saved = Store(args.store)._commit(catalog, updated)
+        saved = Store(args.store).publish(additions, expected=catalog.id, previous=catalog)
         require(saved.id == updated.id, "Unexpected publication identity")
 
     def submission():

@@ -78,10 +78,15 @@ async def sweep(args, catalog, controller, execute):
     best = min(results, key=best_time)
     if args.save_plan:
         save(args.save_plan, best, program=best["program"])
-    from .community import measurement, share
+    from ..observation.reports import evaluation
+    from ..participation.outbox import batch
+
+    def report():
+        for result in results:
+            yield from evaluation(result, catalog, (space, result["program"]), winner=result is best)
 
     return dict(
-        sharing=share("measurement", lambda: measurement(best, catalog, (space, best["program"]))),
+        sharing=batch("measurement", report),
         scope="sequential resident program groups, interleaved plans per group",
         snapshot=catalog.id,
         program_revision=source.revision,

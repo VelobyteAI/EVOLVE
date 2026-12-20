@@ -1,10 +1,9 @@
-from collections import Counter
 from dataclasses import dataclass
-from time import monotonic_ns
 from uuid import uuid4
 
 from ..library.data import fields, frozen, integer, reference, require
 from ..library.index import Plan
+from ..observation.windows import Outcomes
 from .capacity import Ledger
 from .layout import bind
 from .programs import authorize
@@ -21,9 +20,16 @@ class Selection:
     quantum: int
     regions: object
 
+    @property
+    def trace(self):
+        return int(self.id[7:22], 16)
+
     @classmethod
     def from_plan(cls, plan):
-        (_, route), (_, prefill), (_, transfer), (_, decode) = plan.calls
+        route = plan.parameters("route")
+        prefill = plan.parameters("prefill")
+        transfer = plan.parameters("handoff")
+        decode = plan.parameters("decode")
         return cls(
             plan,
             plan.id,
@@ -62,7 +68,8 @@ class Control:
             require(view.id not in self.authorized, "Duplicate plan")
             self.authorized[view.id] = view
         require(fleet.current.id in self.authorized, "Starting plan is outside the deployment")
-        self.stats = {key: Counter() for key in self.authorized}
+        fleet.observer = Outcomes(initial.id, self.authorized)
+        self.stats = fleet.observer.stats
         fleet.ledger = Ledger(providers, tuple(self.authorized.values()))
         fleet.control = self
 
@@ -70,7 +77,7 @@ class Control:
     def storage(plan):
         return {
             k: v
-            for k, v in plan.calls[1][1].items()
+            for k, v in plan.parameters("prefill").items()
             if k not in ("tokens", "mode") and not k.startswith("@")
         }
 
@@ -87,25 +94,9 @@ class Control:
         require(self.fleet.supports(selected), "Insufficient live capacity")
         if self.fleet.current.id != target:
             self.fleet.current = selected
+            self.fleet.observer.activated(selected.id)
             self.epoch += 1
         return self.status()
-
-    def begin(self, item):
-        item.started_ns = monotonic_ns()
-        stats = self.stats[item.assignment.id]
-        stats["requests"] += 1
-        stats["prompt_tokens"] += len(item.prompt)
-        stats["in_flight"] += 1
-
-    def finish(self, item):
-        stats = self.stats[item.assignment.id]
-        stats["in_flight"] -= 1
-        stats[item.reason] += 1
-        stats["generated_tokens"] += item.generated
-        stats["duration_ns"] += monotonic_ns() - item.started_ns
-        if item.first_ns:
-            stats["first_token_ns"] += item.first_ns - item.started_ns
-            stats["first_token_count"] += 1
 
     def status(self):
         return dict(

@@ -67,7 +67,7 @@ def read_relation(key, raw, basis, families):
     fields(raw, required, ("when",))
     require(kind == "equal", f"Unexpected relationship {kind!r}")
     guard = frozenset(names(raw.get("when", [])))
-    require(guard <= basis.ambient, "Unknown equality guard")
+    require(guard == basis.environment(guard), "Unknown equality guard")
     basis.check_facts(guard | a.needs | b.needs)
     require(
         canonical(a.domain.describe()) == canonical(b.domain.describe())

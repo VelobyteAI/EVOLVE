@@ -102,6 +102,7 @@ class Formula:
 
 def path(catalog, family, f, env):
     facts = family.needs
+    f.check(f"0 < {f.number(len(family.pattern))}")
     for transition, call in zip(family.pattern, family.calls, strict=True):
         primitive = catalog.basis.primitive(call.op)
         f.check(f"{f.number(transition)} == {f.number(primitive.transition)}")
@@ -111,7 +112,7 @@ def path(catalog, family, f, env):
         for name, value in args.items():
             if name.startswith("@") and name != "@program":
                 f.check(f"0 <= {value} && {value} <= 9007199254740991i64")
-        facts = primitive.emits | (family.needs & catalog.basis.ambient)
+        facts = primitive.emits | catalog.basis.environment(family.needs)
     f.cover(family.emits, facts)
     for step in catalog.get(family.id)["plan"]:
         if "use" in step:
@@ -130,8 +131,12 @@ def relationship(catalog, edge, f, env):
     else:
         mapped = {k: f.term(term, env) for k, term in edge.mapping.items()}
     f.domain(right.domain, mapped)
+    require(left.pattern == right.pattern, "Different relationship boundaries")
+    for before, after in zip(left.pattern, right.pattern, strict=True):
+        f.check(f"{f.number(before)} == {f.number(after)}")
     for a, b in zip(left.calls, right.calls, strict=True):
         f.check(f"{f.number(a.op)} == {f.number(b.op)}")
+        require(a.args.keys() == b.args.keys(), "Different relationship controls")
         private = catalog.basis.primitive(a.op).internal if edge.kind == "equal" else ()
         for key, term in a.args.items():
             if key not in private:
@@ -178,9 +183,20 @@ def witness(catalog, family, f):
             remaining, budget, pressure, position, *controls = example.inputs
             for name, value in zip(call.algorithm.inputs, controls, strict=True):
                 f.check(f"{f.term(call.args['@' + name], bound)} == {f.number(value)}")
-            for field in ("tokens", "quantum"):
-                if field in call.args:
-                    f.check(f"{f.term(call.args[field], bound)} == {f.number(budget)}")
+            decision = call.decision
+            if decision.rank_limit:
+                f.check(f"{f.number(remaining)} <= {f.number(decision.rank_limit)}")
+                f.check(f"{f.number(remaining)} == {f.number(budget)}")
+            else:
+                f.check(f"{f.term(call.args[decision.budget], bound)} == {f.number(budget)}")
+                f.check(f"{f.number(position)} + {f.number(remaining)} <= 16777216i64")
+                if decision.singleton in family.needs:
+                    f.check(f"{f.number(pressure)} == 1i64")
+                if decision.single:
+                    key, test = decision.single
+                    f.check(
+                        f"{f.term(call.args[key], bound)} != {f.number(test)} || {f.number(pressure)} == 1i64"
+                    )
             f.check(f"0 < {f.number(pressure)} && 0 < {f.number(position)}")
             f.check(
                 f"0 < {f.number(example.result)} && {f.number(example.result)} <= {f.number(min(budget, remaining))}"
@@ -205,6 +221,19 @@ def emit(catalog, selected, *, admission=None):
         else:
             path(catalog, family, universal, names)
         code.append(universal.body(name, params))
+        if edge and edge.kind == "equal":
+            from dataclasses import replace
+
+            reverse = replace(edge, left=edge.right, right=edge.left)
+            other = catalog.family(edge.right).domain
+            require(source.parameters.keys() == other.parameters.keys(), "Mismatched equality parameters")
+            backward = Formula(atoms)
+            backward.domain(other, names, assume=True)
+            relationship(catalog, reverse, backward, names)
+            code.append(backward.body("reverse_" + name, params))
+            back_values = other.bind()
+            args = ", ".join(backward.number(back_values[k]) for k in names)
+            entry.append(f"if !reverse_{name}({args}) {{ return 1; }}")
         concrete = Formula(atoms)
         default = concrete.literal_row(source.bind())
         concrete.domain(source, default)
@@ -217,8 +246,6 @@ def emit(catalog, selected, *, admission=None):
         from . import novelty
 
         novelty.append(catalog, selected, admission, atoms, code, entry)
-    body = "\n    ".join([*entry, "0"])
-    code.append("#[total]\nfn main() -> u8\n    ensures { result ≡ 0 }\n{\n    " + body + "\n}\n")
-    text = "\n\n".join(code)
-    require(len(text.encode()) <= 256 * 1024, "Native obligation budget exceeded")
-    return text, atoms
+    from .composition import finish
+
+    return finish(code, entry), atoms

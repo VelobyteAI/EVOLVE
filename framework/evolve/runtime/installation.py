@@ -4,13 +4,14 @@ import platform
 import sys
 import tempfile
 from functools import lru_cache
+from importlib.util import find_spec
 from pathlib import Path
 
-from ..library import PIPELINE, Invalid
+from ..library import Invalid
 from ..library.data import canonical, digest, identity, reference, require
 from ..library.index import Binder
 from ..library.store import read_stream, write_atomic
-from . import layout, projection
+from . import binding, layout, projection
 from .fleet import Fleet, capabilities
 
 
@@ -19,9 +20,12 @@ def framework_id():
     root = Path(__file__).resolve().parents[1]
     sources = {
         p.relative_to(root).as_posix(): digest(p.read_bytes())
-        for glob in ("*.py", "*.lean")
+        for glob in ("*.py", "*.lean", "*.toml")
         for p in root.rglob(glob)
     }
+    recorder = find_spec("_evolve_probe")
+    if recorder and recorder.origin:
+        sources["_evolve_probe"] = digest(Path(recorder.origin).read_bytes())
     return identity(dict(sources=sources, machine=platform.machine(), python=sys.version))
 
 
@@ -30,7 +34,11 @@ def _bindings(providers):
     for p in providers:
         describe = getattr(p, "installation", None)
         require(callable(describe), "Provider does not support pinning")
-        bindings.append(dict(contract=p.contract.id, target=p.device, executable=describe()))
+        bindings.append(
+            dict(
+                contract=p.contract.id, target=p.device, component=binding.step(p).id, executable=describe()
+            )
+        )
     return bindings
 
 
@@ -67,12 +75,30 @@ def _get(root, key):
     return data
 
 
-def _record_proof(root, catalog):
+def realization(plan, providers, controller, private):
+    contexts = {}
+    binaries = {}
+    for path, _ in plan.walk():
+        members = providers
+        bound = controller
+        for i in path:
+            node = layout.member(members, i)
+            members = node.members
+            bound = node.programs
+        contexts[path] = capabilities(members, private=private and not path)
+        for key, record in getattr(bound, "records", {}).items():
+            artifact = reference(record["binary"])
+            require(binaries.setdefault(key, artifact) == artifact, "Conflicting program executables")
+    execution = execution_id(providers, controller=controller, private=private)
+    return plan, contexts, execution, binaries
+
+
+def _record_proof(root, catalog, binding):
     from ..formal.check import check
 
     with tempfile.TemporaryDirectory() as d:
         folder = Path(d) / "proof"
-        verified = check(catalog, output=folder, machine=True)
+        verified = check(catalog, output=folder, machine=True, binding=binding)
         for name, expected in verified["files"].items():
             require(
                 _put(root, (folder / name).read_bytes()) == expected, "Proof changed before installation"
@@ -101,6 +127,7 @@ def _require_proof(root, key, catalog):
     )
     for blob in verified["files"].values():
         _get(root, blob)
+    return verified
 
 
 def pin(
@@ -121,7 +148,11 @@ def pin(
     ).plan
     require(plan is not None and checked.id == plan.id, "Incorrect binding")
     bindings = _bindings(providers)
-    evidence = _record_proof(root, catalog) if prove else None
+    evidence = (
+        _record_proof(root, catalog, realization(checked, providers, controller, private))
+        if prove
+        else None
+    )
     payload, positions = projection.freeze(catalog, checked)
     library = _put(root, payload)
     artifact = _put(root, canonical(checked.describe()))
@@ -163,7 +194,8 @@ def describe(root, key, *, full=False):
     view = projection.activate(_get(root, manifest["library"]), manifest["snapshot"], manifest["positions"])
     proof = manifest["library_proof"]
     if proof:
-        _require_proof(root, proof, view)
+        verified = _require_proof(root, proof, view)
+        require(verified["installation"]["plan"] == manifest["artifact"], "Wrong plan proof")
     workers = [
         dict(contract=p["contract"], target=p["target"], executable=identity(p["executable"]))
         for p in manifest["providers"]
@@ -218,13 +250,17 @@ def load(
     proof = receipt["library_proof"]
     require(not require_proof or proof is not None, "Installation has no verified library receipt")
     if proof:
-        _require_proof(root, proof, catalog)
+        verified = _require_proof(root, proof, catalog)
     stored = json.loads(blob)
     search = Binder(catalog)
     choices = [search.choice(item["entry"], item["parameters"]) for item in stored["choices"]]
-    plan = search.compose(PIPELINE, choices, context=capabilities(providers, private=private))
+    plan = search.compose(catalog.basis.entry, choices, context=capabilities(providers, private=private))
     plan = layout.recover(search, providers, plan.restrict(stored["locks"]), stored.get("regions", []))
     layout.bind(catalog, providers, plan, private=private)
+    if proof:
+        from ..formal.attest import verify_plan
+
+        verify_plan(verified, catalog, *realization(plan, providers, controller, private))
     require(canonical(plan.describe()) == blob, "Pinned executable binding disagrees with the library")
     require(
         projection.closure(catalog.selection if execution_only else catalog, plan)

@@ -1,4 +1,3 @@
-from ..library import PIPELINE
 from ..library.data import fields, integer, require
 from ..library.index import Binder
 from .planning import capabilities
@@ -16,7 +15,7 @@ def member(providers, index):
 
 def bind(catalog, providers, plan, *, private=False):
     basis = capabilities(providers, private=private)
-    local = Binder(catalog).compose(PIPELINE, plan.choices, context=basis).restrict(plan.locks)
+    local = Binder(catalog).compose(catalog.basis.entry, plan.choices, context=basis).restrict(plan.locks)
     children = []
     for index, proposed in plan.regions:
         worker = member(providers, index)
@@ -46,21 +45,12 @@ def recover(search, providers, plan, records, depth=0):
         stored = row["plan"]
         require(type(stored) is dict and stored.get("snapshot") == search.catalog.id, "Stale worker choice")
         choices = [search.choice(x["entry"], x["parameters"]) for x in stored["choices"]]
-        child = search.compose(PIPELINE, choices, context=capabilities(group.members)).restrict(
-            stored["locks"]
-        )
+        child = search.compose(
+            search.catalog.basis.entry, choices, context=capabilities(group.members)
+        ).restrict(stored["locks"])
         selected = recover(search, group.members, child, stored.get("regions", []), depth + 1)
         from ..library.data import identity
 
         require(selected.id == identity(stored), "Worker plan differs from verified component")
         children.append((row["index"], selected))
     return plan.nest(children)
-
-
-async def invoke(provider, index, rows, assignments):
-    from .group import Group
-
-    if isinstance(provider, Group):
-        selections = tuple(s.regions.get(index, provider.selection) for s in assignments)
-        return await provider._step(rows, selections)
-    return await provider.step(rows)

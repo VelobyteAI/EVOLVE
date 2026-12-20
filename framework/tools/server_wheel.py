@@ -21,17 +21,15 @@ def combine(plain, output, folder, expected):
     approved = prepare(folder, expected)
     binary = (folder / "controller").read_bytes()
     require(digest(binary) == approved["EVOLVE_PROOF_CONTROLLER_ID"], "Controller changed after validation")
-    require(plain.name.endswith("-py3-none-any.whl"), "Expected the portable EVOLVE wheel")
+    require(plain.name.endswith("-cp311-abi3-linux_x86_64.whl"), "Expected a Linux EVOLVE recorder wheel")
     with ZipFile(plain) as source:
         parts = {i: source.read(i) for i in source.namelist()}
     (metadata,) = [i for i in parts if i.endswith(".dist-info/WHEEL")]
     base = metadata.removesuffix("WHEEL")
     del parts[base + "RECORD"]
-    require(b"Tag: py3-none-any" in parts[metadata], "Wrong input architecture")
-    parts[metadata] = (
-        parts[metadata]
-        .replace(b"py3-none-any", b"py3-none-linux_x86_64")
-        .replace(b"Root-Is-Purelib: true", b"Root-Is-Purelib: false")
+    require(
+        b"Tag: cp311-abi3-linux_x86_64" in parts[metadata] and "_evolve_probe.abi3.so" in parts,
+        "Wrong recorder wheel",
     )
     parts["evolve/native/controller"] = binary
     parts["evolve/native/kit.json"] = (folder / "kit.json").read_bytes()
@@ -44,7 +42,7 @@ def combine(plain, output, folder, expected):
     record.writerow([base + "RECORD", "", ""])
     parts[base + "RECORD"] = rows.getvalue().encode()
     output.mkdir(parents=True, exist_ok=True)
-    result = output / plain.name.replace("-any.whl", "-linux_x86_64.whl")
+    result = output / plain.name
     with ZipFile(result, "x", compression=ZIP_DEFLATED) as target:
         for name, body in sorted(parts.items()):
             info = ZipInfo(name)

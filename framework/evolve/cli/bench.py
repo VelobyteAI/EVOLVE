@@ -87,23 +87,27 @@ async def execute(args, catalog, providers, controller, plan, experiment, locks)
         private=args.private_prefix,
         challenger=experiment.candidate if experiment else None,
         configured=getattr(args, "candidates", None),
+        record=args.profile.trace if getattr(args, "profile", None) else None,
     )
+    if getattr(args, "profile", None):
+        args.profile.trace.plans({row["plan"]: None for row in result["results"]})
     if experiment:
         result["trial"] = experiment.validate(result)
     if args.save_plan:
         save(args.save_plan, result)
     if not args.vary:
-        from .community import measurement, share
+        from ..observation.reports import evaluation
+        from ..participation.outbox import batch
 
         def report():
             if args.workers:
-                return measurement(result, catalog)
+                return evaluation(result, catalog)
             from .program import selection
 
             _, space, point = selection(args)
-            return measurement(result, catalog, (space, point.describe()))
+            return evaluation(result, catalog, (space, point.describe()))
 
-        result["sharing"] = share("measurement", report)
+        result["sharing"] = batch("measurement", report)
     return result
 
 

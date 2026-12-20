@@ -134,12 +134,11 @@ class Algorithm:
         return dict(source=self.id, inputs=list(self.inputs), helpers=[x[0] for x in self.helpers])
 
 
-def read(step, source, args, transition):
+def read(step, source, args, decision):
     if "rattle" not in step:
         return None, args
     require(
-        transition in ("prefill", "decode", "route", "handoff")
-        and (transition != "handoff" or "codec" in args),
+        decision is not None,
         "This operation has no selection to make",
     )
     spec = fields(step["rattle"], ("inputs", "body"), ("functions", "proof"))

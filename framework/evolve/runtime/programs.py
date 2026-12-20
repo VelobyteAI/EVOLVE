@@ -170,7 +170,7 @@ class Programs:
     async def _run(self, selections, rows, outstanding):
         groups = defaultdict(list)
         for i, (settings, row, remaining) in enumerate(zip(selections, rows, outstanding, strict=True)):
-            args = settings.plan.calls[1 if row.prompt else 3][1]
+            args = settings.plan.parameters("prefill" if row.prompt else "decode")
             if "@program" not in args:
                 continue
             capacity = settings.chunk if row.prompt else settings.quantum
@@ -186,11 +186,6 @@ class Programs:
                     replace(row, prompt=row.prompt[:value]) if row.prompt else replace(row, grant=value)
                 )
         return tuple(changed)
-
-
-def arguments(parser):
-    parser.add_argument("--programs", type=Path, help="directory of checked Rattle implementations")
-    parser.add_argument("--programs-id", help="approved digest of programs.json")
 
 
 async def enable(args, stack, controller):

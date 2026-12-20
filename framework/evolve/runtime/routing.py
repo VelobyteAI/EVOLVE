@@ -1,10 +1,21 @@
 import asyncio
 
+from ..observation import probes
 from .request import ServingError
 
 
-async def decision(programs, selection, index, options, preferred, pressure, position):
-    arguments = selection.plan.calls[index][1]
+def prefer(options, prompt, policy, load, turn):
+    if not options:
+        raise ServingError("No eligible placement")
+    if policy == "least_loaded":
+        return min(options, key=load)
+    if policy == "affinity":
+        return options[hash(prompt[:64]) % len(options)]
+    return options[next(turn) % len(options)]
+
+
+async def decision(programs, selection, transition, options, preferred, pressure, position):
+    arguments = selection.plan.parameters(transition)
     if "@program" not in arguments:
         return preferred
     ordered = [preferred, *(k for k in options if k != preferred)]
@@ -26,7 +37,7 @@ async def _choose(fleet, item, *, initial=None):
         index = await decision(
             fleet.programs,
             item.assignment,
-            2 if moving else 0,
+            "handoff" if moving else "route",
             [w.index for w in options],
             preferred.index,
             len(fleet._requests),
@@ -44,11 +55,13 @@ async def _choose(fleet, item, *, initial=None):
 
 async def assign(fleet, item, initial):
     try:
+        start = probes.now()
         target = await _choose(fleet, item, initial=initial)
         if target is not initial:
             initial.load -= 1
             target.load += 1
             item.owner = target.index
+        probes.route(start, item, initial.index, 2)
         target.offer(item)
     except (Exception, asyncio.CancelledError) as error:
         item.end("error", error)

@@ -8,7 +8,7 @@ export RATTLE_HOME="$TOOLCHAIN/rattle"
 make controller
 export VS_CONTROLLER="$PWD/build/controller"
 export VS_MATCHER_RATTLE="$PWD/build/matcher-rattle"
-PYTHONPATH=framework python3 -m unittest -v tests.test_controller
+PYTHONPATH=framework python3 -m unittest -v tests.test_composition
 ```
 
 The build requests the proof and machine-code verdict for the controller, composition library, numeric bounds and matcher. Keep the build log, input revisions and digests. Use `--controller PATH --controller-id SHA256_ID` to select an independently approved controller. Production operators should assess the [upstream trust assumptions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) and its [preview warning](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/README.md).

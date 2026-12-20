@@ -45,6 +45,15 @@ class Plan:
 
     regions: tuple[tuple[int, "Plan"], ...] = ()
 
+    def parameters(self, transition, occurrence=0):
+        integer(occurrence, minimum=0)
+        for name, (_, values) in zip(self.program, self.calls, strict=True):
+            if name == transition:
+                if not occurrence:
+                    return values
+                occurrence -= 1
+        raise ValueError(f"Unbound transition {transition}")
+
     def nest(self, regions):
         parts = []
         for index, child in regions:
@@ -139,15 +148,41 @@ class Binder:
         r = self.catalog.resolve(entry, parameters)
         return Choice(r.family.id, r.values, self.catalog.id)
 
+    def replace(self, plan, entry, point=None, *, start=None, context=(), incoming=()):
+        require(plan.snapshot == self.catalog.id, "Stale input plan")
+        pattern = self.catalog.family(entry).pattern
+        cuts = {0: 0}
+        extent = 0
+        for i, choice in enumerate(plan.choices, 1):
+            extent += len(self.catalog.family(choice.entry).pattern)
+            cuts[extent] = i
+        if start is not None:
+            integer(start, minimum=0, maximum=extent - 1)
+        hits = [
+            i
+            for i in cuts
+            if (start is None or i == start)
+            and i + len(pattern) in cuts
+            and plan.program[i : i + len(pattern)] == pattern
+        ]
+        require(len(hits) == 1, "Choose one matching region aligned to complete constructions")
+        at = hits[0]
+        controls = (
+            *plan.choices[: cuts[at]],
+            self.choice(entry, point),
+            *plan.choices[cuts[at + len(pattern)] :],
+        )
+        return self.compose(plan.program, controls, context=context, incoming=incoming).refinement(plan)
+
     def compose(self, program, choices, *, context=(), incoming=()):
         catalog = self.catalog
         context = frozenset(context)
-        require(context <= catalog.basis.ambient, "Unrecognized context facts")
+        require(context == catalog.basis.environment(context), "Unrecognized context facts")
         catalog.basis.check_facts(context)
         program = tuple(program)
         require(program and len(program) <= 4096, "Invalid program extent")
         last = frozenset(incoming)
-        require(last.isdisjoint(catalog.basis.ambient), "Ambient facts must come from the context")
+        require(not catalog.basis.environment(last), "Ambient facts must come from the context")
         calls, selected = [], []
         for selection in choices:
             require(

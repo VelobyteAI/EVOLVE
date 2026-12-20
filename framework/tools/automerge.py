@@ -8,13 +8,15 @@ from pathlib import Path
 from evolve.gate import checker_id, evaluate, git, preflight
 from evolve.library.data import identity, require
 
-from . import terms
-
 REPO = "VelobyteAI/EVOLVE"
 REPO_ID = 1504251936
 BRANCH = "main"
 CHECKS = {"report", "framework"}
 ACTIONS = 15368
+
+
+def active(env):
+    return env.get("EVOLVE_ADMISSION_PAUSED", "").lower() in ("", "0", "false")
 
 
 def oid(value):
@@ -29,22 +31,26 @@ def identify(pr):
     require(pr["state"] == "open" and pr["draft"] is False, "PR must be ready")
     require(base["repo"]["id"] == REPO_ID and base["repo"]["full_name"] == REPO, "Wrong repo")
     require(base["ref"] == BRANCH, "Wrong target")
-    require(terms.accepted(pr), "Contribution terms missing or stale")
     return dict(repo=REPO_ID, number=number, base=oid(base["sha"]), head=oid(pr["head"]["sha"]))
+
+
+def source(run):
+    require(run["event"] == "pull_request" and run["conclusion"] == "success", "CI did not pass")
+    require(run["path"] == ".github/workflows/verify.yml", "Unexpected workflow")
+    require(run["status"] == "completed" and run["repository"]["id"] == REPO_ID, "Unexpected source")
+    for key in ("id", "run_attempt"):
+        require(type(run[key]) is int and run[key] > 0, "Missing run identity")
+    return dict(source=run["id"], source_attempt=run["run_attempt"], head=oid(run["head_sha"]))
 
 
 def context(body, env):
     require(env["GITHUB_EVENT_NAME"] == "workflow_run", "Expected a trusted workflow")
     require(body["repository"]["id"] == REPO_ID and env["GITHUB_REPOSITORY"] == REPO, "Wrong repo")
-    run = body["workflow_run"]
-    require(run["event"] == "pull_request" and run["conclusion"] == "success", "CI did not pass")
-    require(run["path"] == ".github/workflows/verify.yml", "Unexpected workflow")
     require(env["GITHUB_REF"] == "refs/heads/main", "Unexpected default branch")
     return dict(
         repo=REPO_ID,
         base=oid(env["GITHUB_SHA"]),
-        head=oid(run["head_sha"]),
-        source=int(run["id"]),
+        **source(body["workflow_run"]),
         run=int(env["GITHUB_RUN_ID"]),
         attempt=int(env["GITHUB_RUN_ATTEMPT"]),
         checker=checker_id(),
@@ -53,6 +59,7 @@ def context(body, env):
 
 def select(target, api):
     candidates = api(f"commits/{target['head']}/pulls")
+    require(type(candidates) is list and len(candidates) < 30, "Incomplete PR lookup")
     matches = [
         p
         for p in candidates
@@ -61,7 +68,7 @@ def select(target, api):
         and p["base"]["ref"] == BRANCH
         and p["head"]["sha"] == target["head"]
     ]
-    if not matches or (len(matches) == 1 and not terms.accepted(matches[0])):
+    if not matches:
         return None
     require(len(matches) == 1, "Ambiguous PR")
     info = identify(matches[0])
@@ -86,6 +93,9 @@ def prove(target, directory="."):
         print("Manual review required")
         return None
     require(result["decision"] == "library-pass", "Not admitted")
+    require(
+        result["base"] == target["base"] and result["candidate"] == target["head"], "Wrong proof inputs"
+    )
     proof = result["evidence"]
     from evolve.formal.attest import execution, verify
 
@@ -97,7 +107,11 @@ def prove(target, directory="."):
     require(
         proof["admission"] == dict(previous=result["previous"], gains=result["gains"]), "Missing gain proof"
     )
-    require(result["reference"]["samples"] and proof["obligations"] > 0, "Empty evidence")
+    sampled = {row["record"] for row in result["reference"]["samples"]}
+    require(
+        sampled and sampled == set(result["additions"]) and proof["obligations"] > 0,
+        "Incomplete reference evidence",
+    )
     execution(proof, result["reference"])
     if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run":
         controller = result["reference"].get("controller", {})
@@ -181,6 +195,11 @@ def publish(target, receipt, api=github, pause=time.sleep):
     else:
         raise TimeoutError("PR remains blocked")
     protections(api("rules/branches/main"))
+    run = api(f"actions/runs/{target['source']}")
+    current_run = source(run)
+    linked = run.get("pull_requests", [])
+    require(not linked or any(pr["number"] == number for pr in linked), "Source run belongs to another PR")
+    require(current_run == {key: target[key] for key in current_run}, "Stale verification attempt")
     require(api("git/ref/heads/main")["object"]["sha"] == base, "Base moved")
     result = api(
         resource + "/merge",
@@ -188,7 +207,11 @@ def publish(target, receipt, api=github, pause=time.sleep):
             sha=head,
             merge_method="squash",
             commit_title=f"Admit verified library contribution (#{number})",
-            commit_message=f"Base {base}\nHead {head}\nTree {tree}\nReceipt {evidence}\nRun {target['run']}",
+            commit_message=(
+                f"Base {base}\nHead {head}\nTree {tree}\nReceipt {evidence}"
+                f"\nChecker {target['checker']}\nVerification {target['source']}.{target['source_attempt']}"
+                f"\nAdmission {target['run']}.{target['attempt']}"
+            ),
         ),
     )
     require(result["merged"] is True, "GitHub declined the merge")
@@ -202,7 +225,6 @@ def publish(target, receipt, api=github, pause=time.sleep):
 
 
 def prepare(target):
-    checked_merge(".", target)
     changed = git(
         ".",
         "diff-tree",
@@ -221,6 +243,7 @@ def prepare(target):
     if changed:
         print("Framework change requires owner review")
         return False
+    checked_merge(".", target)
     result = preflight(".", target["base"], target["head"])
     require(result["decision"] == "proof-required", "No eligible contribution")
     return True
@@ -228,7 +251,7 @@ def prepare(target):
 
 def main():
     env = os.environ
-    require(terms.active(env), "Admission is paused")
+    require(active(env), "Admission is paused")
     target = context(json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text()), env)
     require(git(".", "rev-parse", "HEAD").decode().strip() == target["base"], "Wrong checkout")
     if "RECEIPT" in env:

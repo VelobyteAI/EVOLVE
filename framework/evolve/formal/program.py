@@ -38,17 +38,20 @@ def _points(workload):
 
 
 def _case(family, params, point):
-    kind = family.pattern[0]
+    decision = family.calls[0].decision
+    require(decision is not None, "No decision declared on this operation")
     bound = integer(point["remaining"], minimum=1, maximum=2**24 - 1)
     pos = integer(point["position"], minimum=1, maximum=2**24 - 1)
     pressure = integer(point["pressure"], minimum=1, maximum=65536)
-    budget = params.get("tokens", params.get("quantum", bound))
-    if kind in ("route", "handoff"):
-        integer(bound, minimum=1, maximum=4095 if kind == "handoff" else 4096)
+    budget = params[decision.budget] if decision.budget else bound
+    if decision.rank_limit:
+        integer(bound, minimum=1, maximum=decision.rank_limit)
         baseline = 1
     else:
         require(pos + bound <= 2**24, "Witness is outside the supported context")
-        if params.get("mode") == "direct" or "batch.one" in family.needs:
+        if decision.singleton in family.needs or (
+            decision.single and params[decision.single[0]] == decision.single[1]
+        ):
             require(pressure == 1, "Unreachable adaptive witness for a single row")
         baseline = min(bound, budget)
     return (bound, budget, pressure, pos), baseline

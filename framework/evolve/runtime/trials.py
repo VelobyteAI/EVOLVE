@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 
-from ..library import PIPELINE
 from ..library.data import integer, require
 from ..library.index import Binder
 from .fleet import capabilities, default_plan
@@ -26,7 +25,7 @@ class Trial:
         if self.witness["objective"] == "prompt_steps":
             steps = []
             for row, plan in zip(report["results"], (self.baseline, self.candidate), strict=True):
-                chunk = plan.calls[1][1]["tokens"]
+                chunk = plan.parameters("prefill")["tokens"]
                 predicted = self.concurrency * ((len(self.prompt) + chunk - 1) // chunk)
                 require(
                     all(sample["prompt_rows"] == predicted for sample in row["counters"]),
@@ -40,13 +39,7 @@ class Trial:
 
 def replace_region(search, plan, entry, values, context):
     family = search.catalog.family(entry)
-    start = PIPELINE.index(family.pattern[0])
-    stop = start + len(family.pattern)
-    require(PIPELINE[start:stop] == family.pattern, "Trial cannot realize this serving boundary")
-    require(len(plan.choices) == len(PIPELINE), "Use a plan of individual stages as the trial context")
-    selections = list(plan.choices)
-    selections[start:stop] = [search.choice(entry, values)]
-    return search.compose(PIPELINE, selections, context=context).refinement(plan)
+    return search.replace(plan, family.id, values, context=context)
 
 
 def bind(catalog, providers, entry, *, prompt=None, limit=8, concurrency=None, private=False, budget=65536):

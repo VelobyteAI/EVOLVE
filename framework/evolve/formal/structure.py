@@ -19,8 +19,8 @@ def path(family, basis):
         return f"⟨{_id(law.transition)}, {_facts(law.needs)}, {_facts(law.emits)}⟩"
 
     steps = "[" + ", ".join(map(operation, family.calls)) + "]"
-    local = _facts(family.needs - basis.ambient)
-    ambient = _facts(family.needs & basis.ambient)
+    local = _facts(family.needs - basis.environment(family.needs))
+    ambient = _facts(basis.environment(family.needs))
     return (
         f"theorem path_{family.id[7:]} :\n"
         f"    Scope.valid {ambient} {local} {_names(family.pattern)} {steps} {_facts(family.emits)}"

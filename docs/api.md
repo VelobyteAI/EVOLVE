@@ -2,11 +2,41 @@
 
 Each admitted catalogue is immutable. Construct a search object once per snapshot. Local queries do not contact a server or inspect executable code. Only explicitly selected trusted adapters can execute a model.
 
-## Select and run
+## Supply a callable
+
+A component consumes one value and returns one value asynchronously. A value can carry multiple results, state handles, messages or effects. Its owner chooses the representation. Use stable identities for the two interfaces and change the executable revision when its implementation changes.
 
 ```python
 import asyncio
-from evolve.library import Catalog, PIPELINE
+from evolve.architecture.composition import Component, link
+
+
+async def unpack(value):
+    return value["state"], value["increment"]
+
+
+async def apply(pair):
+    previous, amount = pair
+    return {"state": previous + amount, "emitted": amount}
+
+
+first = Component.leaf(source="request.v1", target="pair.v1", revision="read.v1", run=unpack)
+second = Component.leaf(source="pair.v1", target="reply.v1", revision="add.v1", run=apply)
+service = link(first, second)
+assert asyncio.run(service({"state": 20, "increment": 3})) == {"state": 23, "emitted": 3}
+```
+
+A linked component can be linked again. Each output interface must match the next input. An adapter that changes the representation is itself a component. Opaque state, locations, internal predictions and scheduling stay inside the callable. The producer must establish every assumption consumed by its successor.
+
+For a searchable implementation bind the reviewed operations of a `Basis` with `evolve.library.realization.Implementation(source, target, version, build)`. The builder receives a concrete, validated control map and returns the async function. Call `realize(catalog, plan, implementations, context=facts, incoming=guarantees)` from that module to rebind a checked selection. Supply an implementation for each operation name. The version must match its primitive. The result is callable through the same component interface. Link local plans at explicit boundaries. A protected provider owns the executable and the meaning of each interface. New library declarations can use those operations without loading contributor Python.
+
+For the token server, a provider can expose this component as `component` with source and target given by `evolve.runtime.binding.ports(provider.contract)`. It must also supply ownership and transfer operations. The step receives the complete batch and returns the corresponding outcomes. The caller handles commit and retirement after validating the response.
+
+## Select and run a token service
+
+```python
+import asyncio
+from evolve.library import Catalog
 from evolve.providers.reference import Reference
 from evolve.runtime.fleet import Fleet, capabilities
 
@@ -21,7 +51,7 @@ async def main():
         search.choice("migrate", {"encoding": "zlib"}),
         search.choice("generation", {"grant": 4}),
     ]
-    plan = search.compose(PIPELINE, choices, context=capabilities(replicas))
+    plan = search.compose(catalog.basis.entry, choices, context=capabilities(replicas))
     async with Fleet(catalog, replicas, plan) as fleet:
         async with fleet.submit([1, 2, 3], limit=64) as stream:
             print([token async for token in stream])
@@ -33,19 +63,20 @@ asyncio.run(main())
 
 `submit` runs on the current event loop. It requires a nonempty valid token sequence and a positive output limit within the declared context. Optional `stop` holds token IDs. The first stop token is included. Consume a stream once and use its context manager so early exit cancels an unfinished request. A cancellation fences future commits. Tokens committed before cancellation can still be in the stream. `Busy` signals capacity or availability, and `ServingError` signals execution failure. The library never commits a silent fallback.
 
-A fleet coordinates a set of instances implementing the same callable contract. An instance can own a device group. Assignment, a fair FIFO pass through each ready queue, prefill, state handoff and decode are one possible realization. `fleet.request_move(stream.id, target_index)` requests migration after the next completed step on plans that enable transfers. A completed or cancelled request wins over a pending move. `await fleet.drain()` stops new work and waits for active requests. `await fleet.close()` cancels unfinished work and waits for ownership fences. Cancelling a drain waiter leaves the workers running. Await a new drain before touching provider memory. `fleet.ready` accounts for paused workers and a mandatory handoff's destination.
+In this token service, `Fleet` coordinates callables with compatible interfaces. Each callable can itself orchestrate other callables on one or more devices. This example uses queue assignment, prefill, state handoff and decode. `fleet.request_move(stream.id, target_index)` requests migration after the next completed step on plans that enable transfers. A completed or cancelled request wins over a pending move. `await fleet.drain()` stops new work and waits for active requests. `await fleet.close()` cancels unfinished work and waits for ownership fences. Cancelling a drain waiter leaves the workers running. Await a new drain before touching provider memory. `fleet.ready` accounts for paused workers and a mandatory handoff's destination.
 
 `Group(catalog, members, plan)` from `evolve.runtime.group` exposes a set of compatible workers as another callable. Combine independent plans at each depth. A shared physical provider cannot appear twice in the same tree. Declare `state_capacity` for bounded storage using `Capacity(total, quantum, overlap)` from `evolve.runtime.capacity`. Admission accounts for prompt plus output extent and simultaneous state generations. An ordinary request holds its current placement. A plan requiring migration also holds room for one other live destination. A pending placement is rechecked after each asynchronous decision. If a destination fills, the same program runs on the remaining eligible destinations. Explicit moves reserve their destination before acknowledging the request and raise `Busy` if it cannot fit. See [deployment](deployment.md) for the worker file and mutual TLS.
 
 ## Discover and search
 
+The protected basis declares available operations, guarantees and an optional entry sequence. Query a particular region with `evolve search route prefill --limit 3` or supply the full `catalog.basis.entry` to inspect the bundled service. `evolve match prefill --pending` also shows choices with unsatisfied premises.
 
 ```python
-from evolve.library import Catalog, PIPELINE
+from evolve.library import Catalog
 
 catalog = Catalog.bundled()
 search = catalog.search()
-offers = search.match(PIPELINE, start=1, facts={"assigned"}, pending=True)
+offers = search.match(catalog.basis.entry, start=1, facts={"assigned"}, pending=True)
 for offer in offers:
     print(offer.describe())
     if not offer.missing:
@@ -58,12 +89,14 @@ for offer in offers:
 * `search.equivalents(entry, parameters, facts=..., historical=True)` traverses the class at an exact binding, checking conditional guards and inverse maps. The proof path on each member explains the match. The general family joins the old class only at mapped points. Set a work budget for large inverse domains.
 * `paths` enumerates structural covers with default parameter points. Bound its work and output separately. `Domain.points(locks, budget=...)` walks joint constraints lazily. A budget error means incomplete exploration.
 * `offer.bind(values)` validates all supplied values and fills registered defaults. `search.compose` rechecks the exact program, snapshot, premises and all primitive arguments. A user optimizer can only propose choices.
+* `search.replace(plan, entry, point, context=facts)` replaces one region aligned to complete choices. If the pattern occurs more than once, pass `start` as a zero-based transition offset. Supply `incoming` for facts delivered by a surrounding producer. The resulting plan must preserve locks and satisfy downstream premises.
+* `plan.parameters(transition, occurrence=0)` returns the controls bound at a named transition. Occurrences start at zero. For example, `plan.parameters("prefill")["tokens"]` reads the actual chunk size after a historical parameter map.
 * `fixed = plan.restrict([(1, "tokens")])` locks the second primitive's token count. A lock is part of the saved plan ID and survives restoration and refinement. For a custom optimizer, finish with `candidate.refinement(fixed)` to verify the candidate and inherit all prior locks. Retain the trusted starting plan outside the optimizer.
 * `evolve.library.tuning.candidates` is a bounded neighborhood strategy. `evolve.library.egg.cheapest` uses Egglog to minimize an additive score over compatible paths and supplied samples. The callback receives an offer and a bound choice. It supplies a nonnegative integer score. Performance is not assumed additive.
 * `Revision.build(search, program)` stores matches for an ordered program. Use `edit(start, removed_count, new_ops)` after a contiguous edit and `refresh(new_search)` after a catalogue change. `offers(facts_at)` rechecks the predecessor facts. For large scans use `catalog.search(native=trie(path))` from `evolve.library.native` after building the trusted Rust library. The pure Python index remains available for all operations.
 * `Store.discover(expected)` opens a pinned SQLite read transaction for cold lookups. Its `match` returns descriptors only. Use `Store.load(expected)` to recheck source objects before binding. Publication updates the index atomically. `Store.rebuild()` regenerates it.
 
-### Combine local and fleet decisions
+### Combine decisions across nested components
 
 Use `search.combine` with an iterable of checked plans at each component path. The empty tuple selects the root. A path such as `(0, 1)` selects the second group within the first. Provide actual context facts for each scope. An optimizer may use a different scoring method at each location or rank the entire tree. The first plan in each dimension supplies its locks. The iterator verifies each local plan as it is read. It caches the parts it has visited and never constructs the full cross product.
 
@@ -91,13 +124,13 @@ Use `plan.walk()` to inspect path and plan pairs. `evolve.library.egg.joint(sear
 ### Extract from a proven class with Egglog
 
 ```python
-from evolve.library import Catalog, PIPELINE
+from evolve.library import Catalog
 from evolve.library.egg import saturate
 
 catalog = Catalog.bundled()
 search = catalog.search()
 names = ("placement", "prefill.fixed", "local", "generation")
-initial = search.compose(PIPELINE, [search.choice(name) for name in names])
+initial = search.compose(catalog.basis.entry, [search.choice(name) for name in names])
 preferred = catalog.family("prefill.bulk").id
 selected = saturate(search, initial, lambda pos, choice: int(choice.entry != preferred))
 print(selected.plan.id, selected.proofs)
@@ -159,7 +192,7 @@ Provide one initial dense tensor per named request field without the batch axis.
 
 This adapter requires deterministic reconstruction by replaying committed token IDs. Keep model parameters and buffers immutable and guarantee that one row's observations do not depend on other rows. A transfer checks the replayed next-token decision. A single matching decision does not prove future equivalence. The export describes the probed row shape, operations, inputs and outputs. Explicit mutation in the functionalized export is rejected. The tensor digest, per-field layout and source revision identify the service. A provider with a different state protocol can implement the general callable directly.
 
-## Supply a callable
+## Supply a token callable
 
 Implement `evolve.runtime.contract.Callable`. An immutable `Contract` declares a versioned model, vocabulary, context, maximum simultaneous rows, observation profile and state ownership. Include all persistent or intermediate state the host must manage. The provider owns its representation. State can be request-scoped, invocation scratch or model-resident. A migratable request component must be copied or reconstructed. A zero transfer limit disables migration. If private layouts differ, both providers must explicitly promise the same versioned `transfer_format` and maximum encoded-state size before they share a wire protocol. The service ID still binds model, weight generation, vocabulary, context, observations and ABI. Capacity and private scratch can vary. Without a declared format the full contract ID must match.
 
@@ -203,14 +236,14 @@ Transformers models have the following storage choices.
 | `--cache batched` | Group ragged rows with explicit positions and causal padding masks. |
 | `--cache packed` | Transfer and gather a stack of layers as a contiguous block per request. |
 | `--cache graph` | Capture CUDA replay for eligible one-token calls. Set `graph_tokens` and `graph_entries`. |
-| `--cache paged` | Use the optional vLLM kernels with explicit page sizes, page count and number of cached graphs. See [deployment](deployment.md). |
+| `--cache paged` | Set `page_backend` to `vllm` or `sglang` for an installed compatible kernel. Configure page size, page count and number of cached graphs. See [deployment](deployment.md). |
 | `--cache uncached` | Compute logits for the entire prefix from scratch. This supports compatible models without a cache under a distinct numerical observation contract. Its results can differ from a serial cached model. |
 
 The serial adapters issue a whole-prompt target call even if the engine delivers a prompt in pieces. When extending a cached prompt they recompute the enlarged prompt. A complete cache hit can reuse a copied state. An outcome can contain several verified tokens. Each target transition advances in the original serial order, including after a wrong draft. Changing a target call's shape can change rounding and the winning token. An optimized block implementation needs its own equivalence evidence. The replay procedure also assumes stable decisions for the actual devices, model state and numerical environment.
 
 `--capture` on these Transformers adapters describes the underlying uncached logits export and its recorded shape range. It does not describe cache updates or cover all possible inputs. The stateful binding and target's serial behavior remain explicit provider obligations.
 
-Speculation is private to the model callable. Built-in drafters include `none`, `repeat`, `suffix` and `ngram`. Use `--drafter ngram --width 8 --parameters '{"order":2}'` to select a two-token lookup. A trusted installed distribution may expose a factory under the `evolve.drafters` entry-point group. Given the contract, return a function accepting a committed token tuple and a maximum proposal width. Return at most that many valid IDs. A local neural proposer can also use `--draft-model` and `--draft-device`. Its first disagreement must yield a target token. Proposals never have commit authority.
+An optimizer can run inside the model callable. For example, the token adapters can consult a predictor before checking a proposed continuation. Built-in drafters include `none`, `repeat`, `suffix` and `ngram`. Use `--drafter ngram --width 8 --parameters '{"order":2}'` to select a two-token lookup. A trusted installed distribution may expose a factory under the `evolve.drafters` entry-point group. Given the contract, return a function accepting a committed token tuple and a maximum proposal width. Return at most that many valid IDs. A local neural proposer can also use `--draft-model` and `--draft-device`. Its first disagreement must yield a target token. Proposals never have commit authority.
 
 For request-local intermediate state the factory can return an object with `extend(memory, committed, start, width)`. Return a pair of new immutable memory and proposed IDs. On creation and restoration the prior memory is `None` and the committed prefix starts at zero. Otherwise only `committed[start:]` is new. Do not mutate borrowed memory, retain tentative positions, or share mutable state across requests. Use a full provider for custom external resources or state that cannot be rebuilt. Accelerator-specific drafters share the target's step boundary.
 

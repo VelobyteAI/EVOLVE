@@ -1,16 +1,18 @@
 import asyncio
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from itertools import count
 
 from ..library.data import integer, require
+from .binding import placement, step
 from .capacity import limits, slot_limit
 from .contract import Outcome, State
-from .layout import bind, invoke
+from .layout import bind
 from .live import Selection
 from .ownership import Ownership
 from .planning import capabilities, default_plan
 from .programs import Programs, authorize
-from .routing import decision
+from .routing import decision, prefer
 from .tier import Tier
 from .transfer import Transfer
 
@@ -24,6 +26,7 @@ class Held:
     prepared: bool
     request: int | None = None
     plan: str | None = None
+    slot: object = field(default_factory=object)
 
 
 def leaves(provider):
@@ -39,6 +42,7 @@ def leaves(provider):
 class Group:
     def __init__(self, catalog, members, plan=None, *, controller=None):
         self.members = tuple(members)
+        self.bindings = tuple(placement(p, i) for i, p in enumerate(self.members))
         self.state_capacity = tuple(
             replace(value, overlap=value.overlap + 1) for p in self.members for value in limits(p)
         )
@@ -72,7 +76,7 @@ class Group:
         self.live = set()
         self.owners = [Ownership(m, self.fail) for m in members]
         self.lock = asyncio.Lock()
-        self.round = 0
+        self.round = count()
         self.stats = Counter()
         self.request_limit = slot_limit(self, (self.selection,))
 
@@ -83,19 +87,16 @@ class Group:
     def closed(self):
         return self.error is not None or any(getattr(m, "closed", False) for m in self.members)
 
+    def _load(self):
+        return Counter(i for i, _ in {(held.member, held.slot) for held in self.live})
+
     def _eligible(self, load, exclude=None):
         return [i for i, n in enumerate(self.slots) if i != exclude and load[i] < n]
 
     def _select(self, load, selection, prompt=(), exclude=None):
         choices = self._eligible(load, exclude)
         require(choices and not self.closed, "Group unavailable")
-        if selection.policy == "least_loaded":
-            return min(choices, key=lambda k: (load[k], k))
-        if selection.policy == "affinity":
-            return choices[hash(prompt[:64]) % len(choices)]
-        chosen = choices[self.round % len(choices)]
-        self.round += 1
-        return chosen
+        return prefer(choices, prompt, selection.policy, lambda i: (load[i], i), self.round)
 
     async def _prepare(self, row, load, temporary, selection):
         old = row.state
@@ -105,7 +106,7 @@ class Group:
             index = await decision(
                 self.programs,
                 selection,
-                0,
+                "route",
                 self._eligible(load),
                 index,
                 max(1, sum(load.values()) + 1),
@@ -125,7 +126,7 @@ class Group:
         index = self._select(load, selection, exclude=old.member)
         eligible = self._eligible(load, old.member)
         index = await decision(
-            self.programs, selection, 2, eligible, index, max(1, sum(load.values())), old.offset
+            self.programs, selection, "handoff", eligible, index, max(1, sum(load.values())), old.offset
         )
         load[index] += 1
         ticket = replace(row.ticket, owner=old.member, epoch=old.epoch)
@@ -178,10 +179,10 @@ class Group:
                     grant = len(call.prompt) or call.grant
                     decisions.append(((1, remaining, grant), grant))
                 await self.controller.check(decisions)
-            results = await invoke(worker, index, calls, (selection for _ in calls))
+            results = await self.bindings[index](calls, (selection for _ in calls))
             deltas = self.owners[index].accept(calls, results)
             fresh = []
-            for call, result, delta in zip(calls, results, deltas, strict=True):
+            for (_, _, previous), call, result, delta in zip(batch, calls, results, deltas, strict=True):
                 new = Held(
                     index,
                     result.state,
@@ -190,6 +191,7 @@ class Group:
                     bool(call.prompt),
                     call.ticket.request,
                     selection.id,
+                    previous.slot,
                 )
                 temporary.add(new)
                 fresh.append(new)
@@ -207,20 +209,20 @@ class Group:
                     completed[key] = Outcome(row.ticket, new, result.tokens)
 
     async def step(self, rows):
-        return await self._step(rows, (self.selection,) * len(rows))
+        return await self.invoke(rows, (self.selection,) * len(rows))
 
     async def _worker(self, index, groups, temporary, completed):
         for selection, part in groups.values():
             await self._execute(index, part, temporary, completed, selection)
 
-    async def _step(self, rows, selections):
+    async def invoke(self, rows, selections):
         async with self.lock:
             require(
                 not self.closed and 0 < len(rows) <= self.contract.capacity, "Group unavailable or full"
             )
             borrowed = [row.state for row in rows if row.state is not None]
             require(len(set(borrowed)) == len(borrowed), "Duplicate group borrow")
-            load = Counter(x.member for x in self.live)
+            load = self._load()
             pending = defaultdict(dict)
             temporary = set()
             completed = [None] * len(rows)
@@ -258,7 +260,7 @@ class Group:
         async with self.lock:
             integer(offset, minimum=1, maximum=self.contract.context)
             require(0 < len(payload) <= self.contract.max_transfer_bytes, "Invalid group transfer")
-            index = self._select(Counter(x.member for x in self.live), self.selection)
+            index = self._select(self._load(), self.selection)
             value = await self.members[index].restore(payload, offset)
             state = Held(index, self.owners[index].acquire(value), offset, 0, True)
             self.live.add(state)
@@ -278,7 +280,9 @@ class Group:
             if (self.programs or self.controller)
             else None,
             implementations=[
-                dict(contract=m.contract.id, device=m.device, binding=m.installation())
+                dict(
+                    contract=m.contract.id, device=m.device, component=step(m).id, binding=m.installation()
+                )
                 for m in self.members
             ],
         )

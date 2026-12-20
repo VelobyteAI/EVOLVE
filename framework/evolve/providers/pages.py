@@ -39,6 +39,13 @@ class Pages:
         copy_from = blocks[-1] if valid % self.width else None
         return lease, taken, copy_from
 
+    def retain(self, source, length):
+        require(source in self.live and 0 < length <= source.length, "Invalid retained extent")
+        lease = Lease(source.ids[: (length + self.width - 1) // self.width], length)
+        self.refs.update(lease.ids)
+        self.live.add(lease)
+        return lease
+
     def release(self, lease):
         require(lease in self.live, "Double release")
         self.live.remove(lease)

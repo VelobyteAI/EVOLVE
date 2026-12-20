@@ -1,59 +1,20 @@
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from importlib import metadata
 from itertools import islice
 
-from ..library.data import integer, require
+from ..library.data import require, symbol
 from ..runtime.contract import State
+from ..vendor.predictors import DISABLED as DISABLED
+from ..vendor.predictors import ORDERED, PREDICTORS
 
-
-def suffix(tokens, width):
-    for k in range(min(12, len(tokens) - 1), 0, -1):
-        suffix = tokens[-k:]
-        for i in range(len(tokens) - k - 1, -1, -1):
-            if tokens[i : i + k] == suffix:
-                return tokens[i + k : i + k + width]
-    return ()
-
-
-def repeat(tokens, width):
-    return (tokens[-1],) * width
-
-
-def none(tokens, width):
-    return ()
-
-
-@dataclass(frozen=True, slots=True)
-class Ngram:
-    order: int = 3
-
-    def __post_init__(self):
-        integer(self.order, minimum=1, maximum=32)
-
-    def extend(self, memory, tokens, start, width):
-        slots = [0] * 256 if memory is None else list(memory)
-        for i in range(max(self.order, start), len(tokens)):
-            slots[hash(tokens[i - self.order : i]) % len(slots)] = i
-        hints = ()
-        if len(tokens) > self.order:
-            key = tokens[-self.order :]
-            i = slots[hash(key) % len(slots)]
-            if i and tokens[i - self.order : i] == key:
-                hints = tokens[i : i + width]
-        return tuple(slots), hints
-
-    def installation(self):
-        return dict(name="ngram.v1", order=self.order)
-
-
-_BUILTINS = {"none": none, "repeat": repeat, "suffix": suffix, "ngram": Ngram}
+Ngram = PREDICTORS[ORDERED].operation
 
 
 def discover():
     entries = metadata.entry_points(group="evolve.drafters")
-    names = [entry.name for entry in entries]
-    require(len(set(names)) == len(names) and set(names).isdisjoint(_BUILTINS), "Ambiguous drafter name")
-    return {**_BUILTINS, **{entry.name: entry for entry in entries}}
+    names = [symbol(entry.name) for entry in entries]
+    require(len(set(names)) == len(names) and set(names).isdisjoint(PREDICTORS), "Ambiguous drafter name")
+    return {**PREDICTORS, **{entry.name: entry for entry in entries}}
 
 
 def select(name, contract, order=0):
@@ -63,11 +24,11 @@ def select(name, contract, order=0):
     entries = discover()
     require(name in entries, f"No installed drafter named {name!r}")
     entry = entries[name]
-    if entry is Ngram:
-        return Ngram(order or 3)
-    require(not order, "Use an n-gram order only with the n-gram predictor")
     if isinstance(entry, metadata.EntryPoint):
+        require(not order, "Use the selected predictor's own controls")
         entry = entry.load()(contract)
+    else:
+        entry = entry.construct(order)
     require(callable(entry) or callable(getattr(entry, "extend", None)), "Expected a predictor")
     return entry
 
@@ -82,7 +43,9 @@ def declare(spec, proposer):
 def installation(name, proposer):
     if hasattr(proposer, "installation"):
         return proposer.installation()
-    require(name in ("none", "repeat", "suffix"), "External drafter needs a pinned installation identity")
+    require(
+        type(name) is str and name in PREDICTORS, "External drafter needs a pinned installation identity"
+    )
     return name
 
 

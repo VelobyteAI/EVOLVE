@@ -1,6 +1,6 @@
 import asyncio
 from statistics import median
-from time import perf_counter_ns
+from time import monotonic_ns as perf_counter_ns
 
 from ..library.data import identity, integer, require
 from ..library.tuning import candidates
@@ -8,7 +8,20 @@ from .fleet import Fleet, capabilities
 from .installation import execution_id
 
 
-async def measure(catalog, providers, plan, prompt, limit, concurrency, controller=None, private=False):
+async def measure(
+    catalog,
+    providers,
+    plan,
+    prompt,
+    limit,
+    concurrency,
+    controller=None,
+    private=False,
+    *,
+    record=None,
+    cycle=0,
+    execution=None,
+):
     async with Fleet(
         catalog, providers, plan, max_requests=concurrency, controller=controller, private=private
     ) as fleet:
@@ -18,6 +31,8 @@ async def measure(catalog, providers, plan, prompt, limit, concurrency, controll
         then = perf_counter_ns()
         outputs = await asyncio.gather(*(fleet.generate(prompt, limit=limit) for _ in range(concurrency)))
         elapsed = perf_counter_ns() - then
+        if record is not None:
+            record.trial(plan.id, execution, cycle, then, elapsed)
         observed = {k: value - before[k] for k, value in _counters(fleet).items()}
         return outputs, elapsed, observed
 
@@ -48,6 +63,7 @@ async def compare(
     private=False,
     challenger=None,
     configured=None,
+    record=None,
 ):
     integer(concurrency, minimum=1, maximum=65536)
     integer(max_plans, minimum=1, maximum=256)
@@ -71,7 +87,17 @@ async def compare(
     for cycle in range(trials + 1):
         for key in order:
             outputs, ns, observed = await measure(
-                catalog, providers, plans[key], prompt, limit, concurrency, controller, private
+                catalog,
+                providers,
+                plans[key],
+                prompt,
+                limit,
+                concurrency,
+                controller,
+                private,
+                record=record,
+                cycle=cycle,
+                execution=execution,
             )
             if reference is None:
                 reference = outputs
@@ -108,6 +134,7 @@ async def compare(
         concurrency=concurrency,
         prompt=identity(prompt),
         prompt_length=len(prompt),
+        generated=sum(map(len, reference)),
         output=identity(reference),
         tokens=limit,
         trials=trials,

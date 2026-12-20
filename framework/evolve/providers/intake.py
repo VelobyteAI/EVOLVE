@@ -21,10 +21,14 @@ class Capture:
 
 
 def weight_id(model):
+    return tensor_id(model.state_dict())
+
+
+def tensor_id(tensors):
     import torch
 
     h = hashlib.sha256()
-    for name, tensor in sorted(model.state_dict().items()):
+    for name, tensor in sorted(tensors.items()):
         data = tensor.detach().contiguous().reshape(-1).view(torch.uint8).cpu().numpy()
         descriptor = [name, list(tensor.shape), str(tensor.dtype), data.nbytes]
         h.update(json.dumps(descriptor, separators=(",", ":")).encode())

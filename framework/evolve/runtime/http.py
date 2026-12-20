@@ -3,6 +3,7 @@ import json
 from contextlib import asynccontextmanager
 
 from ..library.data import Invalid, fields, parse, require
+from ..observation import probes
 from .request import Busy, ServingError
 
 
@@ -63,11 +64,14 @@ async def disconnect_guard(receive, stream):
 
 async def _respond(stream, streaming, send):
     if streaming:
+        stream.link_steps = probes.active
         await start(send, 200, b"text/event-stream")
         try:
             async for token in stream:
+                begin = probes.now()
                 event = json.dumps(dict(token=token))
                 await write(send, f"data: {event}\n\n".encode(), more=True)
+                probes.mark(5, begin, stream.id, step=stream.step)
             last = dict(finish_reason=stream.result.reason)
         except ServingError:
             last = dict(finish_reason="error")

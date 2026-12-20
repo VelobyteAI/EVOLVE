@@ -1,8 +1,7 @@
 from collections import defaultdict
 
-from ..admission import MAX_ADDITIONS, MAX_AUTO_BYTES, MAX_AUTO_RECORDS, MAX_TOTAL, _cuts, _shape
+from ..admission import MAX_ADDITIONS, MAX_AUTO_BYTES, MAX_AUTO_RECORDS, MAX_TOTAL, cuts, shape, sizes
 from ..library.data import MAX_BYTES, BudgetExceeded, identity, require
-from ..library.manifest import package_bytes
 from ..library.relations import Classes
 from .gains import _prior
 from .ground import runs
@@ -60,7 +59,7 @@ def _merges(catalog, selected, atoms):
     known = [x for x in catalog.relations.values() if x.kind == "equal" and x.id not in selected]
     extra = [x for x in catalog.relations.values() if x.kind == "equal" and x.id in selected]
     for edge in sorted(extra, key=lambda x: (len(x.when), x.id)):
-        facts = edge.when | (catalog.family(edge.left).needs & catalog.basis.ambient)
+        facts = edge.when | catalog.basis.environment(catalog.family(edge.left).needs)
         scope = sorted((x for x in known if x.when <= facts), key=lambda x: x.id)
         components = Classes(scope, facts)
         f = Formula(atoms)
@@ -81,7 +80,11 @@ def _structure(catalog, key, gain, selected, atoms):
     if gain["kind"] == "component":
         parent = gain["used_by"]
         require(parent in selected, "Expected an admitted decomposition")
-        f.cover([key], catalog.family(parent).dependencies)
+        user = catalog.family(parent)
+        f.cover([key], user.dependencies)
+        f.check(
+            f"0 < {f.number(len(family.calls))} && {f.number(len(family.calls))} < {f.number(len(user.calls))}"
+        )
     else:
         sources = sorted(gain["originals"])
         require(sources and not selected.intersection(sources), "Expected historical sources")
@@ -93,8 +96,8 @@ def _structure(catalog, key, gain, selected, atoms):
             require(len(sources) >= 2, "Expected several historical families")
             f.check(f"{f.number(sources[0])} != {f.number(sources[-1])}")
         else:
-            after = _cuts(catalog, family)
-            before = {v for s in sources for v in _cuts(catalog, catalog.family(s))}
+            after = cuts(catalog, family)
+            before = {v for s in sources for v in cuts(catalog, catalog.family(s))}
             for cut in gain["cuts"]:
                 f.cover([cut], after)
                 for old in sorted(before):
@@ -105,22 +108,22 @@ def _structure(catalog, key, gain, selected, atoms):
 
 def _checks(catalog, selected, gains, atoms):
     f = Formula(atoms)
-    sizes = [len(package_bytes(catalog.get(key))) for key in sorted(selected)]
-    f.check(f"0 < {len(sizes)}i64 && {len(sizes)}i64 <= {MAX_ADDITIONS}i64")
-    for size in sizes:
+    batch = sizes(catalog, sorted(selected))
+    f.check(f"0 < {len(batch)}i64 && {len(batch)}i64 <= {MAX_ADDITIONS}i64")
+    for size in batch:
         f.check(f"0 < {size}i64 && {size}i64 <= {MAX_BYTES}i64")
-    f.check(" + ".join(map(f.number, sizes)) + f" <= {MAX_TOTAL}i64")
+    f.check(" + ".join(map(f.number, batch)) + f" <= {MAX_TOTAL}i64")
     f.check(f"{len(catalog.objects)}i64 <= {MAX_AUTO_RECORDS}i64")
-    f.check(f"{sum(map(len, catalog.objects.values()))}i64 <= {MAX_AUTO_BYTES}i64")
+    f.check(f"{sum(sizes(catalog, catalog.objects))}i64 <= {MAX_AUTO_BYTES}i64")
     yield f, [], []
     yield from _merges(catalog, selected, atoms)
     old = defaultdict(list)
     for family in _prior(catalog, selected):
-        old[_shape(family)].append(family)
+        old[shape(family)].append(family)
     for key in sorted(selected & catalog.families.keys()):
         family = catalog.family(key)
         gain = gains[key]
-        prior = old[_shape(family)]
+        prior = old[shape(family)]
         if gain["kind"] in ("component", "combine", "decomposition"):
             yield from _structure(catalog, key, gain, selected, atoms)
         if gain["kind"] not in ("combine", "decomposition"):

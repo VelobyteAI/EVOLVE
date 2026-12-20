@@ -28,7 +28,7 @@ class TensorStep:
         context,
         capacity,
         device="cpu",
-        drafter="none",
+        drafter=draft.DISABLED,
         width=4,
         order=0,
         capture=False,

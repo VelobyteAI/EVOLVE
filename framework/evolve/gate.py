@@ -9,7 +9,7 @@ from .admission import MAX_ADDITIONS, MAX_TOTAL, Review, assess, growth
 from .formal.check import check
 from .library import Catalog, Invalid
 from .library.data import MAX_BYTES, canonical, digest, identity, parse, require
-from .library.manifest import package_bytes
+from .library.manifest import dependencies, package_bytes
 
 LIBRARY = (b"library",)
 REGULAR = (b"100644", b"blob")
@@ -90,8 +90,7 @@ def read_records(repo, entries, *, limit=None, usage=None):
         require(oid == entries[path][2] and kind == b"blob" and int(length) == size, "Git object mismatch")
         body = data[end + 1 : end + 1 + size]
         raw = parse(body)
-        if limit is not None:
-            require(body == package_bytes(raw), "Use the canonical package command for submissions")
+        require(body == package_bytes(raw), "Use the canonical package command for submissions")
         require(digest(canonical(raw))[7:].encode() + b".json" == path, "Package identity mismatch")
         offset = end + size + 2
         yield raw
@@ -103,8 +102,13 @@ def classify(repo, base, candidate):
     old, delta = additions(repo, before, after)
     usage = growth(len(old) + len(delta), 0)
     additions_list = list(read_records(repo, delta, limit=MAX_TOTAL, usage=usage))
+    for record in additions_list:
+        for ref in dependencies(record):
+            name = ref[7:].encode("ascii") + b".json"
+            require(name in old or name in delta, "Missing dependency")
     catalog = Catalog.empty().extend(read_records(repo, old, usage=usage))
     updated = catalog.extend(additions_list)
+    gains = assess(catalog, updated)
     return updated, dict(
         base=base,
         checker=checker_id(),
@@ -113,7 +117,7 @@ def classify(repo, base, candidate):
         tree=after,
         previous=catalog.id,
         contribution_tree=usage,
-        gains=assess(catalog, updated),
+        gains=gains,
         snapshot=updated.id,
         additions=sorted(updated.objects.keys() - catalog.objects.keys()),
     )
