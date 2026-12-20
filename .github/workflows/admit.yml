@@ -5,6 +5,10 @@ on:
     workflows: [verify]
     types: [completed]
 
+env:
+  EVOLVE_ADMISSION_PAUSED: ${{ vars.EVOLVE_ADMISSION_PAUSED }}
+  PYTHONPATH: ${{ github.workspace }}/framework
+
 permissions: {}
 
 concurrency:
@@ -14,11 +18,12 @@ concurrency:
 jobs:
   prove:
     if: >-
+      vars.EVOLVE_ADMISSION_PAUSED != 'true' &&
       github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: graphide
-    timeout-minutes: 15
+    timeout-minutes: 120
     permissions:
       contents: read
       pull-requests: read
@@ -48,17 +53,30 @@ jobs:
             --no-tags --depth=1 --no-recurse-submodules origin "refs/pull/$NUMBER/head:refs/verified/head" \
             "refs/pull/$NUMBER/merge:refs/verified/merge"
           test "$(git rev-parse refs/verified/head)" = "$HEAD_SHA"
-      - run: bash tools/lean.sh
+      - name: Recompute eligibility before loading the checker
         if: steps.select.outputs.number != ''
+        id: filter
+        env:
+          PREFLIGHT: '1'
+          NUMBER: ${{ steps.select.outputs.number }}
+        run: python3 -m tools.automerge
+      - name: Prepare Rattle and AnTT on the protected base
+        if: steps.filter.outputs.eligible == 'yes'
+        env:
+          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
+          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
+        run: bash framework/tools/ci-native.sh
+      - run: bash framework/tools/lean.sh
+        if: steps.filter.outputs.eligible == 'yes'
       - id: verdict
-        if: steps.select.outputs.number != ''
+        if: steps.filter.outputs.eligible == 'yes'
         env:
           NUMBER: ${{ steps.select.outputs.number }}
         run: python3 -m tools.automerge
 
   publish:
     needs: prove
-    if: needs.prove.result == 'success' && needs.prove.outputs.receipt != ''
+    if: vars.EVOLVE_ADMISSION_PAUSED != 'true' && needs.prove.result == 'success' && needs.prove.outputs.receipt != ''
     runs-on: graphide
     timeout-minutes: 12
     permissions:

@@ -6,9 +6,9 @@ Each admitted catalogue is immutable. Construct a search object once per snapsho
 
 ```python
 import asyncio
-from verified_serving.library import Catalog, PIPELINE
-from verified_serving.providers.reference import Reference
-from verified_serving.runtime.fleet import Fleet, capabilities
+from evolve.library import Catalog, PIPELINE
+from evolve.providers.reference import Reference
+from evolve.runtime.fleet import Fleet, capabilities
 
 
 async def main():
@@ -23,7 +23,7 @@ async def main():
     ]
     plan = search.compose(PIPELINE, choices, context=capabilities(replicas))
     async with Fleet(catalog, replicas, plan) as fleet:
-        async with fleet.submit([1, 2, 3], limit=8) as stream:
+        async with fleet.submit([1, 2, 3], limit=64) as stream:
             print([token async for token in stream])
         print(stream.result.reason)
 
@@ -35,10 +35,13 @@ asyncio.run(main())
 
 A fleet coordinates a set of instances implementing the same callable contract. An instance can own a device group. Assignment, a fair FIFO pass through each ready queue, prefill, state handoff and decode are one possible realization. `fleet.request_move(stream.id, target_index)` requests migration after the next completed step on plans that enable transfers. A completed or cancelled request wins over a pending move. `await fleet.drain()` stops new work and waits for active requests. `await fleet.close()` cancels unfinished work and waits for ownership fences. Cancelling a drain waiter leaves the workers running. Await a new drain before touching provider memory. `fleet.ready` accounts for paused workers and a mandatory handoff's destination.
 
+`Group(catalog, members, plan)` from `evolve.runtime.group` exposes a set of compatible workers as another callable. Combine independent plans at each depth. A shared physical provider cannot appear twice in the same tree. Declare `state_capacity` for bounded storage using `Capacity(total, quantum, overlap)` from `evolve.runtime.capacity`. Admission accounts for prompt plus output extent and simultaneous state generations. See [deployment](deployment.md) for the worker file and mutual TLS.
+
 ## Discover and search
 
+
 ```python
-from verified_serving.library import Catalog, PIPELINE
+from evolve.library import Catalog, PIPELINE
 
 catalog = Catalog.bundled()
 search = catalog.search()
@@ -50,21 +53,46 @@ for offer in offers:
         print(choice.describe())
 ```
 
-* `Catalog.extend([package, ...])` validates and returns a new in-memory snapshot. Use `verified_serving.formal.check.check` for Lean evidence. The local Python checks alone are useful for experimentation.
+* `Catalog.extend([package, ...])` validates and returns a new in-memory snapshot. Use `evolve.formal.check.check(catalog, machine=True)` for the Lean statements and native AnTT verdicts. Local checks alone are useful for experimentation.
 * `match` yields indexed contiguous matches at a boundary with the complete domain and missing premises. A local guarantee is tied to the preceding call. `context` facts describe the provider or invocation. The real fleet recomputes these when binding.
 * `search.equivalents(entry, parameters, facts=..., historical=True)` traverses the class at an exact binding, checking conditional guards and inverse maps. The proof path on each member explains the match. The general family joins the old class only at mapped points. Set a work budget for large inverse domains.
 * `paths` enumerates structural covers with default parameter points. Bound its work and output separately. `Domain.points(locks, budget=...)` walks joint constraints lazily. A budget error means incomplete exploration.
 * `offer.bind(values)` validates all supplied values and fills registered defaults. `search.compose` rechecks the exact program, snapshot, premises and all primitive arguments. A user optimizer can only propose choices.
 * `fixed = plan.restrict([(1, "tokens")])` locks the second primitive's token count. A lock is part of the saved plan ID and survives restoration and refinement. For a custom optimizer, finish with `candidate.refinement(fixed)` to verify the candidate and inherit all prior locks. Retain the trusted starting plan outside the optimizer.
-* `verified_serving.library.tuning.candidates` is a bounded neighborhood strategy. `verified_serving.library.egg.cheapest` uses Egglog to minimize an additive score over compatible paths and supplied samples. The callback receives an offer and a bound choice. It supplies a nonnegative integer score. Performance is not assumed additive.
-* `Revision.build(search, program)` stores matches for an ordered program. Use `edit(start, removed_count, new_ops)` after a contiguous edit and `refresh(new_search)` after a catalogue change. `offers(facts_at)` rechecks the predecessor facts. For large scans use `catalog.search(native=trie(path))` from `verified_serving.library.native` after building the trusted Rust library. The pure Python index remains available for all operations.
+* `evolve.library.tuning.candidates` is a bounded neighborhood strategy. `evolve.library.egg.cheapest` uses Egglog to minimize an additive score over compatible paths and supplied samples. The callback receives an offer and a bound choice. It supplies a nonnegative integer score. Performance is not assumed additive.
+* `Revision.build(search, program)` stores matches for an ordered program. Use `edit(start, removed_count, new_ops)` after a contiguous edit and `refresh(new_search)` after a catalogue change. `offers(facts_at)` rechecks the predecessor facts. For large scans use `catalog.search(native=trie(path))` from `evolve.library.native` after building the trusted Rust library. The pure Python index remains available for all operations.
 * `Store.discover(expected)` opens a pinned SQLite read transaction for cold lookups. Its `match` returns descriptors only. Use `Store.load(expected)` to recheck source objects before binding. Publication updates the index atomically. `Store.rebuild()` regenerates it.
+
+### Combine local and fleet decisions
+
+Use `search.combine` with an iterable of checked plans at each component path. The empty tuple selects the root. A path such as `(0, 1)` selects the second group within the first. Provide actual context facts for each scope. An optimizer may use a different scoring method at each location or rank the entire tree. The first plan in each dimension supplies its locks. The iterator verifies each local plan as it is read. It caches the parts it has visited and never constructs the full cross product.
+
+```python
+from evolve.library import Catalog
+from evolve.runtime.fleet import Fleet, capabilities, default_plan
+from evolve.runtime.group import Group
+from evolve.providers.reference import Reference
+
+catalog = Catalog.bundled()
+search = catalog.search()
+members = [Reference(), Reference()]
+children = [Group(catalog, members)]
+facts = {(): capabilities(children), (0,): capabilities(members)}
+local = default_plan(catalog)
+moving = default_plan(catalog, migrate=True, context=facts[(0,)])
+axes = {(): [local], (0,): [local, moving]}
+options = search.combine(axes, contexts=facts, limit=2, budget=64)
+plans = list(options)
+service = Fleet(catalog, children, plans[1])
+```
+
+Use `plan.walk()` to inspect path and plan pairs. `evolve.library.egg.joint(search, axes, score, contexts=facts, limit=2, budget=64)` ranks the same points with a nonnegative integer score for each complete plan. Make a fresh iterator for a second search when an axis is a generator. The service validates the plan again against the actual members. Missing guarantees, a different snapshot, a changed lock or a component aimed at a leaf fail binding.
 
 ### Extract from a proven class with Egglog
 
 ```python
-from verified_serving.library import Catalog, PIPELINE
-from verified_serving.library.egg import saturate
+from evolve.library import Catalog, PIPELINE
+from evolve.library.egg import saturate
 
 catalog = Catalog.bundled()
 search = catalog.search()
@@ -80,9 +108,9 @@ print(selected.plan.id, selected.proofs)
 ### Measure locally
 
 ```sh
-verified-serving benchmark --replicas 2 --concurrency 16 --trials 5 \
+evolve benchmark --replicas 2 --concurrency 16 --trials 5 \
   --lock 1.tokens --max-plans 12 --save-plan best.json
-verified-serving demo --replicas 2 --plan best.json
+evolve demo --replicas 2 --plan best.json
 ```
 
 The first round warms each candidate. Later rounds rotate the order. All providers stay resident. Output disagreement aborts the comparison. A result records all timed samples, the baseline, snapshot, contract, target, prompt digest, concurrency and exact parameter points. The fastest sample applies only to this run. Use your own workload before installing a selection. The included comparison uses identical repeated prompts and measures end-to-end generation, including host work.
@@ -90,20 +118,20 @@ The first round warms each candidate. Later rounds rotate the order. All provide
 Use `--vary` to test program parameters and serving plans together. For example, run the following in the checkout.
 
 ```sh
-python3 -m verified_serving benchmark --replicas 2 --max-plans 6 --trials 3 \
+evolve benchmark --replicas 2 --max-plans 6 --trials 3 \
   --vary '{"capacity":[2,8],"drafter":["none","repeat","ngram"],"width":[0,4],"order":[0,3]}' \
   --save-plan selected.json
 ```
 
 The operator names the values that can execute. The original binding enters once. The grid preserves omitted values and filters invalid joint combinations before loading models. A misspelled parameter, out-of-domain value, or oversized grid fails the experiment. The maximum grid contains 65,536 combinations. `--program-budget` (16 by default) bounds the number of qualified bindings including the starting one. `--max-plans` applies to each binding. Every program must preserve the same service identity and output digest. Timings exclude model load and compare plans in rotation within each resident program group. Thermal drift between groups is possible. Recheck the winner against a stable baseline before deploying.
 
-For replay, pass the returned `fastest_sampled.program.parameters` object as `--parameters` with the same source, device and replica options and add `--plan selected.json`. A plan file cannot select an installed extension or load code by itself. Custom optimizers can call `verified_serving.library.grid.choices(search, choice, grid, limit=..., locks=...)` on any registered choice. The same method handles mounted controls and historical presets.
+For replay, pass the returned `fastest_sampled.program.parameters` object as `--parameters` with the same source, device and replica options and add `--plan selected.json`. A plan file cannot select an installed extension or load code by itself. Custom optimizers can call `evolve.library.grid.choices(search, choice, grid, limit=..., locks=...)` on any registered choice. The same method handles mounted controls and historical presets.
 
 ## Adapt a PyTorch transition with named state
 
 ```python
 import torch
-from verified_serving.providers.stateful import StatefulStep
+from evolve.providers.stateful import StatefulStep
 
 
 class Recurrent(torch.nn.Module):
@@ -133,21 +161,21 @@ This adapter requires deterministic reconstruction by replaying committed token 
 
 ## Supply a callable
 
-Implement `verified_serving.runtime.contract.Callable`. An immutable `Contract` declares a versioned model, vocabulary, context, maximum simultaneous rows, observation profile and state ownership. Include all persistent or intermediate state the host must manage. The provider owns its representation. State can be request-scoped, invocation scratch or model-resident. A migratable request component must be copied or reconstructed. A zero transfer limit disables migration. If private layouts differ, both providers must explicitly promise the same versioned `transfer_format` and maximum encoded-state size before they share a wire protocol. The service ID still binds model, weight generation, vocabulary, context, observations and ABI. Capacity and private scratch can vary. Without a declared format the full contract ID must match.
+Implement `evolve.runtime.contract.Callable`. An immutable `Contract` declares a versioned model, vocabulary, context, maximum simultaneous rows, observation profile and state ownership. Include all persistent or intermediate state the host must manage. The provider owns its representation. State can be request-scoped, invocation scratch or model-resident. A migratable request component must be copied or reconstructed. A zero transfer limit disables migration. If private layouts differ, both providers must explicitly promise the same versioned `transfer_format` and maximum encoded-state size before they share a wire protocol. The service ID still binds model, weight generation, vocabulary, context, observations and ABI. Capacity and private scratch can vary. Without a declared format the full contract ID must match.
 
 `export` produces bounded bytes for the committed state only. `restore` creates a fresh handle at the specified committed offset. A prefix-only provider can reconstruct everything from IDs. A different provider may send tensors or any other versioned representation. A mismatch must fail before a new owner commits. Only one step, export or restore operation enters a given provider at once. Release of a distinct completed state can occur while another operation is pending.
 
 A batch of `Invocation` values carries the request ID, owner, epoch, committed offset, borrowed state, prompt or grant and the stop set. The awaited result must include exactly one ordered `Outcome` per input. It must carry the same ticket and a fresh, separately owned state. Prompt invocations consume all their supplied prompt tokens and emit none. Generation advances by one to the grant, respecting the first stop and context. Complete asynchronous reads of borrowed state before returning, including on failure. Dispose partial results on exceptions. Make `release` infallible. If a release raises, the fleet quarantines the uncertain handle, stops accepting requests and reports the fault through both streams and drain. Rebuild that installation. Implement an optional asynchronous `release_barrier()` when release is queued on another endpoint. It must return only after confirming there are no live handles. A provider must isolate requests. An external adapter is trusted code and requires framework review.
 
-An optional `installation()` returns stable JSON describing executable and weight identities and placement. Fail when exact pinning is unavailable. To attach tunables, use `verified_serving.providers.space.Program(name, revision, domain, construct)`. Its `catalog()` uses the same matching and admission API. Bind one choice for `["bind"]` and call `program.realize(catalog, choice)`. Only the returned callable crosses the host boundary.
+An optional `installation()` returns stable JSON describing executable and weight identities and placement. Fail when exact pinning is unavailable. To attach tunables, use `evolve.providers.space.Program(name, revision, domain, construct)`. Its `catalog()` uses the same matching and admission API. Bind one choice for `["bind"]` and call `program.realize(catalog, choice)`. Only the returned callable crosses the host boundary.
 
-An operator-installed package can register a no-argument factory returning this program under the `verified_serving.programs` entry-point group. The entry name and program name must agree. Use `providers` to list names, `controls NAME` to inspect them, and `demo --provider NAME --parameters '{"window":32}'` to select a binding. The last example assumes the program declares `window`. Code loading requires explicit selection. Use only trusted installations.
+An operator-installed package can register a no-argument factory returning this program under the `evolve.programs` entry-point group. The entry name and program name must agree. Use `providers` to list names, `controls NAME` to inspect them, and `demo --provider NAME --parameters '{"window":32}'` to select a binding. The last example assumes the program declares `window`. Code loading requires explicit selection. Use only trusted installations.
 
-Run `contract` with the same model options to see actual state lifetimes and the selected callable. Add `--formal` to check the registered binding rules in Lean and `--rattle-out PATH` to generate numeric call limits for a trusted build.
+Run `contract` with the same model options to see actual state lifetimes and the selected callable. Add `--formal` to check the registered binding rules with Rattle and Lean and `--rattle-out PATH` to generate numeric call limits for a trusted build.
 
-For separate processes, use two `async with verified_serving.runtime.remote.process(...)` contexts as providers. Keep both contexts open through fleet shutdown. A worker runs `python -m verified_serving.worker` and accepts the model options of the demo. For nonlocal execution, supply a private authenticated pair of streams to `Remote.attach`. The included protocol is for trusted peers. It neither authenticates a peer nor runs an internet-facing worker listener. A worker failure fails the affected request. No automatic distributed consensus or crash replay is claimed.
+For separate processes, use two `async with evolve.runtime.remote.process(...)` contexts as providers. Keep both contexts open through fleet shutdown. A worker runs `python -m evolve.worker` and accepts the model options of the demo. For remote execution, use the [mutually authenticated worker transport](deployment.md#place-workers). Low-level `Remote.attach` expects a pair of streams already authenticated by the caller. A worker failure terminates the affected request.
 
-For a two-process example, put this array in `workers.json` and run `verified-serving demo --workers workers.json --migrate`.
+For a two-process example, put this array in `workers.json` and run `evolve demo --workers workers.json --migrate`.
 
 ```json
 [["--capacity","2","--drafter","ngram"],["--capacity","8"]]
@@ -172,18 +200,22 @@ Transformers models have the following storage choices.
 | `--cache prefix` (default) | Complete prefill followed by one target call per generated token. The provider retains token IDs, the original prompt length and the next decision. It reconstructs the past when needed. This reference path is expensive for long replies. |
 | `--cache reconstruct` | Keep an append-only, uniform full-attention cache locally. Send the committed IDs, split and decision. The receiver rebuilds the cache in the original order. |
 | `--cache copy` | Keep the same local cache. Send its actual tensors and the committed metadata to a matching receiver. |
+| `--cache batched` | Group ragged rows with explicit positions and causal padding masks. |
+| `--cache packed` | Transfer and gather a stack of layers as a contiguous block per request. |
+| `--cache graph` | Capture CUDA replay for eligible one-token calls. Set `graph_tokens` and `graph_entries`. |
+| `--cache paged` | Use the optional vLLM kernels with explicit page sizes, page count and number of cached graphs. See [deployment](deployment.md). |
 | `--cache uncached` | Compute logits for the entire prefix from scratch. This supports compatible models without a cache under a distinct numerical observation contract. Its results can differ from a serial cached model. |
 
 The serial adapters issue a whole-prompt target call even if the engine delivers a prompt in pieces. When extending a cached prompt they recompute the enlarged prompt. A complete cache hit can reuse a copied state. An outcome can contain several verified tokens. Each target transition advances in the original serial order, including after a wrong draft. Changing a target call's shape can change rounding and the winning token. An optimized block implementation needs its own equivalence evidence. The replay procedure also assumes stable decisions for the actual devices, model state and numerical environment.
 
 `--capture` on these Transformers adapters describes the underlying uncached logits export and its recorded shape range. It does not describe cache updates or cover all possible inputs. The stateful binding and target's serial behavior remain explicit provider obligations.
 
-Speculation is private to the model callable. Built-in drafters include `none`, `repeat`, `suffix` and `ngram`. Use `--drafter ngram --width 8 --parameters '{"order":2}'` to select a two-token lookup. A trusted installed distribution may expose a factory under the `verified_serving.drafters` entry-point group. Given the contract, return a function accepting a committed token tuple and a maximum proposal width. Return at most that many valid IDs. A local neural proposer can also use `--draft-model` and `--draft-device`. Its first disagreement must yield a target token. Proposals never have commit authority.
+Speculation is private to the model callable. Built-in drafters include `none`, `repeat`, `suffix` and `ngram`. Use `--drafter ngram --width 8 --parameters '{"order":2}'` to select a two-token lookup. A trusted installed distribution may expose a factory under the `evolve.drafters` entry-point group. Given the contract, return a function accepting a committed token tuple and a maximum proposal width. Return at most that many valid IDs. A local neural proposer can also use `--draft-model` and `--draft-device`. Its first disagreement must yield a target token. Proposals never have commit authority.
 
 For request-local intermediate state the factory can return an object with `extend(memory, committed, start, width)`. Return a pair of new immutable memory and proposed IDs. On creation and restoration the prior memory is `None` and the committed prefix starts at zero. Otherwise only `committed[start:]` is new. Do not mutate borrowed memory, retain tentative positions, or share mutable state across requests. Use a full provider for custom external resources or state that cannot be rebuilt. Accelerator-specific drafters share the target's step boundary.
 
 ## Training handoff
 
-For exclusively owned eager CUDA providers, instantiate `Handoff(fleet, CudaAllocator())` from `runtime.training` and `providers.cuda`. Call `await handoff.sleep(minimum_bytes, mode="discard")` to drain before measured release. Require success on each device. Then run training externally, relinquish training memory, reserve the weights via `await handoff.reserve_weights()`, call `await handoff.update_weights(state_dict)`, and finally `await handoff.wake()`. Use a complete, shape- and dtype-compatible checkpoint. Offload mode restores preserved weights instead, so omit the update.
+For compatible exclusively owned CUDA providers, instantiate `Handoff(fleet, CudaAllocator())` from `runtime.training` and `providers.cuda`. Call `await handoff.sleep(minimum_bytes, mode="discard")` to drain before measured release. Require success on each device. Then run training externally, relinquish training memory, reserve the weights via `await handoff.reserve_weights()`, call `await handoff.update_weights(state_dict)`, and finally `await handoff.wake()`. Use a complete, shape- and dtype-compatible checkpoint. Offload mode restores preserved weights instead, so omit the update.
 
-Serving stays unavailable during all intermediate phases. A partial provider failure requires a new installation. The eager adapter uses ordinary PyTorch allocation. It cannot preserve captured addresses or CUDA graphs. Its byte measurement is conservative under a quiet device and depends on real allocator and device counters. Operate on dedicated devices and verify trainer capacity independently.
+Serving stays unavailable during all intermediate phases. A partial provider failure requires a new installation. Captured graphs are released before offload and recreated on demand. Its byte measurement is conservative under a quiet device and depends on real allocator and device counters. Operate on dedicated devices and verify trainer capacity independently.
