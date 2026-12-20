@@ -53,9 +53,16 @@ class Text:
     async def handle(self, chat, receive, send):
         try:
             req = parse(await body(receive), self.model, chat)
-            prompt = await complete(self.codec.encode, req.prompt, req.chat)
+            vocab = getattr(self.codec, "count", self.fleet.contract.vocabulary)
+            if not req.chat and type(req.prompt) is list:
+                require(all(x < vocab for x in req.prompt), "Unmapped prompt ID")
+                prompt = tuple(req.prompt)
+            else:
+                prompt = await complete(self.codec.encode, req.prompt, req.chat)
+            require(all(x < vocab for x in req.token_stops), "Unmapped stop ID")
+            stops = req.token_stops if req.ignore_eos else (*req.token_stops, *self.codec.eos)
             limit = req.limit or min(self.default_max_tokens, self.fleet.contract.context - len(prompt))
-            stream = self.fleet.submit(prompt, limit=limit, stop=self.codec.eos)
+            stream = self.fleet.submit(prompt, limit=limit, stop=stops)
         except ValueError as exc:
             return await json_reply(send, 400, error(str(exc)))
         except Busy:

@@ -68,9 +68,30 @@ def validate(args, catalog):
     return summary
 
 
+def source_lines(record):
+    steps = record.get("plan")
+    if type(steps) is not list:
+        return
+    for step in steps:
+        if type(step) is not dict or type(step.get("rattle")) is not dict:
+            continue
+        root = step["rattle"]
+        extra = root.get("functions", [])
+        if type(extra) is not list:
+            continue
+        for function in (root, *extra):
+            if type(function) is not dict:
+                continue
+            for key in ("body", "ensures", "proof"):
+                lines = function.get(key)
+                if type(lines) is list and all(type(s) is str for s in lines):
+                    function[key] = [s.strip(" ") for s in lines]
+
+
 def package(args, catalog):
     with args.file.open("rb") as f:
         raw = parse(f.read(65537))
+    source_lines(raw)
     candidate = catalog.extend([raw])
     key = identity(raw)
     path = args.out / (key[7:] + ".json")

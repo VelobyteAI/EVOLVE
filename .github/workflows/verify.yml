@@ -55,6 +55,11 @@ jobs:
               ;;
             *) exit "$delta" ;;
           esac
+      - name: Download the pinned compiler with read-only access
+        if: steps.classify.outputs.lane == 'library' && vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash framework/tools/fetch-compiler.sh
       - name: Prepare Rattle and AnTT on the protected base
         if: steps.classify.outputs.lane == 'library'
         env:
@@ -81,6 +86,11 @@ jobs:
           persist-credentials: false
       - name: Enforce source and package policy before building
         run: make lint
+      - name: Download the pinned compiler with read-only access
+        if: vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash framework/tools/fetch-compiler.sh
       - name: Build and validate the native proof tools
         env:
           EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}

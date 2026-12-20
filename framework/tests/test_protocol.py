@@ -77,6 +77,36 @@ class Compatibility(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(stopped["finish_reason"], "stop")
                 self.assertEqual(stopped.get("text", stopped.get("message", {}).get("content")), "")
 
+    async def test_token_prompt_and_explicit_stops(self):
+        path = "/v1/completions"
+        ids = [1, 2, 3]
+        baseline = await self.fleet.generate(ids, limit=6)
+        req = dict(model="local", prompt=ids, max_tokens=6)
+        self.app.codec.eos = (baseline[0],)
+        for options, count in [
+            ({}, 1),
+            ({"ignore_eos": True}, 6),
+            ({"ignore_eos": True, "stop_token_ids": [baseline[2]]}, 3),
+            ({"stop_token_ids": [baseline[1]]}, 1),
+        ]:
+            status, raw = await query(self.app, path, {**req, **options})
+            self.assertEqual(status, 200)
+            result = json.loads(raw)
+            self.assertEqual(result["usage"]["prompt_tokens"], len(ids))
+            self.assertEqual(result["usage"]["completion_tokens"], count)
+            self.assertEqual(result["choices"][0]["finish_reason"], "length" if count == 6 else "stop")
+        for options in (
+            {"prompt": [True]},
+            {"prompt": [256]},
+            {"prompt": []},
+            {"prompt": [[4]]},
+            {"ignore_eos": 1},
+            {"stop_token_ids": [-1]},
+            {"stop_token_ids": [256]},
+            {"stop_token_ids": 3},
+        ):
+            self.assertEqual((await query(self.app, path, {**req, **options}))[0], 400)
+
     async def test_refuse_unknown_sampling_without_dispatch(self):
         for extra in [
             dict(temperature=0.01),

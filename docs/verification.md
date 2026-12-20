@@ -9,6 +9,9 @@ make lint
 export RUNNER_TEMP="$(mktemp -d)"
 export GITHUB_ENV="$RUNNER_TEMP/kit.env" GITHUB_PATH="$RUNNER_TEMP/paths"
 export PYTHONPATH="$PWD/framework"
+gh release download rattle-3237c1496bb7-linux-x86_64 --repo VelobyteAI/EVOLVE \
+  --pattern rattle-x86_64-linux.zst --dir "$RUNNER_TEMP"
+export EVOLVE_RATTLE_ARCHIVE="$RUNNER_TEMP/rattle-x86_64-linux.zst"
 bash framework/tools/ci-native.sh
 bash framework/tools/lean.sh
 set -a
@@ -21,6 +24,8 @@ python3 -m tools.server_wheel "$RUNNER_TEMP/portable/"*.whl --out dist \
   --kit "$(dirname "$EVOLVE_PROOF_CONTROLLER")" --expected "$EVOLVE_PROOF_KIT_ID"
 sha256sum dist/*.whl
 ```
+
+The download requires GitHub CLI read access to the [compiler release](https://github.com/VelobyteAI/EVOLVE/releases/tag/rattle-3237c1496bb7-linux-x86_64). The build checks the compressed bytes, the pinned upstream source and the executable before use. For offline staging, set `EVOLVE_RATTLE_SOURCE` to the same upstream archive. To bootstrap the compiler locally from source, omit the download and unset `EVOLVE_RATTLE_ARCHIVE`. CI requires the pinned binary or a previously approved kit. Each job still checks the proposed EVOLVE programs.
 
 To reuse an approved installation set both `EVOLVE_KIT_DIR` and `EVOLVE_KIT_ID` before running the native build script. Check the pinned manifest and executable identities, keep build inputs read-only, and preserve independent approval of the kit digest. A consumer must verify the distributed wheel against a trusted release checksum. The server uses its bundled controller or the operator's pinned `controller` and `controller_id`. A changed executable stops activation.
 

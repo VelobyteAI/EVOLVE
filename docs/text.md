@@ -18,7 +18,7 @@ The server supports the following subset of the [chat completion](https://develo
 | `GET /ready` | Readiness, bound model and current plan. Draining, sleeping and failed fleets are unavailable. |
 | `GET /v1/models` | The configured text model ID. |
 | `POST /v1/chat/completions` | One list of text messages with user, assistant, developer or system roles, subject to the installed chat template. |
-| `POST /v1/completions` | One nonempty text prompt. |
+| `POST /v1/completions` | One nonempty text prompt or one array of token IDs from the selected tokenizer. |
 | `POST /v1/generate` | Integer `tokens` and `max_tokens`, with optional stop IDs and streaming. |
 
 Specify the configured model ID. Use greedy decoding with `temperature=0`, `top_p=1` and `n=1`. Chat accepts `max_completion_tokens` or `max_tokens`. The default is 512 output tokens or the remaining context, whichever is smaller. A deployment can change `default_max_tokens`. The maximum request body is 64 KiB. Extra fields, sampling distributions and tool calling are refused.
@@ -27,4 +27,4 @@ Specify the configured model ID. Use greedy decoding with `temperature=0`, `top_
 
 Expect HTTP 400 on invalid input, 401 for missing or wrong authentication on protected listeners, 429 for exhausted request or state capacity and 503 while unavailable. A failure after streaming starts is communicated in the stream.
 
-Use a reviewed local fast tokenizer and its matching template. The tokenizer's EOS ID terminates the internal stream. `allow_padded_vocabulary` permits an unused suffix of the model vocabulary. An emitted unmapped ID fails the request. Test incremental decoding, Unicode boundaries, the [chat template](https://huggingface.co/docs/transformers/chat_templating) and stops on your exact model. The local byte example uses replacement characters for invalid UTF-8. Use the token endpoint when exact IDs are needed.
+Use a reviewed local fast tokenizer and its matching template. The tokenizer’s EOS ID ends generation by default. Use the optional Boolean `ignore_eos` to request a fixed generation budget. Both text routes also accept `stop_token_ids`, which remain active when the default EOS is disabled. The boundary includes the last ID in its count. Text decoding omits special tokens. `allow_padded_vocabulary` permits an unused suffix of the model vocabulary. An emitted unmapped ID fails the request. Test incremental decoding, Unicode boundaries, the [chat template](https://huggingface.co/docs/transformers/chat_templating) and stops on your exact model. The local byte example uses replacement characters for invalid UTF-8. Use the token endpoint when exact IDs are needed.
