@@ -41,7 +41,9 @@ def slot_limit(provider, choices):
     provider.slots = tuple(n if n is not None else 65536 for n in limits_by_member)
     total = sum(provider.slots)
     if any(choice.codec for choice in choices):
-        total = (total - max(provider.slots) + 1) // 2
+        largest, second = sorted(provider.slots, reverse=True)[:2]
+        outside_largest = total - largest
+        total = max(second, (outside_largest + 1) // 2)
     return min(65536, total)
 
 

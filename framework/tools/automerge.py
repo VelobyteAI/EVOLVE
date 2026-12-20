@@ -120,7 +120,7 @@ def protections(rules):
             settings.get("require_code_owner_review") is True
             and settings.get("dismiss_stale_reviews_on_push") is True
             and settings.get("allowed_merge_methods") == ["squash"]
-            and settings.get("require_review_thread_resolution") is True
+            and settings.get("required_review_thread_resolution") is True
             for settings in requests
         ),
         "Missing owner review or squash controls",

@@ -20,7 +20,7 @@ def policy():
                 require_code_owner_review=True,
                 dismiss_stale_reviews_on_push=True,
                 allowed_merge_methods=["squash"],
-                require_review_thread_resolution=True,
+                required_review_thread_resolution=True,
             ),
         },
         {
@@ -166,6 +166,18 @@ class MergeTests(unittest.TestCase):
         self.assertTrue(active({}))
         for value in ("1", "true", "unknown"):
             self.assertFalse(active({"EVOLVE_ADMISSION_PAUSED": value}))
+
+    def test_required_thread_resolution_is_a_positive_requirement(self):
+        settings = self.rules[2]["parameters"]
+        for invalid in (False, None, 1):
+            settings["required_review_thread_resolution"] = invalid
+            with self.assertRaisesRegex(Invalid, "Missing owner review"):
+                self.publish()
+        settings.pop("required_review_thread_resolution")
+        settings["require_review_thread_resolution"] = True
+        with self.assertRaisesRegex(Invalid, "Missing owner review"):
+            self.publish()
+        self.assertFalse(self.writes)
 
     def test_rule_changes(self):
         for i in range(4):

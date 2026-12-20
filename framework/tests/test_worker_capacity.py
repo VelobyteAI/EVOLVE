@@ -13,9 +13,9 @@ from evolve.runtime.request import Busy
 
 
 @asynccontextmanager
-async def worker():
+async def worker(maximum=1):
     model = Reference(capacity=2)
-    listener = Listener(model, maximum=1)
+    listener = Listener(model, maximum=maximum)
     done = asyncio.get_running_loop().create_future()
 
     async def session(reader, writer):
@@ -70,6 +70,23 @@ class WorkerCapacity(unittest.IsolatedAsyncioTestCase):
                     fleet.submit([4], limit=1)
                 self.assertEqual(len([v async for v in row]), 4)
             self.assertEqual(group.stats["transfers"], 1)
+
+    async def test_two_members_hold_both_migrations_in_flight(self):
+        from evolve.runtime.fleet import capabilities, default_plan
+
+        catalog = Catalog.bundled()
+        for left, right in [(2, 2), (2, 3), (3, 2)]:
+            async with worker(left) as a, worker(right) as b:
+                plan = default_plan(catalog, context=capabilities([a, b]), migrate=True)
+                group = Group(catalog, [a, b], plan)
+                async with Fleet(catalog, [group]) as fleet:
+                    rows = [fleet.submit([i + 1], limit=4) for i in range(2)]
+                    with self.assertRaises(Busy):
+                        fleet.submit([8], limit=2)
+                    for row in rows:
+                        self.assertEqual(len([v async for v in row]), 4)
+                self.assertEqual(group.stats["transfers"], 2)
+                self.assertFalse(group.live or a.live or b.live)
 
     async def test_worker_limit_reaches_coordinator(self):
         async with worker() as remote:
