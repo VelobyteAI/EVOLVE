@@ -2,6 +2,10 @@
 set -euo pipefail
 : "${RUNNER_TEMP:?CI scratch directory required}"
 : "${GITHUB_ENV:?CI environment file required}"
+if [[ "${GITHUB_ACTIONS:-}" == "true" && ! -x /usr/bin/bwrap ]]; then
+    sudo -n apt-get -o Acquire::Retries=3 update -qq
+    sudo -n apt-get -o Acquire::Retries=3 install -y --no-install-recommends bubblewrap
+fi
 if [[ -n "${EVOLVE_KIT_DIR:-}" || -n "${EVOLVE_KIT_ID:-}" ]]; then
     python3 -m tools.proof_kit "${EVOLVE_KIT_DIR:?Missing proof kit}" --expected "${EVOLVE_KIT_ID:?Missing proof kit digest}"
     exit 0

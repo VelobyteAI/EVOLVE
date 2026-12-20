@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from evolve.formal.rattle import REVISION, fingerprint
+from evolve.formal.rattle import REVISION, fingerprint, validate_recipe
 from evolve.library.data import canonical, digest, identity, reference, require
 
 
@@ -45,6 +45,7 @@ def prepare(root, pin=None):
         raw = canonical(spec)
         with path.open("xb") as f:
             f.write(raw)
+    validate_recipe(json.loads((root / "sdk/release.json").read_bytes())["actions"])
     values = {
         "EVOLVE_RATTLE_SDK": root / "sdk",
         "EVOLVE_RATTLE_SDK_ID": spec["sdk"],

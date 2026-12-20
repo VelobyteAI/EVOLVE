@@ -3,7 +3,7 @@ import json
 import shutil
 from pathlib import Path
 
-from evolve.formal.rattle import REVISION, STAGES, inventory
+from evolve.formal.rattle import REVISION, STAGES, inventory, validate_recipe
 from evolve.library.data import canonical, digest, require
 
 
@@ -14,7 +14,7 @@ def recipe(graph):
         if row["arguments"][2:4] == ["--crate-name", "candidate"] and row["arguments"][1] in STAGES
     }
     commands = [actions[s]["arguments"][1:] for s in STAGES]
-    require({"--whole-program", "--no-fallback", "-O3"} <= set(commands[-1]), "Proof mode required")
+    validate_recipe(commands)
     nodes = {p["id"]: p for p in graph["pathFragments"]}
 
     def path(k):

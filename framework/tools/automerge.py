@@ -5,8 +5,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-from evolve.gate import checker_id, evaluate, git, preflight
+from evolve.gate import checker_id, git, preflight
 from evolve.library.data import identity, require
+
+from .architecture.routing import lane
+from .isolation import evaluate
 
 REPO = "VelobyteAI/EVOLVE"
 REPO_ID = 1504251936
@@ -34,8 +37,8 @@ def identify(pr):
     return dict(repo=REPO_ID, number=number, base=oid(base["sha"]), head=oid(pr["head"]["sha"]))
 
 
-def source(run):
-    require(run["event"] == "pull_request" and run["conclusion"] == "success", "CI did not pass")
+def origin(run):
+    require(run["event"] == "pull_request", "Expected PR verification")
     require(run["path"] == ".github/workflows/verify.yml", "Unexpected workflow")
     require(run["status"] == "completed" and run["repository"]["id"] == REPO_ID, "Unexpected source")
     for key in ("id", "run_attempt"):
@@ -43,14 +46,19 @@ def source(run):
     return dict(source=run["id"], source_attempt=run["run_attempt"], head=oid(run["head_sha"]))
 
 
-def context(body, env):
+def source(run):
+    require(run["conclusion"] == "success", "CI did not pass")
+    return origin(run)
+
+
+def context(body, env, *, routing=False):
     require(env["GITHUB_EVENT_NAME"] == "workflow_run", "Expected a trusted workflow")
     require(body["repository"]["id"] == REPO_ID and env["GITHUB_REPOSITORY"] == REPO, "Wrong repo")
     require(env["GITHUB_REF"] == "refs/heads/main", "Unexpected default branch")
     return dict(
         repo=REPO_ID,
         base=oid(env["GITHUB_SHA"]),
-        **source(body["workflow_run"]),
+        **(origin if routing else source)(body["workflow_run"]),
         run=int(env["GITHUB_RUN_ID"]),
         attempt=int(env["GITHUB_RUN_ATTEMPT"]),
         checker=checker_id(),
@@ -76,22 +84,23 @@ def select(target, api):
     return info["number"]
 
 
-def checked_merge(repo, target):
+def merge_tree(repo, target):
     candidate = "refs/verified/merge"
     raw = git(repo, "cat-file", "commit", candidate).split(b"\n\n", 1)[0]
     parents = [line[7:].decode("ascii") for line in raw.splitlines() if line.startswith(b"parent ")]
     require(parents == [target["base"], target["head"]], "Synthetic merge changed")
+    return git(repo, "rev-parse", candidate + "^{tree}").decode().strip()
+
+
+def checked_merge(repo, target):
     require(
-        git(repo, "rev-parse", candidate + "^{tree}") == git(repo, "rev-parse", target["head"] + "^{tree}"),
+        merge_tree(repo, target) == git(repo, "rev-parse", target["head"] + "^{tree}").decode().strip(),
         "Refresh the PR branch before admission",
     )
 
 
 def prove(target, directory="."):
-    result = evaluate(directory, target["base"], target["head"], reference_test=True)
-    if result["decision"] == "framework-review":
-        print("Manual review required")
-        return None
+    result = evaluate(directory, target["base"], target["head"])
     require(result["decision"] == "library-pass", "Not admitted")
     require(
         result["base"] == target["base"] and result["candidate"] == target["head"], "Wrong proof inputs"
@@ -224,35 +233,24 @@ def publish(target, receipt, api=github, pause=time.sleep):
     print(f"Merged PR #{number} as {commit}, verified tree {tree}")
 
 
-def prepare(target):
-    changed = git(
-        ".",
-        "diff-tree",
-        "-r",
-        "--no-commit-id",
-        "--no-renames",
-        "--no-ext-diff",
-        "--name-only",
-        "-z",
-        target["base"],
-        target["head"],
-        "--",
-        ".",
-        ":(exclude)library/**",
-    )
-    if changed:
-        print("Framework change requires owner review")
-        return False
+def prepare(target, passed, enabled):
+    tree = merge_tree(".", target)
+    if lane(target["base"], tree) == "framework":
+        return "review"
+    if not passed or not enabled:
+        return None
     checked_merge(".", target)
     result = preflight(".", target["base"], target["head"])
     require(result["decision"] == "proof-required", "No eligible contribution")
-    return True
+    return "eligible"
 
 
 def main():
     env = os.environ
-    require(active(env), "Admission is paused")
-    target = context(json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text()), env)
+    body = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+    routing = "RECEIPT" not in env and ("NUMBER" not in env or env.get("PREFLIGHT") == "1")
+    require(routing or active(env), "Admission is paused")
+    target = context(body, env, routing=routing)
     require(git(".", "rev-parse", "HEAD").decode().strip() == target["base"], "Wrong checkout")
     if "RECEIPT" in env:
         number = select(target, github)
@@ -261,9 +259,10 @@ def main():
     elif "NUMBER" in env:
         target["number"] = int(env["NUMBER"])
         if env.get("PREFLIGHT") == "1":
-            if prepare(target):
+            choice = prepare(target, body["workflow_run"]["conclusion"] == "success", active(env))
+            if choice:
                 with open(env["GITHUB_OUTPUT"], "a") as f:
-                    print("eligible=yes", file=f)
+                    print("eligible=yes" if choice == "eligible" else f"review={target['number']}", file=f)
             return
         checked_merge(".", target)
         result = prove(target)

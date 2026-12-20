@@ -11,6 +11,14 @@ from ..formal.rattle import REVISION
 from ..library.data import digest, identity, integer, reference, require
 
 
+def available(controller, family):
+    return all(
+        call.algorithm is None
+        or (isinstance(controller, Programs) and call.algorithm.id in controller.channels)
+        for call in family.calls
+    )
+
+
 def authorize(bundle, plan, catalog):
     for choice in plan.choices:
         family = catalog.family(choice.entry)

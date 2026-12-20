@@ -5,6 +5,10 @@ trusted primitives, tests, checker, integration code, and merge policy. The
 [contribution gate](merging.md) examines additions in `library/` using the
 protected base. A library submission cannot extend the checker’s permissions.
 
+### How a PR reaches review
+
+The [declarations role](../framework/tools/architecture/rules/roles.toml) alone sets `review = "machine"`. Adding a file or another role requires no change to review routing. The [classifier](../framework/tools/architecture/routing.py) reads the protected policy. When the candidate changes that policy, the prior policy governs the PR. See [operate admission](merging.md#route-review) for the owner rule and optional reviewer setup.
+
 ## Find the decision owner
 
 From the repository root, use Python 3.11 or later.

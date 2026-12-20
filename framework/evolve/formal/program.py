@@ -132,10 +132,6 @@ def _function(name, args, body, ensures, *, requires=()):
     return f"#[total]\nfn {name}({signature}) -> u64\n{clauses}{{\n    {body}\n}}\n"
 
 
-def _manual(label, body):
-    return f"pub {label} {{\U0001d4c1}} : needs.{label}-needs {{\U0001d4c1}}\n{label} = {body}\n"
-
-
 def emit(algorithm, witnesses=()):
     funcs = ["#![never_panics]\n\nuse std::io;\n"]
     proofs = [
@@ -143,23 +139,13 @@ def emit(algorithm, witnesses=()):
         "mod proofs ⦃this_target : ThisTarget⦄ where",
         "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic",
     ]
-    manual = []
-    for label, args, law, body, proof in algorithm.helpers:
-        funcs.append(_function(label, args, body, [law]))
-        if proof:
-            manual.append(_manual(label, proof))
-    names = (*BOUND, *algorithm.inputs)
+    functions, names, body = algorithm.lower()
+    funcs.extend(_function(*function) for function in functions)
     laws = ["0 < result", "result ≤ remaining", "result ≤ budget"]
     laws.extend(w.law(names) for w in witnesses)
     funcs.append(
-        _function(
-            "choose", names, algorithm.body, laws, requires=["0 < remaining", "0 < budget", "0 < pressure"]
-        )
+        _function("choose", names, body, laws, requires=["0 < remaining", "0 < budget", "0 < pressure"])
     )
-    if algorithm.proof:
-        manual.append(_manual("choose", algorithm.proof))
-    if manual:
-        proofs.extend(["use Rattle.candidate.crate.needs as needs", "from std.Logic use inl, inr", *manual])
     args = ", ".join(names)
     funcs.append(
         _function(
