@@ -1,27 +1,37 @@
-PYTHON ?= python3
 BUILD ?= $(CURDIR)/build
+export PYTHONPATH := $(CURDIR)/framework:$(BUILD)/recorder:$(PYTHONPATH)
+PYTHON ?= python3
 
-.PHONY: demo install test native formal verify benchmark benchmark-store controller
+.PHONY: lint demo install test native formal verify benchmark benchmark-store controller recorder check-framework
+lint:
+	$(PYTHON) -m tools.lint
+
 demo:
-	$(PYTHON) -m verified_serving demo --replicas 2 --migrate --drafter suffix
+	$(PYTHON) -m evolve demo --replicas 2 --migrate --drafter suffix
 
 install:
 	$(PYTHON) -m pip install .
 
-test:
-	$(PYTHON) -m unittest discover -v
+recorder:
+	$(PYTHON) setup.py build_ext --build-lib="$(BUILD)/recorder" --build-temp="$(BUILD)/objects"
+
+test: recorder
+	$(PYTHON) -m unittest discover -s framework/tests -t framework -v
 
 native:
-	$(MAKE) -C native/index BUILD="$(BUILD)" test
+	$(MAKE) -C framework/native/index BUILD="$(BUILD)" test
 
 controller:
-	BUILD="$(BUILD)" bash tools/build-controller.sh
+	BUILD="$(BUILD)" bash framework/tools/build-controller.sh
 
 formal:
-	$(PYTHON) -m verified_serving check --formal --reference-test
+	$(PYTHON) -m evolve check --formal --reference-test
 
-verify: native formal
-	VS_INDEX="$(BUILD)/libvs_index.so" VS_MATCHER_RUST="$(BUILD)/matcher-rust" $(PYTHON) -m unittest discover -v
+verify: lint
+	$(MAKE) check-framework
+
+check-framework: recorder native formal
+	VS_INDEX="$(BUILD)/libvs_index.so" VS_MATCHER_RUST="$(BUILD)/matcher-rust" $(PYTHON) -m unittest discover -s framework/tests -t framework -v
 
 benchmark: native
 	VS_INDEX="$(BUILD)/libvs_index.so" VS_MATCHER_RUST="$(BUILD)/matcher-rust" $(PYTHON) -m benchmarks.index

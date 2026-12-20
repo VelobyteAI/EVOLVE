@@ -1,43 +1,30 @@
-# Serve through a text client
+# Connect an inference client
 
-Use this adapter to connect a local client to a trusted, deterministic causal model with a matching tokenizer. The service implements a subset of the [chat completion](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [text completion](https://developers.openai.com/api/reference/resources/completions/methods/create) and [model list](https://developers.openai.com/api/reference/resources/models/methods/list) formats. All generation runs in the local installation.
-
-```sh
-python3 -m pip install '.[models,text]'
-verified-serving serve --model /path/to/weights --tokenizer /path/to/tokenizer \
-  --served-name example --cache reconstruct --port 8080
-```
-
-This example assumes an append-only, uniform full-attention cache. See the [model intake options](api.md#model-intake) for other state layouts and the numerical contract of each mode.
-
-For an offline byte demonstration without model dependencies, install `.[server]` and use `verified-serving serve --tokenizer bytes --served-name example`. The byte example represents arbitrary output bytes as UTF-8 with replacement for invalid sequences. Use the token endpoint for exact byte IDs.
+Start the service using the [deployment guide](deployment.md). Set `EVOLVE_BASE_URL` to the external address ending in `/v1`. A non-loopback listener requires `token_env` containing the name of an environment variable. Set that variable to a random ASCII bearer token of at least 32 non-space printable characters. The listener expects TLS termination and traffic controls at the ingress. Never put the token in a config file or Git.
 
 ```sh
-curl -N http://127.0.0.1:8080/v1/chat/completions \
+curl --fail --silent --show-error "$EVOLVE_BASE_URL/models" \
+  -H "Authorization: Bearer $EVOLVE_API_KEY"
+curl --fail -N "$EVOLVE_BASE_URL/chat/completions" \
+  -H "Authorization: Bearer $EVOLVE_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"example","messages":[{"role":"user","content":"Hello"}],"temperature":0,"max_completion_tokens":8,"stream":true}'
+  -d '{"model":"Qwen3-1.7B","messages":[{"role":"user","content":"Summarize continuous batching."}],"temperature":0,"max_completion_tokens":512,"stream":true,"stream_options":{"include_usage":true}}'
 ```
 
-The listener is loopback-only and supplies no authentication. Keep it behind a trusted gateway. Use a separate installation for each trust group when enabling prompt reuse.
+The server supports the following subset of the [chat completion](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [text completion](https://developers.openai.com/api/reference/resources/completions/methods/create) interfaces.
 
-* `GET /v1/models` returns the configured ID. `POST /v1/completions` accepts a single nonempty text prompt. `POST /v1/chat/completions` accepts text content in user, assistant, developer and system messages. The installed chat template may restrict roles further.
-* Supply one model ID. Generation is greedy, with `temperature=0`, `top_p=1` and `n=1`. For length use `max_tokens`, or `max_completion_tokens` for chat. The default is up to 16 generated IDs within the remaining context. The maximum input body is 64 KiB.
-* `stop` accepts one string or up to four strings of at most 256 code points each. The text streamer withholds potential stop suffixes. The returned text excludes the stop. Usage counts token IDs consumed to detect it. The tokenizer's EOS ID terminates the internal stream.
-* With `stream=true`, server-sent events end with `[DONE]`. Use `stream_options.include_usage=true` to request a final usage event with an empty choices array. A post-dispatch failure produces an error event. Unsupported options such as tool calls or non-greedy sampling fail the request.
+| Path | Request and response |
+| --- | --- |
+| `GET /ready` | Readiness, bound model and current plan. Draining, sleeping and failed fleets are unavailable. |
+| `GET /v1/models` | The configured text model ID. |
+| `POST /v1/chat/completions` | One list of text messages with user, assistant, developer or system roles, subject to the installed chat template. |
+| `POST /v1/completions` | One nonempty text prompt or one array of token IDs from the selected tokenizer. |
+| `POST /v1/generate` | Integer `tokens` and `max_tokens`, with optional stop IDs and streaming. |
 
-Use only a reviewed local fast tokenizer and template. The default requires exactly the model's token IDs. Some models have padded output matrices. For a reviewed tokenizer whose IDs form a contiguous prefix of the model's output range, `--allow-padded-vocabulary` permits an unused trailing range. If a generated token falls in that range, the text request fails. This option never masks logits, changes an ID or retries with a different token. It is part of the deployment identity. The chat adapter [formats with the template before encoding](https://huggingface.co/docs/transformers/chat_templating) and avoids adding special tokens twice. Test incremental decoding, Unicode boundaries, stop strings and protocol compatibility with your exact tokenizer. The text surface is outside the token-level formal theorem.
+Specify the configured model ID. Use greedy decoding with `temperature=0`, `top_p=1` and `n=1`. Chat accepts `max_completion_tokens` or `max_tokens`. The default is 512 output tokens or the remaining context, whichever is smaller. A deployment can change `default_max_tokens`. The maximum request body is 64 KiB. Extra fields, sampling distributions and tool calling are refused.
 
-Use `--context N` to set an explicit input-plus-output limit at or below the model's advertised context. Requests exceeding it are refused. Copied state is bounded by the declared transport limit (1 GiB per uncompressed transfer). For a large full-attention state, use a smaller explicitly selected context or `--cache reconstruct` if faithful replay is supported.
+`stop` accepts one string or up to four strings of at most 256 code points each. Output excludes the detected stop. Usage counts token IDs consumed to detect it. With `stream=true`, server-sent events end with `[DONE]`. Use `stream_options.include_usage=true` for a final usage event with an empty choices array. Disconnecting cancels the request. Do not concatenate a retried response onto an interrupted stream.
 
-## Compare against the local target
+Expect HTTP 400 on invalid input, 401 for missing or wrong authentication on protected listeners, 429 for exhausted request or state capacity and 503 while unavailable. A failure after streaming starts is communicated in the stream.
 
-Run this from the checkout with the models and text extras installed. Both model paths are trusted local directories. The target and drafter must use compatible token IDs.
-
-```sh
-python3 -m benchmarks.qualify --model /path/to/target --draft-model /path/to/drafter \
-  --device cuda --cache copy --context 2048 --limit 24
-```
-
-The benchmark compares token IDs with greedy Transformers generation and checks incremental text decoding. It prints input and output hashes, counts and single-run timings. Use `--prompts FILE` for a local JSON list of user messages. The optional `--controller PATH` and `--allow-padded-vocabulary` arguments have the same meaning as in the server. A mismatch exits unsuccessfully. Test representative inputs, devices and lengths, including stops and batching, before qualifying a configuration. The experiment supplies no guarantee for unseen prompts. Keep hashes local when evaluating private inputs.
-
-A text deployment pin includes the codec identity, protocol and served name. Repeat those options at restore. Startup reports the installation ID on standard error. Token-only and text deployments have different bindings.
+Use a reviewed local fast tokenizer and its matching template. The tokenizer’s EOS ID ends generation by default. Use the optional Boolean `ignore_eos` to request a fixed generation budget. Both text routes also accept `stop_token_ids`, which remain active when the default EOS is disabled. The boundary includes the last ID in its count. Text decoding omits special tokens. `allow_padded_vocabulary` permits an unused suffix of the model vocabulary. An emitted unmapped ID fails the request. Test incremental decoding, Unicode boundaries, the [chat template](https://huggingface.co/docs/transformers/chat_templating) and stops on your exact model. The local byte example uses replacement characters for invalid UTF-8. Use the token endpoint when exact IDs are needed.

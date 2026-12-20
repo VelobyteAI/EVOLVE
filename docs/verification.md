@@ -1,59 +1,99 @@
-# Verify a library change or qualify an installation
+# Verify a release
 
-Use `make verify` from the repository root with Python 3.11+, rustc and the version in `lean-toolchain` on PATH. Check the skipped-test list. For optional coverage, install the `models`, `search` and `server` extras, supply a CUDA device, and set `VS_CONTROLLER` to a separately built Rattle executable. Read the [controller build guide](../native/rattle/README.md) before enabling it.
+## Choose a check
 
-## Interpret a formal receipt
+Run `make lint` before setting up compilers. For a [library proposal](../CONTRIBUTING.md), [preflight the batch](#check-a-library-change) against a clean checkout and use a previously approved proof kit for formal verification. Rebuild the server wheel when producing a framework release.
 
-`verified-serving check --formal` emits a JSON receipt with the snapshot and basis IDs, proof source hashes, Lean version, included records and obligation count. To check a batch against the currently selected library, add `--admission` and the new package paths. Use `--proof-out NEW_DIRECTORY` to retain the generated Lean inputs with the receipt. The checker can split a full catalogue into independent files. Automatic admission checks the additions against the checked base within a separate bounded input. Keep the source snapshot, receipt and verifier environment together. A hash identifies bytes. It cannot restore missing files or authenticate the author.
+## Reuse a proof kit
 
-The greedy serving theorem quantifies over the supplied target transition. If two runs use the same logical target and initial state and each step and transfer satisfies its law, the outputs and final logical states agree. This includes arbitrarily wrong guesses. The callable defines the reference behavior. A new provider still has to implement that behavior. Importing a PyTorch graph does not certify its device kernels.
+Use a trusted Linux x86-64 installation with the pinned Lean version in `lean-toolchain`. Set `EVOLVE_KIT_DIR` to a read-only kit and `EVOLVE_KIT_ID` to its independently approved `sha256:` digest. From the checkout root, use Bash to validate the kit and load the checker environment.
 
-Rattle uses AnTT for the native policy and matcher contracts. Lean separately checks the model-independent serving theorems and generated library proofs. Read the [upstream warning](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/README.md) before using experimental native components. CI never feeds contributor code to Rattle.
+```sh
+set -euo pipefail
+export PYTHONPATH="$PWD/framework"
+export RUNNER_TEMP="$(mktemp -d)"
+export GITHUB_ENV="$RUNNER_TEMP/kit.env"
+bash framework/tools/ci-native.sh
+set -a
+. "$GITHUB_ENV"
+set +a
+```
 
-| Checked statement | Assumptions and limits |
-| --- | --- |
-| Library preservation | Fresh insertion, retaining a source when registering equality, and retiring an active source with a total, exact preset preserve historical reachability. Induction covers a finite history. Actual storage, availability of the implementation and absence of identifier collisions are separate assumptions. |
-| Indexed matching | For nonempty patterns, operation and length filtering preserve exact matches with the current eligibility condition. Lean checks reuse before and after an arbitrary edit, plus the overlap needed by a bounded native scan. This model assumes faithful storage of the postings and a correct scanner. Differential tests compare implementations against full scans. |
-| Concrete packages | Lean checks primitive signatures, adjacency, parameter activity, guards, argument domains, composed subdomains and relationship maps. A specialization produces a typed witness for the actual normalized primitive vector including hidden arguments. Equality compares the protected observable projection in its stated context. |
-| Serving | A greedy proposal block with arbitrary guesses produces a correct nonempty prefix, handles the first stop and advances the logical state. Completed runs satisfying the step law and state-preserving moves agree with the serial target, including restored prefixes when restoration equals fresh prefill. Chunking assumes an associative decomposition into the same ordered state updates. The separate serial replay theorem uses a whole-prompt initialization and proves that replaying only the committed suffix one token at a time gives the same logical successor. Across any finite interleaving of accepted per-request events the emitted tokens form a prefix of the request's serial output. A cancelled cursor cannot be advanced. This relies on the runtime delivering each event to the correct request and leaving other requests unchanged. Ticket lemmas exclude stale or repeated commits across arbitrary progress and transfer histories. A logical handle conservation proof accounts for accepted, failed, stale and cancelled returns. |
-| Constructive gain | For automatic admission the receipt includes `Gains.lean` and the prior snapshot. Candidate points must be legal and distinct from every parameterized or fixed alternative supplied by the trusted scope and operation index. The checker also verifies new component cuts, consolidation of multiple earlier families, batch bounds, and a partition separating the endpoints of a previously unavailable equality under its guard. Actual translation, selection of the previous records and the assessment of whether this gain is useful are part of the trusted policy. |
-| Static resource witness | A `prompt_steps` trial compares the number of prefill rows for the supplied number and length of uninterrupted equal-length prompts. Rows can share an accelerator call. This proves no latency, throughput, memory or cost improvement. |
-| Native controller | The Rattle policy states conditions on integer and Boolean decisions. Parsing, process lifetime, instrumentation and the device remain outside these conditions. The controller is optional and a disagreement stops the affected work. |
+The kit binds the native sources, compiler, SDK, controller and matcher. Reuse saves compiler and controller build time. EVOLVE still checks each new proposal against its actual base. A changed source or executable needs a new approved kit.
 
-The generated checker uses integer arithmetic, finite symbol encodings, and positive divisors. Author-supplied JSON cannot add Lean imports, tactics, executable callbacks, effects or assumptions. The generator, type checker, policy implementation, choice of protected primitive laws, runtime, provider bindings, proof checker, build tools, system libraries, model code, hardware and device drivers are trusted at their respective boundaries. A proof about a formal function does not verify the Python program or a model binary.
+## Build a server wheel
 
-The formal stream theorem is a safety result for completed calls. Progress also needs a fair event loop, bounded positive grants, a responsive provider, and a finite number of transfers. Sampled token equality only describes those executions. A multi-token verification call may change a floating-point greedy decision. The bundled cached adapters use singleton target calls after prefill and retain the original prompt length for replay. A block implementation must establish stable greedy decisions and successor state across cache layouts, batch shapes and evaluation orders. Neither `torch.export` metadata nor a finite differential test proves that property. Stochastic sampling requires a separate observation law and proof.
+Use a clean, trusted Linux x86-64 build host with AVX2, Python 3.11 or newer, Python development headers, setuptools, wheel, rustc, Rustup, Git, GCC, curl and zstd. The [native build](../framework/native/rattle/README.md) pins the Rattle, AnTT, x86 model and Bazel inputs. Use the version of Lean in `lean-toolchain`. Install the extras used by the integration checks in an isolated build environment. Start from the repository root with a new output directory. The example downloads the pinned compiler. When reusing an approved kit, skip the download and archive variable.
+
+```sh
+set -euo pipefail
+make lint
+python3 -m pip install '.[integration,models,search]'
+export RUNNER_TEMP="$(mktemp -d)"
+export GITHUB_ENV="$RUNNER_TEMP/kit.env" GITHUB_PATH="$RUNNER_TEMP/paths"
+export PYTHONPATH="$PWD/framework"
+gh release download rattle-3237c1496bb7-linux-x86_64 --repo VelobyteAI/EVOLVE \
+  --pattern rattle-x86_64-linux.zst --dir "$RUNNER_TEMP"
+export EVOLVE_RATTLE_ARCHIVE="$RUNNER_TEMP/rattle-x86_64-linux.zst"
+bash framework/tools/ci-native.sh
+bash framework/tools/lean.sh
+set -a
+. "$GITHUB_ENV"
+set +a
+export PATH="$(cat "$GITHUB_PATH"):$PATH"
+make verify
+python3 -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+python3 -m tools.server_wheel "$RUNNER_TEMP/wheels/"*.whl --out dist \
+  --kit "$(dirname "$EVOLVE_PROOF_CONTROLLER")" --expected "$EVOLVE_PROOF_KIT_ID"
+sha256sum dist/*.whl
+```
+
+The download requires GitHub CLI read access to the [compiler release](https://github.com/VelobyteAI/EVOLVE/releases/tag/rattle-3237c1496bb7-linux-x86_64). The build checks the compressed bytes, the pinned upstream source and the executable before use. For offline staging, set `EVOLVE_RATTLE_SOURCE` to the same upstream archive. To bootstrap the compiler locally from source, omit the download and unset `EVOLVE_RATTLE_ARCHIVE`. CI requires the pinned binary or a previously approved kit. Each job still checks the proposed EVOLVE programs.
+
+The platform wheel includes the native event recorder. The server wheel also includes the verified controller and proof kit manifest. Keep the two separate even though they share a filename. Verify the distributed artifact against a trusted release checksum. The server uses its bundled controller or the operator's pinned `controller` and `controller_id`. A changed executable stops activation.
+
+## Check a library change
+
+Use an unmodified base catalogue. Set `BATCH` to a separate folder of new files created by `evolve package`. The preflight needs only the CLI. For the second command initialize the [proof environment](#reuse-a-proof-kit) and use a fresh output directory.
+
+```sh
+PYTHONPATH=framework python3 -m evolve --packages library check --admission "$BATCH"/*.json
+python3 -m evolve --packages library check --admission --formal --reference-test \
+  --proof-out "$RUNNER_TEMP/evidence" "$BATCH"/*.json > "$RUNNER_TEMP/check.json"
+```
+
+Keep `check.json` alongside the evidence directory. `evidence/receipt.json` identifies the parent snapshot, candidate identities, constructive gains, checked obligations and compiler artifacts. `check.json` also records the reference exercise. A Rattle program build uses `EVOLVE_RATTLE_SDK` and `EVOLVE_RATTLE_SDK_ID` from the approved kit. The `evidence/Binding*` files carry the generated native checks and verdicts. When the batch uses a decision program, `evidence/rattle/` also holds its generated source, AnTT proof, executable and program manifest. To run selected programs, set `programs` to the approved bundle directory and `programs_id` to the approved digest of `programs.json` in `[engine]`. Build the entire reachable set for the chosen deployment. The combined proof and reference command executes these same bytes. Inspect `reference.programs.by_program` for each program’s witness and serving execution counts. A positive batch total cannot authorize an unexercised program.
 
 ## Inspect a proposed addition
 
-The policy takes a trusted base and an exact candidate Git object. Run the following with the trusted environment and an object store containing both trees.
+Run these commands from a separate trusted checkout. `REPO` identifies a local Git repository containing both objects. `BASE_SHA` and `HEAD_SHA` are full object IDs for the protected base and proposed candidate. For a CI comparison use the actual proposed merge tree.
 
 ```sh
-python3 -m verified_serving.gate --repo /path/to/repository \
-    --base "$BASE_SHA" --candidate "$MERGE_SHA" --reference-test
+PYTHONPATH=framework python3 -m evolve.gate --repo "$REPO" \
+  --base "$BASE_SHA" --candidate "$HEAD_SHA" --preflight
+PYTHONPATH=framework python3 -m evolve.gate --repo "$REPO" \
+  --base "$BASE_SHA" --candidate "$HEAD_SHA" --reference-test
 ```
 
-* A `library-pass` result (exit 0) includes the tree IDs, snapshots, gains for each addition and formal receipt. The base must have been checked previously with the same framework.
-* `framework-review` (exit 3) sends the whole change to a maintainer. This includes changes to existing files, unrelated paths, uncertain novelty or unmeasured speed claims.
-* Any other failure denies automatic approval. Preserve errors, including exhausted budgets. A timeout or a checker crash supplies no evidence.
+The checker compares Git objects before admitting a bounded set of regular, non-executable, canonical declarations. Automatic admission is limited to 32 new objects, 64 KiB per package, 256 KiB per batch and a catalogue of at most 262,144 objects and 256 MiB. A package can expand to at most 32 calls. Work, proof and search limits are checked independently. A rejected point, unresolved novelty or exhausted budget cannot produce a publication receipt.
 
-With `--reference-test`, the trusted runner also instantiates new bindings, both endpoints of relationships and trial points in the stock pipeline. It uses a short, fixed prompt, separate CPU callables, a wrong predictor, stop conditions and repeated requests. A GPU-only scope receives a composition check and `cpu: null`. The runner never launches the submitted workload or executes contributor code. These samples do not extend the theorem or establish a speedup.
+## Interpret a receipt
 
-The gate compares the complete Git objects of siblings at each path component. Only additional regular, non-executable and content-addressed JSON files under the contribution directory can pass. The change is limited to 32 files, 64 KiB per file and 256 KiB total. Separate limits bound nesting, expression expansion, the size of each region, search and proof generation. The trial policy sends growth beyond 262,144 entries or 256 MiB of contribution data to framework review. The Git gate counts the actual blob lengths across the resulting contribution directory. Local admission uses the compact canonical sizes. These thresholds leave old snapshots available. The gate does not bound Git history, pack size, clones or pre-verification network traffic. Monitor total history, repetitive submissions and verification time. Compact local snapshots and SQLite discovery are rebuildable alternatives to consulting the full repository on each lookup.
+The serving relation quantifies over the callable supplied by the deployment. It describes an observation at a valid starting state and its preservation at successor states. Every admitted continuation must establish the next precondition and decrease a well-founded remaining-work measure. Composition requires producer guarantees to imply the actual consumer's premises. A concrete binding includes a target version, observations, request state and resource limits.
 
-### Deployment conditions
+| Evidence | Statement to inspect |
+| --- | --- |
+| `composition/src/lib.rt` and AnTT invariants | Preservation by induction over any supplied continuation satisfying its local law, composition of adjacent programs, and checks on the actual returned payload, stop positions, generation, progress, bounds and freshness flags. Both native verdicts request whole-program compilation with fallback disabled. |
+| `policy/src/lib.rt` | Predicates on grants, admissions, tickets, migration, memory yield and readiness. The runtime uses a controller reply before committing a successful step. |
+| Generated program source and AnTT proof | The selected algorithm is total on the permitted arguments, stays inside the primitive’s declared work budget or destination rank bound, respects any singleton conditions on its witnesses and satisfies the submitted examples. |
+| [`Context.end_to_end`](../framework/evolve/formal/Context.lean) | Given a valid start, positive work, progress, a checked composition and a simulation of a deterministic reference, every run has the same ordered observations, effects and projected final state. The trace is nonempty and bounded by the initial work. For a nondeterministic reference, `Context.realize` proves trace inclusion. |
+| `Serving.lean` and `Trace.lean` | Token transitions, progress and agreement of committed events with the supplied callable. |
+| [Rattle composition rule](../framework/evolve/formal/composition.py) | A producer’s postcondition must establish the next precondition through the opaque intermediate. A commit carries successor state, visible output and effects and strictly decreases remaining work. |
+| Generated `Binding*.rt` and AnTT verdicts | Parameter domains, prerequisites, guards, specialization maps, visible controls and concrete witnesses. Admission also checks applicable contribution limits, fresh points, class joins and structural gains. EVOLVE executes each machine verdict and records its symbol map, source, proof and binary. |
+| Generated `Selection*.rt` and AnTT verdicts | The chosen installation satisfies the registered component domains and prerequisites at each bound scope. |
+| Generated Lean bindings and gains | The selected symbolic parameter domains, implication of prerequisites, specialization maps, permitted equalities, constructive gains and preservation of prior entries. |
+| Reference execution and integration reports | Actual calls, selected artifacts, exercised conditions, output comparisons and resource measurements for the tested inputs. |
 
-[Automatic library merges](merging.md) use a trusted default-branch workflow. A green PR workflow alone never authorizes a merge. Lean checks `Publication.stale` and `Publication.keep_pin` for the abstract ticket comparison and admission transition. The transport, binding from Git objects to the formal catalogue, authenticity of job outputs, enforcement of branch rules and atomic update remain trusted. A changed ticket leaves the model on its current base.
+Use `--install DIRECTORY --require-library-proof` to retain the library evidence and the installation witness. The witness binds the selected plan, nested component choices, primitive controls, facts, program order, lock coordinates, program binaries and execution identity. Restore with `--restore ID`, the same installation directory and `--require-library-proof`. EVOLVE reconstructs the binding from the deployment and checks it against the saved proof. Preserve the trusted installation ID separately.
 
-Acceptance changes discovery. Only a deployment operator selects an installation. No GPU service runs in the PR path.
-
-A new `--install` with `--require-library-proof` runs the checker and stores its source files and receipt by content hash. A restore with that flag requires the same evidence. Every restore of an installation containing evidence checks its recorded scope and source hashes. Supply the installation ID through an independent trusted channel. Ordinary verified restart needs no Lean process. Activation checks the complete release content hash, then reads only the selected constructors and dependencies at the recorded byte ranges. It rechecks package identities, domains and composition. Damage anywhere in the archive invalidates activation. Use full `installation.load` for authoring and `installation.reopen` for execution. Run `python3 -m benchmarks.replay` to compare these paths on a synthetic release. This protects reproducibility of the library proof. Device qualification and deployment authorization remain separate.
-
-## Qualify a real target
-
-1. Pin model and tokenizer revisions, weights, provider code, target, runtime, numerical policy, and external state dependencies. Verify that each adapter actually implements the same observed contract. Include every proposed model and accelerator combination.
-2. Compare with the pinned baseline on the intended request distribution. Include short and long prompts, stop conditions, partial and total draft rejection, migration, concurrent requests, cancellation, pressure, timeouts and restarts. Measure tail latency, throughput, available memory and transfer volume on the actual target.
-3. For training handoff, run on exclusively owned devices. Confirm physical availability after draining, verify an actual trainer allocation, and verify restored model outputs. Rebuild after a partial failure.
-4. Exercise the installed artifact from a clean process, including rejection of missing artifacts and changed providers. Retain the original bytes separately. Preserve the measured evidence before authorizing traffic.
-
-The included HTTP endpoint is a local token-level integration surface. Operate a production service only with authentication, tenant isolation, request budgets, bounded queues, telemetry, failure handling and recovery appropriate to that installation. The example fleet uses one coordinator and in-memory requests. It provides no durable distributed consensus, exactly-once recovery after coordinator loss or automatic failover.
+Trust the supplied model only under its declared semantics, numerical policy, state representation and completion guarantees. Record the provider, weights, frontend and hardware alongside the controller, proof bundle and installation digest. A receipt applies to those recorded statements and assumptions. Scope changes require new checks. Consult the [Rattle threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) and [upstream use guidance](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/README.md) when assessing deployment risk. Keep operator qualification, customer data and performance reports outside source control.

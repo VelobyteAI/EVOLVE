@@ -1,0 +1,39 @@
+version = 1
+
+[program]
+model = "reference"
+
+[engine]
+replicas = 2
+max_requests = 256
+
+[server]
+tokenizer = "bytes"
+served_name = "reference"
+host = "127.0.0.1"
+port = 8000
+default_max_tokens = 512
+
+[[rewrite]]
+entry = "placement"
+parameters = { selection = "least_loaded" }
+
+[[rewrite]]
+entry = "prefill.blocks"
+parameters = { blocks = 16, choice = "fused" }
+tune = { blocks = [8, 16, 32] }
+
+[[rewrite]]
+entry = "local"
+
+[[rewrite]]
+entry = "generation"
+parameters = { grant = 4 }
+tune = { grant = [2, 4, 8] }
+
+[search]
+max_plans = 9
+trials = 5
+prompt = [71, 80, 85]
+limit = 128
+concurrency = 4

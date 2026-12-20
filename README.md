@@ -1,94 +1,69 @@
 # EVOLVE
 
-Run a model behind one stateful step interface. Select how to place requests, split prompts, move state between instances and grant decode work. Inspect the exact implementation you chose or search its declared alternatives.
+EVOLVE runs stateful programs on local or remote workers. Serve a model through an OpenAI-compatible endpoint, compare configurations against the same traffic, and switch plans without interrupting active requests. A request keeps the plan it started with.
 
-**Private development release.** See [how verified library PRs merge](docs/merging.md). The default example runs offline with Python 3.11 or newer. It requires no weights, database service, compiler or GPU.
+[Launch a deployment](docs/deployment.md) · [Search the library](docs/api.md) · [Measure a run](docs/profiling.md) · [Contribute](CONTRIBUTING.md)
+
+## Serve a model
+
+Use the Linux x86-64 server wheel built from the reviewed revision. Install the model and HTTP dependencies in your serving environment.
 
 ```sh
-python3 -m verified_serving demo
-python3 -m verified_serving demo --replicas 2 --migrate --drafter suffix
+python3 -m pip install ./dist/evolve-0.1.0-cp311-abi3-linux_x86_64.whl 'torch>=2.6' 'transformers==5.22.2' 'uvicorn>=0.30,<1'
+evolve serve --config evolve.toml --check-config
+evolve serve --config evolve.toml
 ```
 
-Both commands generate eight integer tokens from the same prompt. The second moves the request across two in-process instances. Try `--prompt '[4,5,6]' --limit 12`. The reference model uses byte IDs. It demonstrates execution and does not generate human language.
+[The deployment file](evolve.toml) expects an installed Qwen3-1.7B checkpoint and its tokenizer under `models/Qwen3-1.7B` on a CUDA host. Set `EVOLVE_API_KEY` through your secret manager and terminate TLS at the ingress. Set the model path and capacity to fit your hardware. [Build the wheel](docs/verification.md#build-a-server-wheel) from source if needed.
 
-## Choose an installation
+Use the OpenAI client with your gateway address in `EVOLVE_BASE_URL`, including `/v1`.
 
-In your own Python environment, run `python -m pip install .`. This provides the `verified-serving` command. All examples also work from the checkout with `python3 -m verified_serving` in its place.
+```python
+import os
+from openai import OpenAI
 
-| Task | Install |
+client = OpenAI(base_url=os.environ["EVOLVE_BASE_URL"], api_key=os.environ["EVOLVE_API_KEY"])
+stream = client.chat.completions.create(
+    model="Qwen3-1.7B",
+    messages=[{"role": "user", "content": "Explain continuous batching in three sentences."}],
+    temperature=0,
+    max_completion_tokens=512,
+    stream=True,
+)
+for chunk in stream:
+    if chunk.choices:
+        print(chunk.choices[0].delta.content or "", end="", flush=True)
+```
+
+The [HTTP guide](docs/text.md) covers greedy text and chat completions, token streams, capacity errors and supported fields. For local use with no account, key, weights or hosted service, run `evolve serve --config examples/offline.toml` with the server wheel and Uvicorn. The offline example uses a deterministic byte callable to exercise the protocol. For local library exploration, install the CLI with `python3 -m pip install .` on a host with a C11 compiler and Python development headers.
+
+## Select a deployment
+
+```sh
+evolve providers
+evolve profilers
+evolve list
+evolve inspect prefill.fixed
+evolve refine prefill.fixed --lock 0.tokens
+evolve benchmark --config evolve.toml --save-plan selected.json
+evolve serve --config evolve.toml --plan selected.json
+```
+
+`serve` selects the first configured binding unless you supply a measured plan. `benchmark` only compares points you allow in the file. It records the model, worker, controller and library identities needed to reject a mismatched selection. Keep the result private. A running server does not start a search agent.
+
+[Configure recursive worker groups, release memory to training, or switch plans under load](docs/deployment.md). [Use your own search or Egglog](docs/api.md#discover-and-search) over the same guarded alternatives. [Inspect vLLM measurements and control sharing](docs/community.md).
+
+## One project, two contribution paths
+
+| Location | How changes land |
 | --- | --- |
-| Token demo, package inspection, reference search | Python only |
-| HTTP server on loopback | `python -m pip install '.[server]'` |
-| Torch and Hugging Face adapters | `python -m pip install '.[models]'` |
-| Bounded Egglog plan extraction | `python -m pip install '.[search]'` |
-| Check proof obligations | Install Lean 4.19.0 on PATH |
-| Run the native index | Rust 2021-compatible rustc and Make on Linux |
+| [`framework/`](framework) | Changes to the runtime, providers, semantics, verifiers and tests require [owner review](docs/architecture.md). CI and repository policy are also protected. |
+| [`library/`](library) | Submit immutable declarations with a checkable gain. Eligible additions can be verified and squash-merged automatically by the [admission workflow](docs/merging.md). |
 
-The [Rattle control policy](native/rattle/README.md) is optional and research-only. Never send third-party programs to the Rattle toolchain. The default local example needs no build.
+[Contribute a rewrite](CONTRIBUTING.md), [check a proof](docs/verification.md) or [bind a new callable](docs/api.md#supply-a-callable). Historical IDs remain valid when a general implementation absorbs a specialization. A library update expands the search space. It leaves the selected deployment alone.
 
-### Run the model examples
+## License and data
 
-```sh
-verified-serving demo --model tiny-scan --capture
-verified-serving contract --model tiny-state --capture --drafter ngram
-verified-serving contract --model tiny-llama --drafter ngram --parameters '{"order":3}' --formal
-verified-serving demo --model tiny-llama --device cuda --cache copy \
-  --draft-model tiny-llama --draft-device cpu --replicas 2 --migrate
-```
+EVOLVE is free to use commercially under the [Apache License 2.0](LICENSE.md). Opening a pull request requires no extra sign-off.
 
-The examples initialize tiny deterministic models locally. `tiny-scan` recomputes a prefix, `tiny-state` updates a hidden vector and a position counter, and `tiny-llama` uses attention. Use `--device cpu` if needed. A GPU model and a CPU drafter are bound together **inside the callable**. No draft protocol crosses the serving boundary. On compatible Transformers models use `--cache reconstruct` to retain the full-attention cache locally. Use `--cache copy` to transfer the tensors. The default prefix mode keeps only committed token metadata and rebuilds the model state on demand. The [model intake guide](docs/api.md#model-intake) explains replay and the separate uncached contract. See [real model checks](docs/text.md#compare-against-the-local-target) for an offline comparison against direct target generation.
-
-### Explore the library
-
-```sh
-verified-serving inspect prefill.fixed
-verified-serving refine prefill.fixed --lock 0.tokens
-verified-serving equivalents prefill.fixed --fact assigned --historical
-verified-serving match --start 2 --fact committed --pending
-verified-serving search --fact fleet --fact portable
-verified-serving controls tiny-llama
-verified-serving benchmark --trials 5 --lock 1.tokens --save-plan best.json
-verified-serving demo --plan best.json
-verified-serving benchmark --vary '{"drafter":["none","suffix"],"width":[0,4]}' --max-plans 4
-```
-
-The old 512-token implementation resolves to eight 64-token blocks in direct mode. The current default is different. The lock preserves the token count while exposing alternative implementations. Pending matches explain which guarantees the previous operation or target must supply.
-
-A saved benchmark plan is tied to the measured runtime, providers, weights, target settings, private reuse permission and controller. Replay with those same options. The report records per-trial timings, prompt rows, calls and transfer bytes. To evaluate a particular contribution against its declared baseline, see [the local trial example](CONTRIBUTING.md#try-a-local-contribution).
-
-### Run a server
-
-```sh
-verified-serving serve --port 8080
-curl -s http://127.0.0.1:8080/v1/generate -H 'Content-Type: application/json' \
-  -d '{"tokens":[1,2,3],"max_tokens":8,"stream":true}'
-```
-
-This is a loopback token API with optional server-sent events. Operate behind your own authenticated gateway. It has no administrative or training endpoints.
-
-To try a text client, run `verified-serving serve --tokenizer bytes --served-name example` instead. Set the client's base URL to `http://127.0.0.1:8080/v1`, choose model `example` and temperature zero. See [local text serving](docs/text.md) for the supported subset and a real tokenizer.
-
-To opt into same-prompt reuse for a dedicated single group, add `--private-prefix`. Never enable this across isolated tenants. A provider must explicitly permit reuse. A plan can still choose to process the entire prompt.
-
-### Reproduce a selection
-
-```sh
-verified-serving demo --install .verified-serving
-# Use the returned installation ID, including sha256:.
-verified-serving inspect-installation .verified-serving "$INSTALLATION"
-verified-serving demo --install .verified-serving --restore "$INSTALLATION"
-```
-
-Inspection checks the local record and release without loading model code. Use `--full` to see the provider metadata. Add `--require-library-proof` on both demo commands to check the full library at installation and require the stored proof artifacts on restart. Use `verified-serving benchmark --install .verified-serving --restore "$INSTALLATION" --refine` to try current alternatives while retaining locks.
-
-A pin binds the snapshot, exact plan, implementation identity, provider, target, weight identity, request limit, prefix permission and any selected frontend or controller. Repeat those launch options on restore. Keep the original runtime and model files. Missing bytes or a different runtime fail closed. A new library publication never changes an installed plan.
-
-## Extend and verify
-
-* [Contribute a construction](CONTRIBUTING.md) explains the package grammar, proof boundary and review paths.
-* [Use the Python API](docs/api.md) covers search, provider contracts, remote workers and accelerator handoff.
-* [Verification and deployment](docs/verification.md) distinguishes checked propositions from assumptions, testing and remaining release work.
-
-Run `make test` for the available Python checks. Run `make verify` with Lean and rustc installed to require the formal checks, Rust tests and cross-implementation matching tests. Optional provider and Egglog tests report skips when dependencies are absent. Run `make benchmark` and `make benchmark-store` for synthetic scaling comparisons. `python3 -m benchmarks.migration` exercises raw and compressed CPU/CUDA transfers with the models extra. Install `.[integration]` for the local client and loopback checks.
-
-This workspace is pre-publication. The approved commercial threshold is annual revenue over US$10 million. See [distribution terms](docs/distribution.md) before external use.
+Sharing is disabled by default. You can explicitly enable contribution submission, private aggregate measurements, or both. Shared optimizations can become public. Measurements and aggregate performance knowledge remain private. See the [sharing notice](framework/evolve/SHARING.md).

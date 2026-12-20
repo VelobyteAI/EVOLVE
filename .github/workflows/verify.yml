@@ -2,14 +2,21 @@ name: verify
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   workflow_dispatch:
   push:
     branches: [main]
 
+env:
+  PYTHONPATH: ${{ github.workspace }}/framework
+
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   report:
@@ -17,7 +24,7 @@ jobs:
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
     runs-on: graphide
-    timeout-minutes: 15
+    timeout-minutes: 120
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       CANDIDATE: ${{ github.sha }}
@@ -35,39 +42,64 @@ jobs:
           echo "::add-mask::$auth"
           git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-      - name: Install the pinned proof checker
-        run: bash tools/lean.sh
-      - name: Classify the exact candidate and check the new bindings
+      - name: Reject invalid packages before installing any toolchains
         id: classify
         run: |
-          result=0
-          python3 -m verified_serving.gate --reference-test --base "$BASE" --candidate "$CANDIDATE" > "$RUNNER_TEMP/report.json" || result=$?
-          cat "$RUNNER_TEMP/report.json"
-          case "$result" in
+          set -euo pipefail
+          delta=0
+          git diff --no-ext-diff --no-textconv --quiet "$BASE" "$CANDIDATE" -- . ':(exclude)library/**' || delta=$?
+          case "$delta" in
             0)
+              python3 -m evolve.gate --preflight --base "$BASE" --candidate "$CANDIDATE"
               echo "lane=library" >> "$GITHUB_OUTPUT"
-              echo "Library checks passed. The trusted admission workflow rechecks before merging." >> "$GITHUB_STEP_SUMMARY"
               ;;
-            3)
+            1)
               echo "lane=framework" >> "$GITHUB_OUTPUT"
-              echo "Framework review required." >> "$GITHUB_STEP_SUMMARY"
               ;;
-            *) exit "$result" ;;
+            *) exit "$delta" ;;
           esac
+      - name: Download the pinned compiler with read-only access
+        if: steps.classify.outputs.lane == 'library' && vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash framework/tools/fetch-compiler.sh
+      - name: Prepare Rattle and AnTT on the protected base
+        if: steps.classify.outputs.lane == 'library'
+        env:
+          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
+          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
+        run: bash framework/tools/ci-native.sh
+      - name: Install the pinned proof checker
+        if: steps.classify.outputs.lane == 'library'
+        run: bash framework/tools/lean.sh
+      - name: Verify the exact candidate and exercise the new bindings
+        if: steps.classify.outputs.lane == 'library'
+        run: python3 -m evolve.gate --reference-test --base "$BASE" --candidate "$CANDIDATE"
   framework:
-    # Test framework code on a fresh runner, separate from the trusted classifier.
     needs: report
     if: >-
       always() && !cancelled() &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
        (needs.report.result == 'success' && needs.report.outputs.lane == 'framework'))
     runs-on: graphide
-    timeout-minutes: 20
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Enforce source and package policy before building
+        run: python3 -m tools.lint --tree "$GITHUB_SHA"
+      - name: Download the pinned compiler with read-only access
+        if: vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash framework/tools/fetch-compiler.sh
+      - name: Build and validate the native proof tools
+        env:
+          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
+          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
+        run: bash framework/tools/ci-native.sh
       - name: Install the pinned proof checker
-        run: bash tools/lean.sh
+        run: bash framework/tools/lean.sh
       - name: Verify shipped formal statements and reference implementations
-        run: make verify
+        run: make check-framework
