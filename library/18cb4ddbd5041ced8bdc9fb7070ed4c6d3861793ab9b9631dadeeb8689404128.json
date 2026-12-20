@@ -1,0 +1,102 @@
+{
+  "kind": "rewrite",
+  "match": [
+    "prefill"
+  ],
+  "name": "prefill.remaining_align",
+  "parameters": {
+    "half_chunk": {
+      "default": 1024,
+      "max": 1024,
+      "min": 64
+    },
+    "split_cut": {
+      "default": 2560,
+      "max": 4096,
+      "min": 256
+    }
+  },
+  "plan": [
+    {
+      "args": {
+        "mode": "fused",
+        "tokens": 2048
+      },
+      "op": "ingest",
+      "rattle": {
+        "body": [
+          "let cap = min2(remaining, budget);",
+          "if remaining > budget && remaining <= split_cut { clamp_pos(half_c, cap) } else { cap }"
+        ],
+        "functions": [
+          {
+            "arguments": [
+              "a",
+              "b"
+            ],
+            "body": [
+              "if a <= b { a } else { b }"
+            ],
+            "ensures": [
+              "(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)"
+            ],
+            "name": "min2"
+          },
+          {
+            "arguments": [
+              "want",
+              "cap"
+            ],
+            "body": [
+              "if want == 0 { if cap > 0 { 1 } else { 0 } } else if want <= cap { want } else { cap }"
+            ],
+            "ensures": [
+              "(result <= cap) && (1 <= cap -> 1 <= result) && (want == 0 && 1 <= cap -> result == 1) && (1 <= want && want <= cap -> result == want) && (cap < want -> result == cap)"
+            ],
+            "name": "clamp_pos"
+          }
+        ],
+        "inputs": {
+          "half_c": "$half_chunk",
+          "split_cut": "$split_cut"
+        }
+      }
+    }
+  ],
+  "trial": {
+    "baseline": "sha256:154f4bf0e2561597433a728d8551d995668c30a0c7b6ad6ae91e5b0e08896f32",
+    "baseline_parameters": {
+      "blocks": 32,
+      "choice": "fused"
+    },
+    "objective": "adaptive",
+    "parameters": {},
+    "workload": {
+      "alternatives": {
+        "half_chunk": 768,
+        "split_cut": 2100
+      },
+      "points": [
+        {
+          "position": 1,
+          "pressure": 1,
+          "remaining": 2200,
+          "result": 1024
+        },
+        {
+          "position": 1,
+          "pressure": 1,
+          "remaining": 4096,
+          "result": 2048
+        }
+      ]
+    }
+  },
+  "where": [
+    [
+      "lt",
+      "$half_chunk",
+      "$split_cut"
+    ]
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "kind": "rewrite",
+  "match": [
+    "route"
+  ],
+  "name": "prefix.placement_modulo_overflow",
+  "parameters": {
+    "spill_p": {
+      "default": 12,
+      "max": 256,
+      "min": 2
+    }
+  },
+  "plan": [
+    {
+      "args": {
+        "policy": "round_robin"
+      },
+      "op": "prefix_route",
+      "rattle": {
+        "body": [
+          "let cap = min2(remaining, budget);",
+          "if pressure > spill_p { (pressure % cap) + 1 } else { 1 }"
+        ],
+        "functions": [
+          {
+            "arguments": [
+              "a",
+              "b"
+            ],
+            "body": [
+              "if a <= b { a } else { b }"
+            ],
+            "ensures": [
+              "(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)"
+            ],
+            "name": "min2"
+          }
+        ],
+        "inputs": {
+          "spill_p": "$spill_p"
+        }
+      }
+    }
+  ],
+  "trial": {
+    "baseline": "sha256:7b8518e21ed9dc3f7de6c893c80c2a77a148a3cc6d33a269e309fc4933c6efda",
+    "baseline_parameters": {
+      "miss": "round_robin"
+    },
+    "objective": "adaptive",
+    "parameters": {},
+    "workload": {
+      "alternatives": {
+        "spill_p": 24
+      },
+      "points": [
+        {
+          "position": 512,
+          "pressure": 4,
+          "remaining": 4,
+          "result": 1
+        },
+        {
+          "position": 512,
+          "pressure": 14,
+          "remaining": 4,
+          "result": 3
+        },
+        {
+          "position": 512,
+          "pressure": 15,
+          "remaining": 4,
+          "result": 4
+        }
+      ]
+    }
+  }
+}
