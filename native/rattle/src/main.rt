@@ -1,0 +1,62 @@
+#![dialect(Rust)]
+
+//! The framing is outside the functional theorem. Each line supplies one
+//! opcode and eight unsigned arguments. Malformed requests stop the stream.
+
+use std::io::{self, Write};
+
+fn evaluate(v: [u64; 9]) -> Option<u64> {
+    let last = match v[0] {
+        1 | 8 => 2,
+        2 | 4 => 4,
+        3 => 8,
+        5 | 10 => 6,
+        6 | 9 => 5,
+        7 => 3,
+        _ => return None,
+    };
+    for &value in &v[last + 1..] {
+        if value != 0 { return None; }
+    }
+    match v[0] {
+        1 => Some(policy::grant(v[1], v[2])),
+        2 => Some(policy::advance(v[1], v[2], v[3], v[4])),
+        3 => Some(policy::same_ticket(v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]) as u64),
+        4 if v[3] <= 1 && v[4] <= 1 => Some(policy::admit(v[1], v[2], v[3] == 1, v[4] == 1) as u64),
+        5 if v[1] <= 1 => Some(policy::released(v[1] == 1, v[2], v[3], v[4], v[5], v[6]) as u64),
+        6 if v[1] <= 1 && v[2] <= 1 && v[3] <= 1 => Some(policy::ready(v[1] == 1, v[2] == 1, v[3] == 1, v[4], v[5]) as u64),
+        7 => Some(policy::request(v[1], v[2], v[3]) as u64),
+        8 => Some(policy::batch(v[1], v[2]) as u64),
+        9 if v[4] <= 1 && v[5] <= 1 =>
+            Some(policy::committed(v[1], v[2], v[3], v[4] == 1, v[5] == 1) as u64),
+        10 => Some(policy::handoff(v[1], v[2], v[3], v[4], v[5], v[6])),
+        _ => None,
+    }
+}
+
+fn parse(text: &str) -> Option<u64> {
+    let mut words = [0u64; 9];
+    let mut iter = text.split_ascii_whitespace();
+    for item in &mut words {
+        *item = iter.next()?.parse::<u64>().ok()?;
+    }
+    if iter.next().is_some() { return None; }
+    evaluate(words)
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match io::stdin().read_line(&mut line) {
+            Ok(0) => return 0,
+            Ok(_) => {}
+            Err(_) => return 1,
+        }
+        let Some(value) = parse(&line) else { return 2; };
+        if writeln!(io::stdout(), "{}", value).is_err() || io::stdout().flush().is_err() {
+            return 1;
+        }
+    }
+}

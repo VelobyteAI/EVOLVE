@@ -1,0 +1,76 @@
+name: Library admission
+
+on:
+  workflow_run:
+    workflows: [verify]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: admission-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  prove:
+    if: >-
+      github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: graphide
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      receipt: ${{ steps.verdict.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.automerge
+      - name: Read PR objects without checking out candidate code
+        if: steps.select.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.select.outputs.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" fetch \
+            --no-tags --depth=1 --no-recurse-submodules origin "refs/pull/$NUMBER/head:refs/verified/head" \
+            "refs/pull/$NUMBER/merge:refs/verified/merge"
+          test "$(git rev-parse refs/verified/head)" = "$HEAD_SHA"
+      - run: bash tools/lean.sh
+        if: steps.select.outputs.number != ''
+      - id: verdict
+        if: steps.select.outputs.number != ''
+        env:
+          NUMBER: ${{ steps.select.outputs.number }}
+        run: python3 -m tools.automerge
+
+  publish:
+    needs: prove
+    if: needs.prove.result == 'success' && needs.prove.outputs.receipt != ''
+    runs-on: graphide
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Revalidate protections and squash the proved head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT: ${{ needs.prove.outputs.receipt }}
+        run: python3 -m tools.automerge

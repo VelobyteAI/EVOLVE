@@ -1,0 +1,73 @@
+name: verify
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    outputs:
+      lane: ${{ steps.classify.outputs.lane }}
+    runs-on: graphide
+    timeout-minutes: 15
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      CANDIDATE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - name: Fetch candidate objects without checking out the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+      - name: Install the pinned proof checker
+        run: bash tools/lean.sh
+      - name: Classify the exact candidate and check the new bindings
+        id: classify
+        run: |
+          result=0
+          python3 -m verified_serving.gate --reference-test --base "$BASE" --candidate "$CANDIDATE" > "$RUNNER_TEMP/report.json" || result=$?
+          cat "$RUNNER_TEMP/report.json"
+          case "$result" in
+            0)
+              echo "lane=library" >> "$GITHUB_OUTPUT"
+              echo "Library checks passed. The trusted admission workflow rechecks before merging." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            3)
+              echo "lane=framework" >> "$GITHUB_OUTPUT"
+              echo "Framework review required." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *) exit "$result" ;;
+          esac
+  framework:
+    # Test framework code on a fresh runner, separate from the trusted classifier.
+    needs: report
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+       (needs.report.result == 'success' && needs.report.outputs.lane == 'framework'))
+    runs-on: graphide
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the pinned proof checker
+        run: bash tools/lean.sh
+      - name: Verify shipped formal statements and reference implementations
+        run: make verify
