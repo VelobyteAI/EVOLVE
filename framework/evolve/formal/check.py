@@ -45,7 +45,8 @@ def _sources(catalog, selected, include_kernel, *, split, admission):
 def _run(lean, args, temp, timeout):
     env = {
         "PATH": os.environ.get("PATH", ""),
-        "HOME": os.path.expanduser("~"),
+        "HOME": str(temp),
+        "TMPDIR": str(temp),
         "ELAN_TOOLCHAIN": f"leanprover/lean4:v{LEAN_VERSION}",
     }
     with tempfile.TemporaryFile() as out:

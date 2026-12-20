@@ -20,7 +20,15 @@ class Recorder:
         self.executions = {}
 
     def __enter__(self):
-        import _evolve_probe
+        try:
+            import _evolve_probe
+        except ModuleNotFoundError as error:
+            if error.name != "_evolve_probe":
+                raise
+            raise ValueError(
+                "EVOLVE needs the native recorder. Install with python3 -m pip install . "
+                "or run make recorder and set PYTHONPATH=framework:build/recorder"
+            ) from error
 
         self.native = _evolve_probe
         self.closed = False

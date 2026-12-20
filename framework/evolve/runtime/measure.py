@@ -6,6 +6,7 @@ from ..library.data import identity, integer, require
 from ..library.tuning import candidates
 from .fleet import Fleet, capabilities
 from .installation import execution_id
+from .programs import available
 
 
 async def measure(
@@ -74,7 +75,14 @@ async def compare(
         require(0 < len(configured) <= max_plans and configured[0] == baseline, "Invalid deployment grid")
         selected = [p.refinement(baseline) for p in configured]
     elif challenger is None:
-        selected = candidates(catalog.search(), baseline, context=context, limit=max_plans, locks=locks)
+        selected = candidates(
+            catalog.search(),
+            baseline,
+            context=context,
+            limit=max_plans,
+            locks=locks,
+            eligible=lambda family: available(controller, family),
+        )
     else:
         require(max_plans >= 2, "The comparison needs two plans")
         selected = (baseline, challenger.refinement(baseline))

@@ -64,10 +64,13 @@ class Role:
     access: frozenset
     external: tuple
     companions: tuple
+    review: str = "human"
 
     @classmethod
     def read(cls, key, row, base):
-        fields(row, ("purpose", "files"), ("required", "calls", "external", "companions"))
+        fields(row, ("purpose", "files"), ("required", "calls", "external", "companions", "review"))
+        review = row.get("review", "human")
+        require(review in ("human", "machine"), f"Invalid review boundary for {key}")
         patterns = tuple(qualify(base, path) for path in strings(row, "files"))
         required = tuple(qualify(base, path) for path in strings(row, "required"))
         companions = tuple(qualify(base, path) for path in strings(row, "companions"))
@@ -91,7 +94,14 @@ class Role:
                 )
                 api.add(f"{module}.{operation}")
         return cls(
-            key, row["purpose"], patterns, required, frozenset(api), strings(row, "external"), companions
+            key,
+            row["purpose"],
+            patterns,
+            required,
+            frozenset(api),
+            strings(row, "external"),
+            companions,
+            review,
         )
 
 
@@ -187,16 +197,22 @@ class Policy:
         require(self.roles, "Missing architecture rules")
         interfaces.parse(self.grants)
 
-    def owner(self, path):
+    def lookup(self, path):
         found = []
         for rank, pattern, role in self.patterns:
             if match := pattern.fullmatch(path):
                 found.append((rank, Owner(role, tuple(sorted(match.groupdict().items())))))
-        require(found, f"No declared owner for {path}")
+        if not found:
+            return None
         score = max(rank for rank, _ in found)
         owners = [owner for rank, owner in found if rank == score]
         require(len(owners) == 1, f"Ambiguous role for {path}")
         return owners[0]
+
+    def owner(self, path):
+        owner = self.lookup(path)
+        require(owner is not None, f"No declared owner for {path}")
+        return owner
 
     def inventory(self, files):
         owners = {p: self.owner(p) for p in files}

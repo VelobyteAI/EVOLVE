@@ -19,7 +19,9 @@ set -a
 set +a
 ```
 
-The kit binds the native sources, compiler, SDK, controller and matcher. Reuse saves compiler and controller build time. EVOLVE still checks each new proposal against its actual base. A changed source or executable needs a new approved kit.
+For CI and the admission scenario install Bubblewrap 0.9 or newer, util-linux, Git and system Python 3.11 or newer on Linux with unprivileged user namespaces. The isolated checker uses a standalone Lean installation on `PATH`. See [automatic admission](merging.md) for the runner requirements.
+
+The kit binds the native sources, compiler, SDK, controller and matcher. Reuse saves compiler and controller build time. EVOLVE still checks each new proposal against its actual base. A changed source or executable needs a new approved kit. The checker accepts only the reviewed compiler stages and switches. It generates each candidate in a fresh workspace with an empty home directory and no prior candidate proof outputs. The final verdict uses one code generation thread to bound virtual memory.
 
 ## Build a server wheel
 

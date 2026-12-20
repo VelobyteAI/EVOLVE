@@ -18,16 +18,18 @@ concurrency:
 jobs:
   prove:
     if: >-
-      vars.EVOLVE_ADMISSION_PAUSED != 'true' &&
       github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE' &&
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' ||
+       github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'timed_out')
     runs-on: graphide
     timeout-minutes: 120
     permissions:
       contents: read
       pull-requests: read
     outputs:
+      review: ${{ steps.filter.outputs.review }}
       receipt: ${{ steps.verdict.outputs.receipt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -81,7 +83,9 @@ jobs:
 
   publish:
     needs: prove
-    if: vars.EVOLVE_ADMISSION_PAUSED != 'true' && needs.prove.result == 'success' && needs.prove.outputs.receipt != ''
+    if: >-
+      vars.EVOLVE_ADMISSION_PAUSED != 'true' && github.event.workflow_run.conclusion == 'success' &&
+      needs.prove.result == 'success' && needs.prove.outputs.receipt != '' && needs.prove.outputs.review == ''
     runs-on: graphide
     timeout-minutes: 12
     permissions:
@@ -98,3 +102,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECEIPT: ${{ needs.prove.outputs.receipt }}
         run: python3 -m tools.automerge
+
+  review:
+    needs: prove
+    if: needs.prove.result == 'success' && needs.prove.outputs.review != '' && needs.prove.outputs.receipt == ''
+    runs-on: graphide
+    timeout-minutes: 5
+    environment:
+      name: devin-review
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: devin-review-${{ needs.prove.outputs.review }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Request one review of the human-owned change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.prove.outputs.review }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+        run: python3 -m tools.review

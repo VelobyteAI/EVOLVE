@@ -3,21 +3,10 @@ from dataclasses import dataclass
 
 from .data import fields, frozen, identity, require
 from .expr import expression, literal
-from .scalar import analyze
+from .scalar import analyze, parse_law, render_function
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*|[0-9]+(?:u(?:8|16|32|64|size))?|[\[\](){};.,:+*/%=!&|<>?^~-]")
-MATH = {
-    "<=": "≤",
-    ">=": "≥",
-    "==": "≡",
-    "!=": "≢",
-    "->": "→",
-    "&&": "×",
-    "=>": "↦",
-    "forall": "∀",
-    "lambda": "λ",
-}
+TOKEN = re.compile(r"[a-z][a-z_0-9]*|[0-9]+(?:u64)?|[(){};,+*/%=!&|<>^-]")
 PAIR = {")": "(", "]": "[", "}": "{"}
 BOUND = ("remaining", "budget", "pressure", "position")
 LIMIT = 2**53 - 1
@@ -31,7 +20,7 @@ def name(s):
     return s
 
 
-def content(parts, *, math=False):
+def content(parts):
     require(type(parts) is list and 1 <= len(parts) <= 96, "Supply lines of a pure function")
     for line in parts:
         require(
@@ -56,56 +45,20 @@ def content(parts, *, math=False):
         elif token in PAIR:
             require(stack and stack.pop() == PAIR[token], "Invalid function term")
     require(not stack, "Unbalanced function term")
-    require(
-        not set(tokens).intersection(
-            {
-                "unsafe",
-                "impl",
-                "extern",
-                "static",
-                "trait",
-                "mod",
-                "use",
-                "pub",
-                "macro",
-                "type",
-                "struct",
-                "enum",
-                "fn",
-                "const",
-                "union",
-                "ghost",
-                "import",
-                "axiom",
-                "postulate",
-                "assume",
-                "sorry",
-                "admit",
-            }
-        ),
-        "Only pure function bodies are admitted",
-    )
-    if math:
-        for old, new in MATH.items():
-            text = re.sub(r"\b" + old + r"\b", new, text) if old.isalpha() else text.replace(old, new)
     return text
 
 
 def function(item):
-    fields(item, ("name", "arguments", "body", "ensures"), ("proof",))
+    fields(item, ("name", "arguments", "body", "ensures"))
     label = name(item["name"])
     args = item["arguments"]
     require(
         type(args) is list and len(args) <= 16 and len(set(map(name, args))) == len(args),
         "Invalid helper arguments",
     )
-    law = content(item["ensures"], math=True)
+    law = parse_law(content(item["ensures"]), args)
     body = content(item["body"])
-    return label, tuple(args), law, body, proof(item)
-
-
-def proof(item):
-    return content(item["proof"], math=True) if "proof" in item else None
+    return label, tuple(args), law, body
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,11 +66,10 @@ class Algorithm:
     inputs: tuple
     helpers: tuple
     body: str
-    proof: str | None
 
     @property
     def id(self):
-        return identity([self.inputs, self.helpers, self.body, self.proof])
+        return identity([self.inputs, self.helpers, self.body])
 
     @property
     def marker(self):
@@ -126,6 +78,16 @@ class Algorithm:
     @property
     def normalized(self):
         return analyze(self, BOUND)[0].id
+
+    def lower(self):
+        root, helpers = analyze(self, BOUND)
+        labels = {key: f"helper{i}" for i, key in enumerate(helpers)}
+        functions = []
+        for (_, args, law, _), (key, definition) in zip(self.helpers, helpers.items(), strict=True):
+            names = tuple(f"arg{i}" for i in range(len(args)))
+            functions.append((labels[key], names, render_function(definition, names, labels), [law]))
+        names = (*BOUND, *(f"control{i}" for i in range(len(self.inputs))))
+        return functions, names, render_function(root, names, labels)
 
     def values(self, point):
         return tuple(point["@" + k] for k in self.inputs)
@@ -141,7 +103,7 @@ def read(step, source, args, decision):
         decision is not None,
         "This operation has no selection to make",
     )
-    spec = fields(step["rattle"], ("inputs", "body"), ("functions", "proof"))
+    spec = fields(step["rattle"], ("inputs", "body"), ("functions",))
     extra = spec.get("functions", [])
     require(type(extra) is list and len(extra) <= 12, "Too many helper definitions")
     helpers = tuple(function(f) for f in extra)
@@ -150,8 +112,10 @@ def read(step, source, args, decision):
     bindings = spec["inputs"]
     require(type(bindings) is dict and len(bindings) <= 24, "Invalid function controls")
     inputs = tuple(sorted(map(name, bindings)))
-    program = Algorithm(inputs, helpers, content(spec["body"]), proof(spec))
-    require(len(program.body) + sum(len(r[3]) for r in helpers) <= 8192, "Oversized implementation")
+    program = Algorithm(inputs, helpers, content(spec["body"]))
+    require(
+        len(program.body) + sum(len(r[2]) + len(r[3]) for r in helpers) <= 8192, "Oversized implementation"
+    )
     analyze(program, BOUND)
     values = dict(args)
     values["@program"] = literal(program.marker)
