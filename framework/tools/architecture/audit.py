@@ -73,8 +73,13 @@ def verify(policy, files, owners, trees, selected=None):
 
 
 def tree(files, base=None):
+    from .routing import ownership
+
     policy = Policy(files)
     owners = policy.inventory(files)
+    require(
+        files[".github/CODEOWNERS"] == ownership(policy), "Align CODEOWNERS with the machine review role"
+    )
     trees = {}
     for path, body in files.items():
         if path.startswith("library/"):

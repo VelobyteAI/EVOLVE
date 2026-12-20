@@ -1,7 +1,7 @@
 from .data import BudgetExceeded, integer
 
 
-def enumerate_paths(search, program, context, incoming, budget):
+def enumerate_paths(search, program, context, incoming, budget, *, eligible=None):
     integer(budget, minimum=1)
     stack = []
     chosen = []
@@ -23,6 +23,8 @@ def enumerate_paths(search, program, context, incoming, budget):
             if budget == 0:
                 raise BudgetExceeded("Composition budget exhausted")
             budget -= 1
+            if eligible is not None and not eligible(next_offer.family):
+                continue
             chosen.append(next_offer.bind())
             current = next_offer.family.emits
             start += len(next_offer.family.pattern)

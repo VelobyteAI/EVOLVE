@@ -12,6 +12,40 @@ from .program import emit, examples
 REVISION = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 OUT = Path("bazel-out/k8-fastbuild/bin")
 STAGES = ("bodies", "theorem", "verdict")
+COMMON = {"--crate-name", "--threads", "--output"}
+LOGIC = {"--logic-hashes", "--logic", "--checked-logic"}
+FLAGS = {
+    "bodies": COMMON | {"--interface", "--codegen-interface", "--export-output"},
+    "theorem": COMMON | LOGIC | {"--interface", "--contracts", "--antt", "--untracked"},
+    "verdict": COMMON | LOGIC | {"-O3", "--whole-program", "--no-fallback", "--bodies"},
+}
+
+
+def validate_recipe(actions):
+    require([row[0] for row in actions] == list(STAGES), "Incomplete program proof")
+    for row in actions:
+        require(row[1:3] == ["--crate-name", "candidate"], "Wrong program crate")
+        require(
+            all(type(arg) is str and arg and not arg.startswith("@") for arg in row),
+            "Invalid compiler argument",
+        )
+        switches = [arg for arg in row if arg.startswith("-")]
+        require(set(switches) == FLAGS[row[0]], "Only the checked Rattle proof recipe is permitted")
+        for flag in FLAGS[row[0]] - {
+            "--logic",
+            "--contracts",
+            "--bodies",
+            "--interface",
+            "--codegen-interface",
+        }:
+            require(switches.count(flag) == 1, "Repeated compiler control")
+        require(not any("axiom" in arg for arg in row), "Unexpected assumptions")
+    require(actions[0][-1] == actions[1][-1] == "candidate/src/main.rt", "Different proof input")
+    require(
+        actions[1][-4:-1] == ["--antt", "Lib.antt=candidate/proofs/Lib.antt", "--untracked"],
+        "Unexpected proof driver",
+    )
+    require(actions[2][-1] == str(OUT / "candidate/candidate.theorem"), "Missing checked theorem")
 
 
 def fingerprint(path):
@@ -39,15 +73,14 @@ def _approved(path, pin):
         "Incorrect or damaged Rattle release",
     )
     actions = release["actions"]
-    require([row[0] for row in actions] == list(STAGES), "Incomplete program proof")
-    for action in actions:
-        require(action[1:3] == ["--crate-name", "candidate"], "Wrong program crate")
-    require({"--whole-program", "--no-fallback", "-O3"} <= set(actions[-1]), "Full machine proof required")
-    require(not any("axiom" in arg for row in actions for arg in row), "Unexpected assumptions")
+    validate_recipe(actions)
     return sdk, actions
 
 
 def _invoke(sdk, work, args):
+    if args[0] == "verdict":
+        args = args.copy()
+        args[args.index("--threads") + 1] = "1"
     with TemporaryFile() as output:
         try:
             result = subprocess.run(
@@ -76,11 +109,6 @@ def build(source, proof):
     path = os.environ.get("EVOLVE_RATTLE_SDK")
     pin = os.environ.get("EVOLVE_RATTLE_SDK_ID")
     require(path and pin, "Install and pin the Rattle SDK to verify native programs")
-    return _build(path, pin, source, proof)
-
-
-@lru_cache(maxsize=16)
-def _build(path, pin, source, proof):
     sdk, actions = _approved(path, pin)
     with TemporaryDirectory() as tmp:
         work = Path(tmp)

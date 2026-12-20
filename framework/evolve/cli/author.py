@@ -86,7 +86,7 @@ def source_lines(record):
         for function in (root, *extra):
             if type(function) is not dict:
                 continue
-            for key in ("body", "ensures", "proof"):
+            for key in ("body", "ensures"):
                 lines = function.get(key)
                 if type(lines) is list and all(type(s) is str for s in lines):
                     function[key] = [s.strip(" ") for s in lines]

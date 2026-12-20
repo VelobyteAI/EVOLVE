@@ -11,7 +11,7 @@ EVOLVE uses [Apache 2.0](LICENSE.md). Direct PRs require no additional agreement
 
 ## Prepare an addition
 
-Use a clean checkout of the target base. Run the installed `evolve` command or substitute `PYTHONPATH=framework python3 -m evolve` at the repository root. The explicit `--packages library` reads the current checkout. Keep the base directory unchanged while checking a proposal.
+Use a clean checkout of the target base. Install with `python3 -m pip install .` from the repository root. To run directly from source, run `make recorder` and substitute `PYTHONPATH=framework:build/recorder python3 -m evolve` for `evolve`. The explicit `--packages library` reads the current checkout. Keep the base directory unchanged while checking a proposal.
 
 ```sh
 work="$(mktemp -d)"
@@ -123,7 +123,7 @@ An `equal` record connects two compatible families using `left` and `right`. Opt
 
 ## Supply a checked decision program
 
-A primitive with selectable work or destinations can carry a `rattle` field. Define `inputs` mapping local names to unsigned control expressions. Supply `body` as a list of nonempty lines. `evolve package` strips leading and trailing ASCII spaces in source lines before computing the content ID. Submit the generated file unchanged. Optional `functions` declare earlier pure helpers with `name`, `arguments`, `body` and `ensures`. Manual `proof` terms belong in their proof slots. Arithmetic uses unsigned 64-bit values. Terms can use immutable bindings, local helper calls, arithmetic, comparisons, conditionals and Boolean operators. The compiler owns the function signature, required bound and entry point. Keep definitions small and use every parameter.
+A primitive with selectable work or destinations can carry a `rattle` field. Define `inputs` mapping local names to unsigned control expressions. Supply `body` as a list of nonempty lines. `evolve package` strips leading and trailing ASCII spaces in source lines before computing the content ID. Submit the generated file unchanged. Optional `functions` declare earlier pure helpers with `name`, `arguments`, `body` and `ensures`. Write helper guarantees as comparisons over unsigned literals, arguments and `result`. Use `+`, `-`, `*`, `&&`, `->` and parentheses to combine them. For example, a minimum can promise `(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)`. EVOLVE generates the proof driver and all executable identifiers. Handwritten proof terms, macros, imports, dependencies and foreign calls are outside this interface. Arithmetic uses unsigned 64-bit values. Terms can use immutable bindings, local helper calls, arithmetic, comparisons, conditionals and Boolean operators. The compiler owns the function signature, required bound and entry point. Keep definitions small and use every parameter.
 
 A work decision returns a positive integer bounded by both `remaining` and `budget`. These are the outstanding work and grant ceiling. `pressure` counts rows in the batch. `position` is the ticket’s committed token offset plus one. Each request starts at position one.
 
@@ -183,6 +183,8 @@ evolve --packages library benchmark --trial generation.by_position \
   --candidate "$work"/decision/*.json --programs "$work/decision-proof/rattle" \
   --programs-id "$BUNDLE_ID" --prompt '[1,2,3]' --limit 32 --concurrency 4 --trials 1
 ```
+
+The library lists decision programs even when you have no executable bundle. Automatic trials skip unavailable programs before selecting plans. Explicit plans, comparison trials and deployment grids still require every referenced program. A supplied bundle with invalid evidence stops the run.
 
 Use representative workloads to evaluate candidates for deployment. The benchmark measures the work actually completed, which can be smaller than the grant.
 

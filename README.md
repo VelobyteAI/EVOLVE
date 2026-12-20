@@ -1,6 +1,10 @@
 # EVOLVE
 
-EVOLVE runs stateful programs on local or remote workers. Serve a model through an OpenAI-compatible endpoint, compare configurations against the same traffic, and switch plans without interrupting active requests. A request keeps the plan it started with.
+EVOLVE is an experimental LLM serving engine with a searchable library of checked implementations.
+
+**Do not use EVOLVE in production yet.** Read [the serving contract](SPEC.md) and [Rattle’s threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) before evaluating a deployment.
+
+Run stateful programs on local or remote workers. Serve a model through an OpenAI-compatible endpoint, compare configurations against the same traffic, and switch plans without interrupting active requests. A request keeps the plan it started with.
 
 [Launch a deployment](docs/deployment.md) · [Search the library](docs/api.md) · [Measure a run](docs/profiling.md) · [Contribute](CONTRIBUTING.md)
 
@@ -61,6 +65,18 @@ evolve serve --config evolve.toml --plan selected.json
 | [`library/`](library) | Submit immutable declarations with a checkable gain. Eligible additions can be verified and squash-merged automatically by the [admission workflow](docs/merging.md). |
 
 [Contribute a rewrite](CONTRIBUTING.md), [check a proof](docs/verification.md) or [bind a new callable](docs/api.md#supply-a-callable). Historical IDs remain valid when a general implementation absorbs a specialization. A library update expands the search space. It leaves the selected deployment alone.
+
+### What the checks cover
+
+```text
+Library PR   → protected parser → isolated proofs and reference calls
+                                            ↓
+                                   reviewed publisher → searchable library
+                                                              ↓
+Operator configuration + supplied callable → selected plan → serving workers
+```
+
+The [specification](SPEC.md) explains which outputs, state transitions and effects the proofs cover. OpenAI clients can use the documented greedy completion, chat and streaming subset. Verify the [supported fields](docs/text.md) before switching traffic from vLLM or SGLang.
 
 ## License and data
 

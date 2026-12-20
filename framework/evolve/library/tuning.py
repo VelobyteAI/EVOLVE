@@ -28,7 +28,7 @@ def _samples(search, plan, context, locks, budget):
         yield search.compose(plan.program, chosen, context=context)
 
 
-def candidates(search, baseline, *, context, limit, budget=10000, locks=()):
+def candidates(search, baseline, *, context, limit, budget=10000, locks=(), eligible=None):
     integer(limit, minimum=1, maximum=256)
     integer(budget, minimum=1)
     baseline = search.compose(baseline.program, baseline.choices, context=context).refinement(baseline)
@@ -43,7 +43,9 @@ def candidates(search, baseline, *, context, limit, budget=10000, locks=()):
     if limit == 1:
         return
     streams = deque([_samples(search, baseline, context, locks, budget)])
-    for plan in search.paths(baseline.program, context=context, limit=limit, budget=budget):
+    for plan in search.paths(
+        baseline.program, context=context, limit=limit, budget=budget, eligible=eligible
+    ):
         if not plan.respects(baseline) or key(plan) in seen:
             continue
         seen.add(key(plan))

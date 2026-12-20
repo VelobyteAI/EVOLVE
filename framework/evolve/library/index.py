@@ -283,10 +283,12 @@ class Search(Binder):
                 if limit is not None:
                     limit -= 1
 
-    def paths(self, program, *, context=(), incoming=(), limit=100, budget=10000):
+    def paths(self, program, *, context=(), incoming=(), limit=100, budget=10000, eligible=None):
         from .strategies import enumerate_paths
 
         return islice(
-            enumerate_paths(self, tuple(program), frozenset(context), frozenset(incoming), budget),
+            enumerate_paths(
+                self, tuple(program), frozenset(context), frozenset(incoming), budget, eligible=eligible
+            ),
             integer(limit, minimum=0),
         )
