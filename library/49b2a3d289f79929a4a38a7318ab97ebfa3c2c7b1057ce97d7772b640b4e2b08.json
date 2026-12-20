@@ -1,0 +1,63 @@
+{
+  "kind": "rewrite",
+  "match": [
+    "prefill"
+  ],
+  "name": "prefill.adaptive",
+  "parameters": {
+    "window": {
+      "default": 64,
+      "max": 1024,
+      "min": 1
+    }
+  },
+  "plan": [
+    {
+      "args": {
+        "mode": "fused",
+        "tokens": 512
+      },
+      "op": "ingest",
+      "rattle": {
+        "body": [
+          "let avail = cap(remaining, budget);",
+          "if pressure > 1 && window > 0 { cap(avail, window) } else { avail }"
+        ],
+        "functions": [
+          {
+            "arguments": [
+              "a",
+              "b"
+            ],
+            "body": [
+              "if a < b { a } else { b }"
+            ],
+            "ensures": [
+              "(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)"
+            ],
+            "name": "cap"
+          }
+        ],
+        "inputs": {
+          "window": "$window"
+        }
+      }
+    }
+  ],
+  "trial": {
+    "baseline": "sha256:154f4bf0e2561597433a728d8551d995668c30a0c7b6ad6ae91e5b0e08896f32",
+    "baseline_parameters": {
+      "blocks": 8
+    },
+    "objective": "adaptive",
+    "parameters": {},
+    "workload": {
+      "first": 1,
+      "first_result": 512,
+      "position": 1,
+      "remaining": 4096,
+      "second": 4,
+      "second_result": 64
+    }
+  }
+}
