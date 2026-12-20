@@ -20,9 +20,15 @@ def bind(catalog, providers, plan, *, private=False):
     children = []
     for index, proposed in plan.regions:
         worker = member(providers, index)
-        require(worker.selection.plan.snapshot == catalog.id, "Mismatched component library")
+        original = worker.selection.plan
+        if original.snapshot != catalog.id:
+            from .installation import refine
+
+            original = refine(
+                catalog, original, context=capabilities(worker.members), providers=worker.members
+            )
         checked = bind(catalog, worker.members, proposed)
-        checked = checked.refinement(worker.selection.plan)
+        checked = checked.refinement(original)
         require(checked.id == proposed.id, "Missing worker lock")
         authorize(worker.programs, checked, catalog)
         children.append((index, checked))

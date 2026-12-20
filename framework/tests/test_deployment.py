@@ -103,7 +103,10 @@ class Deployment(unittest.TestCase):
             async def app(*args):
                 sent.append("ok")
 
-            listener = protect(app, "0.0.0.0", "EVOLVE_TEST")
+            with self.assertRaises(Invalid):
+                protect(app, "worker.internal", None)
+            self.assertTrue(callable(protect(app, "0.0.0.0", "EVOLVE_TEST")))
+            listener = protect(app, "worker.internal", "EVOLVE_TEST")
             header = (b"authorization", b"Bearer " + b"x" * 32)
             for headers in ([], [header, header], [header]):
                 asyncio.run(listener(dict(type="http", headers=headers), None, send))

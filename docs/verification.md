@@ -38,7 +38,7 @@ evolve check --admission proposal/*.json
 evolve check --admission --formal --reference-test --proof-out evidence proposal/*.json
 ```
 
-The admission record names the parent snapshot, candidate identities, constructive gains, checked obligations, compiler identities when used, and the reference exercise. A Rattle program build uses `EVOLVE_RATTLE_SDK` and `EVOLVE_RATTLE_SDK_ID` from the approved kit. The generated source, AnTT obligations, compiler verdict and program manifest are retained under `evidence/rattle`. To run selected programs, set `programs` to the approved bundle directory and `programs_id` to the approved digest of `programs.json` in `[engine]`. Build the entire reachable set for the chosen deployment.
+The admission record names the parent snapshot, candidate identities, constructive gains, checked obligations, compiler identities when used, and the reference exercise. A Rattle program build uses `EVOLVE_RATTLE_SDK` and `EVOLVE_RATTLE_SDK_ID` from the approved kit. The generated source, AnTT obligations, compiler verdict and program manifest are retained under `evidence/rattle`. To run selected programs, set `programs` to the approved bundle directory and `programs_id` to the approved digest of `programs.json` in `[engine]`. Build the entire reachable set for the chosen deployment. The combined proof and reference command executes these same bytes. Inspect `reference.programs.by_program` for each program’s witness and serving execution counts. A positive batch total cannot authorize an unexercised program.
 
 ## Inspect a proposed addition
 
@@ -61,7 +61,7 @@ The serving relation quantifies over the callable supplied by the deployment. It
 | `policy/src/lib.rt` | Predicates on grants, admissions, tickets, migration, memory yield and readiness. The runtime uses a controller reply before committing a successful step. |
 | Generated program source and AnTT proof | The chosen algorithm is total on its declared arguments, stays inside its selection bound and satisfies the concrete witnesses. |
 | `Serving.lean`, `Trace.lean` and `Context.lean` | The mathematical transition and trace properties, compatibility under substitution, shared contexts and hierarchical composition. |
-| Generated `Binding*.rt` and AnTT verdicts | Rattle proves the generated parameter implications and component domains, guards, specialization maps, visible controls and concrete witnesses. The checker executes each machine verdict. It records the exact symbol mapping, source, proof and binary for each group of identities. |
+| Generated `Binding*.rt` and AnTT verdicts | Rattle proves the generated parameter implications and component domains, guards, specialization maps, visible controls and concrete witnesses. For admissions it checks the contribution limits, separation of the proposed point from covered prior domains, the partition for a class join and the claimed structural changes that apply. The checker executes each machine verdict. It records the exact symbol mapping, source, proof and binary for each group of identities. |
 | Generated Lean bindings and gains | The selected symbolic parameter domains, implication of prerequisites, specialization maps, permitted equalities, constructive gains and preservation of prior entries. |
 | Reference execution and integration reports | Actual calls, selected artifacts, exercised conditions, output comparisons and resource measurements for the tested inputs. |
 

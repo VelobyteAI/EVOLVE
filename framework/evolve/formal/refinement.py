@@ -167,11 +167,27 @@ def witness(catalog, family, f):
         q = f.number(trial["workload"]["prompt"])
         f.check(f"({q}+{y}-1)/{y} < ({q}+{x}-1)/{x}")
     if trial["objective"] == "adaptive":
+        from .program import demonstrations
+
+        call = family.calls[0]
+        for example, point in demonstrations(family, trial):
+            bound = f.literal_row(point)
+            f.domain(family.domain, bound)
+            remaining, budget, pressure, position, *controls = example.inputs
+            for name, value in zip(call.algorithm.inputs, controls, strict=True):
+                f.check(f"{f.term(call.args['@' + name], bound)} == {f.number(value)}")
+            for field in ("tokens", "quantum"):
+                if field in call.args:
+                    f.check(f"{f.term(call.args[field], bound)} == {f.number(budget)}")
+            f.check(f"0 < {f.number(pressure)} && 0 < {f.number(position)}")
+            f.check(
+                f"0 < {f.number(example.result)} && {f.number(example.result)} <= {f.number(min(budget, remaining))}"
+            )
         for k, t in before.calls[0].args.items():
             f.check(f"{f.term(t, old)} == {f.term(family.calls[0].args[k], new)}")
 
 
-def emit(catalog, selected):
+def emit(catalog, selected, *, admission=None):
     atoms = {}
     code = ["#![never_panics]"]
     entry = []
@@ -197,6 +213,10 @@ def emit(catalog, selected):
         code.append(concrete.body(f"instance_{i}"))
         args = ", ".join(default[k] for k in names)
         entry.append(f"if !{name}({args}) || !instance_{i}() {{ return 1; }}")
+    if admission is not None:
+        from . import novelty
+
+        novelty.append(catalog, selected, admission, atoms, code, entry)
     body = "\n    ".join([*entry, "0"])
     code.append("#[total]\nfn main() -> u8\n    ensures { result ≡ 0 }\n{\n    " + body + "\n}\n")
     text = "\n\n".join(code)

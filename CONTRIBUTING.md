@@ -73,7 +73,7 @@ evolve community terms
 
 The trial compares the number of host-issued prefill rows for the declared prompt. Actual latency, throughput and memory use require measurement on the chosen callable. Keep those measurements outside Git.
 
-For a direct PR, review the files and read the [sharing terms](framework/evolve/TERMS.md). If you agree and have the necessary rights, copy only the generated files to `library/` and add one line `EVOLVE-Terms: DIGEST` to the PR body. Replace `DIGEST` with the current `sha256:…` value from `evolve community terms`. Keep the branch up to date and mark it ready. This acknowledgement covers the contribution alone. For submission through a configured relay, use [optional community participation](docs/community.md).
+For a direct PR, review the files and read the [sharing terms](framework/evolve/TERMS.md). If you agree and have the necessary rights, copy only the generated files to `library/` and add one line `EVOLVE-Terms: DIGEST` to the PR body. Replace `DIGEST` with the current `sha256:…` value from `evolve community terms`. Keep the branch up to date and mark it ready. Editing the description alone does not retry CI. After correcting missing terms, mark the draft ready or reopen the PR. This acknowledgement covers the contribution alone. For submission through a configured relay, use [optional community participation](docs/community.md).
 
 ## Earn admission
 
@@ -111,6 +111,24 @@ A primitive with selectable work or destinations can carry a `rattle` field. Def
 The result must lie between one and both of `remaining` and `budget`. In a work step `remaining` is the outstanding work, `budget` the grant ceiling, `pressure` the number of rows in this batch and `position` the ticket’s committed token offset plus one. The first chunk of every new request starts at position one. Later chunks use the actual offset. These coordinates never encode the rank of a request in a queue. In placement or migration the first two values are the count of eligible destinations. The result indexes the ordered eligible choices starting at one. For placement the position input is prompt length. For handoff it is the committed token count. Pressure measures the number of active requests at that scope. A transfer excludes its source. The existing policy supplies the preferred first option.
 
 Use objective `adaptive` and compare identical static controls. Supply positive integers `remaining`, `position`, `first`, `second`, `first_result` and `second_result` in `trial.workload`. The last four fields give two increasing loads and distinct expected results. The gate checks the selected point, searches for an observable change for each program parameter, then requires those witnesses and the general bounds from Rattle. The reference exercise executes the compiled program. A new trusted effect or a language extension belongs in framework review.
+
+An adaptive trial can also use `workload.points` for decisions driven by other input combinations. Include two to sixteen distinct operating points. At least two decisions must differ where the static implementation would make the same choice. A direct or single-row work step has pressure one. If needed, give `workload.alternatives` mapping an input parameter name to another legal value which changes the decision on one of those points. All other settings stay fixed.
+
+```json
+{
+  "points": [
+    {"remaining": 4, "position": 128, "pressure": 3, "result": 1},
+    {"remaining": 4, "position": 4096, "pressure": 3, "result": 2}
+  ],
+  "alternatives": {"threshold": 8192}
+}
+```
+
+For example, a route can bind `threshold` with default 1024 and use `if position > threshold && remaining > 1 && budget > 1 { 2 } else { 1 }`. Measure the checked program with `evolve benchmark --trial NAME --candidate FILE --programs DIR --programs-id DIGEST --prompt '[1,2,3]' --concurrency 4`. Supply a representative prompt and concurrency for the deployment. These measurement inputs come from the operator.
+
+## Coordinate concurrent submissions
+
+Keep each branch current with `main`. The verification receipt binds one base and one head. A landed contribution changes the base for other branches. Refresh each affected branch, resolve any duplicated proposals through search, and let CI recheck. Group related records into one bounded batch when possible. Each record still needs an independent gain. Submit only work covered by the contributor’s acknowledgement.
 
 ## Work offline
 

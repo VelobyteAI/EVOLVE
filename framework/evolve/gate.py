@@ -132,17 +132,17 @@ def evaluate(repo, base, candidate, *, output=None, reference_test=False):
         catalog, result = classify(repo, base, candidate)
     except Review as exc:
         return dict(decision="framework-review", candidate=candidate, base=base, reason=str(exc))
-    evidence = check(
-        catalog,
+    options = dict(
         keys=result["additions"],
         output=output,
-        machine=True,
         admission=(result["previous"], result["gains"]),
     )
     if reference_test:
-        from .probe import exercise
+        from .probe import verified
 
-        result["reference"] = exercise(catalog, result["additions"])
+        evidence, result["reference"] = verified(catalog, **options)
+    else:
+        evidence = check(catalog, machine=True, **options)
     return dict(decision="library-pass", **result, evidence=evidence)
 
 

@@ -2,6 +2,10 @@
 
 The default branch is `main`. Keep a proposal current and mark it ready after following [Contributing](../CONTRIBUTING.md). Submit additions only. A protected change, edited historical package, mixed diff or dependency outside the checked budget cannot enter the automatic lane.
 
+## Trigger a check
+
+Open, update, reopen or mark the PR ready to run verification. GitHub Actions dispatches the required jobs to Graphide. New pushes cancel obsolete verification runs for the same PR. Edits to the description or title do not trigger builds. If an acknowledgement was missing, correct the body and reopen the PR or mark it ready. Publication reads the current terms again.
+
 ## Decision sequence
 
 1. The read-only `verify` job loads the protected base and reads the proposed merge tree as Git objects. The cheap checks cover path, mode, extent, canonical bytes, identity, syntax, terms, constraints, reachability and gain. A rejected library proposal stops before proof setup. A framework change goes through `make lint` and its own isolated tests.

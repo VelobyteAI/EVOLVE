@@ -89,6 +89,27 @@ class Nested(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(control.stats[new.id]["requests"], 1)
         self.assertFalse(self.inner.live or self.outer.live or any(p.live for p in self.members))
 
+    async def test_refine_rechecks_historical_groups_on_new_snapshot(self):
+        from evolve.runtime.installation import load, refine
+
+        from tests.test_library import fixed
+
+        _, selected = self.points()
+        newer = self.catalog.extend([fixed("unrelated", 763)])
+        with tempfile.TemporaryDirectory() as folder:
+            key = pin(folder, self.catalog, selected, self.providers)
+            _, historical = load(folder, key, self.providers, execution_only=True)
+            current = refine(
+                newer, historical, context=capabilities(self.providers), providers=self.providers
+            )
+            self.assertTrue(all(p.snapshot == newer.id for _, p in current.walk()))
+            async with Fleet(newer, self.providers, current) as service:
+                result = await service.generate([7, 2], limit=6)
+            async with reopen(folder, key, self.providers) as service:
+                self.assertEqual(await service.generate([7, 2], limit=6), result)
+                self.assertEqual(service.plan.id, selected.id)
+        self.assertEqual(self.inner.stats["transfers"], 2)
+
     async def test_projected_pin_includes_every_nested_choice(self):
         _, selected = self.points()
         with tempfile.TemporaryDirectory() as folder:

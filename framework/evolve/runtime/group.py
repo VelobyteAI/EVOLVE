@@ -39,6 +39,10 @@ def leaves(provider):
 class Group:
     def __init__(self, catalog, members, plan=None, *, controller=None):
         self.members = tuple(members)
+        self.request_limit = min(
+            (p.request_limit for p in self.members if getattr(p, "request_limit", None) is not None),
+            default=None,
+        )
         self.state_capacity = tuple(
             replace(value, overlap=value.overlap + 1) for p in self.members for value in limits(p)
         )

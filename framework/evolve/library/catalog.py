@@ -22,9 +22,10 @@ def _trial(family, raw, families, basis):
     )
     workload = raw["workload"]
     require(isinstance(workload, dict) and 0 < len(workload) <= 32, "Supply a workload witness")
-    for field, value in workload.items():
-        symbol(field)
-        integer(value, minimum=1)
+    if raw["objective"] != "adaptive":
+        for field, value in workload.items():
+            symbol(field)
+            integer(value, minimum=1)
     a = baseline.bind(raw["baseline_parameters"])
     b = family.bind(raw["parameters"])
     require(a != b, "Trial does not change the realization")

@@ -74,7 +74,7 @@ async def _exercise(catalog, keys, controller=None):
     return dict(prompt=identity(PROMPT), tokens=LIMIT, samples=rows)
 
 
-async def _checked(catalog, keys, table):
+async def _checked(catalog, keys, table, built=None):
     from contextlib import AsyncExitStack
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -94,15 +94,26 @@ async def _checked(catalog, keys, table):
             raise ValueError("Missing proof controller")
         engine = policy
         if table:
-            folder = Path(stack.enter_context(TemporaryDirectory())) / "programs"
-            release = compile_set(table, folder)
-            engine = await stack.enter_async_context(Programs(folder, identity(release), policy=policy))
+            if built is None:
+                folder = Path(stack.enter_context(TemporaryDirectory())) / "programs"
+                release_id = identity(compile_set(table, folder))
+            else:
+                folder, release_id = built
+            engine = await stack.enter_async_context(Programs(folder, release_id, policy=policy))
+            require(engine.channels.keys() == table.keys(), "Wrong decision program set")
+            for program, _ in table.values():
+                engine.authorize(program)
             await engine.exercise()
-            before = sum(c.used for c in engine.channels.values())
+            before = {key: c.used for key, c in engine.channels.items()}
         row = await _exercise(catalog, keys, engine)
         if table:
-            actual = sum(c.used for c in engine.channels.values()) - before
-            row["programs"] = dict(release=identity(release), witnesses=before, executions=actual)
+            counts = {key: c.used - before[key] for key, c in engine.channels.items()}
+            row["programs"] = dict(
+                release=release_id,
+                witnesses=sum(before.values()),
+                executions=sum(counts.values()),
+                by_program={k: dict(witnesses=before[k], executions=v) for k, v in counts.items()},
+            )
         if policy:
             row["controller"] = dict(id=policy.id, checked=policy.checked, kit=kit)
         return row
@@ -113,3 +124,24 @@ def exercise(catalog, keys):
 
     keys = tuple(keys)
     return asyncio.run(_checked(catalog, keys, programs(catalog, keys)))
+
+
+def verified(catalog, *, keys=None, admission=None, output=None):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from .formal.check import check
+    from .formal.rattle import programs
+
+    selected = None if keys is None else tuple(keys)
+    with TemporaryDirectory() as tmp:
+        root = Path(output) if output is not None else Path(tmp) / "proof"
+        proof = check(catalog, keys=selected, output=root, machine=True, admission=admission)
+        checked = proof["checked"]
+        built = (root / "rattle", proof.get("programs_id"))
+        report = asyncio.run(_checked(catalog, checked, programs(catalog, checked), built))
+        if admission is not None:
+            from .formal.attest import execution
+
+            execution(proof, report)
+        return proof, report

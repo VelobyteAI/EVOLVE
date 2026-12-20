@@ -46,8 +46,11 @@ def binding(args, spec):
 
 
 def protect(app, host, token_env):
-    local = ipaddress.ip_address(host).is_loopback
     if not token_env:
+        try:
+            local = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            local = False
         require(local, "Network listeners require --token-env and TLS termination at your ingress")
         return app
     token = os.environ.get(token_env, "")

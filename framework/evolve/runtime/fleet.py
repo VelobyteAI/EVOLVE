@@ -79,6 +79,9 @@ class Fleet:
             for i in self.instances
             if i.available and i.index != exclude and (extent is None or self.ledger.fits(i.index, extent))
         ]
+        return self._prefer(prompt, selection, options)
+
+    def _prefer(self, prompt, selection, options):
         if not options:
             raise Busy("No eligible instance")
         if selection.policy == "least_loaded":
@@ -134,7 +137,7 @@ class Fleet:
         stream = Stream(next(self._sequence), limit, self.cancel)
         item = Request(stream, worker.index, prompt, limit, frozenset(stop))
         item.assignment = self.current
-        self.ledger.reserve(item)
+        self.ledger.reserve(item, self.instances)
         if self.control:
             self.control.begin(item)
         if self.controller:
@@ -187,6 +190,7 @@ class Fleet:
         require(
             item.owner != destination and self.instances[destination].available, "Ineligible destination"
         )
+        self.ledger.bind(item, destination, moving=True)
         item.next_owner = destination
 
     def handoff(self, item):
@@ -199,7 +203,7 @@ class Fleet:
         candidate = None
         destination = None
         try:
-            destination = await routing.destination(self, item, source)
+            destination = await routing.destination(self, item)
             item.next_owner = None
             if not destination.available:
                 raise ServingError("Destination unavailable")

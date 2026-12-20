@@ -1,3 +1,5 @@
+import asyncio
+
 from .request import ServingError
 
 
@@ -10,42 +12,50 @@ async def decision(programs, selection, index, options, preferred, pressure, pos
     return ordered[rank - 1]
 
 
-async def assign(fleet, item, initial):
-    try:
-        members = [w.index for w in fleet.instances if w.available]
-        choice = await decision(
+async def _choose(fleet, item, *, initial=None):
+    moving = initial is None
+    position = item.offset if moving else len(item.prompt)
+
+    def eligible(worker):
+        excluded = item.owner if moving else item.next_owner
+        return worker.index != excluded and worker.available and fleet.ledger.eligible(item, worker.index)
+
+    options = [w for w in fleet.instances if eligible(w)]
+    while options and not item.closed:
+        preferred = initial if initial in options else fleet._prefer(item.prompt, item.assignment, options)
+        index = await decision(
             fleet.programs,
             item.assignment,
-            0,
-            members,
-            initial.index,
+            2 if moving else 0,
+            [w.index for w in options],
+            preferred.index,
             len(fleet._requests),
-            len(item.prompt),
+            position,
         )
+        target = fleet.instances[index]
         if item.closed:
-            fleet.retire(item)
-            return
-        target = fleet.instances[choice]
-        if not target.available:
-            raise ServingError("Selected worker unavailable")
+            break
+        if eligible(target):
+            fleet.ledger.bind(item, index, moving=moving)
+            return target
+        options = [w for w in options if eligible(w)]
+    raise ServingError("Request closed or no eligible worker remains")
+
+
+async def assign(fleet, item, initial):
+    try:
+        target = await _choose(fleet, item, initial=initial)
         if target is not initial:
             initial.load -= 1
             target.load += 1
             item.owner = target.index
         target.offer(item)
-    except Exception as error:
+    except (Exception, asyncio.CancelledError) as error:
         item.end("error", error)
         fleet.retire(item)
 
 
-async def destination(fleet, item, source):
+async def destination(fleet, item):
     if item.next_owner is not None:
         return fleet.instances[item.next_owner]
-    initial = fleet._select(item.prompt, item.assignment, exclude=source.index)
-    if "@program" not in item.assignment.plan.calls[2][1]:
-        return initial
-    options = [w.index for w in fleet.instances if w.available and w is not source]
-    chosen = await decision(
-        fleet.programs, item.assignment, 2, options, initial.index, len(fleet._requests), item.offset
-    )
-    return fleet.instances[chosen]
+    return await _choose(fleet, item)

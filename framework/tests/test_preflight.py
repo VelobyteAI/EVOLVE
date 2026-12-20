@@ -48,6 +48,13 @@ class SourcePolicy(unittest.TestCase):
         root = Path(__file__).parents[2] / ".github/workflows"
         report = (root / "verify.yml").read_text()
         bot = (root / "admit.yml").read_text()
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", report)
+        self.assertNotIn("edited", report.split("jobs:")[0])
+        self.assertIn("github.event.pull_request.number || github.run_id", report)
+        self.assertIn("cancel-in-progress: true", report)
+        for workflow in (report, bot):
+            runners = [x.strip() for x in workflow.splitlines() if x.strip().startswith("runs-on:")]
+            self.assertEqual(runners, ["runs-on: graphide"] * 2)
         self.assertLess(report.index("--preflight"), report.index("tools/lean.sh"))
         self.assertLess(report.index("make lint"), report.rindex("tools/lean.sh"))
         self.assertLess(bot.index("PREFLIGHT:"), bot.index("tools/lean.sh"))

@@ -54,9 +54,16 @@ def bind(catalog, providers, entry, *, prompt=None, limit=8, concurrency=None, p
     witness = catalog.get(family.id).get("trial")
     require(witness, "No declared trial for this entry")
     workload = witness["workload"]
-    require(set(workload) == {"batch", "prompt"}, "Expected a batch and prompt length for this runner")
-    batch, length = workload["batch"], workload["prompt"]
-    require(concurrency is None or concurrency == batch, "Concurrency disagrees with the trial")
+    if witness["objective"] == "adaptive":
+        require(
+            type(prompt) in (tuple, list) and prompt and concurrency is not None,
+            "Choose a prompt and concurrency to measure a decision program",
+        )
+        batch, length = concurrency, len(prompt)
+    else:
+        require(set(workload) == {"batch", "prompt"}, "Expected a batch and prompt length for this runner")
+        batch, length = workload["batch"], workload["prompt"]
+        require(concurrency is None or concurrency == batch, "Concurrency disagrees with the trial")
     spec = providers[0].contract
     integer(batch, minimum=1, maximum=65536)
     integer(limit, minimum=1, maximum=spec.context)

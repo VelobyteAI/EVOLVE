@@ -87,7 +87,7 @@ def prove(target, directory="."):
         return None
     require(result["decision"] == "library-pass", "Not admitted")
     proof = result["evidence"]
-    from evolve.formal.attest import verify
+    from evolve.formal.attest import execution, verify
 
     verify(proof, os.environ.get("EVOLVE_RATTLE_SDK_ID"))
     require(result["checker"] == target["checker"], "Checker mismatch")
@@ -98,12 +98,7 @@ def prove(target, directory="."):
         proof["admission"] == dict(previous=result["previous"], gains=result["gains"]), "Missing gain proof"
     )
     require(result["reference"]["samples"] and proof["obligations"] > 0, "Empty evidence")
-    if "programs" in proof:
-        exercised = result["reference"].get("programs", {})
-        require(
-            exercised.get("release") == proof.get("programs_id") and exercised.get("executions", 0) > 0,
-            "No serving evidence for the selected program",
-        )
+    execution(proof, result["reference"])
     if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run":
         controller = result["reference"].get("controller", {})
         require(

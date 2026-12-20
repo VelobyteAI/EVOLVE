@@ -116,17 +116,17 @@ def check(
         checked=selected,
         files=files,
     )
-    if machine:
-        from .attest import certify, verify
-
-        receipt["antt"] = certify(catalog, selected, output, files)
-        verify(receipt)
     if native:
         receipt["programs"] = native
         receipt["programs_id"] = identity(native)
     if admission is not None:
         previous, gains = admission
         receipt["admission"] = {"previous": previous, "gains": gains}
+    if machine:
+        from .attest import certify, verify
+
+        receipt["antt"] = certify(catalog, selected, output, files, admission=receipt.get("admission"))
+        verify(receipt)
     if output is not None:
         (output / "receipt.json").write_bytes(canonical(receipt) + b"\n")
     return receipt

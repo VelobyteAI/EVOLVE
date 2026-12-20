@@ -104,8 +104,6 @@ def _trial(before, family, trial):
         from .formal.program import examples
 
         witnesses = examples(family, trial)
-        if family.pattern[0] in ("prefill", "decode"):
-            require("batch.one" not in family.needs, "Unreachable adaptive witness")
         return dict(
             kind="adaptive",
             baseline=baseline,
