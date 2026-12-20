@@ -2,16 +2,17 @@ from .catalog import Catalog
 from .data import BudgetExceeded, Conflict, Invalid, identity
 from .domain import Domain, Parameter
 from .index import Choice, Offer, Plan, Search
-from .kernel import PIPELINE, Basis, Primitive, serving
+from .kernel import Basis, Decision, Primitive
+from .sequence import serving
 from .store import Store, export, restore
 
 __all__ = [
-    "PIPELINE",
     "Basis",
     "BudgetExceeded",
     "Catalog",
     "Choice",
     "Conflict",
+    "Decision",
     "Domain",
     "Invalid",
     "Offer",

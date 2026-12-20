@@ -4,7 +4,7 @@ import os
 from contextlib import nullcontext
 
 import torch
-from evolve.library import PIPELINE, Catalog
+from evolve.library import Catalog
 from evolve.providers.models import tiny
 from evolve.runtime.controller import Rattle
 from evolve.runtime.fleet import Fleet, capabilities
@@ -55,7 +55,7 @@ async def verify():
                 search.choice("migrate", {"encoding": mode}),
                 search.choice("generation"),
             ]
-            plan = search.compose(PIPELINE, choices, context=capabilities([cpu, gpu]))
+            plan = search.compose(library.basis.entry, choices, context=capabilities([cpu, gpu]))
             async with Fleet(library, [cpu, gpu], plan, controller=policy) as fleet:
                 result = await asyncio.gather(*(fleet.generate(prompt, limit=10) for prompt in inputs))
                 assert result == expected, (result, expected)

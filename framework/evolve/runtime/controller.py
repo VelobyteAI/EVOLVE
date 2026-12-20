@@ -132,12 +132,12 @@ class Rattle:
                 decisions.extend(self.admission(item, spec.context))
             if row.prompt:
                 budget = item.assignment.chunk if item.assignment else chunk
-                if item.assignment and "@program" in item.assignment.plan.calls[1][1]:
+                if item.assignment and "@program" in item.assignment.plan.parameters("prefill"):
                     budget = len(row.prompt)
                 decisions.append(((1, len(item.prompt) - row.ticket.offset, budget), len(row.prompt)))
             else:
                 budget = item.assignment.quantum if item.assignment else quantum
-                if item.assignment and "@program" in item.assignment.plan.calls[3][1]:
+                if item.assignment and "@program" in item.assignment.plan.parameters("decode"):
                     budget = row.grant
                 decisions.append(((1, item.limit - item.generated, budget), row.grant))
         await self.check(decisions)

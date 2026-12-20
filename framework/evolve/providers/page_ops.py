@@ -19,17 +19,16 @@ class Frame:
     slots: object
     table: object
     width: int
+    private: tuple = ()
 
     def load(self, other):
+        for a, b in zip(self.private, other.private, strict=True):
+            a.copy_(b)
         for name in ("ids", "positions", "lengths", "slots", "table"):
             getattr(self, name).copy_(getattr(other, name))
 
 
 def attend(layer, q, k, v, mask, **opts):
-    import torch
-    from vllm import _custom_ops as ops
-    from vllm.v1.attention.ops.triton_unified_attention import unified_attention
-
     worker, frame, seen = FRAME.get()
     require(
         layer is worker.layers[len(seen)]
@@ -56,34 +55,15 @@ def attend(layer, q, k, v, mask, **opts):
     seen.append(layer)
     q, k, v = [t[0].transpose(0, 1).contiguous() for t in (q, k, v)]
     keys, values = worker.arena[idx : idx + 2]
-    ops.reshape_and_cache_flash(k, v, keys, values, frame.slots, "auto", worker.scale, worker.scale)
-    out = torch.empty_like(q)
-    unified_attention(
-        q=q,
-        k=keys,
-        v=values,
-        out=out,
-        cu_seqlens_q=frame.starts,
-        max_seqlen_q=frame.width,
-        seqused_k=frame.lengths,
-        max_seqlen_k=worker.contract.context,
-        softmax_scale=opts["scaling"],
-        causal=True,
-        window_size=(-1, -1),
-        block_table=frame.table,
-        softcap=0,
-        q_descale=None,
-        k_descale=None,
-        v_descale=None,
-    )
+    out = worker.kernel.apply(worker, frame, q, k, v, keys, values, opts["scaling"])
     return out.unsqueeze(0), None
 
 
 def install(target):
     import torch
     from transformers import AttentionInterface
-    from vllm import _version
 
+    worker_revision = target.kernel.revision()
     net = target.module.inner
     require(
         target.device.startswith("cuda") and target.dtype in (torch.bfloat16, torch.float16),
@@ -91,7 +71,7 @@ def install(target):
     )
     require(target.shape[2] in (64, 128, 256) and target.last_only, "Unsupported head or logits contract")
     require(
-        version("vllm") == "0.34.0" and version("transformers") == "5.22.2",
+        version("transformers") == "5.22.2",
         "Use the qualified paged kernel versions",
     )
     require(
@@ -111,7 +91,7 @@ def install(target):
         AttentionInterface.register(KERNEL, attend)
         net.set_attn_implementation(KERNEL)
         require(net.config._attn_implementation == KERNEL, "Attention adapter unavailable")
-    toolchain = dict(vllm=version("vllm"), source=_version.__commit_id__, triton=version("triton"))
+    toolchain = worker_revision
     return layers, toolchain
 
 

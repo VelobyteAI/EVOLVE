@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from ..admission import _cuts, _shape
+from ..admission import cuts, shape, sizes
 from ..library.data import MAX_BYTES, BudgetExceeded, identity, require
-from ..library.manifest import package_bytes
 from ..library.relations import Classes
 from . import emit, ground
 
@@ -34,7 +33,7 @@ def _point(family, old, point):
     yield f"theorem point_{family.id[7:]} : {goal} := by decide\n"
 
     fixed = []
-    for previous in old.get(_shape(family), []):
+    for previous in old.get(shape(family), []):
         if not previous.needs <= family.needs:
             continue
         coordinates = previous.coordinates()
@@ -56,8 +55,8 @@ def _cuts_or_merge(catalog, family, gain):
         actual = sorted(_id(k) for k in origins if catalog.presets[k].right == family.id)
         yield f"theorem joined_{family.id[7:]} : 2 ≤ ({actual} : List Nat).eraseDups.length := by decide\n"
     else:
-        after = sorted(_cuts(catalog, family))
-        before = sorted({i for key in origins for i in _cuts(catalog, catalog.family(key))})
+        after = sorted(cuts(catalog, family))
+        before = sorted({i for key in origins for i in cuts(catalog, catalog.family(key))})
         cut = gain["cuts"][0]
         yield (
             f"theorem decomposed_{family.id[7:]} : {cut} ∈ ({after} : List Nat) ∧ "
@@ -75,7 +74,7 @@ def _equalities(catalog, selected):
         if k in catalog.relations and catalog.relations[k].kind == "equal"
     ]
     for edge in sorted(extra, key=lambda e: (len(e.when), e.id)):
-        facts = edge.when | (catalog.family(edge.left).needs & catalog.basis.ambient)
+        facts = edge.when | catalog.basis.environment(catalog.family(edge.left).needs)
         scope = [e for e in known if e.when <= facts]
         classes = Classes(scope, facts)
         left = classes.root(edge.left)
@@ -96,10 +95,9 @@ def _equalities(catalog, selected):
 def _goals(catalog, selected, gains):
     from ..admission import MAX_ADDITIONS, MAX_AUTO_BYTES, MAX_AUTO_RECORDS, MAX_TOTAL
 
-    sizes = [len(package_bytes(catalog.get(key))) for key in sorted(selected)]
-    yield f"theorem batch : Admission.fits {MAX_ADDITIONS} {MAX_BYTES} {MAX_TOTAL} {sizes} = true := by decide\n"
-    prior = [len(body) for key, body in catalog.objects.items() if key not in selected]
-    batch = [len(catalog.objects[key]) for key in sorted(selected)]
+    batch = sizes(catalog, sorted(selected))
+    yield f"theorem batch : Admission.fits {MAX_ADDITIONS} {MAX_BYTES} {MAX_TOTAL} {batch} = true := by decide\n"
+    prior = sizes(catalog, catalog.objects.keys() - selected)
     yield (
         f"theorem capacity : {len(prior)} + ({batch} : List Nat).length ≤ {MAX_AUTO_RECORDS} ∧ "
         f"{sum(prior)} + ({batch} : List Nat).sum ≤ {MAX_AUTO_BYTES} := by decide\n"
@@ -107,7 +105,7 @@ def _goals(catalog, selected, gains):
     yield from _equalities(catalog, selected)
     old = {}
     for family in _prior(catalog, selected):
-        old.setdefault(_shape(family), []).append(family)
+        old.setdefault(shape(family), []).append(family)
     for key in sorted(selected & catalog.families.keys()):
         family, gain = catalog.family(key), gains[key]
         kind = gain["kind"]
@@ -116,11 +114,16 @@ def _goals(catalog, selected, gains):
         else:
             if kind == "component":
                 user = catalog.family(gain["used_by"])
+                require(user.id in selected, "Component consumer must be part of this contribution")
+                yield (
+                    f"theorem proper_{key[7:]} : 0 < {len(family.calls)} ∧ "
+                    f"{len(family.calls)} < {len(user.calls)} := by decide\n"
+                )
                 members = sorted(map(_id, user.dependencies))
                 yield f"theorem used_{key[7:]} : {_id(key)} ∈ ({members} : List Nat) := by decide\n"
             trial = catalog.get(key).get("trial")
             yield from _point(family, old, trial["parameters"] if trial else {})
-        old.setdefault(_shape(family), []).append(family)
+        old.setdefault(shape(family), []).append(family)
 
 
 def script(catalog, keys, previous, gains, *, budget=2_000_000):

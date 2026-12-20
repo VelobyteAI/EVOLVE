@@ -2,21 +2,7 @@ import re
 from pathlib import Path
 
 from ..library.data import identity, require
-
-
-def scan_model():
-    import torch
-
-    class Scan(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.embed = torch.nn.Embedding(64, 16)
-            self.head = torch.nn.Linear(16, 64)
-
-        def forward(self, ids):
-            return self.head(torch.tanh(self.embed(ids).cumsum(1)))
-
-    return Scan()
+from ..vendor.examples import EXAMPLES, TENSOR
 
 
 def wrap(model):
@@ -33,28 +19,13 @@ def wrap(model):
     return CausalLogits(model)
 
 
-def example(name="tiny-llama", *, seed=13):
+def example(name=TENSOR, *, seed=13):
     import torch
 
+    require(name in EXAMPLES and EXAMPLES[name].load, "Select a tensor example")
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(seed)
-        if name == "tiny-scan":
-            return scan_model().eval()
-        require(name == "tiny-llama", "Use tiny-llama or tiny-scan")
-        from transformers import AutoModelForCausalLM, LlamaConfig
-
-        config = LlamaConfig(
-            vocab_size=64,
-            hidden_size=32,
-            intermediate_size=64,
-            num_hidden_layers=1,
-            num_attention_heads=2,
-            num_key_value_heads=1,
-            max_position_embeddings=256,
-            use_cache=False,
-            attn_implementation="eager",
-        )
-        return wrap(AutoModelForCausalLM.from_config(config)).eval()
+        return EXAMPLES[name].load(wrap).eval()
 
 
 def load_transformer(source, *, revision, offline=True, attention="eager"):
@@ -143,21 +114,44 @@ def from_transformers(
     )
 
 
-def tiny(name="tiny-llama", *, device="cpu", seed=13, capacity=8, context=128, **options):
-    require(context <= 256, "Example context exceeds model limit")
-    require(name == "tiny-llama" or options.get("cache", "prefix") == "prefix", "Scan uses prefix state")
-    if name == "tiny-state":
-        from .stateful import example as recurrent
+class ExampleFactory:
+    def __init__(self, name, seed):
+        self.name = name
+        self.seed = seed
+
+    def recurrence(self, options):
+        from .reference import Reference
+
+        return Reference(**options)
+
+    def recurrent(self, module, initial, options):
+        from .stateful import StatefulStep
 
         options.pop("cache", None)
-        return recurrent(seed=seed, device=device, capacity=capacity, context=context, **options)
-    return _target(
-        example(name, seed=seed),
-        name=name,
-        revision=f"example-v1-{seed}",
-        device=device,
-        vocabulary=64,
-        context=context,
-        capacity=capacity,
-        **options,
-    )
+        return StatefulStep(
+            module, initial, name=self.name, revision=f"recurrent-v1-{self.seed}", vocabulary=64, **options
+        )
+
+    def logits(self, options):
+        return _target(
+            example(self.name, seed=self.seed),
+            name=self.name,
+            revision=f"example-v1-{self.seed}",
+            vocabulary=64,
+            **options,
+        )
+
+
+def tiny(name=TENSOR, *, device="cpu", seed=13, capacity=None, context=None, **options):
+    require(name in EXAMPLES, "Unknown example")
+    member = EXAMPLES[name]
+    if member.cpu_only:
+        require(device == "cpu" and not options.get("capture"), "Use the host implementation")
+        options.pop("capture", None)
+    else:
+        options["device"] = device
+        require(context is None or context <= 256, "Example context exceeds model limit")
+    require(member.cache or options.get("cache", "prefix") == "prefix", "Example uses prefix state")
+    options["capacity"] = member.capacity if capacity is None else capacity
+    options["context"] = member.context if context is None else context
+    return member.bind(ExampleFactory(name, seed), options)

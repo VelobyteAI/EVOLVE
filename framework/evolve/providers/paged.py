@@ -5,6 +5,7 @@ from dataclasses import replace
 from threading import Lock
 
 from ..library.data import identity, integer, require
+from ..observation import probes
 from ..runtime.capacity import Capacity
 from ..runtime.contract import State
 from . import page_ops
@@ -17,9 +18,14 @@ ALLOCATED = ContextVar("allocated")
 
 
 class PagedStep(BatchedStep):
-    def __init__(self, *args, page_count, page_tokens, graph_entries=0, **kwargs):
+    def __init__(self, *args, page_count, page_tokens, graph_entries=0, page_backend=None, **kwargs):
         require(not kwargs.get("capture"), "Capture the source before attaching paged attention")
         super().__init__(*args, **kwargs)
+        from ..vendor.kernels import BACKENDS, choices
+
+        self.kernel_id = choices()[0] if page_backend is None else page_backend
+        require(self.kernel_id in BACKENDS, "Unknown paged kernel")
+        self.kernel = BACKENDS[self.kernel_id]
         self.layers, self.backend = page_ops.install(self)
         require(page_tokens in (16, 32, 64), "Unsupported page width")
         self.width_tokens = page_tokens
@@ -42,8 +48,17 @@ class PagedStep(BatchedStep):
                 ),
                 State("pages", "leases", lifetime="model", transfer="local"),
             ),
-            version=identity([self.contract.version, self.backend, page_tokens]),
-            transfer_format=identity(["paged.v1", self.shape, str(self.dtype), sys.byteorder]),
+            transfer_format=identity(
+                [
+                    "paged.v1",
+                    self.kernel_id,
+                    self.backend,
+                    page_tokens,
+                    self.shape,
+                    str(self.dtype),
+                    sys.byteorder,
+                ]
+            ),
         )
         self.allocate()
 
@@ -125,7 +140,7 @@ class PagedStep(BatchedStep):
         self.arena.index_fill_(1, tensor(fresh), 0)
         for target, source in copies:
             self.arena[:, target].copy_(self.arena[:, source])
-        return page_ops.Frame(
+        frame = page_ops.Frame(
             tensor([ids]),
             tensor([positions]),
             tensor(gather),
@@ -136,12 +151,19 @@ class PagedStep(BatchedStep):
             max(map(len, inputs)),
         )
 
+        history = [lease.length - len(tokens) for lease, tokens in zip(leases, inputs, strict=True)]
+        frame.private = self.kernel.prepare(self, frame, history)
+        return frame
+
     def _batch(self, states, inputs):
         import torch
 
         leases = []
         with torch.cuda.device(self.device):
+            begin = probes.now()
             frame = self._frame(states, inputs, leases)
+            probes.mark(10, begin, value=frame.ids.numel())
+            begin = probes.now()
             count = len(states)
             if self.keep_graphs and frame.width == 1 and all(states):
                 if count not in self.graphs:
@@ -156,7 +178,10 @@ class PagedStep(BatchedStep):
                 self.replay_rows += count
             else:
                 tokens = page_ops.execute(self, frame)
+            probes.mark(9, begin)
+            begin = probes.now()
             values = tokens.cpu().tolist()
+            probes.mark(11, begin, value=len(values))
         active = ALLOCATED.get()
         for state in states:
             if state is not None and state.tensors in active:
@@ -239,5 +264,6 @@ class PagedStep(BatchedStep):
             "page_count": self.pool.count,
             "page_tokens": self.width_tokens,
             "backend": self.backend,
+            "kernel": self.kernel_id,
             "graph_entries": self.keep_graphs,
         }

@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from ..library.data import integer, require
 from .capacity import Capacity, describe
 from .contract import Contract, Outcome, State, Ticket
-from .request import ServingError
+from .request import Busy, ServingError
 from .transfer import Transfer
 from .wire import PROTOCOL, frame, size
 
@@ -39,6 +39,7 @@ class Remote:
         instance.device = header["device"]
         instance.binding = header["binding"]
         instance.state_capacity = tuple(Capacity(**row) for row in header.get("state_capacity", ()))
+        instance.request_limit = integer(header.get("max_requests", 65536), minimum=1, maximum=65536)
         instance.runtime = header["runtime"]
         return instance
 
@@ -49,6 +50,7 @@ class Remote:
             "runtime": self.runtime,
             "worker": self.binding,
             "state_capacity": describe(self),
+            "max_requests": self.request_limit,
         }
 
     async def exchange(self, operation, payload=None, **fields):
@@ -74,6 +76,8 @@ class Remote:
                     header = await self.reader.readexactly(4)
                     data = await self.reader.readexactly(size(header))
                     result = json.loads(data)
+                    if result == {"busy": True}:
+                        raise Busy("Worker has no free request slots")
                     if "error" in result:
                         raise ServingError(result["error"])
                     if operation == "export_packet":
@@ -90,6 +94,8 @@ class Remote:
                         )
                         return await self.reader.readexactly(length)
                     return result["value"]
+            except Busy:
+                raise
             except BaseException:
                 self.closed = True
                 self.writer.close()

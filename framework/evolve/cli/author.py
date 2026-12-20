@@ -57,10 +57,14 @@ def validate(args, catalog):
     if args.formal or args.proof_out:
         keys = summary["gains"].keys() if args.admission else None
         admission = (catalog.id, summary["gains"]) if args.admission else None
-        summary["formal"] = check(
-            result, keys=keys, output=args.proof_out, admission=admission, machine=True
-        )
-    if args.reference_test:
+        options = dict(keys=keys, output=args.proof_out, admission=admission)
+        if args.reference_test:
+            from ..probe import verified
+
+            summary["formal"], summary["reference"] = verified(result, **options)
+        else:
+            summary["formal"] = check(result, machine=True, **options)
+    elif args.reference_test:
         from ..probe import exercise
 
         keys = summary["gains"].keys() if args.admission else result.objects.keys()
@@ -112,8 +116,8 @@ def records(paths):
 
 def _admit(args, catalog, *, commit):
     from ..admission import Review, assess
-    from ..probe import exercise
-    from .community import share
+    from ..participation.outbox import share
+    from ..probe import verified
 
     additions = records(args.files)
     updated = catalog.extend(additions)
@@ -121,10 +125,9 @@ def _admit(args, catalog, *, commit):
         gains = assess(catalog, updated)
     except Review as exc:
         raise ValueError(f"Requires review: {exc}") from exc
-    evidence = check(updated, keys=gains, admission=(catalog.id, gains), machine=True)
-    executed = exercise(updated, gains)
+    evidence, executed = verified(updated, keys=gains, admission=(catalog.id, gains))
     if commit:
-        saved = Store(args.store)._commit(catalog, updated)
+        saved = Store(args.store).publish(additions, expected=catalog.id, previous=catalog)
         require(saved.id == updated.id, "Unexpected publication identity")
 
     def submission():

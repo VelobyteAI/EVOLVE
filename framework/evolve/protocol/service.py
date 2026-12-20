@@ -3,6 +3,7 @@ import time
 from uuid import uuid4
 
 from ..library.data import require
+from ..observation import probes
 from ..runtime.completion import complete
 from ..runtime.http import Application, body, disconnect_guard, json_reply, start, write
 from ..runtime.request import Busy, ServingError
@@ -126,13 +127,17 @@ class Reply:
 
     async def respond(self, decode, stream, send):
         if self.req.stream:
+            stream.link_steps = probes.active
             await start(send, 200, b"text/event-stream")
             if self.req.chat:
                 await event(send, self.format(begin=True))
         try:
             async for token in stream:
                 self.count += 1
+                begin = probes.now()
                 await self.emit(send, self.stops.push(decode(token)))
+                if self.req.stream:
+                    probes.mark(5, begin, stream.id, step=stream.step)
                 if self.stops.hit:
                     stream.cancel()
                     break

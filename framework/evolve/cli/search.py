@@ -1,14 +1,13 @@
 import json
 from itertools import islice
 
-from ..library import PIPELINE
 from ..library.data import fields, integer, require
 from ..library.native import trie
 
 
 def add_commands(cmds):
     p = cmds.add_parser("match", help="look up applicable alternatives at a boundary")
-    p.add_argument("program", nargs="*", default=list(PIPELINE))
+    p.add_argument("program", nargs="*", default=[])
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--pending", action="store_true", help="also list alternatives with missing guarantees")
     p.add_argument("--fact", action="append", default=[])
@@ -25,6 +24,7 @@ def add_commands(cmds):
     p = cmds.add_parser("search", help="select complete compositions")
     p.add_argument("--fact", action="append", default=[])
     p.add_argument("--limit", type=int, default=5)
+    p.add_argument("program", nargs="*")
     p.add_argument("--egglog", action="store_true", help="minimize number of placements")
     p.add_argument("--budget", type=int, default=4096)
     p.add_argument("--native")
@@ -51,7 +51,11 @@ def match(args, catalog):
     return [
         o.describe()
         for o in search.match(
-            args.program, start=args.start, facts=args.fact, pending=args.pending, limit=args.limit
+            args.program or catalog.basis.entry,
+            start=args.start,
+            facts=args.fact,
+            pending=args.pending,
+            limit=args.limit,
         )
     ]
 
@@ -70,11 +74,15 @@ def plans(args, catalog):
     if args.egglog:
         from ..library.egg import cheapest
 
-        cost, plan = cheapest(search, PIPELINE, lambda *_: 1, context=args.fact, budget=args.budget)
+        cost, plan = cheapest(
+            search, args.program or catalog.basis.entry, lambda *_: 1, context=args.fact, budget=args.budget
+        )
         return dict(cost=cost, plan=plan.describe())
     return [
         plan.describe()
-        for plan in search.paths(PIPELINE, context=args.fact, limit=args.limit, budget=args.budget)
+        for plan in search.paths(
+            args.program or catalog.basis.entry, context=args.fact, limit=args.limit, budget=args.budget
+        )
     ]
 
 

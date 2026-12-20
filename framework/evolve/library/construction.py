@@ -7,6 +7,7 @@ from . import algorithm, checks
 from .data import fields, frozen, identity, names, reference, require, symbol
 from .domain import Domain, translate
 from .expr import Expr, expression
+from .kernel import Decision
 
 MAX_CALLS = 32
 MAX_TERMS = 2048
@@ -17,6 +18,7 @@ class Call:
     op: str
     args: Mapping[str, Expr]
     algorithm: algorithm.Algorithm | None = None
+    decision: Decision | None = None
 
     def concrete(self, point):
         return {"op": self.op, "args": translate(self.args, point)}
@@ -82,7 +84,9 @@ def _inline(child, args):
         sum(size(v) for v in child.coordinates().values()) <= MAX_TERMS, "Composed expression too large"
     )
     for c in child.calls:
-        yield Call(c.op, frozen({k: v.substitute(args) for k, v in c.args.items()}), c.algorithm)
+        yield Call(
+            c.op, frozen({k: v.substitute(args) for k, v in c.args.items()}), c.algorithm, c.decision
+        )
 
 
 def read_family(key, raw, basis, previous):
@@ -95,7 +99,7 @@ def read_family(key, raw, basis, previous):
     plan = raw["plan"]
     require(type(plan) is list and 0 < len(plan) <= MAX_CALLS, "Invalid plan length")
     needs = set(names(raw.get("requires", [])))
-    require(needs <= basis.ambient, "Unknown context requirement")
+    require(needs == basis.environment(needs), "Unknown context requirement")
     needs_at_input = set()
     last = frozenset()
     dependencies, calls = [], []
@@ -116,14 +120,17 @@ def read_family(key, raw, basis, previous):
             op = symbol(step["op"])
             kernel = basis.primitive(op)
             args = bindings(domain, kernel.controls, step["args"])
-            program, args = algorithm.read(step, domain, args, kernel.transition)
-            nested = [Call(op, args, program)]
+            program, args = algorithm.read(step, domain, args, kernel.decision)
+            nested = [Call(op, args, program, kernel.decision)]
             requires = kernel.needs
             emits = kernel.emits
         if not calls:
             needs_at_input.update(requires)
         else:
-            require(requires <= last | basis.ambient, "Producer does not establish a required local fact")
+            require(
+                requires <= last | basis.environment(requires),
+                "Producer does not establish a required local fact",
+            )
             needs.update(requires - last)
         last = emits
         calls.extend(nested)

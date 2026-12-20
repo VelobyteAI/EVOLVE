@@ -1,114 +1,189 @@
-import unittest
+import io
+import json
+import os
+from contextlib import redirect_stdout
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
 
-from evolve.admission import Review, assess
-from evolve.library import Catalog, Invalid, identity
+from evolve import gate, probe
+from evolve.library import Invalid, identity
+from evolve.library.manifest import package_bytes
+from tools import automerge as bot
 
-from tests import fixture
-from tests.test_library import coverage, fixed
-
-
-def saving(parent, name, size, *, prompt=2048, objective="prompt_steps", **kwargs):
-    trial = dict(
-        baseline=identity(parent),
-        objective=objective,
-        workload=dict(batch=2, prompt=prompt),
-        parameters={},
-        baseline_parameters={},
-    )
-    return fixed(name, size, trial=trial, **kwargs)
+from .support import proposal
 
 
-class Admission(unittest.TestCase):
-    def setUp(self):
-        self.catalog = fixture.original()
-        self.baseline = self.catalog.get(self.catalog.family("prefill.fixed").id)
+def policy():
+    return [
+        {"type": "deletion"},
+        {"type": "non_fast_forward"},
+        {
+            "type": "pull_request",
+            "parameters": dict(
+                require_code_owner_review=True,
+                dismiss_stale_reviews_on_push=True,
+                allowed_merge_methods=["squash"],
+                required_review_thread_resolution=True,
+            ),
+        },
+        {
+            "type": "required_status_checks",
+            "parameters": {
+                "strict_required_status_checks_policy": True,
+                "required_status_checks": [
+                    dict(context=c, integration_id=15368) for c in ("framework", "report")
+                ],
+            },
+        },
+    ]
 
-    def gain(self, *records):
-        return assess(self.catalog, self.catalog.extend(records))
 
-    def test_only_new_work_and_resource_improvement(self):
-        trial = saving(self.baseline, "step", 768)
-        self.assertEqual(self.gain(trial)[identity(trial)]["kind"], "fewer-prompt-steps")
-        for size, prompt in [(2, 2048), (1024, 200), (513, 1024)]:
-            with (
-                self.subTest(size=size, prompt=prompt),
-                self.assertRaisesRegex(Invalid, "did not decrease"),
-            ):
-                self.gain(saving(self.baseline, "short", size, prompt=prompt))
-        with self.assertRaisesRegex(Review, "already selectable"):
-            self.gain(saving(self.baseline, "old", 1024))
-        with self.assertRaisesRegex(Review, "independent evaluation"):
-            self.gain(saving(self.baseline, "unproven", 768, objective="memory"))
-        with self.assertRaises(Review):
-            self.gain(trial, fixed("extra", 944))
+class Trees:
+    def __init__(self, repo):
+        self.repo = repo
+        self.cache = {}
+        gate.git(repo, "init", "--quiet", "--object-format=sha1")
 
-    def test_merge_two_existing_nodes_without_new_code(self):
-        a, b = fixed("a", 320), fixed("b", 640)
-        old = self.catalog.extend([a, b])
-        edge = dict(kind="equal", left=identity(a), right=identity(b))
-        self.assertEqual(assess(old, old.extend([edge]))[identity(edge)]["kind"], "equal")
-
-    def test_new_unconditional_evidence_preserves_older_guarded_claims(self):
-        a, b = fixed("earlier", 37), fixed("later", 38)
-        unconditional = dict(kind="equal", left=identity(a), right=identity(b))
-        narrow = dict(unconditional, when=["batch.one"])
-        before = self.catalog.extend([a, b, narrow])
-        broad = before.extend([unconditional])
-        self.assertEqual(assess(before, broad)[identity(unconditional)]["kind"], "equal")
-        self.assertIn(identity(narrow), broad.objects)
-        self.assertEqual(set(broad.equivalents("earlier")), {identity(a), identity(b)})
-        rebuilt = type(before).empty().extend(reversed(tuple(broad.objects.values())))
-        self.assertEqual(rebuilt.id, broad.id)
-        later = dict(unconditional, when=["cpu"])
-        with self.assertRaisesRegex(Review, "already established"):
-            assess(broad, broad.extend([later]))
-
-    def test_reparametrize_a_family(self):
-        old = self.catalog.get(self.catalog.family("prefill.blocks").id)
-
-        def extended(default):
-            return fixed(
-                "every",
-                "$n",
-                mode="$m",
-                parameters={
-                    "n": dict(min=1, max=65536, default=default),
-                    "m": dict(choices=["direct", "fused"], default="direct"),
-                },
+    def blob(self, body):
+        if body not in self.cache:
+            self.cache[body] = (
+                gate.git(self.repo, "hash-object", "-w", "--stdin", input=body).decode().strip()
             )
+        return self.cache[body]
 
-        def publish(default):
-            wider = extended(default)
-            edge = coverage(old, wider, n=["mul", 64, "$blocks"], m="$choice")
-            return self.gain(wider, edge)[identity(wider)]
+    def group(self, records):
+        lines = "".join(row + "\n" for row in records).encode()
+        return gate.git(self.repo, "mktree", input=lines).decode().strip()
 
-        self.assertEqual(publish(777)["kind"], "generalize")
-        with self.assertRaisesRegex(Review, "already selectable"):
-            publish(512)
+    def tree(self, items, policy=b"approved", extra=()):
+        rows = [
+            f"100644 blob {self.blob(package_bytes(item))}\t{identity(item)[7:]}.json" for item in items
+        ]
+        lib = self.group([*rows, *extra])
+        trusted = self.group([f"100644 blob {self.blob(policy)}\tchecker.py"])
+        return self.group([f"040000 tree {lib}\tlibrary", f"040000 tree {trusted}\tframework"])
 
-    def test_genuine_decomposition(self):
-        a = dict(
-            kind="rewrite",
-            name="a",
-            match=["route"],
-            plan=[dict(op="assign", args=dict(policy="least_loaded"))],
+
+class Admission(TestCase):
+    def test_admit_only_the_bound_addition(self):
+        self.enterContext(redirect_stdout(io.StringIO()))
+        trees = Trees(self.enterContext(TemporaryDirectory()))
+        original, record = proposal()
+        proposed = [*original, record]
+        base, head = trees.tree(original), trees.tree(proposed)
+        with (
+            patch.object(gate, "check", side_effect=AssertionError("premature proof")),
+            patch.object(probe, "verified", side_effect=AssertionError("premature execution")),
+        ):
+            accepted = gate.preflight(trees.repo, base, head)
+            self.assertEqual(accepted["decision"], "proof-required")
+            self.assertNotIn("evidence", accepted)
+            self.assertEqual(accepted["additions"], [identity(record)])
+            self.assertEqual(accepted["gains"][identity(record)]["kind"], "fewer-prompt-steps")
+            for changed in (trees.tree(proposed, b"changed"), trees.tree(proposed[1:])):
+                with self.assertRaises(Invalid):
+                    gate.preflight(trees.repo, base, changed)
+                self.assertEqual(gate.evaluate(trees.repo, base, changed)["decision"], "framework-review")
+            for mode, body in (
+                ("120000", b"link"),
+                ("100755", package_bytes(record)),
+                ("100644", package_bytes(record) + b"\n"),
+            ):
+                row = f"{mode} blob {trees.blob(body)}\t{identity(record)[7:]}.json"
+                with self.assertRaises(Invalid):
+                    gate.preflight(trees.repo, base, trees.tree(original, extra=[row]))
+
+        repo = dict(id=bot.REPO_ID, full_name=bot.REPO)
+        pr = dict(
+            number=7,
+            state="open",
+            draft=False,
+            merged=False,
+            mergeable=True,
+            mergeable_state="clean",
+            base=dict(ref="main", sha=base, repo=repo),
+            head=dict(sha=head),
         )
-        b = fixed("b", 100)
-        original = dict(
-            kind="rewrite", name="whole", match=["route", "prefill"], plan=a["plan"] + b["plan"]
+        run = dict(
+            id=223,
+            run_attempt=1,
+            event="pull_request",
+            status="completed",
+            conclusion="success",
+            path=".github/workflows/verify.yml",
+            head_sha=head,
+            repository=repo,
         )
-        before = Catalog.empty().extend([original])
-        split = dict(original, name="assembled", plan=[dict(use=identity(x), args={}) for x in (a, b)])
-        after = before.extend([a, b, split, coverage(original, split)])
-        gains = assess(before, after)
-        self.assertEqual(gains[identity(split)]["cuts"], [1])
-        self.assertEqual(gains[identity(a)]["kind"], "component")
-        self.assertEqual(gains[identity(b)]["kind"], "component")
+        env = dict(
+            GITHUB_EVENT_NAME="workflow_run",
+            GITHUB_REPOSITORY=bot.REPO,
+            GITHUB_REF="refs/heads/main",
+            GITHUB_SHA=base,
+            GITHUB_RUN_ID="101",
+            GITHUB_RUN_ATTEMPT="1",
+        )
+        ticket = bot.context(dict(repository=repo, workflow_run=run), env)
+        self.assertFalse(bot.active(dict(EVOLVE_ADMISSION_PAUSED="1")))
+        self.assertTrue(bot.active({}))
+        self.assertIsNone(bot.select(ticket, lambda _: [dict(pr, draft=True)]))
+        ticket["number"] = bot.select(ticket, lambda _: [pr])
+        self.assertEqual(ticket["number"], 7)
+        with self.assertRaises(Invalid):
+            bot.context(dict(repository=repo, workflow_run=dict(run, conclusion="failure")), env)
+        receipt = self.receipt(ticket, trees, accepted)
+        self.assertEqual(receipt["tree"], head)
+        self.assertEqual(receipt["checker"], accepted["checker"])
+        self.check_publication(ticket, receipt, run, pr)
 
-    def test_single_use_wrapper_is_never_a_split(self):
-        original = self.catalog.get(self.catalog.family("prefill.bulk").id)
-        wrapper = dict(
-            kind="rewrite", name="alias", match=["prefill"], plan=[dict(use=identity(original), args={})]
-        )
-        with self.assertRaisesRegex(Review, "already selectable"):
-            self.gain(wrapper, coverage(original, wrapper))
+    def receipt(self, ticket, trees, accepted):
+        if os.environ.get("EVOLVE_PROOF_KIT_ID") or os.environ.get("GITHUB_ACTIONS") == "true":
+            self.assertTrue(os.environ.get("EVOLVE_PROOF_KIT_ID"))
+            with redirect_stdout(io.StringIO()) as output:
+                receipt = bot.prove(ticket, trees.repo)
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["decision"], "library-pass")
+            self.assertEqual(result["snapshot"], accepted["snapshot"])
+            self.assertGreater(result["evidence"]["obligations"], 0)
+            self.assertGreater(result["reference"]["controller"]["checked"], 0)
+            self.assertEqual(receipt["evidence"], identity(result))
+            return receipt
+        candidate, _ = gate.classify(trees.repo, ticket["base"], ticket["head"])
+        self.assertTrue(probe.exercise(candidate, accepted["additions"])["samples"])
+        return dict(**ticket, tree=ticket["head"], evidence=identity("synthetic-policy-test"))
+
+    def check_publication(self, ticket, receipt, run, pr):
+        base, head = ticket["base"], ticket["head"]
+        result = "d" * 40
+        state = {
+            "pulls/7": pr,
+            f"git/commits/{head}": dict(tree=dict(sha=head)),
+            "rules/branches/main": policy(),
+            "actions/runs/223": run,
+            "git/ref/heads/main": dict(object=dict(sha=base)),
+            f"git/commits/{result}": dict(tree=dict(sha=head), parents=[dict(sha=base)]),
+        }
+        writes = []
+
+        def simulated_github(path, data=None):
+            if data is None:
+                return state[path]
+            self.assertEqual(path, "pulls/7/merge")
+            writes.append(data)
+            return dict(merged=True, sha=result)
+
+        with self.assertRaises(Invalid):
+            bot.publish(ticket, dict(receipt, attempt=2), simulated_github)
+        for key, value in (
+            ("actions/runs/223", dict(run, run_attempt=2)),
+            ("git/ref/heads/main", dict(object=dict(sha=head))),
+            (f"git/commits/{head}", dict(tree=dict(sha=base))),
+            ("pulls/7", dict(pr, head=dict(sha=base))),
+            ("rules/branches/main", policy()[:-1]),
+        ):
+            with patch.dict(state, {key: value}), self.assertRaises((Invalid, RuntimeError)):
+                bot.publish(ticket, receipt, simulated_github)
+        self.assertFalse(writes)
+        bot.publish(ticket, receipt, simulated_github)
+        self.assertEqual([(row["sha"], row["merge_method"]) for row in writes], [(head, "squash")])
+        self.assertIn(receipt["evidence"], writes[0]["commit_message"])

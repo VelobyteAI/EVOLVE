@@ -6,7 +6,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..library.data import require
-from .community import NoRedirect, share
+from ..participation.delivery import NoRedirect
+from ..participation.outbox import share
 
 CORE = frozenset(
     (

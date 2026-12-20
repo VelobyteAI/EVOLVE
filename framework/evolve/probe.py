@@ -1,11 +1,12 @@
 import asyncio
 
-from .library import PIPELINE, serving
+from .library import serving
 from .library.data import identity, require
 from .library.index import Binder
 from .providers.reference import Reference
 from .runtime.fleet import Fleet, capabilities, default_plan
 from .runtime.trials import replace_region
+from .vendor.predictors import PLAIN
 
 PROMPT = (21, 17, 4, 21, 17, 4, 21, 17, 4)
 LIMIT = 9
@@ -41,10 +42,19 @@ async def _run(catalog, providers, plan, controller):
     return dict(plan=plan.id, output=identity(result), calls=sum(i.steps for i in fleet.instances))
 
 
+def scenario(conditions):
+    platforms = {item.removeprefix("device.") for item in conditions if item.startswith("device.")}
+    require(len(platforms) <= 1, "Conflicting device conditions")
+    platform = next(iter(platforms), "cpu")
+    replicas = [Reference(capacity=1, drafter=name) for name in PLAIN[:2]]
+    if platform != "cpu":
+        for item in replicas:
+            item.device = platform + ":simulation"
+    return replicas, platform
+
+
 async def _exercise(catalog, keys, controller=None):
     require(catalog.basis.id == serving().id, "Reference test requires the stock serving basis")
-    providers = [Reference(capacity=1, drafter="repeat"), Reference(capacity=1, drafter="suffix")]
-    cpu = capabilities(providers, private=True)
     binder = Binder(catalog)
     rows = []
     for key in sorted(keys):
@@ -53,7 +63,8 @@ async def _exercise(catalog, keys, controller=None):
         for entry in entries:
             family = catalog.family(entry)
             scope = (edge.when if edge else frozenset()) | family.needs
-            context = (cpu - {"cpu"}) | {"cuda"} if "cuda" in scope else cpu
+            providers, platform = scenario(scope)
+            context = capabilities(providers, private=True)
             private = "prefix-owner" in family.needs | family.emits
             initial = default_plan(catalog, context=context, reuse=private)
             witness = catalog.get(entry).get("trial")
@@ -62,19 +73,28 @@ async def _exercise(catalog, keys, controller=None):
                 points.append(witness["parameters"])
             for point in points:
                 plan = replace_region(binder, initial, entry, point, context)
-                start = PIPELINE.index(family.pattern[0])
+                start = catalog.basis.entry.index(family.pattern[0])
                 region = plan.calls[start : start + len(family.pattern)]
                 original = family.bind(point)
                 require(
                     original == [dict(op=op, args=dict(args)) for op, args in region],
                     "Historical binding did not preserve the selected calls",
                 )
-                sample = None if "cuda" in scope else await _run(catalog, providers, plan, controller)
-                rows.append(dict(record=key, family=entry, binding=identity(original), cpu=sample))
+                sample = await _run(catalog, providers, plan, controller)
+                rows.append(
+                    dict(
+                        record=key,
+                        family=entry,
+                        binding=identity(original),
+                        cpu=sample,
+                        modeled_device=platform,
+                        physical_target="cpu",
+                    )
+                )
     return dict(prompt=identity(PROMPT), tokens=LIMIT, samples=rows)
 
 
-async def _checked(catalog, keys, table):
+async def _checked(catalog, keys, table, built=None):
     from contextlib import AsyncExitStack
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -94,15 +114,26 @@ async def _checked(catalog, keys, table):
             raise ValueError("Missing proof controller")
         engine = policy
         if table:
-            folder = Path(stack.enter_context(TemporaryDirectory())) / "programs"
-            release = compile_set(table, folder)
-            engine = await stack.enter_async_context(Programs(folder, identity(release), policy=policy))
+            if built is None:
+                folder = Path(stack.enter_context(TemporaryDirectory())) / "programs"
+                release_id = identity(compile_set(table, folder))
+            else:
+                folder, release_id = built
+            engine = await stack.enter_async_context(Programs(folder, release_id, policy=policy))
+            require(engine.channels.keys() == table.keys(), "Wrong decision program set")
+            for program, _ in table.values():
+                engine.authorize(program)
             await engine.exercise()
-            before = sum(c.used for c in engine.channels.values())
+            before = {key: c.used for key, c in engine.channels.items()}
         row = await _exercise(catalog, keys, engine)
         if table:
-            actual = sum(c.used for c in engine.channels.values()) - before
-            row["programs"] = dict(release=identity(release), witnesses=before, executions=actual)
+            counts = {key: c.used - before[key] for key, c in engine.channels.items()}
+            row["programs"] = dict(
+                release=release_id,
+                witnesses=sum(before.values()),
+                executions=sum(counts.values()),
+                by_program={k: dict(witnesses=before[k], executions=v) for k, v in counts.items()},
+            )
         if policy:
             row["controller"] = dict(id=policy.id, checked=policy.checked, kit=kit)
         return row
@@ -113,3 +144,24 @@ def exercise(catalog, keys):
 
     keys = tuple(keys)
     return asyncio.run(_checked(catalog, keys, programs(catalog, keys)))
+
+
+def verified(catalog, *, keys=None, admission=None, output=None):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from .formal.check import check
+    from .formal.rattle import programs
+
+    selected = None if keys is None else tuple(keys)
+    with TemporaryDirectory() as tmp:
+        root = Path(output) if output is not None else Path(tmp) / "proof"
+        proof = check(catalog, keys=selected, output=root, machine=True, admission=admission)
+        checked = proof["checked"]
+        built = (root / "rattle", proof.get("programs_id"))
+        report = asyncio.run(_checked(catalog, checked, programs(catalog, checked), built))
+        if admission is not None:
+            from .formal.attest import execution
+
+            execution(proof, report)
+        return proof, report

@@ -3,6 +3,7 @@ import struct
 from ..library.data import canonical, integer, require
 
 PROTOCOL = "stream.v3"
+MAX_GROUP_DEPTH = 32
 MAX_FRAME = 64 * 1024 * 1024
 
 

@@ -3,6 +3,9 @@ from dataclasses import dataclass
 
 from ..library import Basis, Catalog, Domain, Primitive
 from ..library.data import identity, integer, require, symbol
+from ..vendor.examples import EXAMPLES
+from ..vendor.models import MODELS
+from ..vendor.predictors import DISABLED, ORDERED, PLAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,7 +19,7 @@ class Program:
     def catalog(self):
         name = symbol(self.name)
         declaration = self.domain.describe()
-        basis = Basis({name: Primitive("bind", self.domain, version=self.revision)})
+        basis = Basis({name: Primitive("bind", self.domain, version=self.revision)}, entry=("bind",))
         args = {}
         fixed = set()
         for key, param in self.domain.parameters.items():
@@ -46,13 +49,13 @@ class Program:
 
     def realize(self, catalog, choice):
         require(catalog.basis.id == self.catalog().basis.id, "Incompatible callable provider")
-        plan = catalog.search().compose(["bind"], [choice])
+        plan = catalog.search().compose(catalog.basis.entry, [choice])
         op, point = plan.calls[0]
         require(op == self.name, "Wrong model realization")
         return self.construct(**point)
 
 
-BUILTINS = ("reference", "tiny-llama", "tiny-scan", "tiny-state")
+BUILTINS = tuple(EXAMPLES)
 
 
 def installed():
@@ -62,7 +65,9 @@ def installed():
     result = {}
     for entry in entries:
         key = symbol(entry.name)
-        require(key not in result and key not in BUILTINS, "Ambiguous program factory")
+        require(
+            key not in result and key not in BUILTINS and key not in MODELS, "Ambiguous program factory"
+        )
         result[key] = entry
     return result
 
@@ -97,14 +102,37 @@ def configured(
     draft_source=None,
     draft_revision=None,
     draft_device="cpu",
+    checkpoint=None,
 ):
     from .draft import discover
 
-    name = source if source in BUILTINS else "transformers"
+    if source in MODELS:
+        from .vendor import configured as vendor_program
+
+        require(
+            not capture and not draft_source and not draft_revision and draft_device == "cpu",
+            "Use the controls declared by the vendor program",
+        )
+        return vendor_program(
+            source,
+            devices=devices,
+            checkpoint=checkpoint,
+            revision=revision,
+            offline=offline,
+            context=context,
+            memory_directory=memory_directory,
+        )
+    require(checkpoint is None, "Use --checkpoint with a registered vendor model")
+
+    member = EXAMPLES.get(source)
+    host = member is not None and member.cpu_only
+    name = source if member else "transformers"
     target = {device_name(s): s for s in devices}
     require(target and len(target) == len(devices), "Expected distinct devices")
     require(name not in BUILTINS or revision is None, "The bundled models have fixed revisions")
-    require(name != "reference" or (not capture and not draft_source), "The reference is a pure CPU model")
+    require(
+        not host or (not capture and not draft_source and "cpu" in devices), "Use the host implementation"
+    )
     require(draft_source or (draft_revision is None and draft_device == "cpu"), "Supply a draft model")
     if context is not None:
         integer(context, minimum=2, maximum=2**24)
@@ -113,27 +141,27 @@ def configured(
         require("model" not in draft, "Reserved predictor name is in use")
         draft.append("model")
     options = dict(
-        drafter=dict(choices=draft, default="none"),
+        drafter=dict(choices=draft, default=DISABLED),
         width=dict(min=0, max=256, default=0),
         order=dict(min=0, max=32, default=0),
-        capacity=dict(min=1, max=65536, default=16 if name == "reference" else 8),
+        capacity=dict(min=1, max=65536, default=member.capacity if member else 8),
     )
-    if name != "reference":
+    if not host:
         options["device"] = dict(choices=list(target), default=next(iter(target)))
-    if name in ("tiny-llama", "transformers"):
+    if member is None or member.cache:
         options["cache"] = dict(
             choices=["prefix", "copy", "reconstruct", "uncached", "batched", "packed"], default="prefix"
         )
-    if name == "transformers":
+    if member is None:
         options["attention"] = dict(choices=["eager", "sdpa"], default="eager")
-    constraints = [["eq", ["eq", "$drafter", "none"], ["eq", "$width", 0]]]
-    constraints.append(["eq", ["eq", "$drafter", "ngram"], ["lt", 0, "$order"]])
+    constraints = [["eq", ["eq", "$drafter", DISABLED], ["eq", "$width", 0]]]
+    constraints.append(["eq", ["eq", "$drafter", ORDERED], ["lt", 0, "$order"]])
     if memory_directory is not None:
         require(not capture, "Capture the unwrapped callable before attaching backing memory")
         options["resident_states"] = dict(min=0, max=65536, default=0)
         options["spill_mib"] = dict(min=1, max=1048576, default=1024)
     targets = [v for v in target if v.split(".")[0] == "cuda"]
-    ceiling = context or (128 if name == "tiny-llama" else 2**20)
+    ceiling = context or (member.context if member else 2**20)
     graphs = targets and "cache" in options and ceiling >= 3
     if graphs:
         options["cache"]["choices"].append("graph")
@@ -143,9 +171,14 @@ def configured(
         constraints.append(["eq", on, ["lt", 0, "$graph_tokens"]])
         eligible = [["eq", "$device", d] for d in targets]
         constraints.append(["any", ["ne", "$cache", "graph"], *eligible])
-    pages = bool(graphs and name == "transformers" and not capture)
+    pages = bool(graphs and member is None and not capture)
     if pages:
         options["cache"]["choices"].append("paged")
+        from ..vendor.kernels import choices
+
+        modes = choices()
+        options["page_backend"] = dict(choices=modes, default=modes[0])
+        constraints.append(["any", ["eq", "$cache", "paged"], ["eq", "$page_backend", modes[0]]])
         options["page_tokens"] = dict(choices=[0, 16, 32, 64], default=0)
         options["page_count"] = dict(min=0, max=2**20, default=0)
         policy = ["eq", "$cache", "paged"]
@@ -167,6 +200,7 @@ def configured(
             if kw["cache"] != "paged":
                 kw.pop("graph_entries")
         if pages and kw["cache"] != "paged":
+            kw.pop("page_backend")
             kw.pop("page_tokens")
             kw.pop("page_count")
         if memory_directory is None:
@@ -180,10 +214,6 @@ def configured(
     def realize(**kw):
         if context is not None:
             kw["context"] = context
-        if name == "reference":
-            from .reference import Reference
-
-            return Reference(**kw)
         from .models import from_transformers, tiny
 
         if draft_source and kw["drafter"] == "model":
@@ -192,16 +222,17 @@ def configured(
             kw["drafter"] = proposer(
                 draft_source, device=draft_device, revision=draft_revision, offline=offline
             )
-        kw["device"] = target[kw["device"]]
-        if name == "transformers":
+        if not host:
+            kw["device"] = target[kw["device"]]
+        if member is None:
             return from_transformers(source, revision=revision, offline=offline, capture=capture, **kw)
         return tiny(name, seed=seed, capture=capture, **kw)
 
-    active = dict(drafter="repeat", width=1)
+    active = dict(drafter=PLAIN[0], width=1)
     witnesses = dict(
-        drafter=[active, dict(active, drafter="suffix")],
+        drafter=[active, dict(active, drafter=PLAIN[1])],
         width=[active, dict(active, width=2)],
-        order=[dict(drafter="ngram", width=4, order=n) for n in (2, 3)],
+        order=[dict(drafter=ORDERED, width=4, order=n) for n in (2, 3)],
     )
     if graphs:
         point = dict(cache="graph", graph_entries=1, graph_tokens=1)
@@ -215,6 +246,8 @@ def configured(
         base = dict(cache="paged", page_tokens=16, page_count=count)
         if len(target) > 1:
             base["device"] = targets[0]
+        if len(modes) > 1:
+            witnesses["page_backend"] = [base, dict(base, page_backend=modes[1])]
         witnesses["page_count"] = [base, dict(base, page_count=count + 1)]
         witnesses["page_tokens"] = [base, dict(base, page_tokens=32)]
     version = identity(

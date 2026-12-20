@@ -1,13 +1,15 @@
 # EVOLVE
 
-EVOLVE serves model requests through a single endpoint. Choose a callable, run it on one worker or a fleet, and select the implementation of each serving step from the same searchable library. Every running request keeps the plan it started with.
+EVOLVE runs stateful programs on local or remote workers. Serve a model through an OpenAI-compatible endpoint, compare configurations against the same traffic, and switch plans without interrupting active requests. A request keeps the plan it started with.
+
+[Launch a deployment](docs/deployment.md) · [Search the library](docs/api.md) · [Measure a run](docs/profiling.md) · [Contribute](CONTRIBUTING.md)
 
 ## Serve a model
 
 Use the Linux x86-64 server wheel built from the reviewed revision. Install the model and HTTP dependencies in your serving environment.
 
 ```sh
-python3 -m pip install ./dist/evolve-0.1.0-py3-none-linux_x86_64.whl 'torch>=2.6' 'transformers==5.22.2' 'uvicorn>=0.30,<1'
+python3 -m pip install ./dist/evolve-0.1.0-cp311-abi3-linux_x86_64.whl 'torch>=2.6' 'transformers==5.22.2' 'uvicorn>=0.30,<1'
 evolve serve --config evolve.toml --check-config
 evolve serve --config evolve.toml
 ```
@@ -33,11 +35,13 @@ for chunk in stream:
         print(chunk.choices[0].delta.content or "", end="", flush=True)
 ```
 
-The [HTTP guide](docs/text.md) covers greedy text and chat completions, token streams, capacity errors and supported fields. For local use with no account, key, weights or hosted service, run `evolve serve --config examples/offline.toml` with the server wheel and Uvicorn. The offline example uses a deterministic byte callable to exercise the protocol. For library exploration alone, `python3 -m pip install .` provides the portable CLI.
+The [HTTP guide](docs/text.md) covers greedy text and chat completions, token streams, capacity errors and supported fields. For local use with no account, key, weights or hosted service, run `evolve serve --config examples/offline.toml` with the server wheel and Uvicorn. The offline example uses a deterministic byte callable to exercise the protocol. For local library exploration, install the CLI with `python3 -m pip install .` on a host with a C11 compiler and Python development headers.
 
 ## Select a deployment
 
 ```sh
+evolve providers
+evolve profilers
 evolve list
 evolve inspect prefill.fixed
 evolve refine prefill.fixed --lock 0.tokens
@@ -47,19 +51,19 @@ evolve serve --config evolve.toml --plan selected.json
 
 `serve` selects the first configured binding unless you supply a measured plan. `benchmark` only compares points you allow in the file. It records the model, worker, controller and library identities needed to reject a mismatched selection. Keep the result private. A running server does not start a search agent.
 
-[Configure workers, release memory to training, or switch plans under load](docs/deployment.md). [Use your own search or Egglog](docs/api.md#discover-and-search) over the same guarded alternatives. [Inspect vLLM measurements and control sharing](docs/community.md).
+[Configure recursive worker groups, release memory to training, or switch plans under load](docs/deployment.md). [Use your own search or Egglog](docs/api.md#discover-and-search) over the same guarded alternatives. [Inspect vLLM measurements and control sharing](docs/community.md).
 
 ## One project, two contribution paths
 
 | Location | How changes land |
 | --- | --- |
-| [`framework/`](framework) | The serving runtime, providers, semantics, verifiers and tests require owner review. CI and repository policy are also protected. |
+| [`framework/`](framework) | Changes to the runtime, providers, semantics, verifiers and tests require [owner review](docs/architecture.md). CI and repository policy are also protected. |
 | [`library/`](library) | Submit immutable declarations with a checkable gain. Eligible additions can be verified and squash-merged automatically by the [admission workflow](docs/merging.md). |
 
 [Contribute a rewrite](CONTRIBUTING.md), [check a proof](docs/verification.md) or [bind a new callable](docs/api.md#supply-a-callable). Historical IDs remain valid when a general implementation absorbs a specialization. A library update expands the search space. It leaves the selected deployment alone.
 
 ## License and data
 
-The [EVOLVE Community License](LICENSE.md) grants eligible users free local use. Organizations above US$10 million in annual revenue require a commercial license from Velobyte, Inc. [Contact sales](https://velobyte.ai/contact) for commercial or private terms.
+EVOLVE is free to use commercially under the [Apache License 2.0](LICENSE.md). Opening a pull request requires no extra sign-off.
 
-Sharing is disabled by default. You can explicitly enable contribution submission, private aggregate measurements, or both. Shared optimizations can become public. Measurements and aggregate performance knowledge remain private. See the [Community Sharing Terms](framework/evolve/TERMS.md).
+Sharing is disabled by default. You can explicitly enable contribution submission, private aggregate measurements, or both. Shared optimizations can become public. Measurements and aggregate performance knowledge remain private. See the [sharing notice](framework/evolve/SHARING.md).

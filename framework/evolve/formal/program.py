@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from ..library.algorithm import BOUND
-from ..library.data import fields, identity, integer, require
+from ..library.data import Invalid, fields, identity, integer, require
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,40 +14,50 @@ class Witness:
         return " → ".join([*terms, f"(result ≡ {self.result})"])
 
 
-def effects(family, trial, rows, definition, helpers):
-    from ..library.scalar import evaluate
-
-    point = family.domain.bind(trial["parameters"])
-    algo = family.calls[0].algorithm
-    for key, param in family.domain.parameters.items():
-        args = family.calls[0].args
-        uses = [k for k in algo.inputs if key in args["@" + k].variables]
-        if not uses:
-            continue
-        found = False
-        for value in dict.fromkeys((param.values[0], param.values[-1], *param.values[:8])):
-            if value == point[key]:
-                continue
-            other = dict(point, **{key: value})
-            if not all(c.value(other) for c in family.domain.conditions):
-                continue
-            params = family.bind(other)[0]["args"]
-            budget = params.get("tokens", params.get("quantum", rows[0].inputs[1]))
-            if budget != rows[0].inputs[1]:
-                continue
-            for row in rows[:2]:
-                inputs = (*row.inputs[:4], *algo.values(params))
-                result = evaluate(definition, helpers, inputs)
-                if result != row.result:
-                    rows.append(Witness(inputs, result))
-                    found = True
-                    break
-            if found:
-                break
-        require(found, f"Show a decision that changes with {key}")
+def _points(workload):
+    if "points" in workload:
+        data = fields(workload, ("points",), ("alternatives",))
+        table = data["points"]
+        require(type(table) is list and 2 <= len(table) <= 16, "Supply two to sixteen operating points")
+        return [fields(p, ("remaining", "position", "pressure", "result")) for p in table]
+    data = fields(workload, ("remaining", "position", "first", "second", "first_result", "second_result"))
+    a, b = (integer(data[k], minimum=1, maximum=65536) for k in ("first", "second"))
+    require(
+        a < b and data["first_result"] != data["second_result"],
+        "Provide two distinguishable operating points",
+    )
+    return [
+        dict(
+            remaining=data["remaining"],
+            position=data["position"],
+            pressure=data[k],
+            result=data[k + "_result"],
+        )
+        for k in ("first", "second")
+    ]
 
 
-def examples(family, trial):
+def _case(family, params, point):
+    decision = family.calls[0].decision
+    require(decision is not None, "No decision declared on this operation")
+    bound = integer(point["remaining"], minimum=1, maximum=2**24 - 1)
+    pos = integer(point["position"], minimum=1, maximum=2**24 - 1)
+    pressure = integer(point["pressure"], minimum=1, maximum=65536)
+    budget = params[decision.budget] if decision.budget else bound
+    if decision.rank_limit:
+        integer(bound, minimum=1, maximum=decision.rank_limit)
+        baseline = 1
+    else:
+        require(pos + bound <= 2**24, "Witness is outside the supported context")
+        if decision.singleton in family.needs or (
+            decision.single and params[decision.single[0]] == decision.single[1]
+        ):
+            require(pressure == 1, "Unreachable adaptive witness for a single row")
+        baseline = min(bound, budget)
+    return (bound, budget, pressure, pos), baseline
+
+
+def demonstrations(family, trial):
     from ..library.scalar import analyze, evaluate
 
     require(
@@ -55,32 +65,64 @@ def examples(family, trial):
         "An adaptive trial must bind a single program",
     )
     algo = family.calls[0].algorithm
-    params = family.bind(trial["parameters"])[0]["args"]
+    point = family.domain.bind(trial["parameters"])
+    params = family.bind(point)[0]["args"]
     definition, helpers = analyze(algo, BOUND)
-    data = fields(
-        trial["workload"], ("remaining", "position", "first", "second", "first_result", "second_result")
-    )
-    bound = integer(data["remaining"], minimum=1, maximum=2**24 - 1)
-    pos = integer(data["position"], minimum=1, maximum=2**24 - 1)
-    static = params.get("tokens", params.get("quantum", bound))
-    if family.pattern[0] in ("route", "handoff"):
-        integer(bound, minimum=2, maximum=4095 if family.pattern[0] == "handoff" else 4096)
-    else:
-        require(pos + bound <= 2**24, "Witness is outside the supported context")
-    require(
-        data["first"] < data["second"] and data["first_result"] != data["second_result"],
-        "Provide two distinguishable operating points",
-    )
-    require(params.get("mode") != "direct", "The witness must be reachable by a batched request")
+    seen = set()
+    groups = {}
     rows = []
-    for k in ("first", "second"):
-        pressure = integer(data[k], minimum=1, maximum=65536)
-        count = integer(data[k + "_result"], minimum=1, maximum=min(static, bound))
-        inputs = (bound, static, pressure, pos, *algo.values(params))
+    for sample in _points(trial["workload"]):
+        base, baseline = _case(family, params, sample)
+        require(base not in seen, "Duplicate operating point")
+        seen.add(base)
+        count = integer(sample["result"], minimum=1, maximum=min(base[:2]))
+        inputs = (*base, *algo.values(params))
         require(evaluate(definition, helpers, inputs) == count, "Incorrect adaptive witness")
-        rows.append(Witness(inputs, count))
-    effects(family, trial, rows, definition, helpers)
-    return tuple(rows)
+        groups.setdefault(baseline, set()).add(count)
+        rows.append((Witness(inputs, count), point))
+    require(any(len(v) > 1 for v in groups.values()), "Show different decisions at the same static grant")
+    cases = tuple(rows)
+    alternates = trial["workload"].get("alternatives", {})
+    require(type(alternates) is dict, "Expected parameter alternatives")
+    active = set()
+    for key, param in family.domain.parameters.items():
+        args = family.calls[0].args
+        if not any(key in args["@" + k].variables for k in algo.inputs):
+            continue
+        active.add(key)
+        values = (
+            [alternates[key]]
+            if key in alternates
+            else dict.fromkeys((param.values[0], param.values[-1], *param.values[:8]))
+        )
+        for value in values:
+            if key in alternates:
+                family.domain.bind(dict(point, **{key: value}))
+            if value == point[key]:
+                continue
+            other = dict(point, **{key: value})
+            if not all(c.value(other) for c in family.domain.conditions):
+                continue
+            changed = family.bind(other)[0]["args"]
+            if any(changed[k] != v for k, v in params.items() if not k.startswith("@")):
+                continue
+            for row, _ in cases:
+                inputs = (*row.inputs[:4], *algo.values(changed))
+                result = evaluate(definition, helpers, inputs)
+                if result != row.result:
+                    rows.append((Witness(inputs, result), other))
+                    break
+            else:
+                continue
+            break
+        else:
+            raise Invalid(f"Show a decision that changes with {key}")
+    require(alternates.keys() <= active, "Unknown or inactive decision parameter")
+    return rows
+
+
+def examples(family, trial):
+    return tuple(row for row, _ in demonstrations(family, trial))
 
 
 def _function(name, args, body, ensures, *, requires=()):

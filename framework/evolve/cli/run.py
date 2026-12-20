@@ -2,16 +2,20 @@ import asyncio
 import json
 from pathlib import Path
 
-from ..library import PIPELINE
 from ..library.data import integer, require
 from ..library.index import Binder
 from ..runtime import installation, layout, programs
 from ..runtime.fleet import Fleet, capabilities, default_plan
-from . import bench, server
+from . import bench, profiling, server
 from .program import add_commands as add_programs
 from .program import provider as provider
 from .program import provider_args
 from .workers import workers
+
+
+def program_files(parser):
+    parser.add_argument("--programs", type=Path, help="directory of checked Rattle implementations")
+    parser.add_argument("--programs-id", help="approved digest of programs.json")
 
 
 def add_commands(cmds):
@@ -23,8 +27,9 @@ def add_commands(cmds):
     ]:
         p = cmds.add_parser(name, help=help_text)
         provider_args(p)
-        programs.arguments(p)
+        program_files(p)
         if name in ("serve", "benchmark"):
+            profiling.options(p)
             p.add_argument("--config", type=Path, help="load an EVOLVE deployment TOML file")
             p.add_argument(
                 "--check-config",
@@ -102,7 +107,7 @@ def _read_plan(path, catalog, context, providers, controller, private, *, measur
         )
         require(item.get("snapshot", catalog.id) == catalog.id, "Stale plan choice")
         selections.append(search.choice(item["entry"], item.get("parameters", {})))
-    plan = search.compose(PIPELINE, selections, context=context).restrict(locks)
+    plan = search.compose(catalog.basis.entry, selections, context=context).restrict(locks)
     plan = layout.recover(search, providers, plan, regions)
     require(expected is None or plan.id == expected, "Measured plan changed")
     return plan
@@ -275,7 +280,10 @@ async def execute(args, catalog, providers, controller):
             max_requests=args.max_requests,
         )
     if args.command == "serve":
-        return await server.serve(args, fleet, pin, codec, frontend)
+        from .observe import observe
+
+        monitoring = observe(args, catalog, fleet, providers, controller)
+        return await server.serve(args, fleet, pin, codec, frontend, monitoring)
     if args.command == "benchmark":
         result = await bench.execute(args, catalog, providers, controller, plan, trial, locks)
     else:

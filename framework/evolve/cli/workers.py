@@ -7,6 +7,8 @@ from ..runtime import installation, network
 from ..runtime.group import Group
 from ..runtime.planning import capabilities
 from ..runtime.remote import process
+from ..runtime.wire import MAX_GROUP_DEPTH
+from ..vendor.examples import DEFAULT
 from .config import points, validate_choices
 from .program import provider, provider_args
 
@@ -41,7 +43,9 @@ async def serve(args):
 
 
 def validate(nodes, seen, depth=0):
-    require(depth <= 32 and type(nodes) is list and 1 <= len(nodes) <= 4096, "Invalid worker tree")
+    require(
+        depth <= MAX_GROUP_DEPTH and type(nodes) is list and 1 <= len(nodes) <= 4096, "Invalid worker tree"
+    )
     count = 0
     for item in nodes:
         if type(item) is list:
@@ -75,9 +79,10 @@ async def workers(args, resources, catalog, controller):
             (
                 args.provider,
                 args.parameters,
-                args.model != "reference",
+                args.model != DEFAULT,
                 args.device,
                 args.memory_directory,
+                getattr(args, "checkpoint", None),
                 args.drafter,
                 args.draft_model,
                 args.width is not None,

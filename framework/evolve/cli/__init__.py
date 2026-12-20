@@ -4,9 +4,10 @@ import sys
 from pathlib import Path
 
 from .. import __version__
-from ..library import Catalog, Store, export, releases, restore
+from ..library import Catalog, Store, export, restore
 from ..library.manifest import directory
-from . import author, community, control, diagnostics, intake, run, search, workers
+from ..library.releases import changes
+from . import author, community, control, diagnostics, profiling, releases, run, search, workers
 
 
 def parser():
@@ -34,7 +35,7 @@ def parser():
     q.add_argument("path", type=Path)
     q.add_argument("--since", help="export just the additions to this --store snapshot")
     releases.add_commands(cmds)
-    for module in (author, search, run, community, diagnostics, control, intake, workers):
+    for module in (author, search, run, community, diagnostics, control, profiling, workers):
         module.add_commands(cmds)
     return root
 
@@ -50,7 +51,7 @@ def select(args):
 
 
 def dispatch(args):
-    if args.command in ("community", "diagnostics", "control", "worker", "sync"):
+    if args.command in ("community", "diagnostics", "control", "worker", "sync", "profilers"):
         return args.callback(args, None)
     if args.command == "inspect-installation":
         from ..runtime.installation import describe
@@ -59,7 +60,7 @@ def dispatch(args):
     if args.store and args.command == "inspect":
         with Store(args.store).discover(args.expected) as pinned:
             return pinned.inspect(args.entry, args.parameters)
-    if args.store and args.command == "match" and not args.native:
+    if args.store and args.command == "match" and args.program and not args.native:
         with Store(args.store).discover(args.expected) as pinned:
             return list(
                 pinned.match(
@@ -85,7 +86,7 @@ def dispatch(args):
 
             require(args.store, "Delta exports need a --store history")
             previous = Store(args.store).load(args.since)
-            added = releases.changes(previous, catalog, args.path)
+            added = changes(previous, catalog, args.path)
             return dict(snapshot=catalog.id, base=previous.id, path=str(args.path), added=added)
         export(catalog, args.path)
         return dict(snapshot=catalog.id, path=str(args.path))
@@ -100,7 +101,14 @@ def main(argv=None):
             from ..library.data import require
             from .config import configure
 
-            permitted = {"--config", "--check-config"}
+            permitted = {
+                "--config",
+                "--check-config",
+                "--trace-dir",
+                "--trace-mib",
+                "--extract",
+                "--profile-token-env",
+            }
             permitted.add("--plan" if args.command == "serve" else "--save-plan")
             seen = set()
             for token in argv:
@@ -112,9 +120,13 @@ def main(argv=None):
                     )
                     seen.add(flag)
             configure(args)
-        result = dispatch(args)
+        result = profiling.relaunch(args, argv)
         if result is not None:
-            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            return result
+        with profiling.capture(args):
+            result = dispatch(args)
+        if result is not None:
+            profiling.display(args, result)
     except (OSError, RuntimeError, ValueError, ImportError, TypeError) as error:
         print(f"evolve: {error}", file=sys.stderr)
         return 2

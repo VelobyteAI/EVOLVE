@@ -64,20 +64,144 @@ theorem associate (f : Component A B) (g : Component B C) (h : Component C D) :
     · rintro w ⟨y, r, z, s, t⟩
       exact ⟨z, ⟨y, r, s⟩, t⟩
 
-def place (select : A → B) (fleet : B → Component A C) : Component A C where
-  accepts x := (fleet (select x)).accepts x
-  returns x y := (fleet (select x)).returns x y
-  progress x := (fleet (select x)).progress x
+def place (select : A → B) (members : B → Component A C) : Component A C where
+  accepts x := (members (select x)).accepts x
+  returns x y := (members (select x)).returns x y
+  progress x := (members (select x)).progress x
 
-theorem distribute {model : Component A C} (select : A → B) (fleet : B → Component A C)
-    (law : ∀ worker, Refines (fleet worker) model) :
-    Refines (place select fleet) model :=
+theorem distribute {model : Component A C} (select : A → B) (members : B → Component A C)
+    (law : ∀ worker, Refines (members worker) model) :
+    Refines (place select members) model :=
   fun x ready => law (select x) x ready
 
 theorem nested {model : Component A D} (outer : A → B)
-    (inner : B → A → C) (fleet : B → C → Component A D)
-    (law : ∀ group worker, Refines (fleet group worker) model) :
-    Refines (place outer (fun group => place (inner group) (fleet group))) model :=
+    (inner : B → A → C) (members : B → C → Component A D)
+    (law : ∀ group worker, Refines (members group worker) model) :
+    Refines (place outer (fun group => place (inner group) (members group))) model :=
   distribute outer _ (fun group => distribute (inner group) _ (law group))
+
+inductive Realization : {I O : Type} → Component I O → Component I O → Prop where
+  | leaf {I O : Type} {actual contract : Component I O} (law : Refines actual contract) :
+      Realization actual contract
+  | sequence {I M O : Type} {a b : Component I M} {c d : Component M O}
+      (first : Realization a b) (second : Realization c d) :
+      Realization (link a c) (link b d)
+  | replace {I O : Type} {a b c : Component I O}
+      (first : Realization a b) (second : Realization b c) : Realization a c
+  | choice {I K O : Type} {target : Component I O}
+      (select : I → K) (members : K → Component I O)
+      (all : ∀ k, Realization (members k) target) :
+      Realization (place select members) target
+
+theorem sound {x y : Component A B} (checked : Realization x y) : Refines x y := by
+  induction checked with
+  | leaf law => exact law
+  | sequence _ _ first second => exact compose first second
+  | replace _ _ first second => exact transitive first second
+  | choice select members _ ih => exact distribute select members ih
+
+structure Commit (S V E : Type) where
+  state : S
+  visible : V
+  effect : E
+  left : Nat
+
+abbrev Machine (S V E : Type) := Component (S × Nat) (Commit S V E)
+
+variable {S V E W : Type} {impl model : Machine W V E} {spec : Machine S V E}
+variable {view : W → S}
+
+def project (read : W → S) (out : Commit W V E) : Commit S V E :=
+  ⟨read out.state, out.visible, out.effect, out.left⟩
+
+def Simulation (read : W → S) (m : Machine W V E) (target : Machine S V E) :=
+  ∀ w n, target.accepts (read w,n) → m.accepts (w,n) ∧
+    ∀ out, m.returns (w,n) out → target.returns (read w,n) (project read out)
+
+theorem unchanged (m : Machine S V E) : Simulation id m m :=
+  fun _ _ ready => ⟨ready, fun _ post => post⟩
+
+theorem substitute (checked : Realization impl model) (base : Simulation view model spec) :
+    Simulation view impl spec := by
+  intro w n h
+  obtain ⟨pre, post⟩ := base w n h
+  obtain ⟨start, step⟩ := sound checked _ pre
+  exact ⟨start, fun out ok => post out (step out ok)⟩
+
+def Continues (m : Machine S V E) : Prop :=
+  ∀ s n out, 0 < n → m.accepts (s, n) → m.returns (s, n) out →
+    out.left < n ∧ (0 < out.left → m.accepts (out.state, out.left))
+
+inductive Run (m : Machine S V E) : S → Nat → List (V × E) → S → Prop where
+  | done (s) : Run m s 0 [] s
+  | issue {s n out rest final}
+      (work : 0 < n) (ready : m.accepts (s, n)) (allowed : m.returns (s, n) out)
+      (next : Run m out.state out.left rest final) :
+      Run m s n ((out.visible, out.effect) :: rest) final
+
+theorem terminate (checked : Simulation view impl spec) (law : Continues spec) (s : W) (n : Nat)
+    (ready : 0 < n → spec.accepts (view s,n)) :
+    ∃ events final, Run impl s n events final := by
+  induction n using Nat.strongRecOn generalizing s with
+  | ind n ih =>
+    by_cases work : 0 < n
+    · have source := ready work
+      obtain ⟨pre, post⟩ := checked s n source
+      obtain ⟨out, legal⟩ := impl.progress (s,n) pre
+      obtain ⟨smaller, again⟩ := law _ _ _ work source (post out legal)
+      obtain ⟨tail, final, steps⟩ := ih out.left smaller out.state again
+      exact ⟨_, _, .issue work pre legal steps⟩
+    · have : n = 0 := Nat.eq_zero_of_not_pos work
+      subst n
+      exact ⟨[], s, .done s⟩
+
+theorem realize (checked : Simulation view impl spec) (law : Continues spec)
+    {s final : W} {n : Nat} {events : List (V × E)}
+    (run : Run impl s n events final) (ready : 0 < n → spec.accepts (view s,n)) :
+    Run spec (view s) n events (view final) ∧ events.length ≤ n ∧ (0 < n → events ≠ []) := by
+  induction run with
+  | done => exact ⟨.done _, Nat.le_refl 0, fun h => False.elim (Nat.lt_irrefl 0 h)⟩
+  | issue work _ allowed _ ih =>
+    have source := ready work
+    have old := (checked _ _ source).2 _ allowed
+    obtain ⟨smaller, again⟩ := law _ _ _ work source old
+    obtain ⟨steps, bound, _⟩ := ih again
+    exact ⟨.issue work source old steps, Nat.succ_le_of_lt (Nat.lt_of_le_of_lt bound smaller),
+      fun _ => List.cons_ne_nil _ _⟩
+
+theorem unique (spec : Machine S V E)
+    (deterministic : ∀ x a b, spec.accepts x → spec.returns x a → spec.returns x b → a = b)
+    {s a b : S} {n : Nat} {xs ys : List (V × E)}
+    (left : Run spec s n xs a) (right : Run spec s n ys b) :
+    (xs, a) = (ys, b) := by
+  induction left generalizing ys b with
+  | done =>
+    cases right with
+    | done => rfl
+    | issue work => exact False.elim (Nat.lt_irrefl 0 work)
+  | issue work ready step _ ih =>
+    cases right with
+    | done => exact False.elim (Nat.lt_irrefl 0 work)
+    | issue _ _ second last =>
+      cases deterministic _ _ _ ready step second
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ih last)
+      rfl
+
+theorem end_to_end (checked : Realization impl model) (base : Simulation view model spec)
+    (law : Continues spec)
+    (deterministic : ∀ x a b, spec.accepts x → spec.returns x a → spec.returns x b → a = b)
+    (start : W) (n : Nat) (work : 0 < n) (ready : spec.accepts (view start,n)) :
+    ∃ xs final, Run impl start n xs final ∧ Run spec (view start) n xs (view final) ∧
+      xs ≠ [] ∧ xs.length ≤ n ∧
+      (∀ ys last, Run impl start n ys last → (ys, view last) = (xs, view final)) ∧
+      (∀ ys last, Run spec (view start) n ys last → (ys, last) = (xs, view final)) := by
+  have same := substitute checked base
+  obtain ⟨xs, final, actual⟩ := terminate same law start n (fun _ => ready)
+  obtain ⟨source, bound, live⟩ := realize same law actual (fun _ => ready)
+  refine ⟨xs, final, actual, source, live work, bound, ?_, ?_⟩
+  · intro ys last other
+    exact unique spec deterministic (realize same law other (fun _ => ready)).1 source
+  · intro ys last other
+    exact unique spec deterministic other source
 
 end Context

@@ -15,13 +15,17 @@ class Review(Exception):
     pass
 
 
+def sizes(catalog, keys):
+    return [len(package_bytes(catalog.get(key))) for key in keys]
+
+
 def growth(records, size):
     if records > MAX_AUTO_RECORDS or size > MAX_AUTO_BYTES:
         raise Review("Automatic contribution storage budget reached")
     return dict(records=records, bytes=size, limit_records=MAX_AUTO_RECORDS, limit_bytes=MAX_AUTO_BYTES)
 
 
-def _shape(family):
+def shape(family):
     return family.pattern, tuple((c.op, c.algorithm.id if c.algorithm else None) for c in family.calls)
 
 
@@ -40,16 +44,16 @@ class Coverage:
 
     def include(self, family):
         if family.domain.parameters:
-            self.parameterized[_shape(family)].append(family)
+            self.parameterized[shape(family)].append(family)
         else:
-            self.fixed[_shape(family), _point(family, {})].add(family.needs)
+            self.fixed[shape(family), _point(family, {})].add(family.needs)
 
     def new_point(self, family, bindings):
         point = _point(family, bindings)
-        shape = _shape(family)
-        if any(needs <= family.needs for needs in self.fixed.get((shape, point), ())):
+        signature = shape(family)
+        if any(needs <= family.needs for needs in self.fixed.get((signature, point), ())):
             return False
-        for old in self.parameterized.get(shape, ()):
+        for old in self.parameterized.get(signature, ()):
             self.remaining -= 1
             if self.remaining < 0:
                 raise Review("Coverage budget exhausted")
@@ -65,7 +69,7 @@ class Coverage:
         return True
 
 
-def _cuts(catalog, family):
+def cuts(catalog, family):
     offsets = set()
     offset = 0
     for step in catalog.get(family.id)["plan"]:
@@ -82,14 +86,22 @@ def _split(before, after, parents):
     gains = {}
     for key, originals in parents.items():
         family = after.family(key)
-        cuts = _cuts(after, family)
+        fresh = cuts(after, family)
         for original in originals:
-            cuts -= _cuts(before, before.family(original))
-        if cuts:
-            gains[key] = dict(kind="decomposition", originals=sorted(originals), cuts=sorted(cuts))
-            for child in family.dependencies:
-                if child not in before.families:
-                    gains.setdefault(child, dict(kind="component", used_by=key))
+            fresh -= cuts(before, before.family(original))
+        if fresh:
+            gains[key] = dict(kind="decomposition", originals=sorted(originals), cuts=sorted(fresh))
+    pending = list(gains)
+    while pending:
+        parent = pending.pop()
+        family = after.family(parent)
+        for child in family.dependencies:
+            if child in before.families or child in gains:
+                continue
+            if not 0 < len(after.family(child).calls) < len(family.calls):
+                continue
+            gains[child] = dict(kind="component", used_by=parent)
+            pending.append(child)
     return gains
 
 
@@ -104,8 +116,6 @@ def _trial(before, family, trial):
         from .formal.program import examples
 
         witnesses = examples(family, trial)
-        if family.pattern[0] in ("prefill", "decode"):
-            require("batch.one" not in family.needs, "Unreachable adaptive witness")
         return dict(
             kind="adaptive",
             baseline=baseline,
@@ -130,7 +140,7 @@ def _merges(before, after, delta):
     ]
     known = list(before.relations.values())
     for edge in sorted(extra, key=lambda e: (len(e.when), e.id)):
-        facts = edge.when | (after.family(edge.left).needs & after.basis.ambient)
+        facts = edge.when | after.basis.environment(after.family(edge.left).needs)
         classes = Classes(known, facts)
         if not classes.union(edge.left, edge.right):
             raise Review("Equality already established in this scope")
@@ -142,11 +152,12 @@ def assess(before, after):
     require(all(after.objects.get(k) == v for k, v in before.objects.items()), "Destructive change")
     delta = after.objects.keys() - before.objects.keys()
     require(0 < len(delta) <= MAX_ADDITIONS, "Empty or oversized contribution")
+    batch = sum(sizes(after, delta))
     require(
-        sum(len(package_bytes(after.get(k))) for k in delta) <= MAX_TOTAL,
+        batch <= MAX_TOTAL,
         "Submission batch exceeds the byte limit",
     )
-    growth(len(after.objects), sum(map(len, after.objects.values())))
+    growth(len(after.objects), sum(sizes(before, before.objects)) + batch)
     _merges(before, after, delta)
     parents = defaultdict(set)
     gains = {}
@@ -180,6 +191,7 @@ def assess(before, after):
             not trial or trial["objective"] != "adaptive"
         ):
             raise Review("Supply a witnessed capability for every new program")
+        evidence = _trial(before, family, trial) if trial else None
         values = family.domain.bind(trial["parameters"] if trial else None)
         if key in split and split[key]["kind"] == "decomposition":
             gain = split[key]
@@ -191,8 +203,8 @@ def assess(before, after):
             gain = split[key]
         elif parents[key]:
             gain = dict(kind="generalize", originals=sorted(parents[key]), parameters=values)
-        elif trial:
-            gain = _trial(before, family, trial)
+        elif evidence:
+            gain = evidence
         else:
             raise Review("Supply a checkable optimization or a structural relationship")
         gains[key] = gain

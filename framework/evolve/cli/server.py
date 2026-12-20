@@ -46,8 +46,11 @@ def binding(args, spec):
 
 
 def protect(app, host, token_env):
-    local = ipaddress.ip_address(host).is_loopback
     if not token_env:
+        try:
+            local = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            local = False
         require(local, "Network listeners require --token-env and TLS termination at your ingress")
         return app
     token = os.environ.get(token_env, "")
@@ -67,7 +70,31 @@ def protect(app, host, token_env):
     return secured
 
 
-async def serve(args, fleet, pin, codec, frontend):
+def lifecycle(app, monitoring, profile=None):
+    async def serve_with_observations(scope, receive, send):
+        if scope["type"] != "lifespan":
+            return await app(scope, receive, send)
+        closing = None
+
+        async def notify(message):
+            nonlocal closing
+            if message["type"] == "lifespan.shutdown.complete":
+                closing = message
+            else:
+                await send(message)
+
+        async with monitoring:
+            await app(scope, receive, notify)
+        if profile:
+            profile.close()
+            profile.trace.close()
+        if closing:
+            await send(closing)
+
+    return serve_with_observations
+
+
+async def serve(args, fleet, pin, codec, frontend, monitoring):
     import uvicorn
 
     from ..protocol.service import Text
@@ -77,7 +104,14 @@ async def serve(args, fleet, pin, codec, frontend):
         if codec
         else Application(fleet)
     )
-    app = protect(app, args.host, args.token_env)
+    from .profiling import administrator
+
+    profile = getattr(args, "profile", None)
+    if profile:
+        profile.trace.plans(
+            fleet.control.authorized if fleet.control else {fleet.current.id: fleet.current}
+        )
+    app = lifecycle(administrator(args, protect(app, args.host, args.token_env)), monitoring, profile)
     config = uvicorn.Config(
         app,
         host=args.host,

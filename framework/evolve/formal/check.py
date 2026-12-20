@@ -78,7 +78,12 @@ def check(
     output=None,
     admission=None,
     machine=False,
+    binding=None,
 ):
+    require(
+        binding is None or (machine and include_kernel and keys is None and admission is None),
+        "Installations require a complete machine proof",
+    )
     lean = shutil.which(lean)
     require(lean, f"Install Lean {LEAN_VERSION} to run formal verification")
     selected = sorted(catalog.objects if keys is None else keys)
@@ -116,17 +121,19 @@ def check(
         checked=selected,
         files=files,
     )
-    if machine:
-        from .attest import certify, verify
-
-        receipt["antt"] = certify(catalog, selected, output, files)
-        verify(receipt)
     if native:
         receipt["programs"] = native
         receipt["programs_id"] = identity(native)
     if admission is not None:
         previous, gains = admission
         receipt["admission"] = {"previous": previous, "gains": gains}
+    if machine:
+        from .attest import certify, installation, verify
+
+        receipt["antt"] = certify(catalog, selected, output, files, admission=receipt.get("admission"))
+        if binding is not None:
+            installation(catalog, binding, receipt, output)
+        verify(receipt)
     if output is not None:
         (output / "receipt.json").write_bytes(canonical(receipt) + b"\n")
     return receipt

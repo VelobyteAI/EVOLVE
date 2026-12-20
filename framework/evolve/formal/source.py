@@ -75,11 +75,11 @@ def check_source(path, body):
     if suffix == ".json":
         json.loads(text)
         return
-    if suffix in {".py", ".rs", ".rt", ".antt", ".lean", ".sh"}:
+    if suffix in {".py", ".rs", ".rt", ".antt", ".lean", ".sh", ".c", ".h"}:
         require(len(text.splitlines()) <= 300, "Split source exceeding 300 lines")
     if suffix in (".py", ".bazel", ".bzl"):
         python_source(text)
-    elif suffix in (".rt", ".rs", ".lean", ".antt"):
+    elif suffix in (".rt", ".rs", ".lean", ".antt", ".c", ".h"):
         native(text, suffix in (".lean", ".antt"))
     elif suffix in {".sh", ".toml", ".yml", ".yaml", ".in"} or p.name in {
         ".gitignore",

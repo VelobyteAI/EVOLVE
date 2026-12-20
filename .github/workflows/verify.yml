@@ -2,7 +2,7 @@ name: verify
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   workflow_dispatch:
   push:
@@ -13,6 +13,10 @@ env:
 
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   report:
@@ -46,7 +50,6 @@ jobs:
           git diff --no-ext-diff --no-textconv --quiet "$BASE" "$CANDIDATE" -- . ':(exclude)library/**' || delta=$?
           case "$delta" in
             0)
-              python3 -m tools.terms
               python3 -m evolve.gate --preflight --base "$BASE" --candidate "$CANDIDATE"
               echo "lane=library" >> "$GITHUB_OUTPUT"
               ;;
@@ -85,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Enforce source and package policy before building
-        run: make lint
+        run: python3 -m tools.lint --tree "$GITHUB_SHA"
       - name: Download the pinned compiler with read-only access
         if: vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
         env:
@@ -99,4 +102,4 @@ jobs:
       - name: Install the pinned proof checker
         run: bash framework/tools/lean.sh
       - name: Verify shipped formal statements and reference implementations
-        run: make verify
+        run: make check-framework

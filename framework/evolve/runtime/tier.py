@@ -7,6 +7,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..library.data import digest, integer, require
+from ..observation import probes
+from .binding import step
 from .capacity import limits
 from .ownership import Ownership
 
@@ -53,6 +55,7 @@ class Tier:
         )
         self.folder = folder.resolve()
         self.inner = provider
+        self.apply = step(provider)
         self.state_capacity = limits(provider)
         self.contract = provider.contract
         require(self.contract.wire_id, "Backing state requires an exportable callable")
@@ -93,7 +96,9 @@ class Tier:
                     "Invalid state export",
                 )
                 require(len(payload) <= self.limit - self.used, "State backing store exhausted")
+                begin = probes.now()
                 page = await asyncio.to_thread(_store, self.folder, payload)
+                probes.mark(6, begin, value=len(payload))
             finally:
                 self.writing = None
                 if self.retiring:
@@ -113,7 +118,9 @@ class Tier:
 
     async def _read(self, cell):
         require(cell in self.live and cell.page is not None, "Unknown state page")
+        begin = probes.now()
         raw = await asyncio.to_thread(_fetch, cell.page)
+        probes.mark(7, begin, value=len(raw))
         self.stats["read_bytes"] += len(raw)
         return raw
 
@@ -140,7 +147,7 @@ class Tier:
             allocated = []
             try:
                 calls = tuple([await self._borrow(row, temporary) for row in rows])
-                results = await self.inner.step(calls)
+                results = await self.apply(calls)
                 deltas = self.owner.accept(calls, results)
                 for result, delta in zip(results, deltas, strict=True):
                     allocated.append(self._add(result.state, result.ticket.offset + delta))
@@ -212,4 +219,5 @@ class Tier:
             residency=self.keep,
             capacity=self.limit,
             inner=self.inner.installation(),
+            component=self.apply.id,
         )

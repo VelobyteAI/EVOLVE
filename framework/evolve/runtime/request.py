@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from time import monotonic_ns
 
 from ..library.data import require
+from ..observation import probes
 from .contract import Invocation, Ticket
 
 
@@ -26,6 +27,8 @@ class Stream:
         self._queue = asyncio.Queue(maxsize=limit + 1)
         self._cancel = cancel
         self.result = None
+        self.link_steps = False
+        self.step = 0
         self._reading = False
 
     def cancel(self):
@@ -57,6 +60,8 @@ class Stream:
             if item.error:
                 raise ServingError(str(item.error)) from item.error
             raise StopAsyncIteration
+        if type(item) is tuple:
+            item, self.step = item
         return item
 
 
@@ -110,8 +115,9 @@ class Request:
         self.outstanding = None
         if outcome.tokens and self.started_ns and not self.first_ns:
             self.first_ns = monotonic_ns()
+        step = probes.CURRENT.get() if self.stream.link_steps else 0
         for token in outcome.tokens:
-            self.stream._queue.put_nowait(token)
+            self.stream._queue.put_nowait((token, step) if step else token)
         return previous
 
     def move(self, ticket, owner, new_state):

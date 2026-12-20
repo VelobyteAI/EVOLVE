@@ -15,7 +15,7 @@ def family(i):
         kind="rewrite",
         name=f"k{i}",
         match=["prefill"],
-        requires=["cuda"] if i else ["cpu"],
+        requires=["device.cuda"] if i else ["device.cpu"],
         plan=[dict(op="ingest", args=dict(mode="direct", tokens=i + 1))],
     )
 
@@ -38,7 +38,7 @@ def run(size, repeats):
         )
         lookup = after.family("k0").id
         query = ["prefill"]
-        facts = ["cpu", "assigned"]
+        facts = ["device.cpu", "assigned"]
         search, build_ms = timed(after.search)
         answers = [o.describe() for o in search.match(query, facts=facts)]
         assert len(answers) == 1 and answers[0]["id"] == lookup

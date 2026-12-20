@@ -2,6 +2,7 @@ from dataclasses import replace
 
 from ..library.data import identity, require
 from ..runtime.training import Memory
+from ..vendor.predictors import PREDICTORS
 from .batched import BatchedStep
 from .cached import CachedStep
 from .causal import CausalStep
@@ -80,7 +81,7 @@ class CudaAllocator:
                     pred.module.cpu()
             else:
                 require(
-                    p.drafter in ("none", "suffix", "repeat", "ngram"),
+                    type(p.drafter) is str and p.drafter in PREDICTORS,
                     "An external predictor needs its own handoff",
                 )
             require(

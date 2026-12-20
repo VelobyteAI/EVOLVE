@@ -16,6 +16,14 @@ To compare settings of the callable itself, add, for example, `tune = { capacity
 
 Set `install = "./installation"` under `[engine]` to retain a fixed deployment. Enable `require_library_proof = true` to recompute and retain its library evidence. Keep the returned installation ID. Inspect it with `evolve inspect-installation DIRECTORY ID`. Restore using `--install DIRECTORY --restore ID` with the original callable, frontend, capacity, isolation and controller settings. A missing dependency or different binding stops restoration. Use `benchmark --restore ID --install DIRECTORY --refine` with those same bindings to explore a newer catalogue while preserving the original locks.
 
+## Choose a model implementation
+
+Use `evolve providers` to discover local model specifications, kernels and compatible auxiliary programs. A checkpoint directory selects the Transformers loader. To use a registered original implementation, select its name in `[program]` and set `checkpoint` to the local safetensors directory. For example, inspect `evolve controls qwen3_1_7b --checkpoint ./models/Qwen3-1.7B --device cuda:0 --context 8192` before selecting its parameters.
+
+The [paged example](../examples/paged.toml) uses a compatible installed kernel package and the same tokenizer. Inspect the `page_backend` choices from `evolve controls ./models/Qwen3-1.7B --device cuda:0 --context 8192`. Choose `vllm` or `sglang` in `parameters` with the matching library installed. A cross-provider benchmark requires compatible builds of both packages. Verify output agreement on your workload before selecting a result. Device-specific controls belong to their providers.
+
+[Capture local timing and optional hardware counters](profiling.md) separately from performance trials. Explicit extraction can change the workload timing.
+
 ## Place workers
 
 For a group of identical local callables, `replicas` makes one instance per replica on the selected device. To choose individual devices or hosts, omit `[program]` and set `workers = "./workers.json"` under `[engine]`. Use one file containing a JSON array. Each element is a local worker argument list, a connection or another group. A group may specify its own list of `choices` with the same `entry`, `parameters`, `tune` and `alternatives` as the outer plan. Set `lock` beside `choices` for constraints inside that group. Each level uses the guarantees of its own members.

@@ -40,9 +40,10 @@ class Neural:
 
 
 def proposer(source, *, device="cpu", revision=None, offline=True):
+    from ..vendor.examples import EXAMPLES
     from .models import example, load_transformer
 
-    if source in ("tiny-scan", "tiny-llama"):
+    if source in EXAMPLES and EXAMPLES[source].load:
         return Neural(example(source), device=device, context=256, vocabulary=64, revision=source + "-13")
     module, config, revision = load_transformer(source, revision=revision, offline=offline)
     return Neural(

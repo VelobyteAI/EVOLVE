@@ -106,13 +106,13 @@ class Listener:
                     need = worker.payload_size(msg)
                     if need:
                         msg["payload"] = await reader.readexactly(need)
-                    if msg["op"] in ("step", "restore", "restore_packet"):
-                        count = len(msg["rows"]) if msg["op"] == "step" else 1
-                        require(
-                            len(worker.states) + count <= self.maximum + self.provider.contract.capacity,
-                            "Too many live states",
-                        )
+                    if not worker.room(msg, self.maximum):
+                        writer.write(frame(dict(busy=True)))
+                        await writer.drain()
+                        continue
                 value = await worker.execute(msg)
+                if msg["op"] == "hello":
+                    value["max_requests"] = self.maximum
                 async with asyncio.timeout(self.timeout):
                     await response(writer, msg, value)
                 if msg["op"] == "close":

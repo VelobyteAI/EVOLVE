@@ -3,13 +3,13 @@ from itertools import product
 from math import prod
 from pathlib import Path
 
-from ..library import PIPELINE
 from ..library.data import fields, integer, require
 from ..library.grid import choices
 from ..library.index import Binder
 
 PROGRAM = {
     "model": str,
+    "checkpoint": Path,
     "memory_directory": Path,
     "provider": str,
     "parameters": dict,
@@ -42,6 +42,7 @@ SERVER = {
     "default_max_tokens": int,
     "token_env": str,
 }
+TRACE = dict(trace_dir=Path, trace_mib=int, extract=str, profile_token_env=str)
 SEARCH = {
     "max_plans": int,
     "program_budget": int,
@@ -77,7 +78,11 @@ def configure(args):
     path = args.config.resolve()
     require(path.stat().st_size <= 1024 * 1024, "Deployment file exceeds 1 MiB")
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    fields(data, ("version", "rewrite"), ("program", "engine", "server", "search", "snapshot", "library"))
+    fields(
+        data,
+        ("version", "rewrite"),
+        ("program", "engine", "server", "search", "snapshot", "library", "profiling"),
+    )
     require(type(data["version"]) is int and data["version"] == 1, "Unknown deployment version")
     if "library" in data:
         selection = dict(table(data["library"], {"store": Path, "snapshot": Path}, path.parent))
@@ -89,6 +94,14 @@ def configure(args):
             require(value.is_file(), "Library path does not exist")
             setattr(args, field, value)
         args.expected = data["snapshot"]
+    for name, value in table(data.get("profiling", {}), TRACE, path.parent):
+        if args.command != "serve" and name == "profile_token_env":
+            continue
+        require(
+            getattr(args, name) in (None, "") or (name == "trace_mib" and args.trace_mib == 64),
+            "Choose one source for each profiler setting",
+        )
+        setattr(args, name, value)
     program = data.get("program", {})
     engine = data.get("engine", {})
     require(
@@ -174,7 +187,7 @@ def points(catalog, recipes, maximum, context, lock):
     for item in recipes:
         axes.append(variants(search, item, maximum))
         require(prod(map(len, axes)) <= maximum, "Configured search exceeds max_plans")
-    result = tuple(search.compose(PIPELINE, point, context=context) for point in product(*axes))
+    result = tuple(search.compose(catalog.basis.entry, point, context=context) for point in product(*axes))
     require(len({p.id for p in result}) == len(result), "Duplicate plan in deployment grid")
     locks = [(int(key.split(".", 1)[0]), key.split(".", 1)[1]) for key in lock]
     if locks:

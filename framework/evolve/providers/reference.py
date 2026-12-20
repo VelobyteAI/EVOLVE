@@ -16,7 +16,7 @@ class Memory:
 class Reference:
     device = "cpu"
 
-    def __init__(self, *, drafter="none", width=4, order=0, capacity=16, context=4096):
+    def __init__(self, *, drafter=draft.DISABLED, width=4, order=0, capacity=16, context=4096):
         self.contract = Contract(
             "byte-recurrence",
             "affine-v1",
