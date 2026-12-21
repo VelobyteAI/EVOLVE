@@ -21,7 +21,7 @@ test("the isolated result must cover the exact additions and every performance c
   const extra = "tests/fixtures/measured";
   const image = "e".repeat(64);
   const result = {
-    added: ["PassThrough"], base: identity(collect(["library"]).files),
+    added: ["PassThrough"], base: identity(collect(["library"]).files), proof: image,
     candidate: identity(collect(["library", extra]).files),
     receipt: { image, key: { role: "index", version: "fixture" } },
     state: { engine: image, version: "fixture" },
@@ -29,7 +29,7 @@ test("the isolated result must cover the exact additions and every performance c
   };
   assert.equal(confirm(".", extra, result), result);
   for (const patch of [
-    { added: [] }, { base: image }, { candidate: image }, { measurements: [] },
+    { added: [] }, { base: image }, { candidate: image }, { measurements: [] }, { proof: "" },
     { state: { engine: image, version: "changed" } },
     { measurements: [{ implementation: "PassThrough", passed: false }] },
     { measurements: [{ implementation: "Other", passed: true }] },

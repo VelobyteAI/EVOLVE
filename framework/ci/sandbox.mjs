@@ -13,6 +13,7 @@ export function confirm(base, proposal, report) {
   requireThat(added.names.length > 0 && merged.names.length === prior.names.length + added.names.length &&
     report.base === identity(prior.files) && report.candidate === identity(merged.files) &&
     identity(report.added) === identity(added.names), "Verification did not cover this submission");
+  requireThat(/^[0-9a-f]{64}$/.test(report.proof), "Missing admission proof");
   requireThat(report.receipt.key.role === "index" && report.receipt.key.version === report.state.version &&
     report.state.engine === report.receipt.image && /^[0-9a-f]{64}$/.test(report.state.engine),
     "Missing verified program");

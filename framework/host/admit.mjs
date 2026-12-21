@@ -1,5 +1,5 @@
 import { collect, id, installed, invoke, requireThat, workspace } from "./package.mjs";
-import { identity, temporary } from "./artifacts.mjs";
+import { identity, temporary, tree } from "./artifacts.mjs";
 import { open } from "./engine.mjs";
 import { measure, objective, result } from "./measure.mjs";
 
@@ -14,33 +14,49 @@ export function contribution(verified) {
 export function obligations(work, names) {
   const { module, library } = work;
   const checks = [];
+  const types = new Set();
+  const prior = library.operations.filter((n) => !names.includes(n));
+  module("Prior", work.view(prior));
+  function witness(n, label, kind, args) {
+    types.add(kind);
+    checks.push(`pub ${label}${n} : ${kind} world library ${args}
+${label}${n} = Gain${n}.${label}`);
+  }
   for (const n of names) {
     const files = library.files[n];
     requireThat(files.gain, "Missing gain.antt for " + n);
     module("Gain" + n, files.gain);
     if (files.speed)
-      checks.push(`equivalent${n} : Equivalent world library ${id(objective(files).operation)} ${id(n)}
-equivalent${n} = Gain${n}.equivalent`);
-    else if (files.body && files.rule)
-      checks.push(`fresh${n} : BodyGain world library checked ${id(n)}
-fresh${n} = Gain${n}.fresh`);
+      witness(n, "equivalent", "Equivalent", id(objective(files).operation) + " " + id(n));
+    else if (files.body && files.rule) witness(n, "fresh", "BodyGain", "checked " + id(n));
     else if (files.operation || files.property)
-      checks.push(`fresh${n} : ${files.property ? "NewProperty" : "NewMeaning"} world library ${id(n)}
-fresh${n} = Gain${n}.fresh`);
-    if (files.rule)
-      checks.push(`useful${n} : Useful world library checked ${id(n)}
-useful${n} = Gain${n}.useful`);
-    if (files.requires)
-      checks.push(`callable${n} : Callable world library ${id(n)}
-callable${n} = Gain${n}.callable`);
+      witness(n, "fresh", files.property ? "NewProperty" : "NewMeaning", id(n));
+    if (files.rule) witness(n, "useful", "Useful", "checked " + id(n));
+    if (files.requires) witness(n, "callable", "Callable", id(n));
   }
+  const gains = [...types].filter((t) => t !== "Equivalent");
   module(
     "Admission",
-    `from Rattle.evolve.specs.Catalog use world, library
-from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Gain use NewMeaning, NewProperty, Useful, BodyGain, Callable
-from Rattle.laws.specs.Objective use Equivalent
+    `from Rattle.evolve.specs.Catalog use world, library, definitions, height
+use Rattle.evolve.specs.Prior as Prior
+from Rattle.laws.specs.Hierarchy use Extension, extends, layer
+from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Model use member, Nums
+from Prim.Native.Nat use ℕ
+from std.Bool use true
+from std.Path use refl, ◌≡◌
+${types.has("Useful") ? "from Rattle.evolve.specs.Checked use checked" : ""}
+from Rattle.laws.specs.Gain use ${gains.join(", ")}
+${types.has("Equivalent") ? "from Rattle.laws.specs.Objective use Equivalent" : ""}
 ${names.map((n) => "use Rattle.evolve.specs.Gain" + n + " as Gain" + n).join("\n")}
+
+pub addition : Extension Prior.definitions definitions
+addition = record { retains = refl; unchanged = ${"(refl, ".repeat(prior.length)}tt${")".repeat(prior.length)} }
+
+pub preserves : (k : ℕ) (p : Nums) → (layer Prior.definitions Prior.height).defined k ≡ true
+    → every (λ j. member j Prior.definitions.keys) ((Prior.definitions.get k).uses p) ≡ true
+    → Prior.world k p ≡ world k p
+preserves k p = extends Prior.definitions definitions addition Prior.height height k p omega
 
 ${checks.join("\n\n")}`,
   );
@@ -63,7 +79,11 @@ export function verify(folder, base = []) {
       "The proposed implementation is the unchanged baseline");
     return { name, profile };
   });
-  temporary((dir) => obligations(workspace(dir, merged), added.names));
+  const proof = temporary((dir) => {
+    const work = workspace(dir, merged);
+    obligations(work, added.names);
+    return identity(tree(work.root));
+  });
   const engine = open({ extra: [...base, folder] });
   const measurements = [];
   for (const { name, profile } of workloads) {
@@ -77,6 +97,7 @@ export function verify(folder, base = []) {
   const approved = {
     base: identity(existing.files),
     candidate: identity(merged.files),
+    proof,
     added: added.names,
     state: engine.state,
     receipt: engine.index.receipt,

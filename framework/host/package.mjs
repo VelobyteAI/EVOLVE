@@ -134,7 +134,9 @@ export function workspace(parent, library, declarationsOnly = false) {
   for (const n of rules) module("Rule" + n, files[n].rule);
   if (declarationsOnly) return invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], root);
   const rank = (n) => (files[n].property ? "suc Op" + n + ".level" : "0");
-  const meaning = (n) => (files[n].property ? `apply Op${n}.references Op${n}.law` : `λ _. Op${n}.law`);
+  const meaning = (n) => files[n].property
+    ? `property Op${n}.level Op${n}.references Op${n}.law`
+    : `base Op${n}.law`;
   const accepts = (n) => files[n].property
     ? `λ args. Op${n}.accepts args && every (layer definitions (Op${n}.level + 1)).defined (Op${n}.references args)`
     : `Op${n}.accepts`;
@@ -154,8 +156,8 @@ export function workspace(parent, library, declarationsOnly = false) {
         (rest, n) => `cond (eqb key ${id(n)}) (${field(n)}) (\n        ${rest})`,
         fallback,
       );
-    return `from Rattle.laws.specs.Model use World, member
-from Rattle.laws.specs.Hierarchy use Definitions, layer, apply, signed
+    return `from Rattle.laws.specs.Model use World
+from Rattle.laws.specs.Hierarchy use Definitions, layer, base, property, blank, signed
 from Rattle.laws.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
@@ -165,9 +167,8 @@ ${modules(keys.map((n) => "Op" + n), "laws")}
 
 abbrev pub definitions : Definitions
 definitions = record {
-    rank = λ key. ${dispatch(rank, "0")};
-    known = λ key. member key ${list(keys.map(id))};
-    body = λ key. ${dispatch(meaning, "λ _ _ _. ⊥")}
+    keys = ${list(keys.map(id))};
+    get = λ key. ${dispatch(meaning, "blank")}
 }
 
 abbrev pub height : ℕ

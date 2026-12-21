@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { open } from "../framework/host/engine.mjs";
 import { verify } from "../framework/host/admit.mjs";
-import { text } from "../framework/host/package.mjs";
+import { invoke, text } from "../framework/host/package.mjs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { existsSync, mkdtempSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 
 test("a requested point and wire guide instantiation but do not become facts", () => {
   const folder = "examples/bounds/library";
@@ -99,4 +99,45 @@ test("a joint query discovers implementations under one common parameter and wir
   assert.equal(page.matches[0].proof[0].rule, "ConcatenateLaw");
   assert.ok(engine.show("FlagResult").source.proof);
   assert.throws(() => engine.show("Absent"), /Unknown/);
+});
+
+test("growing the vocabulary preserves previous higher-order questions and reopens old generic rules", () => {
+  const scope = "examples/classes/scope";
+  const operations = "examples/classes/operations";
+  const lemmas = "examples/classes/lemmas";
+  const ask = JSON.parse(text("examples/classes/scope.json"));
+  const initial = verify(scope);
+  assert.match(initial.proof, /^[0-9a-f]{64}$/);
+  const prior = open({ extra: [scope] }).derive(ask);
+  assert.deepEqual(prior.goals.map((g) => [g.established, g.refuted]), [[true, false], [false, true]]);
+  const program = JSON.parse(text("examples/classes/program.json"));
+  const base = [scope, operations];
+  verify(operations, [scope]);
+  const before = open({ extra: base });
+  assert.throws(() => before.plan(program), /No runnable/);
+  assert.deepEqual(before.derive(ask).goals, prior.goals);
+  const checked = verify(lemmas, base);
+  const after = open({ extra: [...base, lemmas] });
+  assert.equal(checked.state.version, after.state.version);
+  const dir = join(mkdtempSync(join(tmpdir(), "scope-")), "proof");
+  assert.deepEqual(after.derive(ask, dir).goals, prior.goals);
+  const root = join(dir, "src/evolve/specs");
+  appendFileSync(join(root, "Lib.antt"), "pub mod Later\n");
+  writeFileSync(join(root, "Later.antt"), `from Rattle.evolve.specs.Catalog use world
+from Rattle.evolve.specs.Keys use HasMember, Commutative, BothEmpty
+from Rattle.evolve.specs.ProofClassBothEmpty use sound
+from std.List use [], ◌∷◌
+from std.Path use refl
+
+pub populated : world HasMember [ Commutative, BothEmpty ] []
+populated = (refl, (BothEmpty, (sound [] (λ _. []) refl tt tt).1.0))
+`);
+  invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], dir);
+  const actions = after.query({ nodes: program.nodes, ask: { rule: "Swap" } }).alternatives[0].options;
+  assert.deepEqual(actions.filter((o) => o.selectable).map((o) => o.at), [[2], [3]]);
+  const plan = after.plan(program);
+  assert.equal(plan.steps[0].evidence[0].rule, "ClassEqualSize");
+  const one = (key) => after.run(after.build({ nodes: [[key, [], [1, 0, 0]]] }), { input: "x" }).stdout;
+  assert.deepEqual(one("EqualSize"), Buffer.from([1]));
+  assert.deepEqual(one("BothEmpty"), Buffer.from([0]));
 });

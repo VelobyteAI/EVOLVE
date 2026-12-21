@@ -10,6 +10,7 @@ theorems=(
   Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive History.lift History.progress Encoding.compose
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual
+  Hierarchy.isolated Hierarchy.extends
 )
 show=()
 for name in "${theorems[@]}"; do show+=(--show "Rattle.laws.specs.$name"); done
