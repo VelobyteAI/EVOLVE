@@ -2,8 +2,8 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { collect, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
-import { catalog, choose, describe, read } from "./report.mjs";
-import { session } from "./session.mjs";
+import { catalog, choose, describe, implications, read } from "./report.mjs";
+import { question, session } from "./session.mjs";
 
 const snapshots = new WeakMap();
 
@@ -84,12 +84,12 @@ export function open({extra=[], index=[], authority, boundary}={}) {
         checkRecord(engine.record);
     }
 
-    function evaluate(input, where, action) {
+    function evaluate(input, where, action, prepare=session) {
         const grants = permissions();
         current(grants);
         return temporary(dir => {
             const work = workspace(dir,library);
-            session(work, input, grants, where, engine.table, contract);
+            prepare(work, input, grants, where, engine.table, contract);
             const result = action(work,dir,grants);
             current(grants);
             return result;
@@ -114,6 +114,7 @@ export function open({extra=[], index=[], authority, boundary}={}) {
 
     const api = Object.freeze({
         state, catalog:engine.catalog, build, authorize,
+        derive:input => evaluate(input,"",implications,(work,data,grants)=>question(work,data,grants,engine.table)),
         query:(input,where="") => evaluate(input,where,work => describe(work)),
         plan:(input,where="") => evaluate(input,where,work => choose(work)),
         index:engine.record

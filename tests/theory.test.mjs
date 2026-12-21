@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { open } from "../framework/host/engine.mjs";
+import { verify } from "../framework/host/admit.mjs";
+import { text } from "../framework/host/package.mjs";
+
+test("derive joint consequences without conferring an input assumption",()=>{
+    const theory=open({extra:["examples/knowledge/library"]});
+    const input=JSON.parse(text("examples/knowledge/hypotheses.json"));
+    const result=theory.derive(input);
+    assert.deepEqual(result.given,input.given);
+    assert.deepEqual(result.goals.map(goal=>goal.established),[true,false]);
+    assert.equal(result.goals[0].reasons.filter(r=>!r.missing.length).length,2);
+    assert.equal(theory.derive({...input,given:[]}).goals[0].established,false);
+    assert.throws(()=>theory.build({...input,nodes:[["Postings",[],[1,0]]]}),/Unknown field given/);
+});
+
+test("ordinary admission publishes a new predicate of other laws",()=>{
+    const path="examples/property/library";
+    const receipt=verify(path);
+    const engine=open({extra:[path]});
+    const question=JSON.parse(text("examples/property/question.json"));
+    assert.equal(receipt.state.version,engine.state.version);
+    const res=engine.derive(question);
+    assert.deepEqual(res.goals.map(g=>g.established),[true,true,false]);
+    assert.ok(res.evidence.some(e=>e.rule==="Sensitive"));
+    assert.equal(engine.query({nodes:[["Concatenate",[],[1,0,0]]],...question}).alternatives[0].goals[0].established,true);
+    question.goals[0][1][0].key="Absent";
+    assert.throws(()=>engine.derive(question),/Unknown reference/);
+});

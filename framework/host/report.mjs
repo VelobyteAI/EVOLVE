@@ -19,7 +19,7 @@ export function read(work, file, name) {
         }
         const v = tokens[at++];
         if (t === "b" && ["true", "false"].includes(v)) return v === "true";
-        if (t === "k" && keys.has(v)) return keys.get(v);
+        if (t === "k" && /^[0-9]+$/.test(v)) return keys.get(v) ?? {unknown:v};
         if (t === "n" && /^[0-9]+$/.test(v)) return Number.isSafeInteger(+v) ? +v : v;
         throw new Error("Expected concrete EVOLVE data, got " + t + " " + v);
     }
@@ -37,13 +37,19 @@ const goal = ([row, established, reasons]) => ({row, established, reasons: reaso
 const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted]) =>
     ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted});
 
+const knowledge = ([given, known, saturated, evidence, goals]) =>
+    ({given, known, saturated, evidence: evidence.map(use), goals: goals.map(goal)});
+
+export function implications(work) {
+    return knowledge(read(work, "Question", "answer"));
+}
+
 export function describe(work) {
     const [valid, finite, alternatives, failed] = read(work, "Session", "page");
     const blocked = failed.map(([prefix, restriction, options]) =>
         ({prefix:plan(prefix), restriction, options:options.map(option)}));
-    return {valid, finite, blocked, alternatives: alternatives.map(([path, known, saturated, evidence, options, goals]) =>
-        ({...plan(path), known, saturated, evidence: evidence.map(use), options: options.map(option),
-          goals: goals.map(goal)}))};
+    return {valid, finite, blocked, alternatives: alternatives.map(([path, facts, options]) =>
+        ({...plan(path), ...knowledge(facts), options: options.map(option)}))};
 }
 
 export function choose(work) {

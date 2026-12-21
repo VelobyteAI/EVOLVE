@@ -95,12 +95,16 @@ why w q known a =
     array [ row a, b (has known a),
       array (map reason (concatMap (explain q.scope known a) q.lib.rules)) ]
 
+abbrev pub deductions : (w : World) (q : Search w) → Graph → Graph → Data
+deductions w q hypotheses goals =
+    let c = close w hypotheses q.scope q.lib.rules q.checked in
+    array [ graph hypotheses, graph c.evidence.known, b c.stable, array (map instance c.evidence.used),
+      array (map (why w q c.evidence.known) goals) ]
+
 abbrev pub describe : (w : World) (q : Search w) → Intent → Plan w q → Data
 describe w q i p =
-    let c = close w (p.graph ++ q.domain) q.scope q.lib.rules q.checked in
     let options = discover w q p i.ask in
-    array [ plan w q p, graph c.evidence.known, b c.stable, array (map instance c.evidence.used),
-      array (map (option w q) options), array (map (why w q c.evidence.known) i.goals) ]
+    array [ plan w q p, deductions w q (p.graph ++ q.domain) i.goals, array (map (option w q) options) ]
 
 abbrev pub failures : (w : World) (q : Search w) → Intent → List Request → Plan w q → List Data
 failures w q i [] p =

@@ -17,17 +17,18 @@ function main() {
     if (values.help || !command) {
         console.log("Usage: evolve check | list | verify PACKAGE_DIR | query|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256");
         console.log("       evolve link GRAPH.json --client CRATE --to DIR");
+        console.log("       evolve derive QUESTION.json");
         console.log("Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --boundary FILE.antt, --where FILE.antt");
         return;
     }
-    requireThat(["check","list","verify","query","plan","pin","pack","restore","build","run","link"].includes(command), "Unknown command");
+    requireThat(["check","list","verify","derive","query","plan","pin","pack","restore","build","run","link"].includes(command), "Unknown command");
     requireThat(positionals.length === (["list","check"].includes(command) ? 1 : 2), "Wrong number of arguments");
     const uses = {
-        library: ["check","list","verify","query","plan","pin","pack","build","run","link"],
-        grants: ["query","plan","pin","pack","restore","build","run","link"],
+        library: ["check","list","verify","derive","query","plan","pin","pack","build","run","link"],
+        grants: ["derive","query","plan","pin","pack","restore","build","run","link"],
         boundary: ["query","plan","pin","pack","build","run","link"],
         where: ["query","plan","pin","pack","build","run","link"],
-        index: ["check","list","query","plan","pin","pack","build","run","link"],
+        index: ["check","list","derive","query","plan","pin","pack","build","run","link"],
         client: ["link"], to: ["pack","link"], digest: ["restore"]
     };
     for (const [name,value] of Object.entries(values)) {
@@ -52,6 +53,7 @@ function main() {
     const engine = open({extra,index,authority,boundary});
     if (command === "check") return print({state:engine.state,index:engine.index.path});
     if (command === "list") return print(engine.catalog);
+    if (command === "derive") return print(engine.derive(input));
     if (command === "pin") return print(pin(input,engine.plan(input,where)));
     if (command === "query" || command === "plan") return print(engine[command](input, where));
     const record = engine.build(input,where);

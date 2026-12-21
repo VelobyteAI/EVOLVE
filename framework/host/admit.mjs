@@ -12,14 +12,14 @@ export function obligations(work, names) {
         module("Gain"+n, files.gain);
         if (files.speed) checks.push(`equivalent${n} : Equivalent world library ${id(objective(files).operation)} ${id(n)}
 equivalent${n} = Gain${n}.equivalent`);
-        else if (files.operation || files.property) checks.push(`fresh${n} : NewMeaning world library ${id(n)}
+        else if (files.operation || files.property) checks.push(`fresh${n} : ${files.property ? "NewProperty" : "NewMeaning"} world library ${id(n)}
 fresh${n} = Gain${n}.fresh`);
         if (files.rule) checks.push(`useful${n} : Useful world library checked ${id(n)}
 useful${n} = Gain${n}.useful`);
     }
     module("Admission", `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.evolve.specs.Gain use NewMeaning, Useful
+from Rattle.evolve.specs.Gain use NewMeaning, NewProperty, Useful
 from Rattle.evolve.specs.Objective use Equivalent
 ${names.map(n => "use Rattle.evolve.specs.Gain"+n+" as Gain"+n).join("\n")}
 

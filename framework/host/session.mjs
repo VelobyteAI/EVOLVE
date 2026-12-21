@@ -14,23 +14,75 @@ function fields(obj, allowed) {
     for (const key of Object.keys(obj)) requireThat(allowed.includes(key), "Unknown field " + key);
 }
 
+function checkAtoms(work, rows) {
+    for (const row of rows) {
+        requireThat(Array.isArray(row) && row.length === 3 && work.library.operations.includes(row[0]),
+            "Unknown or malformed relation " + row?.[0]);
+    }
+}
+
+function parameters(work, args) {
+    requireThat(Array.isArray(args), "Expected parameter vector");
+    return args.map(value=>{
+        if (!value || typeof value !== "object") return nat(value);
+        fields(value,["key"]);
+        requireThat(work.library.operations.includes(value.key), "Unknown reference " + value.key);
+        return id(value.key);
+    });
+}
+
+function relations(work, rows) {
+    checkAtoms(work, rows);
+    return rows.map(([name,args,ports])=>[name,parameters(work,args),ports]);
+}
+
+export function question(work, input, grants, table) {
+    fields(input, ["given","goals","hints","rounds"]);
+    const {given=[],goals=[],hints,rounds}=input;
+    const assumptions=relations(work,given);
+    session(work,{nodes:[],goals,hints,rounds},grants,"",table);
+    work.module("Question",`from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Checked use checked
+from Rattle.evolve.specs.Closure use close
+from Rattle.evolve.specs.Logic use Consequence
+from Rattle.evolve.specs.Model use atom, Graph
+from Rattle.evolve.specs.Report use Data, deductions
+from Rattle.evolve.specs.Session use searchFor, intent
+from std.List use [], ◌∷◌
+
+abbrev pub assumptions : Graph
+assumptions = ${graph(assumptions)}
+
+abbrev pub conclusions : Graph
+conclusions = (close world assumptions searchFor.scope library.rules checked).evidence.known
+
+pub derive : Consequence world assumptions conclusions
+derive = (close world assumptions searchFor.scope library.rules checked).evidence.proof
+
+abbrev pub answer : Data
+answer = deductions world searchFor assumptions intent.goals
+`);
+    invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
+}
+
 export function session(work, input, grants, where = "", table, boundary="") {
     fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires"]);
-    const {operations,rules} = work.library;
+    const {rules} = work.library;
     const {nodes,output=1,observe=[],steps=[],ask={},goals=[],hints=[],rounds=16,depth=4} = input;
     const domain=(input.requires ?? []).map(row=>{
         requireThat(Array.isArray(row) && row.length === 2, "An input requirement needs a name and arguments");
-        return [row[0],row[1],[0]];
+        return [row[0],parameters(work,row[1]),[0]];
     });
-    for (const row of [...nodes,...goals,...domain]) {
-        requireThat(Array.isArray(row) && row.length === 3 && operations.includes(row[0]), "Unknown atom " + row[0]);
-    }
+    checkAtoms(work,domain);
     function request(r) {
         fields(r, ["rule","at","within","lock","bind"]);
         if (r.rule !== undefined) requireThat(rules.includes(r.rule), "Unknown rule " + r.rule);
-        const bindings = obj => list(Object.entries(obj ?? {}).map(([i,v]) => `(${nat(i)}, ${nat(v)})`));
+        function bindings(obj={}, isParameter=false) {
+            requireThat(obj && Object.getPrototypeOf(obj)===Object.prototype, "Expected binding map");
+            return list(Object.entries(obj).map(([i,v]) => `(${nat(i)}, ${isParameter?parameters(work,[v])[0]:nat(v)})`));
+        }
         return `record { ids = ${nums(r.rule ? [id(r.rule)] : [])}; sites = ${nums(r.at ?? [])};
-            within = ${nums(r.within ?? [])}; locks = ${bindings(r.lock)}; bindings = ${bindings(r.bind)} }`;
+            within = ${nums(r.within ?? [])}; locks = ${bindings(r.lock,true)}; bindings = ${bindings(r.bind)} }`;
     }
     requireThat(typeof where === "string" && (where === "" || where.trim()), "Empty restriction");
     if (where) work.module("Restriction", where);
@@ -62,18 +114,18 @@ reflects = Boundary.exact` : ""}
 abbrev pub searchFor : Search world
 searchFor = record {
     lib = library; checked = checked;
-    root = ${graph(nodes)};
+    root = ${graph(relations(work,nodes))};
     domain = ${graph(domain)};
     permitsRun = ${boundary ? "Boundary.permits" : "λ _. true"};
     visible = ${nums([0,output,...observe])};
-    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(hints)}; grants = ${nums(grants)} }
+    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work,hints))}; grants = ${nums(grants)} }
 }
 
 abbrev pub intent : Intent
 intent = record {
     actions = ${list(steps.map(request))};
     accepts = ${where ? "allowed" : "λ _. true"};
-    ask = ${request(ask)}; goals = ${graph(goals)};
+    ask = ${request(ask)}; goals = ${graph(relations(work,goals))};
     outputWire = ${nat(output)}; depth = ${nat(depth)}
 }
 
