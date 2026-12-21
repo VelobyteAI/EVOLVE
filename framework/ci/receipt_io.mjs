@@ -367,8 +367,8 @@ function validateCrateSubmittedFiles(map) {
     fail('crate submission must include src/lib.rt and proofs/Lib.antt');
   }
   for (const rel of map.keys()) {
-    const okSrc = /^src\/([A-Za-z0-9][A-Za-z0-9_-]{0,63}\/)*[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.rt$/.test(rel);
-    const okAntt = /^(proofs|specs|lemmas)\/([A-Za-z0-9][A-Za-z0-9_-]{0,63}\/)*[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.antt$/.test(rel);
+    const okSrc = /^src\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.rt$/.test(rel);
+    const okAntt = /^(proofs|specs|lemmas)\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.antt$/.test(rel);
     if (!okSrc && !okAntt) {
       fail(`disallowed file path in crate submission: ${rel}`);
     }

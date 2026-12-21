@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/../.." && pwd)"
 cd -- "$repo_root"
 
 die() { echo "$1" >&2; exit 1; }
@@ -16,23 +17,8 @@ for req_cmd in bash node jq iconv sha256sum; do
   command -v "$req_cmd" >/dev/null 2>&1 || die "missing required command: $req_cmd"
 done
 
-check_text() {
-  local f="$1" raw clean
-  raw="$(wc -c < "$f")"
-  clean="$(LC_ALL=C tr -d '\0' < "$f" | wc -c)"
-  [ "$raw" -eq "$clean" ] || die "disallowed NUL byte in $f"
-  iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1 || die "invalid UTF-8 text in $f"
-}
-
-check_rt() {
-  check_text "$1"
-  ! LC_ALL=C grep -q -F -e '//' -e '/*' -e '*/' -- "$1" || die "disallowed comment in $1"
-}
-
-check_antt() {
-  check_text "$1"
-  ! LC_ALL=C grep -q -F -e '--' -e '{-' -e '-}' -e '//' -e '/*' -e '*/' -- "$1" || die "disallowed comment in $1"
-}
+not_symlink "$script_dir/source_common.sh" && [ -f "$script_dir/source_common.sh" ] || die "missing source_common.sh"
+source "$script_dir/source_common.sh"
 
 check_yaml() {
   check_text "$1"
@@ -97,20 +83,6 @@ acorn.parse(s, {
     }
   },
 });' "$1"
-}
-
-check_json() {
-  check_text "$1"
-  ! LC_ALL=C grep -q -F -e '//' -e '/*' -e '*/' -- "$1" || die "disallowed comment in $1"
-  jq -e 'type == "object"' "$1" >/dev/null 2>&1 || die "invalid JSON object in $1"
-}
-
-valid_key_name() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && [[ "$1" != *..* ]] && [[ "$1" != *. ]]
-}
-
-valid_stem() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]
 }
 
 check_crate_file() {
@@ -206,20 +178,8 @@ while IFS= read -r -d '' f; do
     framework/registry/*|framework/objective/*|framework/authority/*) check_crate_file "${f#framework/*/}" "$f" ;;
     library/implementations/*/*)
       sub="${f#library/implementations/}"; rel="${sub#*/}"
-      case "$rel" in
-        manifest.json) check_json "$f" ;;
-        src/*.rt)
-          stem="${rel#src/}"; stem="${stem%.rt}"
-          [[ "$stem" != */* ]] && valid_stem "$stem" || die "invalid implementation source: $f"
-          check_rt "$f"
-          ;;
-        proofs/*.antt|specs/*.antt|lemmas/*.antt)
-          stem="${rel#*/}"; stem="${stem%.antt}"
-          [[ "$stem" != */* ]] && valid_stem "$stem" || die "invalid implementation proof/spec: $f"
-          check_antt "$f"
-          ;;
-        *) die "disallowed file in implementation bundle: $f" ;;
-      esac
+      classify_impl_relpath "$rel" impl_kind || die "disallowed file in implementation bundle: $f"
+      check_by_kind "$impl_kind" "$f"
       ;;
     *) die "disallowed file role: $f" ;;
   esac

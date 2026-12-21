@@ -26,8 +26,10 @@ check_tree() {
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd)"
 not_symlink "$script_dir/git_io.sh" && [ -f "$script_dir/git_io.sh" ] || die "missing git_io.sh"
+not_symlink "$script_dir/source_common.sh" && [ -f "$script_dir/source_common.sh" ] || die "missing source_common.sh"
 not_symlink "$script_dir/receipt_io.mjs" && [ -f "$script_dir/receipt_io.mjs" ] || die "missing receipt_io.mjs"
 source "$script_dir/git_io.sh"
+source "$script_dir/source_common.sh"
 
 PIN_RELEASE_SHA="1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec"
 PIN_RATTLE_SHA="f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
@@ -80,61 +82,6 @@ cmd_classify() {
   else
     echo "framework"
   fi
-}
-
-valid_key_name() {
-  local key="$1"
-  [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || return 1
-  [[ "$key" != *..* ]] || return 1
-  [[ "$key" != *. ]] || return 1
-  return 0
-}
-
-valid_module_relpath() {
-  local rel="$1" seg
-  local -a parts=()
-  [ -n "$rel" ] || return 1
-  [[ "$rel" != /* ]] || return 1
-  [[ "$rel" != */ ]] || return 1
-  [[ "$rel" != *//* ]] || return 1
-  IFS='/' read -r -a parts <<< "$rel"
-  [ "${#parts[@]}" -le 8 ] || return 1
-  for seg in "${parts[@]}"; do
-    [[ "$seg" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || return 1
-  done
-  return 0
-}
-
-check_no_nul_bytes() {
-  local f="$1" raw_len clean_len
-  raw_len="$(wc -c < "$f")"
-  clean_len="$(LC_ALL=C tr -d '\0' < "$f" | wc -c)"
-  [ "$raw_len" -eq "$clean_len" ] || die "disallowed NUL byte in $2"
-}
-
-check_no_comments() {
-  local kind="$1" f="$2" rel="$3"
-  check_no_nul_bytes "$f" "$rel"
-  case "$kind" in
-    rt)
-      if LC_ALL=C grep -q -F -e '//' -e '/*' -e '*/' -- "$f"; then
-        die "disallowed comment in $rel"
-      fi
-      ;;
-    antt)
-      if LC_ALL=C grep -q -F -e '--' -e '{-' -e '-}' -e '//' -e '/*' -e '*/' -- "$f"; then
-        die "disallowed comment in $rel"
-      fi
-      ;;
-    manifest)
-      if LC_ALL=C grep -q -F -e '//' -e '/*' -e '*/' -- "$f"; then
-        die "disallowed comment in $rel"
-      fi
-      ;;
-    *)
-      die "internal error: unknown kind $kind"
-      ;;
-  esac
 }
 
 remaining_budget() {
@@ -205,9 +152,9 @@ check_candidate_envelope() {
   local ce_base_oid="$1" ce_head_oid="$2" ce_work="$3" ce_policy_file="$4"
   local -n _ce_key_out="$5" _ce_wl_json_out="$6" _ce_mode_out="$7" _ce_manifest_out="$8"
   local ce_diff_file ce_tree_file ce_inspect_file ce_meta ce_path ce_old_mode ce_new_mode ce_old_sha ce_new_sha ce_status
-  local ce_rel ce_key ce_sub ce_stem ce_kind ce_size ce_total_bytes=0 ce_file_count=0 ce_src_count=0
+  local ce_rel ce_key ce_sub ce_kind ce_size ce_total_bytes=0 ce_file_count=0 ce_src_count=0
   local ce_base_impl_info ce_base_key_info ce_entry ce_obj_type ce_obj_sha
-  local ce_has_lib_rt=0 ce_has_proof_lib=0 ce_has_specs_or_lemmas=0 ce_has_nested=0
+  local ce_has_lib_rt=0 ce_has_proof_lib=0 ce_has_specs_or_lemmas=0
   local ce_max_files ce_max_file_bytes ce_max_total_bytes ce_max_manifest_bytes
 
   _ce_key_out=""
@@ -252,43 +199,20 @@ check_candidate_envelope() {
       die "multiple implementation keys changed: $_ce_key_out and $ce_key"
     fi
 
+    classify_impl_relpath "$ce_sub" ce_kind || die "disallowed path in implementation envelope: $ce_path"
     case "$ce_sub" in
-      src/*.rt)
-        ce_stem="${ce_sub#src/}"
-        ce_stem="${ce_stem%.rt}"
-        valid_module_relpath "$ce_stem" || die "invalid module name in $ce_path"
-        [[ "$ce_stem" == */* ]] && ce_has_nested=1
-        [ "$ce_sub" = "src/lib.rt" ] && ce_has_lib_rt=1
-        ce_kind="rt"
+      src/lib.rt)
+        ce_has_lib_rt=1
         ce_src_count=$((ce_src_count + 1))
         ;;
-      proofs/*.antt)
-        ce_stem="${ce_sub#proofs/}"
-        ce_stem="${ce_stem%.antt}"
-        valid_module_relpath "$ce_stem" || die "invalid proof name in $ce_path"
-        [[ "$ce_stem" == */* ]] && ce_has_nested=1
-        [ "$ce_sub" = "proofs/Lib.antt" ] && ce_has_proof_lib=1
-        ce_kind="antt"
+      src/*.rt)
+        ce_src_count=$((ce_src_count + 1))
         ;;
-      specs/*.antt)
-        ce_stem="${ce_sub#specs/}"
-        ce_stem="${ce_stem%.antt}"
-        valid_module_relpath "$ce_stem" || die "invalid spec name in $ce_path"
+      proofs/Lib.antt)
+        ce_has_proof_lib=1
+        ;;
+      specs/*.antt|lemmas/*.antt)
         ce_has_specs_or_lemmas=1
-        ce_kind="antt"
-        ;;
-      lemmas/*.antt)
-        ce_stem="${ce_sub#lemmas/}"
-        ce_stem="${ce_stem%.antt}"
-        valid_module_relpath "$ce_stem" || die "invalid lemma name in $ce_path"
-        ce_has_specs_or_lemmas=1
-        ce_kind="antt"
-        ;;
-      manifest.json)
-        ce_kind="manifest"
-        ;;
-      *)
-        die "disallowed path in implementation envelope: $ce_path"
         ;;
     esac
 
@@ -336,7 +260,7 @@ check_candidate_envelope() {
     ce_kind="${ce_added_kinds[$ce_i]}"
     ce_size="${ce_tree_sizes[$ce_path]:-}"
     [[ "$ce_size" =~ ^[0-9]+$ ]] || die "failed to read size for $ce_path"
-    if [ "$ce_kind" = "manifest" ]; then
+    if [ "$ce_kind" = "json" ]; then
       [ "$ce_size" -le "$ce_max_manifest_bytes" ] || die "manifest.json exceeds limit ($ce_size > $ce_max_manifest_bytes)"
     else
       [ "$ce_size" -le "$ce_max_file_bytes" ] || die "file exceeds size limit ($ce_size > $ce_max_file_bytes): $ce_path"
@@ -351,8 +275,8 @@ check_candidate_envelope() {
     ce_new_sha="${ce_added_shas[$ce_i]}"
     ce_kind="${ce_added_kinds[$ce_i]}"
     git_io_blob_to_file "$repo_root" "$ce_new_sha" "$ce_inspect_file"
-    check_no_comments "$ce_kind" "$ce_inspect_file" "$ce_path"
-    if [ "$ce_kind" = "manifest" ]; then
+    check_by_kind "$ce_kind" "$ce_inspect_file" "$ce_path"
+    if [ "$ce_kind" = "json" ]; then
       ce_manifest_copy="$ce_work/manifest.json"
       cp -- "$ce_inspect_file" "$ce_manifest_copy"
     fi
@@ -382,7 +306,6 @@ check_candidate_envelope() {
     _ce_mode_out="crate"
   else
     [ "$ce_has_specs_or_lemmas" -eq 0 ] || die "delta candidate may not add specs or lemmas"
-    [ "$ce_has_nested" -eq 0 ] || die "delta candidate may not use nested paths"
     for ((ce_i = 0; ce_i < ce_file_count; ce_i++)); do
       ce_sub="${ce_added_subs[$ce_i]}"
       [ "$ce_sub" = "manifest.json" ] && continue
