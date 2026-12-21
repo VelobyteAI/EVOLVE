@@ -1,0 +1,171 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Transition ⦃this_target : ThisTarget⦄ where
+
+from Rattle.cell.crate.needs use
+    transition-install_store-returns-clause-installed-goal,
+    transition-query_reopened-returns-clause-visible-goal,
+    transition-bind_reopened-returns-clause-decision-goal,
+    transition-installed_transition-returns-clause-transition-goal
+from Rattle.cell.crate.proofs.Chain use readable, no_silent_drop, permanent
+from Rattle.cell.specs.Access use Loaded, Program, Shown
+from Rattle.cell.specs.Binding use Option, some, none
+from Rattle.cell.specs.Interface use Admit, Bind, Codec, issued
+from Rattle.cell.specs.Joint use Descriptor
+from Rattle.cell.specs.Model use Bool, Has, Key, Law, Library, Octets, Seal, true
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Registration use Readable, Ready
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Search use Page
+from Rattle.cell.specs.Search.Question use selected
+from Rattle.cell.specs.TransitionBody use
+    InstalledSuccessor, InstalledTransitionSpec,
+    admit_valid, installed_ready, pin_decision_of_bind, readback_installed
+from std.Logic use inl, inr
+from std.Option use some-ne-none, some_inj
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub transition-install_store-returns-clause-installed {𝓁} :
+    transition-install_store-returns-clause-installed-goal {𝓁}
+transition-install_store-returns-clause-installed generics known =
+    let P = generics.P-Origin in
+    let store0 = known.args.store in
+    let contrib = known.args.contribution.now in
+    let adm_store = known.admit-admitted_store.result.0 in
+    let admitted = known.admit-admitted_store.result.1 in
+    let archive = known.freeze-archive.result in
+    let hadmit : Admit P.law (P.model store0) (P.codec.offer contrib) (P.model adm_store) admitted =
+        known.admit-admitted_store.ensures.value in
+    let v_adm : Valid P.law (P.model adm_store) =
+        admit_valid P.law (P.model store0) (P.codec.offer contrib) (P.model adm_store) admitted
+            known.requires.valid hadmit in
+    let hfreeze : P.archived archive ≡ P.identity adm_store =
+        known.freeze-archive.ensures.value in
+    let reg_adm : Ready P.law P.view.reader (P.identity adm_store) (P.model adm_store) =
+        P.registered adm_store v_adm in
+    let reg_arch : Ready P.law P.view.reader (P.archived archive) (P.model adm_store) =
+        subst (λ img. Ready P.law P.view.reader img (P.model adm_store)) (sym hfreeze) reg_adm in
+    let rb = readback_installed P.law P.codec P.view P.model (P.archived archive) (P.model adm_store)
+        reg_arch known.restore.result known.restore.ensures.value in
+    elim known.match-restore.branch [
+      | inl way ↦
+          let restored = way.in-Some.field-0 in
+          let loaded_some : Loaded P.law P.model P.view.reader (P.archived archive) (some restored) =
+              subst (Loaded P.law P.model P.view.reader (P.archived archive))
+                  way.in-Some.is known.restore.ensures.value in
+          let same : P.model restored ≡ P.model adm_store =
+              some_inj.0 (sym loaded_some.0 ∙ reg_arch.restore) in
+          let hadmit_re : Admit P.law (P.model store0) (P.codec.offer contrib) (P.model restored) admitted =
+              subst (λ l. Admit P.law (P.model store0) (P.codec.offer contrib) l admitted)
+                  (sym same) hadmit in
+          let v_re : Valid P.law (P.model restored) = loaded_some.1 in
+          let re_eq : known.match-restore.value-field-0 ≡ restored = way.value-field-0-is in
+          let pr_eq : known.match-restore.value-field-1 ≡ some adm_store = way.value-field-1-is in
+          record {
+              origin = adm_store;
+              prior_is = pr_eq;
+              same_successor = ap P.model re_eq ∙ same;
+              admitted_step = subst (λ s. Admit P.law (P.model store0) (P.codec.offer contrib) (P.model s) admitted)
+                  (sym re_eq) hadmit_re;
+              valid_reopened = subst (λ s. Valid P.law (P.model s)) (sym re_eq) v_re;
+              frozen = hfreeze;
+              loaded = subst (λ s. Loaded P.law P.model P.view.reader (P.archived archive) (some s))
+                  (sym re_eq) loaded_some;
+          }
+      | inr way ↦
+          absurd (some-ne-none rb.0 (sym rb.1 ∙ way.in-None.is))
+    ]
+
+pub transition-query_reopened-returns-clause-visible {𝓁} :
+    transition-query_reopened-returns-clause-visible-goal {𝓁}
+transition-query_reopened-returns-clause-visible generics known =
+    let P = generics.P-Origin in
+    let store0 = known.args.store.now in
+    let req = known.args.requirement.now in
+    let page = known.query-page.result.0 in
+    let complete = known.query-page.result.1 in
+    let desc_vec = known.copy_bytes-descriptor.result in
+    let vis_eq : desc_vec ≡ P.payload page =
+        known.copy_bytes-descriptor.ensures.value ∙ known.descriptor-desc.ensures.value in
+    let hshown : Shown P.law P.codec P.view (P.model store0) req (P.codec.query req)
+            (P.report page) desc_vec complete =
+        subst (λ bs. Shown P.law P.codec P.view (P.model store0) req (P.codec.query req)
+            (P.report page) bs complete)
+            (sym vis_eq) known.query-page.ensures.value.0 in
+    let hrend : P.renders (P.model store0) req desc_vec =
+        subst (P.renders (P.model store0) req) (sym vis_eq) known.query-page.ensures.value.1 in
+    record {
+        visible = vis_eq;
+        shown = hshown;
+        rendered = hrend;
+    }
+
+pub transition-bind_reopened-returns-clause-decision {𝓁} :
+    transition-bind_reopened-returns-clause-decision-goal {𝓁}
+transition-bind_reopened-returns-clause-decision generics known =
+    let P = generics.P-Origin in
+    pin_decision_of_bind P.law P.codec P.model P.read
+        known.args.store.now known.args.selection.now known.args.environment.now
+        known.bind.result known.bind.ensures.value
+
+pub transition-installed_transition-returns-clause-transition {𝓁} :
+    transition-installed_transition-returns-clause-transition-goal {𝓁}
+transition-installed_transition-returns-clause-transition _ known =
+    record {
+        successor = known.install_store-reopened.ensures.installed;
+        visible = known.query_reopened-page.ensures.visible;
+        decision = known.bind_reopened-pin.ensures.decision;
+    }
+
+pub installed_transition_readable :
+    {S A : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (registered : (s : S) → Valid p (model s) → Ready p view.reader (identity s) (model s))
+    (before : S) (contribution : Key)
+    (reopened : S) (archive : A) (prior : Option S)
+    (v_before : Valid p (model before))
+    (succ : InstalledSuccessor p c view model identity archived
+        before contribution reopened true archive prior) →
+    let added = issued p c (model before) v_before contribution (model reopened) succ.admitted_step in
+    Readable p view.reader (archived archive) added.0 ×
+    (view.reader.fetch (archived archive) added.0 ≡ none → ⊥)
+installed_transition_readable p c view model identity archived registered before contribution reopened archive prior v_before succ =
+    let reg = installed_ready p c view model identity archived registered
+        before contribution reopened true archive prior succ in
+    (readable p c view (archived archive) (model before) (model reopened) contribution v_before succ.admitted_step reg,
+     no_silent_drop p c view (archived archive) (model before) (model reopened) contribution v_before succ.admitted_step reg)
+
+pub installed_transition_permanent :
+    {S A Pg Pn : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (report : Pg → Page) (payload : Pg → Key)
+    (renders : Library → Key → Key → Type 0)
+    (read : Pn → Option Seal)
+    (registered : (s : S) → Valid p (model s) → Ready p view.reader (identity s) (model s))
+    (before : S) (contribution selection environment : Key)
+    (reopened : S) (archive : A) (prior : Option S)
+    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn)
+    (v_before : Valid p (model before))
+    (succ : InstalledSuccessor p c view model identity archived
+        before contribution reopened true archive prior) →
+    let added = issued p c (model before) v_before contribution (model reopened) succ.admitted_step in
+    let gain = added.2.gain in
+    let a = c.answerable gain.context gain.legal in
+    InstalledTransitionSpec p c view model identity archived report payload renders read
+        before contribution a.0 selection environment
+        reopened true archive prior page descriptor complete pin →
+    (complete ≡ true) × report page gain.occurrence selected ×
+    ((tag : Key) × (d : Descriptor Key) × (view.describe descriptor tag ≡ some d) ×
+     (x : Key) × d.selectable x × Has gain.occurrence ((view.space.original (model reopened) a.0 tag).uses x) ×
+     ((seal : Seal) → p.conclusion gain.context gain.occurrence ≡ executable seal →
+         Has seal (p.caller.available gain.context) →
+         (bytes : Key) × Octets bytes ×
+         ((answer : Option Seal) → Bind p (model reopened) (c.select bytes) gain.context answer →
+             (answer ≡ some seal) × (view.point bytes gain.context ≡
+                 record { request = a.0; tag = tag; parameters = x }))))
+installed_transition_permanent p c view model identity archived report payload renders read registered before contribution selection environment reopened archive prior page descriptor complete pin v_before succ spec =
+    let reg = installed_ready p c view model identity archived registered
+        before contribution reopened true archive prior succ in
+    permanent p c view (archived archive) (model before) (model reopened) contribution v_before
+        succ.admitted_step reg (report page) descriptor complete spec.visible.shown

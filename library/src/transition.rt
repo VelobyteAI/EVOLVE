@@ -1,0 +1,142 @@
+use std::vec::Vec;
+use crate::{Cell, Origin};
+use crate::extend::copy_bytes;
+
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Rules use Valid };
+ghost {
+    from Rattle.cell.specs.TransitionBody use
+        InstalledSuccessor, VisibleDescriptor, PinDecision, InstalledTransitionSpec
+};
+
+pub struct InstalledStore<P: Origin> {
+    pub store: P::Store,
+    pub admitted: bool,
+    pub archive: P::Archive,
+    pub prior: Option<P::Store>,
+}
+
+pub struct VisiblePage<P: Origin> {
+    pub page: P::Page,
+    pub descriptor: Vec<u8>,
+    pub complete: bool,
+}
+
+pub struct InstalledTransition<P: Origin> {
+    pub store: P::Store,
+    pub admitted: bool,
+    pub archive: P::Archive,
+    pub prior: Option<P::Store>,
+    pub page: P::Page,
+    pub descriptor: Vec<u8>,
+    pub complete: bool,
+    pub pin: P::Pin,
+}
+
+pub fn install_store<P: Origin, C: Cell<P>>(
+    store: P::Store,
+    contribution: &[u8],
+) -> InstalledStore<P>
+    requires valid { Valid P-Origin.law (P-Origin.model store) }
+    ensures installed {
+        InstalledSuccessor P-Origin.law P-Origin.codec P-Origin.view
+            P-Origin.model P-Origin.identity P-Origin.archived
+            store contribution.now
+            result.store result.admitted result.archive result.prior
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let (admitted_store, admitted) = C::admit(store, contribution);
+    let archive = P::freeze(&admitted_store);
+    let (reopened, prior) = match P::restore(&archive) {
+        Some(restored) => (restored, Some(admitted_store)),
+        None => (admitted_store, None),
+    };
+    InstalledStore {
+        store: reopened,
+        admitted,
+        archive,
+        prior,
+    }
+}
+
+pub fn query_reopened<P: Origin, C: Cell<P>>(
+    store: &P::Store,
+    requirement: &[u8],
+) -> VisiblePage<P>
+    requires valid { Valid P-Origin.law (P-Origin.model store.now) }
+    ensures visible {
+        VisibleDescriptor P-Origin.law P-Origin.codec P-Origin.view
+            P-Origin.model P-Origin.report P-Origin.payload P-Origin.renders
+            store.now requirement.now
+            result.page result.descriptor result.complete
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let (page, complete) = C::query(store, requirement);
+    let desc = P::descriptor(&page);
+    let descriptor = copy_bytes(desc);
+    VisiblePage {
+        page,
+        descriptor,
+        complete,
+    }
+}
+
+pub fn bind_reopened<P: Origin, C: Cell<P>>(
+    store: &P::Store,
+    selection: &[u8],
+    environment: &[u8],
+) -> P::Pin
+    requires valid { Valid P-Origin.law (P-Origin.model store.now) }
+    ensures decision {
+        PinDecision P-Origin.law P-Origin.codec
+            P-Origin.model P-Origin.read
+            store.now selection.now environment.now result
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    C::bind(store, selection, environment)
+}
+
+pub fn installed_transition<P: Origin, C: Cell<P>>(
+    store: P::Store,
+    contribution: &[u8],
+    requirement: &[u8],
+    selection: &[u8],
+    environment: &[u8],
+) -> InstalledTransition<P>
+    requires valid { Valid P-Origin.law (P-Origin.model store) }
+    ensures transition {
+        InstalledTransitionSpec P-Origin.law P-Origin.codec P-Origin.view
+            P-Origin.model P-Origin.identity P-Origin.archived
+            P-Origin.report P-Origin.payload P-Origin.renders P-Origin.read
+            store contribution.now requirement.now selection.now environment.now
+            result.store result.admitted result.archive result.prior
+            result.page result.descriptor result.complete result.pin
+    }
+    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let InstalledStore {
+        store: reopened,
+        admitted,
+        archive,
+        prior,
+    } = install_store::<P, C>(store, contribution);
+    let VisiblePage {
+        page,
+        descriptor,
+        complete,
+    } = query_reopened::<P, C>(&reopened, requirement);
+    let pin = bind_reopened::<P, C>(&reopened, selection, environment);
+    InstalledTransition {
+        store: reopened,
+        admitted,
+        archive,
+        prior,
+        page,
+        descriptor,
+        complete,
+        pin,
+    }
+}

@@ -1,0 +1,219 @@
+from std.Bool use Bool, true, false
+from std.List use ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Law, Seal, Run, Realizes, Correct
+from Rattle.cell.specs.Rules use Valid, Admission
+from Rattle.cell.specs.Extension use Offer, preserves
+from Rattle.cell.specs.Search use Page
+from Rattle.cell.specs.Binding use Selection, Permission, Bound, realized, execution
+from Rattle.cell.specs.Interface use Codec, Admit, QueryResult, Bind, issued, refused
+from Rattle.cell.specs.Registration use Ready
+from Rattle.cell.specs.Access use Program, Shown, Loaded, queried
+
+pub admit_valid : (p : Law) (l : Library) (mo : Option (Offer p)) (next : Library) (ok : Bool) →
+    Valid p l → Admit p l mo next ok → Valid p next
+admit_valid p l none next _ v h = subst (Valid p) (sym h.0) v
+admit_valid p l (some d) next ok v h = preserves p l d next ok v h
+
+pub readback_installed : {S : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (image : Key) (l : Library) →
+    Ready p view.reader image l → (result : Option S) → Loaded p model view.reader image result →
+    (s : S) × (result ≡ some s) × (model s ≡ l) × Valid p (model s)
+readback_installed p c view model image l reg none fail =
+    absurd (some-ne-none l (sym reg.restore ∙ fail))
+readback_installed p c view model image l reg (some s) ok =
+    (s, refl, some_inj.0 (sym ok.0 ∙ reg.restore), ok.1)
+
+pub record InstalledSuccessor
+    {S A : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (before : S) (contribution : Key)
+    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S) : Type 0 where
+  pub origin : S
+  pub prior_is : prior ≡ some origin
+  pub same_successor : model reopened ≡ model origin
+  pub admitted_step : Admit p (model before) (c.offer contribution) (model reopened) admitted
+  pub valid_reopened : Valid p (model reopened)
+  pub frozen : archived archive ≡ identity origin
+  pub loaded : Loaded p model view.reader (archived archive) (some reopened)
+
+pub record VisibleDescriptor
+    {S Pg : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (report : Pg → Page) (payload : Pg → Key)
+    (renders : Library → Key → Key → Type 0)
+    (reopened : S) (requirement : Key)
+    (page : Pg) (descriptor : Key) (complete : Bool) : Type 0 where
+  pub visible : descriptor ≡ payload page
+  pub shown : Shown p c view (model reopened) requirement (c.query requirement)
+      (report page) descriptor complete
+  pub rendered : renders (model reopened) requirement descriptor
+
+pub record PinDecision
+    {S Pn : Type 0}
+    (p : Law) (c : Codec p)
+    (model : S → Library) (read : Pn → Option Seal)
+    (reopened : S) (selection environment : Key) (pin : Pn) : Type 0 where
+  pub bound : Bind p (model reopened) (c.select selection) environment (read pin)
+  pub exact_pin : (s : Selection) → c.select selection ≡ some s →
+      Permission p (model reopened) s environment →
+      read pin ≡ some s.artifact
+  pub exact_refusal : (read pin ≡ none) ↔
+      ((s : Selection) → c.select selection ≡ some s →
+       Permission p (model reopened) s environment → ⊥)
+  pub only_permitted : (a : Seal) → read pin ≡ some a →
+      (s : Selection) × (c.select selection ≡ some s) ×
+      Permission p (model reopened) s environment × (a ≡ s.artifact)
+
+pub record InstalledTransitionSpec
+    {S A Pg Pn : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (report : Pg → Page) (payload : Pg → Key)
+    (renders : Library → Key → Key → Type 0)
+    (read : Pn → Option Seal)
+    (before : S) (contribution requirement selection environment : Key)
+    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S)
+    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn) : Type 0 where
+  pub successor : InstalledSuccessor p c view model identity archived
+      before contribution reopened admitted archive prior
+  pub visible : VisibleDescriptor p c view model report payload renders
+      reopened requirement page descriptor complete
+  pub decision : PinDecision p c model read reopened selection environment pin
+
+pub pin_decision_of_bind :
+    {S Pn : Type 0}
+    (p : Law) (c : Codec p)
+    (model : S → Library) (read : Pn → Option Seal)
+    (reopened : S) (selection environment : Key) (pin : Pn) →
+    Bind p (model reopened) (c.select selection) environment (read pin) →
+    PinDecision p c model read reopened selection environment pin
+pin_decision_of_bind p c model read reopened selection environment pin hbind =
+    record {
+        bound = hbind;
+        exact_pin = ep;
+        exact_refusal = (ref_fwd, ref_bwd);
+        only_permitted = op;
+    }
+  where
+    ep : (s : Selection) → c.select selection ≡ some s →
+        Permission p (model reopened) s environment → read pin ≡ some s.artifact
+    ep s hsel hperm = go (read pin) refl (subst (λ ms. Bind p (model reopened) ms environment (read pin)) hsel hbind)
+      where
+        go : (r : Option Seal) → read pin ≡ r → Bound p (model reopened) s environment r → read pin ≡ some s.artifact
+        go none _ bad = absurd (bad hperm)
+        go (some a) hr ok = hr ∙ ap some ok.1
+
+    ref_fwd : read pin ≡ none →
+        (s : Selection) → c.select selection ≡ some s →
+        Permission p (model reopened) s environment → ⊥
+    ref_fwd rnone s hsel hperm =
+        some-ne-none s.artifact (sym (ep s hsel hperm) ∙ rnone)
+
+    ref_bwd : ((s : Selection) → c.select selection ≡ some s →
+        Permission p (model reopened) s environment → ⊥) → read pin ≡ none
+    ref_bwd denied = check (c.select selection) refl hbind
+      where
+        check : (ms : Option Selection) → c.select selection ≡ ms →
+            Bind p (model reopened) ms environment (read pin) → read pin ≡ none
+        check none _ hb = hb
+        check (some s) hsel hb = check_r (read pin) refl hb
+          where
+            check_r : (r : Option Seal) → read pin ≡ r →
+                Bound p (model reopened) s environment r → read pin ≡ none
+            check_r none hr _ = hr
+            check_r (some _) _ ok = absurd (denied s hsel ok.0)
+
+    op : (a : Seal) → read pin ≡ some a →
+        (s : Selection) × (c.select selection ≡ some s) ×
+        Permission p (model reopened) s environment × (a ≡ s.artifact)
+    op a ha = check (c.select selection) refl hbind
+      where
+        check : (ms : Option Selection) → c.select selection ≡ ms →
+            Bind p (model reopened) ms environment (read pin) →
+            (s : Selection) × (c.select selection ≡ some s) ×
+            Permission p (model reopened) s environment × (a ≡ s.artifact)
+        check none _ hb = absurd (some-ne-none a (sym ha ∙ hb))
+        check (some s) hsel hb =
+            let ok = subst (Bound p (model reopened) s environment) ha hb in
+            (s, hsel, ok.0, ok.1)
+
+pub installed_ready :
+    {S A : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (registered : (s : S) → Valid p (model s) → Ready p view.reader (identity s) (model s))
+    (before : S) (contribution : Key)
+    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S) →
+    InstalledSuccessor p c view model identity archived
+        before contribution reopened admitted archive prior →
+    Ready p view.reader (archived archive) (model reopened)
+installed_ready p c view model identity archived registered before contribution reopened admitted archive prior succ =
+    let v_orig : Valid p (model succ.origin) = subst (Valid p) succ.same_successor succ.valid_reopened in
+    let reg_orig : Ready p view.reader (identity succ.origin) (model succ.origin) =
+        registered succ.origin v_orig in
+    subst (λ img. Ready p view.reader img (model reopened)) (sym succ.frozen)
+        (subst (Ready p view.reader (identity succ.origin)) (sym succ.same_successor) reg_orig)
+
+pub installed_admitted_issued :
+    {S A : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (before : S) (contribution : Key)
+    (reopened : S) (archive : A) (prior : Option S) →
+    Valid p (model before) →
+    InstalledSuccessor p c view model identity archived
+        before contribution reopened true archive prior →
+    (k : Key) × p.packet contribution (model before) k × Admission p (model before) k ×
+    (model reopened ≡ k ∷ model before)
+installed_admitted_issued p c view model identity archived before contribution reopened archive prior v_before succ =
+    issued p c (model before) v_before contribution (model reopened) succ.admitted_step
+
+pub installed_refused_unchanged :
+    {S A : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (identity : S → Key) (archived : A → Key)
+    (before : S) (contribution : Key)
+    (reopened : S) (archive : A) (prior : Option S) →
+    Valid p (model before) →
+    InstalledSuccessor p c view model identity archived
+        before contribution reopened false archive prior →
+    (model reopened ≡ model before) × ((k : Key) → p.packet contribution (model before) k → ⊥)
+installed_refused_unchanged p c view model identity archived before contribution reopened archive prior v_before succ =
+    refused p c (model before) v_before contribution (model reopened) succ.admitted_step
+
+pub installed_visible_query :
+    {S Pg : Type 0}
+    (p : Law) (c : Codec p) (view : Program p c)
+    (model : S → Library) (report : Pg → Page) (payload : Pg → Key)
+    (renders : Library → Key → Key → Type 0)
+    (reopened : S) (requirement : Key)
+    (page : Pg) (descriptor : Key) (complete : Bool) →
+    VisibleDescriptor p c view model report payload renders
+        reopened requirement page descriptor complete →
+    QueryResult p (model reopened) (c.query requirement) (report page) complete
+installed_visible_query p c view model report payload renders reopened requirement page descriptor complete vis =
+    queried p c view (model reopened) requirement (c.query requirement) (report page) descriptor complete vis.shown
+
+pub installed_pin_execution :
+    {S Pn : Type 0}
+    (p : Law) (c : Codec p)
+    (model : S → Library) (read : Pn → Option Seal)
+    (reopened : S) (selection environment : Key) (pin : Pn) (a : Seal) →
+    Valid p (model reopened) →
+    PinDecision p c model read reopened selection environment pin →
+    read pin ≡ some a →
+    (s : Selection) × (c.select selection ≡ some s) ×
+    Permission p (model reopened) s environment × (a ≡ s.artifact) ×
+    Realizes p.caller environment a ×
+    ((r : Run) → p.caller.executes environment a r → Correct p.caller environment s.root r)
+installed_pin_execution p c model read reopened selection environment pin a v_re dec ha =
+    let op = dec.only_permitted a ha in
+    let s = op.0 in
+    let bnd : Bound p (model reopened) s environment (some a) = (op.2, op.3) in
+    (s, op.1, op.2, op.3,
+     realized p (model reopened) s environment a v_re bnd,
+     execution p (model reopened) s environment a v_re bnd)

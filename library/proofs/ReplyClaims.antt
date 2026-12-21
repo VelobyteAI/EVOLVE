@@ -85,13 +85,14 @@ session-handle_query-returns-clause-ok_step known _ =
     let rem' = drop known.args.pos.new known.args.input.now in
     let req = known.in_ok-requirement.field-0 in
     let current = known.in-Some.field-0.members in
-    let page_bytes = known.query-page.result.0.bytes in
-    let complete = known.query-page.result.1 in
+    let vis = known.query_reopened-page.ensures.visible in
+    let page_bytes = known.query_reopened-page.result.descriptor in
+    let complete = known.query_reopened-page.result.complete in
     let frame = encode_frame OP_QUERY (bool_byte complete) page_bytes in
     let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
         known.emit_frame.ensures.value
-        ∙ ap (λ b. known.args.out.old ++ encode_frame 4 b known.descriptor-desc.result.now) known.bool_byte.ensures.value
-        ∙ ap (λ p. known.args.out.old ++ encode_frame 4 (bool_byte complete) p) known.descriptor-desc.ensures.value in
+        ∙ ap (λ b. known.args.out.old ++ encode_frame 4 b known.as_slice-2.result.now) known.bool_byte.ensures.value
+        ∙ ap (λ p. known.args.out.old ++ encode_frame 4 (bool_byte complete) p) known.as_slice-2.ensures.value in
     let dec_some : decode_bytes rem ≡ some (req, rem') =
         (known.read_blob-requirement.ensures.decode_ok req).0 known.in_ok-requirement.is in
     let hstore : st_old.store ≡ some current =
@@ -99,17 +100,20 @@ session-handle_query-returns-clause-ok_step known _ =
             known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
             known.in-Some.is in
     let req_eq : known.as_slice.result.now ≡ req = known.as_slice.ensures.value in
+    let hshown0 : Shown greedy_law greedy_codec greedy_view current req (greedy_codec.query req)
+        (greedy_report_bytes known.query_reopened-page.result.page.bytes) page_bytes complete =
+        subst (λ r. Shown greedy_law greedy_codec greedy_view current r (greedy_codec.query r)
+            (greedy_report_bytes known.query_reopened-page.result.page.bytes) page_bytes complete)
+            req_eq vis.shown in
     let hshown : Shown greedy_law greedy_codec greedy_view current req (greedy_codec.query req)
         (greedy_report_bytes page_bytes) page_bytes complete =
-        subst (λ r. Shown greedy_law greedy_codec greedy_view current r (greedy_codec.query r)
-            (greedy_report_bytes page_bytes) page_bytes complete)
-            req_eq known.query-page.ensures.value.0 in
+        subst (λ rep. Shown greedy_law greedy_codec greedy_view current req (greedy_codec.query req)
+            rep page_bytes complete)
+            (ap greedy_report_bytes (sym vis.visible)) hshown0 in
     let hrendered : page_bytes ≡ rendered_page current req =
         subst (λ r. page_bytes ≡ rendered_page current r)
-            req_eq known.query-page.ensures.value.1 in
+            req_eq vis.rendered in
     let step0 = step_query st_old rem req rem' page_bytes current complete dec_some hstore hshown hrendered in
-    let page_eq : page_bytes ≡ known.copy_bytes.result =
-        sym known.descriptor-desc.ensures.value ∙ sym known.copy_bytes.ensures.value in
     let st_expected : SessionState = record {
         store = some current;
         last_archive = st_old.last_archive;
@@ -121,7 +125,7 @@ session-handle_query-returns-clause-ok_step known _ =
         (λ i. record {
             store = sym hstore i;
             last_archive = known.args.sess.old.last_archive;
-            last_page = some (page_eq i);
+            last_page = some page_bytes;
             last_request = some req;
             last_selection = known.args.sess.old.last_selection;
           })

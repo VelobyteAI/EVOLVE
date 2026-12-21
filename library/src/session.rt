@@ -1,5 +1,5 @@
 use std::vec::Vec;
-use crate::{Cell, Origin};
+use crate::Origin;
 use crate::bootstrap::{
     Greedy, GreedyArchive, GreedyPage, GreedyStore, clone_bytes,
 };
@@ -12,6 +12,7 @@ use crate::framing::{
 };
 use crate::picking::select_from_descriptor;
 use crate::running::run_selection;
+use crate::transition::{InstalledStore, VisiblePage, install_store, query_reopened};
 
 ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
 ghost { from native.List use length, drop };
@@ -299,8 +300,15 @@ fn handle_admit(
     sess.last_page = None;
     sess.last_request = None;
     sess.last_selection = None;
-    let (next_store, admitted) = <LibraryCell as Cell<Greedy>>::admit(current, contrib.as_slice());
-    let frozen = Greedy::freeze(&next_store);
+    let InstalledStore {
+        store: next_store,
+        admitted,
+        archive: frozen,
+        prior,
+    } = install_store::<Greedy, LibraryCell>(current, contrib.as_slice());
+    if let Some(prev) = prior {
+        let GreedyStore { members: _ } = prev;
+    }
     sess.last_archive = Some(clone_bytes(frozen.bytes.as_slice()));
     sess.store = Some(next_store);
     emit_frame(OP_ADMIT, bool_byte(admitted), frozen.bytes.as_slice(), out);
@@ -398,11 +406,14 @@ fn handle_query(
     let Some(current) = &sess.store else {
         return Err(ERR_NO_STORE);
     };
-    let (page, complete) = <LibraryCell as Cell<Greedy>>::query(current, requirement.as_slice());
-    let desc = Greedy::descriptor(&page);
-    sess.last_page = Some(clone_bytes(desc));
+    let VisiblePage {
+        page,
+        descriptor,
+        complete,
+    } = query_reopened::<Greedy, LibraryCell>(current, requirement.as_slice());
+    emit_frame(OP_QUERY, bool_byte(complete), descriptor.as_slice(), out);
+    sess.last_page = Some(descriptor);
     sess.last_request = Some(requirement);
-    emit_frame(OP_QUERY, bool_byte(complete), desc, out);
     let GreedyPage { bytes: _ } = page;
     Ok(())
 }
