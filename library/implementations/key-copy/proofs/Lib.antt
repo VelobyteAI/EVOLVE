@@ -1,0 +1,588 @@
+pub mod WireInvariants
+pub mod Wire
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+pub from Rattle.registry.crate.proofs.Wire use
+    wire-read_key_exact-returns-clause-split,
+    wire-read_entry-returns-clause-some_post,
+    wire-read_evidence-returns-clause-some_post,
+    wire-read_records-returns-else-read_entry-clause-err_records,
+    wire-read_records-returns-else-read_evidence-clause-err_records,
+    wire-read_records-returns-else-tag-eq2-clause-err_records,
+    wire-read_records-loop-pos-preserved,
+    wire-read_records-returns-clause-ok_records,
+    wire-write_entry-returns,
+    wire-write_entries-loop-i-init,
+    wire-write_entries-loop-i-preserved,
+    wire-write_entries-returns,
+    wire-write_query_items-loop-i-init,
+    wire-write_query_items-loop-i-preserved,
+    wire-write_query_items-returns,
+    wire-handle_admit-returns-else-read_entry-clause-processed,
+    wire-handle_admit-returns-then-pos-len-clause-processed,
+    wire-handle_admit-returns-in-Err-clause-processed,
+    wire-handle_admit-returns-else-read_entry-2-clause-processed,
+    wire-handle_admit-returns-in-Err-2-clause-processed,
+    wire-handle_admit-returns-clause-processed,
+    wire-handle_query-returns-else-read_key-clause-processed,
+    wire-handle_query-returns-in-Err-clause-processed,
+    wire-handle_query-returns-clause-processed,
+    wire-handle_bind-returns-else-read_key-clause-processed,
+    wire-handle_bind-returns-else-read_entry-clause-processed,
+    wire-handle_bind-returns-in-Err-clause-processed,
+    wire-handle_bind-returns-clause-processed,
+    wire-process_stream-returns-then-len-eq0-clause-processed,
+    wire-process_stream-returns-clause-processed
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_elements, take_next
+from Rattle.registry.crate.needs use
+    copy_bytes-loop-i-preserved-goal,
+    copy_bytes-returns-goal,
+    eq_bytes-returns-goal,
+    has_member-returns-then-eq_bytes-goal,
+    has_member-returns-goal,
+    has_evidence-returns-then-eq_bytes-goal,
+    has_evidence-returns-goal,
+    admit-drop-approved-allowed-goal,
+    admit-drop-app-allowed-goal,
+    admit-returns-then-not-eq_entry-clause-exact-goal,
+    admit-drop-app-allowed-2-goal,
+    admit-returns-then-has_member-clause-exact-goal,
+    admit-loop-i-preserved-goal,
+    admit-drop-old_entries-allowed-goal,
+    admit-drop-app-allowed-3-goal,
+    admit-returns-clause-admit_spec-goal,
+    admit-returns-clause-exact-goal,
+    query-loop-i-preserved-goal,
+    query-returns-clause-exact-goal,
+    query-returns-clause-query_spec-goal,
+    bind-returns-then-has_evidence-clause-bind_spec-goal,
+    bind-returns-then-has_evidence-clause-exact-goal,
+    bind-returns-clause-bind_spec-goal,
+    bind-returns-clause-exact-goal
+from Rattle.registry.specs use
+    Entry, Evidence, QueryItem, Has, MemberPresent, EvidenceHolds,
+    Admit, QuerySpec, available, conditional,
+    eq_key, eq_key-iff, has_evidence, has_evidence-iff,
+    status_for, query_entries, query_entries-append, query_entries-spec,
+    bind_entries, bind_entries-hit, bind_entries-miss,
+    can_admit, admit_entries, admit_refuse_mismatch, admit_refuse_present, admit_accept
+from Rattle.registry.types use
+    Entry as RtEntry, Evidence as RtEvidence, QueryEntry as RtQueryEntry, Availability as RtAvailability
+from native.List use get_elem?, get_elem?-eq-none, length, take, take-length
+from std.Bool use Bool, cond, false, true, true≢false
+from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev to_entry : RtEntry → Entry
+to_entry e = record {
+    member = e.member;
+    law = e.law;
+    proof = e.proof;
+    artifact = e.artifact;
+    requires_key = e.requires_key;
+}
+
+abbrev to_evidence : RtEvidence → Evidence
+to_evidence ev = record {
+    member = ev.member;
+    requires_key = ev.requires_key;
+    artifact = ev.artifact;
+}
+
+abbrev to_query_item : RtQueryEntry → QueryItem
+to_query_item q = record {
+    entry = to_entry q.entry;
+    availability = elim q.availability [
+        | RtAvailability.Available ↦ available
+        | RtAvailability.Conditional ↦ conditional
+    ];
+}
+
+to_entry-inj : {a b : RtEntry} → to_entry a ≡ to_entry b → a ≡ b
+to_entry-inj eq = λ i. record {
+    member = ap (λ z. z.member) eq i;
+    law = ap (λ z. z.law) eq i;
+    proof = ap (λ z. z.proof) eq i;
+    artifact = ap (λ z. z.artifact) eq i;
+    requires_key = ap (λ z. z.requires_key) eq i;
+}
+
+elem-has : {A : Type 0} (x : A) (xs : List A) (i : ℕ) → get_elem? xs i ≡ some x → Has x xs
+elem-has _ [] _ h = absurd (grind only h)
+elem-has x (_ ∷ _) zero h = inl (sym (some_inj.0 h))
+elem-has x (_ ∷ ys) (suc i) h = inr (elem-has x ys i h)
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+no-elem-not-has : {A : Type 0} (x : A) (xs : List A) → ((i : ℕ) → get_elem? xs i ≢ some x) → Has x xs → ⊥
+no-elem-not-has _ [] _ h = h
+no-elem-not-has x (_ ∷ _) miss (inl eq) = miss 0 (ap some (sym eq))
+no-elem-not-has x (_ ∷ ys) miss (inr h) = no-elem-not-has x ys (λ i. miss (suc i)) h
+
+get_elem?-map : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (x : A) →
+    get_elem? xs i ≡ some x → get_elem? (map f xs) i ≡ some (f x)
+get_elem?-map _ [] _ _ h = absurd (some-ne-none _ (sym h))
+get_elem?-map f (y ∷ _) zero x h = ap (λ z. some (f z)) (some_inj.0 h)
+get_elem?-map f (_ ∷ ys) (suc i) x h = get_elem?-map f ys i x h
+
+get_elem?-map-inv : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (y : B) →
+    get_elem? (map f xs) i ≡ some y → (x : A) × (get_elem? xs i ≡ some x) × (f x ≡ y)
+get_elem?-map-inv _ [] _ _ h = absurd (some-ne-none _ (sym h))
+get_elem?-map-inv f (x ∷ _) zero y h = (x, refl, some_inj.0 h)
+get_elem?-map-inv f (_ ∷ ys) (suc i) y h = get_elem?-map-inv f ys i y h
+
+map-append : {A B : Type 0} (f : A → B) (xs ys : List A) →
+    map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append _ [] _ = refl
+map-append f (x ∷ xs) ys = ap (λ tl. f x ∷ tl) (map-append f xs ys)
+
+
+pub copy_bytes-loop-i-preserved {𝓁} : copy_bytes-loop-i-preserved-goal {𝓁}
+copy_bytes-loop-i-preserved known =
+    let step-take : take (known.loop-i.i + 1) known.args.src.now ≡
+        take known.loop-i.i known.args.src.now ++ [ known.element-src.value ] =
+        take_next known.args.src.now known.loop-i.i known.element-src.is in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     known.push.ensures.value
+     ∙ ap (λ xs. xs ++ [ known.element-src.value ]) known.loop-i.invariant.1
+     ∙ sym step-take
+     ∙ ap (λ n. take n known.args.src.now) (sym known.i.is))
+
+pub copy_bytes-returns {𝓁} : copy_bytes-returns-goal {𝓁}
+copy_bytes-returns known =
+    let len-eq : known.loop-i.i ≡ length known.args.src.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant.1
+    ∙ ap (λ n. take n known.args.src.now) len-eq
+    ∙ take-length known.args.src.now
+
+
+pub eq_bytes-returns {𝓁} : eq_bytes-returns-goal {𝓁}
+eq_bytes-returns known = (λ _. eq_slices, λ _. refl)
+  where
+    eq_elem : (j : ℕ) → get_elem? known.args.a.now j ≡ get_elem? known.args.b.now j
+    eq_elem j =
+        let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
+        elim cases [
+          | inl lt ↦ known.loop-i.invariant.2 j lt
+          | inr ge ↦
+              get_elem?-eq-none known.args.a.now {n = j}
+                  (omega only (ge, known.loop-i-test.is, known.len-3.ensures.value))
+              ∙ sym (get_elem?-eq-none known.args.b.now {n = j}
+                  (omega only (ge, known.loop-i-test.is, known.len-3.ensures.value, known.loop-i.invariant.1)))
+        ]
+    eq_slices : known.args.a.now ≡ known.args.b.now
+    eq_slices = same_elements known.args.a.now known.args.b.now eq_elem
+
+
+pub has_member-returns-then-eq_bytes {𝓁} : has_member-returns-then-eq_bytes-goal {𝓁}
+has_member-returns-then-eq_bytes known =
+    let e = known.element-entries.value in
+    let store = map to_entry known.args.entries.now in
+    let mem_eq : e.member ≡ known.args.member.now =
+        sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is in
+    let has_e : Has (to_entry e) store =
+        elem-has (to_entry e) store known.loop-i.i
+            (get_elem?-map to_entry known.args.entries.now known.loop-i.i e known.element-entries.is) in
+    (λ _. (to_entry e, has_e, mem_eq), λ _. refl)
+
+pub has_member-returns {𝓁} : has_member-returns-goal {𝓁}
+has_member-returns known =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ pres.
+       let r = has-to-get_elem? pres.0 (map to_entry known.args.entries.now) pres.1 in
+       let inv = get_elem?-map-inv to_entry known.args.entries.now r.0 pres.0 r.1 in
+       let mem_eq : inv.0.member ≡ known.args.member.now =
+           ap (λ z. z.member) inv.2 ∙ pres.2 in
+       let cases : (r.0 < known.loop-i.i) ⊎ (known.loop-i.i ≤ r.0) = omega in
+       elim cases [
+         | inl lt ↦ absurd (known.loop-i.invariant.1 r.0 lt inv.0 inv.1 mem_eq)
+         | inr ge ↦
+             absurd (some-ne-none _
+                 (sym inv.1 ∙ get_elem?-eq-none known.args.entries.now {n = r.0}
+                     (omega only (ge, known.loop-i-test.is, known.len.ensures.value))))
+       ])
+
+
+pub has_evidence-returns-then-eq_bytes {𝓁} : has_evidence-returns-then-eq_bytes-goal {𝓁}
+has_evidence-returns-then-eq_bytes known =
+    let ev = known.element-evidence.value in
+    let p1 : ev.member ≡ known.args.member.now =
+        sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is in
+    let p2 : ev.requires_key ≡ known.args.requires_key.now =
+        sym known.as_slice-then-eq_bytes.ensures.value
+        ∙ known.eq_bytes-then-eq_bytes.ensures.value.0 known.if-eq_bytes-then-eq_bytes.is in
+    let p3 : ev.artifact ≡ known.args.artifact.now =
+        sym known.as_slice-then-eq_bytes-2.ensures.value
+        ∙ known.eq_bytes-then-eq_bytes-2.ensures.value.0 known.if-eq_bytes-then-eq_bytes-2.is in
+    let eq_ev : to_evidence ev ≡ record {
+            member = known.args.member.now;
+            requires_key = known.args.requires_key.now;
+            artifact = known.args.artifact.now;
+        } = λ i. record { member = p1 i; requires_key = p2 i; artifact = p3 i } in
+    (λ _. elem-has (record {
+                member = known.args.member.now;
+                requires_key = known.args.requires_key.now;
+                artifact = known.args.artifact.now;
+            })
+            (map to_evidence known.args.evidence.now) known.loop-i.i
+            (get_elem?-map to_evidence known.args.evidence.now known.loop-i.i ev known.element-evidence.is
+             ∙ ap some eq_ev),
+     λ _. refl)
+
+pub has_evidence-returns {𝓁} : has_evidence-returns-goal {𝓁}
+has_evidence-returns known =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ holds.
+       let target : Evidence = record {
+               member = known.args.member.now;
+               requires_key = known.args.requires_key.now;
+               artifact = known.args.artifact.now;
+           } in
+       let r = has-to-get_elem? target (map to_evidence known.args.evidence.now) holds in
+       let inv = get_elem?-map-inv to_evidence known.args.evidence.now r.0 target r.1 in
+       let eq_rt : inv.0 ≡ record {
+               member = known.args.member.now;
+               requires_key = known.args.requires_key.now;
+               artifact = known.args.artifact.now;
+           } = λ i. record {
+               member = ap (λ z. z.member) inv.2 i;
+               requires_key = ap (λ z. z.requires_key) inv.2 i;
+               artifact = ap (λ z. z.artifact) inv.2 i;
+           } in
+       let cases : (r.0 < known.loop-i.i) ⊎ (known.loop-i.i ≤ r.0) = omega in
+       elim cases [
+         | inl lt ↦ absurd (known.loop-i.invariant.1 r.0 lt (inv.1 ∙ ap some eq_rt))
+         | inr ge ↦
+             absurd (some-ne-none _
+                 (sym inv.1 ∙ get_elem?-eq-none known.args.evidence.now {n = r.0}
+                     (omega only (ge, known.loop-i-test.is, known.len.ensures.value))))
+       ])
+
+
+pub admit-drop-approved-allowed {𝓁} : admit-drop-approved-allowed-goal {𝓁}
+admit-drop-approved-allowed known = grind
+
+pub admit-drop-app-allowed {𝓁} : admit-drop-app-allowed-goal {𝓁}
+admit-drop-app-allowed known = grind
+
+pub admit-drop-app-allowed-2 {𝓁} : admit-drop-app-allowed-2-goal {𝓁}
+admit-drop-app-allowed-2 known = grind
+
+pub admit-drop-old_entries-allowed {𝓁} : admit-drop-old_entries-allowed-goal {𝓁}
+admit-drop-old_entries-allowed known = grind
+
+pub admit-drop-app-allowed-3 {𝓁} : admit-drop-app-allowed-3-goal {𝓁}
+admit-drop-app-allowed-3 known = grind
+
+pub admit-returns-then-not-eq_entry-clause-exact {𝓁} :
+    admit-returns-then-not-eq_entry-clause-exact-goal {𝓁}
+admit-returns-then-not-eq_entry-clause-exact known =
+    let app = known.in-Some.field-0 in
+    let neq : to_entry known.args.offered ≡ to_entry app → ⊥ = λ eq.
+        true≢false (sym (known.eq_entry.ensures.value.1 (to_entry-inj eq)) ∙ known.if-not-eq_entry.is) in
+    let r = admit_refuse_mismatch (map to_entry known.args.old.entries) (to_entry known.args.offered) (to_entry app) neq in
+    let app_eq : (elim known.args.approved [
+            | none ↦ none
+            | some a ↦ some (to_entry a)
+        ]) ≡ some (to_entry app) = ap (λ x. elim x [ | none ↦ none | some a ↦ some (to_entry a) ]) known.in-Some.is in
+    (subst (λ s. map to_entry known.args.old.entries ≡ admit_entries (map to_entry known.args.old.entries) (to_entry known.args.offered) s) (sym app_eq) r.1,
+     subst (λ s. false ≡ can_admit (map to_entry known.args.old.entries) (to_entry known.args.offered) s) (sym app_eq) r.2)
+
+pub admit-returns-then-has_member-clause-exact {𝓁} :
+    admit-returns-then-has_member-clause-exact-goal {𝓁}
+admit-returns-then-has_member-clause-exact known =
+    let app = known.in-Some.field-0 in
+    let eq : to_entry known.args.offered ≡ to_entry app =
+        ap to_entry (known.eq_entry.ensures.value.0 known.if-not-eq_entry.is) in
+    let pres_raw : MemberPresent known.as_slice-2.result.now (map to_entry known.as_slice.result.now) =
+        known.has_member.ensures.value.0 known.if-has_member.is in
+    let pres : MemberPresent known.args.offered.member (map to_entry known.args.old.entries) =
+        subst (λ m. MemberPresent m (map to_entry known.args.old.entries)) known.as_slice-2.ensures.value
+            (subst (λ es. MemberPresent known.as_slice-2.result.now (map to_entry es)) known.as_slice.ensures.value pres_raw) in
+    let r = admit_refuse_present (map to_entry known.args.old.entries) (to_entry known.args.offered) (to_entry app) eq pres in
+    let app_eq : (elim known.args.approved [
+            | none ↦ none
+            | some a ↦ some (to_entry a)
+        ]) ≡ some (to_entry app) = ap (λ x. elim x [ | none ↦ none | some a ↦ some (to_entry a) ]) known.in-Some.is in
+    (subst (λ s. map to_entry known.args.old.entries ≡ admit_entries (map to_entry known.args.old.entries) (to_entry known.args.offered) s) (sym app_eq) r.1,
+     subst (λ s. false ≡ can_admit (map to_entry known.args.old.entries) (to_entry known.args.offered) s) (sym app_eq) r.2)
+
+pub admit-loop-i-preserved {𝓁} : admit-loop-i-preserved-goal {𝓁}
+admit-loop-i-preserved known =
+    let elem-at : get_elem? known.args.old.entries known.loop-i.i ≡ some known.element-value.value =
+        subst (λ xs. get_elem? xs known.loop-i.i ≡ some known.element-value.value)
+            known.deref.ensures.value known.element-value.is in
+    let step-take : take (known.loop-i.i + 1) known.args.old.entries ≡
+        take known.loop-i.i known.args.old.entries ++ [ known.element-value.value ] =
+        take_next known.args.old.entries known.loop-i.i elem-at in
+    let copied-eq : known.clone_entry.result ≡ known.element-value.value =
+        known.clone_entry.ensures.value in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     known.push-2.ensures.value
+     ∙ ap (λ xs. xs ++ [ known.clone_entry.result ]) known.loop-i.invariant.1
+     ∙ ap (λ v. (known.args.offered ∷ take known.loop-i.i known.args.old.entries) ++ [ v ]) copied-eq
+     ∙ ap (λ ts. known.args.offered ∷ ts) (sym step-take ∙ ap (λ n. take n known.args.old.entries) (sym known.i.is)))
+
+pub admit-returns-clause-admit_spec {𝓁} : admit-returns-clause-admit_spec-goal {𝓁}
+admit-returns-clause-admit_spec known =
+    let app = known.in-Some.field-0 in
+    let eq : to_entry known.args.offered ≡ to_entry app =
+        ap to_entry (known.eq_entry.ensures.value.0 known.if-not-eq_entry.is) in
+    let fresh : MemberPresent known.args.offered.member (map to_entry known.args.old.entries) → ⊥ = λ pres.
+        let pres_sl : MemberPresent known.as_slice-2.result.now (map to_entry known.as_slice.result.now) =
+            subst (λ m. MemberPresent m (map to_entry known.as_slice.result.now)) (sym known.as_slice-2.ensures.value)
+                (subst (λ es. MemberPresent known.args.offered.member (map to_entry es)) (sym known.as_slice.ensures.value) pres) in
+        true≢false (sym (known.has_member.ensures.value.1 pres_sl) ∙ known.if-has_member.is) in
+    let len-eq : known.loop-i.i ≡ length known.args.old.entries =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    let next-eq : known.loop-i.next ≡ known.args.offered ∷ known.args.old.entries =
+        known.loop-i.invariant.1
+        ∙ ap (λ n. known.args.offered ∷ take n known.args.old.entries) len-eq
+        ∙ ap (λ xs. known.args.offered ∷ xs) (take-length known.args.old.entries) in
+    let r = admit_accept (map to_entry known.args.old.entries) (to_entry known.args.offered) (to_entry app) eq fresh in
+    let app_eq : (elim known.args.approved [
+            | none ↦ none
+            | some a ↦ some (to_entry a)
+        ]) ≡ some (to_entry app) = ap (λ x. elim x [ | none ↦ none | some a ↦ some (to_entry a) ]) known.in-Some.is in
+    subst (λ s. Admit (map to_entry known.args.old.entries) (to_entry known.args.offered) s
+                      (map to_entry known.loop-i.next) true) (sym app_eq)
+        (subst (λ ns. Admit (map to_entry known.args.old.entries) (to_entry known.args.offered) (some (to_entry app))
+                            (map to_entry ns) true) (sym next-eq) r.0)
+
+pub admit-returns-clause-exact {𝓁} : admit-returns-clause-exact-goal {𝓁}
+admit-returns-clause-exact known =
+    let app = known.in-Some.field-0 in
+    let eq : to_entry known.args.offered ≡ to_entry app =
+        ap to_entry (known.eq_entry.ensures.value.0 known.if-not-eq_entry.is) in
+    let fresh : MemberPresent known.args.offered.member (map to_entry known.args.old.entries) → ⊥ = λ pres.
+        let pres_sl : MemberPresent known.as_slice-2.result.now (map to_entry known.as_slice.result.now) =
+            subst (λ m. MemberPresent m (map to_entry known.as_slice.result.now)) (sym known.as_slice-2.ensures.value)
+                (subst (λ es. MemberPresent known.args.offered.member (map to_entry es)) (sym known.as_slice.ensures.value) pres) in
+        true≢false (sym (known.has_member.ensures.value.1 pres_sl) ∙ known.if-has_member.is) in
+    let len-eq : known.loop-i.i ≡ length known.args.old.entries =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    let next-eq : known.loop-i.next ≡ known.args.offered ∷ known.args.old.entries =
+        known.loop-i.invariant.1
+        ∙ ap (λ n. known.args.offered ∷ take n known.args.old.entries) len-eq
+        ∙ ap (λ xs. known.args.offered ∷ xs) (take-length known.args.old.entries) in
+    let r = admit_accept (map to_entry known.args.old.entries) (to_entry known.args.offered) (to_entry app) eq fresh in
+    let app_eq : (elim known.args.approved [
+            | none ↦ none
+            | some a ↦ some (to_entry a)
+        ]) ≡ some (to_entry app) = ap (λ x. elim x [ | none ↦ none | some a ↦ some (to_entry a) ]) known.in-Some.is in
+    (ap (map to_entry) next-eq
+     ∙ subst (λ s. (to_entry known.args.offered ∷ map to_entry known.args.old.entries) ≡
+                   admit_entries (map to_entry known.args.old.entries) (to_entry known.args.offered) s) (sym app_eq) r.1,
+     subst (λ s. true ≡ can_admit (map to_entry known.args.old.entries) (to_entry known.args.offered) s) (sym app_eq) r.2)
+
+
+pub query-loop-i-preserved {𝓁} : query-loop-i-preserved-goal {𝓁}
+query-loop-i-preserved known =
+    let e = known.element-value.value in
+    let elem-at : get_elem? known.args.store.now.entries known.loop-i.i ≡ some e =
+        subst (λ xs. get_elem? xs known.loop-i.i ≡ some e)
+            known.deref-e.ensures.value known.element-value.is in
+    let step-take : take (known.loop-i.i + 1) known.args.store.now.entries ≡
+        take known.loop-i.i known.args.store.now.entries ++ [ e ] =
+        take_next known.args.store.now.entries known.loop-i.i elem-at in
+    let evs = map to_evidence known.args.evidence.now in
+    let law = known.args.law.now in
+    let step-query : query_entries (map to_entry (take (known.loop-i.i + 1) known.args.store.now.entries)) law evs ≡
+        query_entries (map to_entry (take known.loop-i.i known.args.store.now.entries)) law evs
+        ++ query_entries [ to_entry e ] law evs =
+        ap (λ ts. query_entries ts law evs)
+            (ap (map to_entry) step-take ∙ map-append to_entry (take known.loop-i.i known.args.store.now.entries) [ e ])
+        ∙ query_entries-append (map to_entry (take known.loop-i.i known.args.store.now.entries)) [ to_entry e ] law evs in
+    let out-eq : map to_query_item known.if-eq_bytes.out ≡
+        query_entries (map to_entry (take known.loop-i.i known.args.store.now.entries)) law evs
+        ++ query_entries [ to_entry e ] law evs =
+        elim known.if-eq_bytes.branch [
+          | inl w ↦
+              let law-eq : e.law ≡ law = sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 w.if-eq_bytes.is in
+              let eq-l-true : eq_key e.law law ≡ true = (eq_key-iff e.law law).1 law-eq in
+              let avail-eq : (elim w.if-has_evidence.availability [
+                      | RtAvailability.Available ↦ available
+                      | RtAvailability.Conditional ↦ conditional
+                  ]) ≡ status_for evs (to_entry e) =
+                  elim w.if-has_evidence.branch [
+                    | inl w1 ↦
+                        let h_raw : EvidenceHolds evs w.as_slice-then-eq_bytes.result.now w.as_slice-then-eq_bytes-2.result.now w.as_slice-then-eq_bytes-3.result.now =
+                            w.has_evidence.ensures.value.0 w1.if-has_evidence.is in
+                        let h_e : EvidenceHolds evs e.member e.requires_key e.artifact =
+                            subst (λ a. EvidenceHolds evs e.member e.requires_key a) w.as_slice-then-eq_bytes-3.ensures.value
+                                (subst (λ rk. EvidenceHolds evs e.member rk w.as_slice-then-eq_bytes-3.result.now) w.as_slice-then-eq_bytes-2.ensures.value
+                                    (subst (λ m. EvidenceHolds evs m w.as_slice-then-eq_bytes-2.result.now w.as_slice-then-eq_bytes-3.result.now) w.as_slice-then-eq_bytes.ensures.value h_raw)) in
+                        let he_true : has_evidence evs e.member e.requires_key e.artifact ≡ true =
+                            (has_evidence-iff evs e.member e.requires_key e.artifact).1 h_e in
+                        ap (λ a. elim a [ | RtAvailability.Available ↦ available | RtAvailability.Conditional ↦ conditional ]) w1.availability-is
+                        ∙ sym (grind only he_true)
+                    | inr w1 ↦
+                        let n_he : has_evidence evs e.member e.requires_key e.artifact ≡ false =
+                            elim (has_evidence evs e.member e.requires_key e.artifact) as (λ b. has_evidence evs e.member e.requires_key e.artifact ≡ b → b ≡ false) [
+                              | true ↦ λ h.
+                                  let h_e = (has_evidence-iff evs e.member e.requires_key e.artifact).0 h in
+                                  let h_raw : EvidenceHolds evs w.as_slice-then-eq_bytes.result.now w.as_slice-then-eq_bytes-2.result.now w.as_slice-then-eq_bytes-3.result.now =
+                                      subst (λ a. EvidenceHolds evs w.as_slice-then-eq_bytes.result.now w.as_slice-then-eq_bytes-2.result.now a) (sym w.as_slice-then-eq_bytes-3.ensures.value)
+                                          (subst (λ rk. EvidenceHolds evs w.as_slice-then-eq_bytes.result.now rk e.artifact) (sym w.as_slice-then-eq_bytes-2.ensures.value)
+                                              (subst (λ m. EvidenceHolds evs m e.requires_key e.artifact) (sym w.as_slice-then-eq_bytes.ensures.value) h_e)) in
+                                  absurd (true≢false (sym (w.has_evidence.ensures.value.1 h_raw) ∙ w1.if-has_evidence.is))
+                              | false ↦ λ _. refl
+                            ] refl in
+                        ap (λ a. elim a [ | RtAvailability.Available ↦ available | RtAvailability.Conditional ↦ conditional ]) w1.availability-is
+                        ∙ sym (grind only n_he)
+                  ] in
+              let item-eq : to_query_item (record { entry = w.clone_entry.result; availability = w.if-has_evidence.availability }) ≡
+                  record { entry = to_entry e; availability = status_for evs (to_entry e) } =
+                  λ i. record { entry = to_entry (w.clone_entry.ensures.value i); availability = avail-eq i } in
+              ap (map to_query_item) (w.out-is ∙ w.push.ensures.value)
+              ∙ map-append to_query_item known.loop-i.out [ record { entry = w.clone_entry.result; availability = w.if-has_evidence.availability } ]
+              ∙ ap (λ xs. xs ++ [ to_query_item (record { entry = w.clone_entry.result; availability = w.if-has_evidence.availability }) ]) known.loop-i.invariant.1
+              ∙ ap (λ q. query_entries (map to_entry (take known.loop-i.i known.args.store.now.entries)) law evs ++ [ q ]) item-eq
+              ∙ ap (λ xs. query_entries (map to_entry (take known.loop-i.i known.args.store.now.entries)) law evs ++ xs) (sym (grind only eq-l-true))
+          | inr w ↦
+              let eq-l-false : eq_key e.law law ≡ false =
+                  elim (eq_key e.law law) as (λ b. eq_key e.law law ≡ b → b ≡ false) [
+                    | true ↦ λ h.
+                        let law-eq : known.as_slice.result.now ≡ law = known.as_slice.ensures.value ∙ (eq_key-iff e.law law).0 h in
+                        absurd (true≢false (sym (known.eq_bytes.ensures.value.1 law-eq) ∙ w.if-eq_bytes.is))
+                    | false ↦ λ _. refl
+                  ] refl in
+              ap (map to_query_item) w.out-is
+              ∙ known.loop-i.invariant.1
+              ∙ sym (append-nil _)
+              ∙ ap (λ xs. query_entries (map to_entry (take known.loop-i.i known.args.store.now.entries)) law evs ++ xs) (sym (grind only eq-l-false))
+        ] in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     out-eq ∙ sym step-query ∙ ap (λ n. query_entries (map to_entry (take n known.args.store.now.entries)) law evs) (sym known.i.is))
+
+pub query-returns-clause-exact {𝓁} : query-returns-clause-exact-goal {𝓁}
+query-returns-clause-exact known =
+    let len-eq : known.loop-i.i ≡ length known.args.store.now.entries =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant.1
+    ∙ ap (λ n. query_entries (map to_entry (take n known.args.store.now.entries)) known.args.law.now (map to_evidence known.args.evidence.now)) len-eq
+    ∙ ap (λ xs. query_entries (map to_entry xs) known.args.law.now (map to_evidence known.args.evidence.now)) (take-length known.args.store.now.entries)
+
+pub query-returns-clause-query_spec {𝓁} : query-returns-clause-query_spec-goal {𝓁}
+query-returns-clause-query_spec known =
+    let exact_eq = query-returns-clause-exact known in
+    subst (QuerySpec (map to_entry known.args.store.now.entries) known.args.law.now (map to_evidence known.args.evidence.now)) (sym exact_eq)
+        (query_entries-spec (map to_entry known.args.store.now.entries) known.args.law.now (map to_evidence known.args.evidence.now))
+
+
+pub bind-returns-then-has_evidence-clause-bind_spec {𝓁} :
+    bind-returns-then-has_evidence-clause-bind_spec-goal {𝓁}
+bind-returns-then-has_evidence-clause-bind_spec known =
+    let e = known.element-value.value in
+    let elem-at : get_elem? known.args.store.now.entries known.loop-i.i ≡ some e =
+        subst (λ xs. get_elem? xs known.loop-i.i ≡ some e)
+            known.deref-e.ensures.value known.element-value.is in
+    let e_eq_req : e ≡ known.args.requested.now =
+        known.eq_entry.ensures.value.0 known.if-eq_entry.is in
+    let req_has : Has (to_entry known.args.requested.now) (map to_entry known.args.store.now.entries) =
+        elem-has (to_entry known.args.requested.now) (map to_entry known.args.store.now.entries) known.loop-i.i
+            (get_elem?-map to_entry known.args.store.now.entries known.loop-i.i e elem-at
+             ∙ ap (λ x. some (to_entry x)) e_eq_req) in
+    let e_law : e.law ≡ known.args.law.now =
+        sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is in
+    let req_law : known.args.requested.now.law ≡ known.args.law.now =
+        ap (λ x. x.law) (sym e_eq_req) ∙ e_law in
+    let evs = map to_evidence known.args.evidence.now in
+    let he_raw : EvidenceHolds evs known.as_slice-then-eq_entry.result.now known.as_slice-then-eq_entry-2.result.now known.as_slice-then-eq_entry-3.result.now =
+        known.has_evidence.ensures.value.0 known.if-has_evidence.is in
+    let he_e : EvidenceHolds evs e.member e.requires_key e.artifact =
+        subst (λ a. EvidenceHolds evs e.member e.requires_key a) known.as_slice-then-eq_entry-3.ensures.value
+            (subst (λ rk. EvidenceHolds evs e.member rk known.as_slice-then-eq_entry-3.result.now) known.as_slice-then-eq_entry-2.ensures.value
+                (subst (λ m. EvidenceHolds evs m known.as_slice-then-eq_entry-2.result.now known.as_slice-then-eq_entry-3.result.now) known.as_slice-then-eq_entry.ensures.value he_raw)) in
+    let he_req : EvidenceHolds evs known.args.requested.now.member known.args.requested.now.requires_key known.args.requested.now.artifact =
+        subst (λ x. EvidenceHolds evs x.member x.requires_key x.artifact) e_eq_req he_e in
+    let art_eq : known.copy_bytes.result ≡ known.args.requested.now.artifact =
+        known.copy_bytes.ensures.value
+        ∙ known.as_slice-then-has_evidence.ensures.value
+        ∙ ap (λ x. x.artifact) e_eq_req in
+    (req_has, req_law, he_req, art_eq)
+
+pub bind-returns-then-has_evidence-clause-exact {𝓁} :
+    bind-returns-then-has_evidence-clause-exact-goal {𝓁}
+bind-returns-then-has_evidence-clause-exact known =
+    let e = known.element-value.value in
+    let elem-at : get_elem? known.args.store.now.entries known.loop-i.i ≡ some e =
+        subst (λ xs. get_elem? xs known.loop-i.i ≡ some e)
+            known.deref-e.ensures.value known.element-value.is in
+    let e_eq_req : e ≡ known.args.requested.now =
+        known.eq_entry.ensures.value.0 known.if-eq_entry.is in
+    let e_law : e.law ≡ known.args.law.now =
+        sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is in
+    let evs = map to_evidence known.args.evidence.now in
+    let he_raw : EvidenceHolds evs known.as_slice-then-eq_entry.result.now known.as_slice-then-eq_entry-2.result.now known.as_slice-then-eq_entry-3.result.now =
+        known.has_evidence.ensures.value.0 known.if-has_evidence.is in
+    let he_e : EvidenceHolds evs e.member e.requires_key e.artifact =
+        subst (λ a. EvidenceHolds evs e.member e.requires_key a) known.as_slice-then-eq_entry-3.ensures.value
+            (subst (λ rk. EvidenceHolds evs e.member rk known.as_slice-then-eq_entry-3.result.now) known.as_slice-then-eq_entry-2.ensures.value
+                (subst (λ m. EvidenceHolds evs m known.as_slice-then-eq_entry-2.result.now known.as_slice-then-eq_entry-3.result.now) known.as_slice-then-eq_entry.ensures.value he_raw)) in
+    let miss : (j : ℕ) → j < known.loop-i.i → (e' : Entry) → get_elem? (map to_entry known.args.store.now.entries) j ≡ some e' →
+            ((e'.law ≡ known.args.law.now) × (e' ≡ to_entry known.args.requested.now) × EvidenceHolds evs e'.member e'.requires_key e'.artifact) → ⊥ =
+        λ j hj e' h_at cond_e.
+            let inv = get_elem?-map-inv to_entry known.args.store.now.entries j e' h_at in
+            let law_eq : inv.0.law ≡ known.args.law.now = ap (λ z. z.law) inv.2 ∙ cond_e.0 in
+            let req_eq : inv.0 ≡ known.args.requested.now = to_entry-inj (inv.2 ∙ cond_e.1) in
+            let he_inv : EvidenceHolds evs inv.0.member inv.0.requires_key inv.0.artifact =
+                subst (λ z. EvidenceHolds evs z.member z.requires_key z.artifact) (sym inv.2) cond_e.2 in
+            known.loop-i.invariant.1 j hj inv.0 inv.1 (law_eq, req_eq, he_inv) in
+    let hit_eq = bind_entries-hit (map to_entry known.args.store.now.entries) known.args.law.now (to_entry known.args.requested.now) evs
+        known.loop-i.i (to_entry e)
+        (get_elem?-map to_entry known.args.store.now.entries known.loop-i.i e elem-at)
+        miss e_law (ap to_entry e_eq_req) he_e in
+    let art_eq : known.copy_bytes.result ≡ e.artifact =
+        known.copy_bytes.ensures.value ∙ known.as_slice-then-has_evidence.ensures.value in
+    ap some art_eq ∙ hit_eq
+
+pub bind-returns-clause-bind_spec {𝓁} : bind-returns-clause-bind_spec-goal {𝓁}
+bind-returns-clause-bind_spec known p =
+    let r = has-to-get_elem? (to_entry known.args.requested.now) (map to_entry known.args.store.now.entries) p.0 in
+    let inv = get_elem?-map-inv to_entry known.args.store.now.entries r.0 (to_entry known.args.requested.now) r.1 in
+    let req_eq : inv.0 ≡ known.args.requested.now = to_entry-inj inv.2 in
+    let law_eq : inv.0.law ≡ known.args.law.now = ap (λ z. z.law) req_eq ∙ p.1 in
+    let he_inv : EvidenceHolds (map to_evidence known.args.evidence.now) inv.0.member inv.0.requires_key inv.0.artifact =
+        subst (λ z. EvidenceHolds (map to_evidence known.args.evidence.now) z.member z.requires_key z.artifact) (sym req_eq) p.2 in
+    let cases : (r.0 < known.loop-i.i) ⊎ (known.loop-i.i ≤ r.0) = omega in
+    elim cases [
+      | inl lt ↦ known.loop-i.invariant.1 r.0 lt inv.0 inv.1 (law_eq, req_eq, he_inv)
+      | inr ge ↦
+          some-ne-none _
+              (sym inv.1 ∙ get_elem?-eq-none known.args.store.now.entries {n = r.0}
+                  (omega only (ge, known.loop-i-test.is, known.len.ensures.value)))
+    ]
+
+pub bind-returns-clause-exact {𝓁} : bind-returns-clause-exact-goal {𝓁}
+bind-returns-clause-exact known =
+    let evs = map to_evidence known.args.evidence.now in
+    let miss : (j : ℕ) → (e : Entry) → get_elem? (map to_entry known.args.store.now.entries) j ≡ some e →
+            ((e.law ≡ known.args.law.now) × (e ≡ to_entry known.args.requested.now) × EvidenceHolds evs e.member e.requires_key e.artifact) → ⊥ =
+        λ j e h_at cond_e.
+            let inv = get_elem?-map-inv to_entry known.args.store.now.entries j e h_at in
+            let law_eq : inv.0.law ≡ known.args.law.now = ap (λ z. z.law) inv.2 ∙ cond_e.0 in
+            let req_eq : inv.0 ≡ known.args.requested.now = to_entry-inj (inv.2 ∙ cond_e.1) in
+            let he_inv : EvidenceHolds evs inv.0.member inv.0.requires_key inv.0.artifact =
+                subst (λ z. EvidenceHolds evs z.member z.requires_key z.artifact) (sym inv.2) cond_e.2 in
+            let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
+            elim cases [
+              | inl lt ↦ known.loop-i.invariant.1 j lt inv.0 inv.1 (law_eq, req_eq, he_inv)
+              | inr ge ↦
+                  some-ne-none _
+                      (sym inv.1 ∙ get_elem?-eq-none known.args.store.now.entries {n = j}
+                          (omega only (ge, known.loop-i-test.is, known.len.ensures.value)))
+            ] in
+    bind_entries-miss (map to_entry known.args.store.now.entries) known.args.law.now (to_entry known.args.requested.now) evs miss
