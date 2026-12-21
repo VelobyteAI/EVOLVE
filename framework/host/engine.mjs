@@ -2,8 +2,8 @@ import { join, resolve } from "node:path";
 import { execute } from "./invoke.mjs";
 import { collect, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
-import { catalog, choose, describe, diagnose, implications, outline, patterns, read } from "./report.mjs";
-import { question, session, space } from "./session.mjs";
+import { catalog, choose, describe, diagnose, implications, orders, outline, patterns, read } from "./report.mjs";
+import { nat, question, session, space } from "./session.mjs";
 import { saveTheory } from "./theory.mjs";
 import { sourceIdentity } from "./kit.mjs";
 import { prepareClient } from "./client.mjs";
@@ -46,7 +46,7 @@ export function pin(input, plan) {
     lock: Object.fromEntries(params.entries()),
     bind: Object.fromEntries(links),
   }));
-  const result = { ...structuredClone(input), steps, depth: 0 };
+  const result = { ...structuredClone(input), steps, order: [...plan.order], depth: 0 };
   delete result.parameters;
   if ((input.steps?.length ?? 0) < steps.length)
     result.restrictSteps = input.restrictSteps ?? input.steps?.length ?? 0;
@@ -198,10 +198,36 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     });
   }
 
+  function deepen(input, where = "") {
+    const fixed = structuredClone(input);
+    const grants = permissions();
+    let depth = BigInt(nat(fixed.depth ?? 0));
+    return (function* () {
+      for (;;) {
+        current(grants);
+        const limit = depth <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(depth) : String(depth);
+        const request = { ...structuredClone(fixed), depth: limit };
+        const result = api.diagnose(request, where);
+        current(grants);
+        const end = result.status !== "depth-limit";
+        yield { request, result };
+        if (end) return;
+        depth = depth === 0n ? 1n : 2n * depth;
+      }
+    })();
+  }
+
   const api = Object.freeze({
     state,
     catalog: engine.catalog,
+    show(name) {
+      current(permissions());
+      requireThat(Object.hasOwn(library.files, name), "Unknown package " + name);
+      const source = library.files[name];
+      return immutable({ name, digest: identity(source), source });
+    },
     build,
+    deepen,
     refresh: () => current(permissions()),
     authorize,
     mount,
@@ -225,6 +251,7 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     query: (input, where = "") => evaluate(input, where, (work) => describe(work)),
     patterns: (input, where = "") => evaluate(input, where, patterns),
     outline: (input, where = "") => evaluate(input, where, outline),
+    orders: (input, where = "") => evaluate(input, where, orders),
     possible: (input, where = "") => evaluate(input, where, (work) => describe(work, "possible")),
     diagnose: (input, where = "") => evaluate(input, where, diagnose),
     plan: (input, where = "") => evaluate(input, where, (work) => choose(work)),

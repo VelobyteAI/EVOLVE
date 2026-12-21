@@ -6,10 +6,10 @@ from Rattle.laws.specs.Logic use Bindings, has, identity, read, rows, same, tran
 from Rattle.laws.specs.Match use Instance, concatMap, first, keep, offers, singleton
 from Rattle.laws.specs.Model use
     Entry, Graph, Library, Nums, Refines, Sound, Verified, World, at, denial, member
-from Rattle.laws.specs.Network use Topology, analyze, contains, distinct, endpoints, largest, splice, valid
+from Rattle.laws.specs.Network use Topology, analyze, contains, distinct, endpoints, largest, schedules, splice, valid
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
@@ -27,6 +27,22 @@ pub record Step : Type 0 where
   pub choice : Instance
   pub sites : Nums
   pub support : List Instance
+
+abbrev pub permitted : (w : World) (q : Search w) → Graph → Bool
+permitted w q sorted =
+    q.permitsRun sorted && ready w q.lib q.checked q.scope q.domain sorted
+
+abbrev pub decision : (w : World) (q : Search w) → Graph → Option Graph
+decision w q g = first (permitted w q) (schedules g)
+
+abbrev pub solvable : (w : World) (q : Search w) → Graph → Bool
+solvable w q g = elim (decision w q g) [ none ↦ false | some _ ↦ true ]
+
+abbrev pub arrange : (w : World) (q : Search w) → Graph → Graph
+arrange w q g = elim (decision w q g) [
+  | some order ↦ order
+  | none ↦ elim (first q.permitsRun (schedules g)) [ none ↦ schedule g | some order ↦ order ]
+]
 
 abbrev pub automatic : {w : World} → Search w → ℕ
 automatic q = suc (length q.root) * suc (length q.lib.rules)
@@ -74,7 +90,7 @@ inspect w q src e sound u =
     let granted = permits q.scope e.rule.rights in
     let step : Step = record { choice = u; sites = endpoints e.rule u; support = ev.used } in
     let connected = valid q.lib q.visible dst in
-    let permitted = q.permitsRun (schedule dst) in
+    let allowed = q.permitsRun (arrange w q dst) in
     let legal = Legal q.visible prior target ev.known e.rule u.p u.bs in
     let selection : Option (Plan w q) =
       cond (connected && granted)
@@ -100,13 +116,12 @@ inspect w q src e sound u =
       topology = analyze q.lib q.visible dst;
       connected = connected;
       granted = granted;
-      permitted = permitted;
+      permitted = allowed;
       runnableNow =
           granted
           && connected
           && legal
-          && permitted
-          && ready w q.lib q.checked q.scope q.domain dst;
+          && solvable w q dst;
       saturated = facts.stable;
       selected = selection;
     }
@@ -163,8 +178,7 @@ abbrev pub combinations : (w : World) (q : Search w) → List Request → List (
 combinations w q requests = cond (admissible w q) (replay w q requests (initial w q)) []
 
 abbrev pub complete : (w : World) (q : Search w) → Plan w q → Bool
-complete w q plan =
-    q.permitsRun (schedule plan.graph) && ready w q.lib q.checked q.scope q.domain plan.graph
+complete w q plan = solvable w q plan.graph
 
 abbrev pub layer : (w : World) (q : Search w) → List (Plan w q) → List (Plan w q)
 layer w q = concatMap (λ p. advance w q p any)

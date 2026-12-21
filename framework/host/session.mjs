@@ -40,6 +40,34 @@ function relations(work, rows) {
   return rows.map(([name, args, ports]) => [name, parameters(work, args), ports]);
 }
 
+function bindings(work, obj = {}, isParameter = false) {
+  requireThat(obj && Object.getPrototypeOf(obj) === Object.prototype, "Expected binding map");
+  return list(Object.entries(obj).map(
+    ([i, v]) => `(${nat(i)}, ${isParameter ? parameters(work, [v])[0] : nat(v)})`,
+  ));
+}
+
+function patterns(work, probe) {
+  if (probe === undefined) return "lookFor = []; initialMatch = record { params = []; links = [] }";
+  fields(probe, ["rows", "lock", "bind"]);
+  requireThat(Array.isArray(probe.rows) && probe.rows.length, "Expected a nonempty joint pattern");
+  function term(value, head = false) {
+    if (Array.isArray(value)) {
+      requireThat(value.length === 1, "Expected a single variable");
+      return "var " + nat(value[0]);
+    }
+    if (head && value === "!") return "lit 0";
+    return "lit " + parameters(work, [head ? { key: value } : value])[0];
+  }
+  const rows = probe.rows.map((row) => {
+    requireThat(Array.isArray(row) && row.length === 3 && Array.isArray(row[1]) &&
+      Array.isArray(row[2]), "Invalid joint pattern");
+    return `record { head = ${term(row[0], true)}; args = ${list(row[1].map((x) => term(x)))}; ports = ${nums(row[2])} }`;
+  });
+  return `lookFor = ${list(rows)}; initialMatch = record {
+      params = ${bindings(work, probe.lock, true)}; links = ${bindings(work, probe.bind)} }`;
+}
+
 function formula(data, numeric = false) {
   if (numeric && !Array.isArray(data)) return "(constant " + nat(data) + ")";
   requireThat(Array.isArray(data), "Expected a parameter constraint");
@@ -57,10 +85,10 @@ function formula(data, numeric = false) {
 }
 
 export function question(work, input, grants, table) {
-  fields(input, ["given", "goals", "hints", "rounds"]);
-  const { given = [], goals = [], hints, rounds } = input;
+  fields(input, ["given", "goals", "hints", "rounds", "match"]);
+  const { given = [], goals = [], hints, rounds, match } = input;
   const assumptions = relations(work, given);
-  session(work, { nodes: [], goals, hints, rounds }, grants, "", table);
+  session(work, { nodes: [], goals, hints, rounds, match }, grants, "", table);
   work.module(
     "Question",
     `from Rattle.evolve.specs.Catalog use world, library
@@ -69,6 +97,10 @@ from Rattle.laws.specs.Closure use close, focus
 from Rattle.laws.specs.Logic use Consequence
 from Rattle.laws.specs.Model use atom, Graph
 from Rattle.laws.specs.Report use Data, deductions
+${match ? `from Rattle.laws.specs.Coverage use In
+from Rattle.laws.specs.Match use Match, matches
+from Rattle.laws.specs.Relation use Env, Extends, Occurs, answers
+from std.Logic use ◌↔◌` : ""}
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Gain use validFact
 from std.Path use refl, ◌≡◌
@@ -89,7 +121,14 @@ pub derive : Consequence world assumptions conclusions
 derive = (close world assumptions (focus searchFor.scope intent.goals) library.rules checked).evidence.proof
 
 abbrev pub answer : Data
-answer = deductions world searchFor assumptions intent.goals
+answer = deductions world searchFor assumptions intent
+${match ? `
+pub exact : (f g : Env) →
+    ((m : Match) × In m (matches searchFor.scope.index conclusions intent.lookFor intent.initialMatch)
+        × Extends f g m)
+      ↔ (Extends f g intent.initialMatch × Occurs f g conclusions intent.lookFor)
+exact f g = answers searchFor.scope.index f g conclusions intent.lookFor intent.initialMatch
+` : ""}
 `,
   );
   invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
@@ -103,6 +142,8 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     "steps",
     "ask",
     "goals",
+    "match",
+    "order",
     "hints",
     "rounds",
     "depth",
@@ -129,10 +170,15 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     depth,
   } = input;
   const restrictSteps = input.restrictSteps ?? steps.length;
+  const order = input.order === undefined ? null : nums(input.order);
+  const policy = boundary ? "Boundary.permits" : "λ _. true";
+  const permits = order
+    ? `λ g. same (outputs g) ${order}${boundary ? " && Boundary.permits g" : ""}`
+    : policy;
   const constraints = input.constraints ?? [];
   requireThat(Array.isArray(constraints), "Expected a list of constraints");
   const joint = constraints.length
-    ? "restrict " + list(constraints.map((p) => formula(p))) + " (prefix " + restrictSteps + " ps)"
+    ? "restrict " + list(constraints.map((p) => formula(p))) + " ps"
     : "true";
   const accepts = where ? `(${joint}) && allowed (prefix ${restrictSteps} ps)` : joint;
   requireThat(
@@ -154,16 +200,8 @@ export function session(work, input, grants, where = "", table, boundary = "") {
   function request(r) {
     fields(r, ["rule", "at", "within", "lock", "bind"]);
     if (r.rule !== undefined) requireThat(rules.includes(r.rule), "Unknown rule " + r.rule);
-    function bindings(obj = {}, isParameter = false) {
-      requireThat(obj && Object.getPrototypeOf(obj) === Object.prototype, "Expected binding map");
-      return list(
-        Object.entries(obj).map(
-          ([i, v]) => `(${nat(i)}, ${isParameter ? parameters(work, [v])[0] : nat(v)})`,
-        ),
-      );
-    }
     return `record { ids = ${nums(r.rule ? [id(r.rule)] : [])}; sites = ${nums(r.at ?? [])};
-            within = ${nums(r.within ?? [])}; locks = ${bindings(r.lock, true)}; bindings = ${bindings(r.bind)} }`;
+            within = ${nums(r.within ?? [])}; locks = ${bindings(work, r.lock, true)}; bindings = ${bindings(work, r.bind)} }`;
   }
   requireThat(typeof where === "string" && (where === "" || where.trim()), "Empty restriction");
   if (where) work.module("Restriction", where);
@@ -176,7 +214,7 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     : "Index.all";
   work.module(
     "Session",
-    `from Rattle.laws.specs.Model use atom
+    `from Rattle.laws.specs.Model use atom${input.match ? ", lit, var" : ""}
 use Rattle.laws.specs.Index as Index
 ${table ? "from std.Path use refl" : ""}
 from Rattle.evolve.specs.Catalog use world, library
@@ -184,7 +222,8 @@ from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Select use Search, automatic
 from Rattle.laws.specs.Assignments use specialize, prefix
 from Rattle.laws.specs.Release use Intent
-from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline
+from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline, sequences
+${order ? "from Rattle.laws.specs.Logic use same\nfrom Rattle.laws.specs.Network use outputs" : ""}
 from std.List use [], ◌∷◌
 from std.Bool use true, false, ◌&&◌
 ${goals.length ? `from Rattle.laws.specs.Cut use every
@@ -212,7 +251,7 @@ searchFor = record {
     lib = library; checked = checked;
     root = ${graph(relations(work, nodes))};
     domain = ${graph(domain)};
-    permitsRun = ${boundary ? "Boundary.permits" : "λ _. true"};
+    permitsRun = ${permits};
     callerProof = ${input.interface === "component"};
     visible = ${nums([0, output, ...observe])};
     scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = [] }
@@ -223,6 +262,7 @@ request = record {
     actions = ${list(steps.map(request))};
     accepts = λ ps. ${accepts};
     ask = ${request(ask)}; goals = ${graph(relations(work, goals))};
+    ${patterns(work, input.match)};
     outputWire = ${nat(output)}; depth = ${depth === undefined ? "automatic searchFor" : nat(depth)}
 }
 
@@ -244,6 +284,9 @@ patterns = browse world searchFor intent
 
 abbrev pub branches : Data
 branches = outline world searchFor intent
+
+abbrev pub orders : Data
+orders = sequences world searchFor intent
 
 abbrev pub possible : Data
 possible = analysis world searchFor intent

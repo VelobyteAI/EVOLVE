@@ -74,3 +74,29 @@ test("ordinary admission publishes a new predicate of other laws", () => {
   assert.throws(() => engine.derive({ given: [["Postings", [], []]] }), /Question.antt:.*(?:Mismatch|refl|Path)/);
   assert.throws(() => engine.derive({ given: [["Postings", [2], [1, 0]]] }), /Question.antt:.*(?:Mismatch|refl|Path)/);
 });
+
+test("a joint query discovers implementations under one common parameter and wire environment", () => {
+  const engine = open({ extra: ["examples/knowledge/library"] });
+  const input = JSON.parse(text("examples/knowledge/joint.json"));
+  const proof = join(mkdtempSync(join(tmpdir(), "joint-")), "result");
+  const result = engine.derive(input, proof);
+  assert.match(text(join(proof, "src/evolve/specs/Question.antt")), /pub exact/);
+  assert.deepEqual(result.matches.map((m) => m.rows[0]), input.given);
+  for (const hit of result.matches) {
+    assert.equal(hit.rows[0][2][0], hit.rows[1][2][0]);
+    assert.deepEqual(hit.proof.map((step) => step.rule), ["FlagResult"]);
+    assert.deepEqual(hit.rows[1], ["Flags", [], [Object.fromEntries(hit.wires)[1]]]);
+  }
+  const ask = (patch) => engine.derive({ ...input, match: { ...input.match, ...patch } }).matches;
+  assert.deepEqual(ask({ bind: { 2: 9 } }).map((m) => m.rows[0]), [input.given[1]]);
+  assert.deepEqual(ask({ bind: { 1: 11, 2: 9 } }), []);
+  assert.deepEqual(ask({ lock: { 0: { key: "Concatenate" } } }), []);
+  const page = engine.query({
+    nodes: [["Concatenate", [], [1, 0, 0]]],
+    match: { rows: [[[0], [], [1, 2, 2]], ["Associative", [[0]], []]] },
+  }).alternatives[0];
+  assert.deepEqual(page.matches.map((m) => m.rows[0][0]), ["Concatenate"]);
+  assert.equal(page.matches[0].proof[0].rule, "ConcatenateLaw");
+  assert.ok(engine.show("FlagResult").source.proof);
+  assert.throws(() => engine.show("Absent"), /Unknown/);
+});

@@ -3,7 +3,7 @@ from Rattle.laws.specs.Closure use decide, establish, permits
 from Rattle.laws.specs.Coverage use In, Path, Reaches, defaultExists
 from Rattle.laws.specs.Cut use Legal, cut
 from Rattle.laws.specs.Enumeration use advertised, grounded
-from Rattle.laws.specs.Input use ready, schedule
+from Rattle.laws.specs.Orders use Feasible, available
 from Rattle.laws.specs.Logic use rows, same, transitive
 from Rattle.laws.specs.Match use Instance, allocate, locked
 from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, World, member
@@ -47,7 +47,7 @@ pub record Change (w : World) (q : Search w) (g : Graph) (n : ℕ) (r : Request)
         entry.rule instanceOf.p instanceOf.bs ≡ true
 
 abbrev pub Done : (w : World) → Search w → Graph → Type 0
-Done w q g = (q.permitsRun (schedule g) ≡ true) × (ready w q.lib q.checked q.scope q.domain g ≡ true)
+Done w q g = (sorted : Graph) × Feasible w q g sorted
 
 abbrev pub Completion : (w : World) → Search w → Graph → ℕ → ℕ → Type 0
 Completion w q g n zero = Done w q g
@@ -108,9 +108,9 @@ step w q p r c =
 
 pub realizes : (w : World) (q : Search w) (fuel : ℕ) (p : Plan w q)
     → Completion w q p.graph p.next fuel → Reaches w q fuel p
-realizes w q zero p done = rw (done.0, done.1) refl
+realizes w q zero p done = available w q p.graph done.0 done.1
 realizes w q (suc n) p witness = elim witness [
-  | inl done ↦ inl (rw (done.0, done.1) refl)
+  | inl done ↦ inl (available w q p.graph done.0 done.1)
   | inr more ↦
       let s = step w q p any more.0 in
       inr (s.0, s.1, s.2, s.3, realizes w q n s.1 (rw (s.4, s.5) more.1))

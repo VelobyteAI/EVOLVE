@@ -2,12 +2,12 @@ from Prim.Native.Nat use max, suc, zero, ℕ
 from Rattle.laws.specs.Closure use Scope, permits
 from Rattle.laws.specs.Cut use every, wires
 from Rattle.laws.specs.Logic use has, rows
-from Rattle.laws.specs.Match use Instance, first, keep
+from Rattle.laws.specs.Match use Instance, concatMap, first, keep
 from Rattle.laws.specs.Model use Atom, Graph, Library, Nums, Operation, Rule, at, member
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, false, not, true, ◌&&◌
-from std.List use [], map, ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
 abbrev pub output : Atom → ℕ
@@ -31,6 +31,17 @@ remove g used = keep (λ a. not (has used a)) g
 
 abbrev pub ready : Nums → Atom → Bool
 ready seen a = contains seen (inputs a)
+
+abbrev pub orders : ℕ → Nums → Graph → List Graph
+orders _ _ [] = [ [] ]
+orders zero seen (x ∷ xs) = []
+orders (suc n) seen (x ∷ xs) =
+    let g = x ∷ xs in
+    concatMap (λ a. cond (ready seen a)
+      (map (λ rest. a ∷ rest) (orders n (output a ∷ seen) (remove g [ a ]))) []) g
+
+abbrev pub schedules : Graph → List Graph
+schedules g = orders (length g) [ 0 ] g
 
 abbrev pub order : ℕ → Nums → Graph → Option Graph
 order _ _ [] = some []

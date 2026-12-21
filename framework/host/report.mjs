@@ -93,8 +93,10 @@ const plan = ([
   invalidInputs,
   callerProof,
   linkable,
+  order,
 ]) => ({
   steps: steps.map(step),
+  order,
   nodes,
   runnable,
   pending,
@@ -107,7 +109,7 @@ const plan = ([
   linkable,
 });
 
-const knowledge = ([given, known, saturated, evidence, goals, implications, finite]) => ({
+const knowledge = ([given, known, saturated, evidence, goals, implications, finite, hits]) => ({
   given,
   known,
   saturated,
@@ -115,11 +117,24 @@ const knowledge = ([given, known, saturated, evidence, goals, implications, fini
   goals: goals.map(goal),
   implications: implications.map(schema),
   finite,
+  matches: hits.map(([parameters, wires, rows, trace]) => ({
+    parameters, wires, rows, proof: trace.map(use),
+  })),
 });
 
 export function patterns(work) {
   const [valid, paths] = read(work, "Session", "patterns");
   return { valid, paths: paths.map((xs) => xs.map(schema)) };
+}
+
+export function orders(work) {
+  const [valid, paths] = read(work, "Session", "orders");
+  return { valid, paths: paths.map(([p, alternatives]) => ({
+    plan: plan(p),
+    alternatives: alternatives.map(([order, permitted, linkable, unmet, evidence]) => ({
+      order, permitted, linkable, unmet, evidence: evidence.map(use),
+    })),
+  })) };
 }
 
 function branch([nodes, steps, slots]) {

@@ -1,0 +1,84 @@
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.laws.specs.Coverage use In, enter, exit, image, passing, succeeds
+from Rattle.laws.specs.Model use Atom, Graph, Nums, World
+from Rattle.laws.specs.Network use orders, output, ready, remove, schedules
+from Rattle.laws.specs.Release use present
+from Rattle.laws.specs.Select use Search, arrange, decision, permitted, solvable
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub Linear : ℕ → Nums → Graph → Graph → Type 0
+Linear _ _ [] result = result ≡ []
+Linear zero _ (_ ∷ _) _ = ⊥
+Linear (suc n) seen (_ ∷ _) [] = ⊥
+Linear (suc n) seen (x ∷ xs) (a ∷ rest) =
+    let g = x ∷ xs in
+    In a g × (ready seen a ≡ true) × Linear n (output a ∷ seen) (remove g [ a ]) rest
+
+abbrev start : ℕ → Nums → Graph → Atom → List Graph
+start n seen g a = cond (ready seen a)
+    (map (λ tail. a ∷ tail) (orders n (output a ∷ seen) (remove g [ a ]))) []
+
+pub enumerated : (n : ℕ) (seen : Nums) (g solution : Graph)
+    → Linear n seen g solution → In solution (orders n seen g)
+enumerated n seen [] solution h = inl h
+enumerated zero seen (x ∷ xs) solution h = absurd h
+enumerated (suc n) seen (x ∷ xs) [] h = absurd h
+enumerated (suc n) seen (x ∷ xs) (a ∷ rest) h =
+    let g = x ∷ xs in
+    let next = remove g [ a ] in
+    let done = output a ∷ seen in
+    let tail = enumerated n done next rest h.2 in
+    enter (start n seen g) g a (a ∷ rest) h.0
+      (rw h.1 (image (λ t. a ∷ t) (orders n done next) rest tail))
+
+tail : (a : Atom) (xs : List Graph) (solution : Graph) →
+    In solution (map (λ t. a ∷ t) xs) → (rest : Graph) × (solution ≡ a ∷ rest) × In rest xs
+tail a [] solution h = absurd h
+tail a (x ∷ xs) solution h = elim h [
+  | inl found ↦ (x, found, inl refl)
+  | inr more ↦ let t = tail a xs solution more in (t.0, t.1, inr t.2)
+]
+
+taken : (b : Bool) (xs : List Graph) (x : Graph) →
+    In x (cond b xs []) → (b ≡ true) × In x xs
+taken false xs x h = absurd h
+taken true xs x h = (refl, h)
+
+pub correct : (n : ℕ) (seen : Nums) (g solution : Graph)
+    → In solution (orders n seen g) → Linear n seen g solution
+correct n seen [] solution h = elim h [ inl eq ↦ eq | inr bot ↦ absurd bot ]
+correct zero seen (x ∷ xs) solution h = absurd h
+correct (suc n) seen (x ∷ xs) solution h =
+    let g = x ∷ xs in
+    let step = exit (start n seen g) g solution h in
+    let a = step.0 in let next = remove g [ a ] in let done = output a ∷ seen in
+    let choices = orders n done next in
+    let ok = taken (ready seen a) (map (λ t. a ∷ t) choices) solution step.2 in
+    let rest = tail a choices solution ok.1 in
+    rw rest.1 (step.1, ok.0, correct n done next rest.0 rest.2)
+
+abbrev pub Feasible : (w : World) → Search w → Graph → Graph → Type 0
+Feasible w q g sorted = Linear (length g) [ 0 ] g sorted × (permitted w q sorted ≡ true)
+
+presentIff : (o : Option Graph)
+    → present o ≡ (elim o [ none ↦ false | some _ ↦ true ])
+presentIff none = refl
+presentIff (some _) = refl
+
+pub available : (w : World) (q : Search w) (g sorted : Graph)
+    → Feasible w q g sorted → solvable w q g ≡ true
+available w q g sorted h =
+    let member = enumerated (length g) [ 0 ] g sorted h.0 in
+    rw (← presentIff (decision w q g)) (succeeds (permitted w q) (schedules g) sorted member h.1)
+
+pub delivered : (w : World) (q : Search w) (g : Graph)
+    → solvable w q g ≡ true → Feasible w q g (arrange w q g)
+delivered w q g h =
+    let found : decision w q g ≡ some (arrange w q g) = grind_qf in
+    let checked = passing (permitted w q) (schedules g) (arrange w q g) found in
+    (correct (length g) [ 0 ] g (arrange w q g) checked.0, checked.1)

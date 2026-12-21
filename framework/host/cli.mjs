@@ -26,20 +26,21 @@ function main() {
   const [command, file] = positionals;
   if (values.help || !command) {
     console.log(
-      "Usage: evolve check | list | verify PACKAGE_DIR | outline|patterns|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore|resume DIR --digest SHA256",
+      "Usage: evolve check | list | verify PACKAGE_DIR | outline|patterns|orders|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore|resume DIR --digest SHA256",
     );
     console.log("       evolve link GRAPH.json --client CRATE --to DIR");
     console.log("       evolve history");
+    console.log("       evolve show PACKAGE_NAME [--library DIR]");
     console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
     console.log(
       "Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --boundary FILE.antt, --where FILE.antt",
     );
     return;
   }
-  const questions = ["outline", "patterns", "query", "possible", "diagnose", "plan"];
+  const questions = ["outline", "patterns", "orders", "query", "possible", "diagnose", "plan"];
   const graphCommands = ["space", ...questions, "pin", "pack", "build", "run", "link"];
   requireThat(
-    ["check", "list", "history", "verify", "derive", "restore", "resume", ...graphCommands].includes(command),
+    ["check", "list", "show", "history", "verify", "derive", "restore", "resume", ...graphCommands].includes(command),
     "Unknown command",
   );
   requireThat(
@@ -47,7 +48,7 @@ function main() {
     "Wrong number of arguments",
   );
   const uses = {
-    library: ["check", "list", "verify", "derive", ...graphCommands],
+    library: ["check", "list", "show", "verify", "derive", ...graphCommands],
     grants: ["derive", "restore", "resume", ...graphCommands],
     boundary: graphCommands,
     where: graphCommands,
@@ -69,7 +70,7 @@ function main() {
   requireThat(command !== "link" || values.client, "Provide --client CRATE");
   const dest = values.to && resolve(values.to);
   const client = values.client && resolve(values.client);
-  const input = !proposal && !archive && file && JSON.parse(text(file));
+  const input = !proposal && !archive && command !== "show" && file && JSON.parse(text(file));
   const where = values.where && text(values.where);
   requireThat(!values.where || where.trim(), "Empty restriction");
   const index = values.index && JSON.parse(text(values.index));
@@ -89,6 +90,7 @@ function main() {
   const engine = open({ extra, index, authority, boundary });
   if (command === "check") return print({ state: engine.state, index: engine.index.path });
   if (command === "list") return print(engine.catalog);
+  if (command === "show") return print(engine.show(file));
   if (command === "derive") return print(engine.derive(input, dest));
   if (command === "space") return print(engine.space(input, dest, where));
   if (command === "pin") return print(pin(input, engine.plan(input, where)));

@@ -1,0 +1,41 @@
+from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Keys use Concatenate, Separated
+from Rattle.evolve.specs.RuleSeparated use rule
+from Rattle.laws.specs.Model use Sound, Operation, Nums
+from Rattle.laws.specs.Family use Same, Strict
+from Rattle.laws.specs.Gain use point
+from Rattle.laws.specs.Network use symbol
+from Rattle.laws.specs.Release use extract
+from std.Bool use true
+from std.Path use refl, ◌≡◌
+from std.Logic use inl
+from std.List use [], ◌∷◌
+
+abbrev pub old : Operation
+old = extract (symbol library Concatenate) refl
+
+abbrev pub new : Operation
+new = extract (symbol library Separated) refl
+
+pub embedded : (p : Nums) → point old p ≡ true → Same world old new p [ 0 ]
+embedded [] ok = λ xs. (λ x. x, λ x. x)
+embedded (x ∷ xs) ok = absurd grind_qf
+
+abbrev pub strict : Strict world old new
+strict = record {
+  earlier = record {
+    embed = λ _. [ 0 ];
+    width = refl;
+    rights = refl;
+    valid = λ _ _ _. refl;
+    requires = λ _ _ _. refl;
+    same = λ p ok _. embedded p ok;
+  };
+  extra = [ 7 ];
+  valid = refl;
+  different = λ _ q ok usable.
+    ([ [ 7 ], [], [] ], (refl, refl), inl (refl, grind));
+}
+
+pub sound : Sound world rule
+sound p s guard needs after = (s, ((embedded [] refl [ s 1, s 0, s 2 ]).1 after.0, tt))

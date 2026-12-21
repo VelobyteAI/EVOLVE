@@ -46,6 +46,8 @@ test("denied and hypothetical work cannot authorize a launch", () => {
   assert.equal(result.status, "unresolved");
   assert.equal(result.completeDepth, true);
   assert.equal(result.exhausted, true);
+  assert.deepEqual(Array.from(lib.deepen({ ...input, depth: 0 }), (level) => level.result.status),
+    ["depth-limit", "unresolved"]);
   const empty = lib.diagnose({ ...input, steps: [{ rule: "Fallback" }], depth: 0 });
   assert.equal(empty.exhausted, true);
   assert.equal(empty.query.blocked[0].options[0].granted, false);

@@ -1,19 +1,21 @@
 from Prim.Native.Nat use ℕ, suc, zero
 from Rattle.laws.specs.Closure use Reason, close, explain, focus, support
 from Rattle.laws.specs.Cut use every
-from Rattle.laws.specs.Input use blocked, checkable, dependencies, schedule, validInputs
-from Rattle.laws.specs.Logic use has
+from Rattle.laws.specs.Input use blocked, checkable, dependencies, validInputs
+from Rattle.laws.specs.Logic use has, resolve
 from Rattle.laws.specs.Limits use bounded, completeDepth, completeProofs, exhausted
-from Rattle.laws.specs.Match use Instance, concatMap, keep, unique
+from Rattle.laws.specs.Match use Instance, Match, concatMap, keep, matches, unique
+from Rattle.laws.specs.Relation use value
 from Rattle.laws.specs.Symbolic use Schema, backwards, finite, forwards, openSlots, outlines, projected
 from Rattle.laws.specs.Model use
     Arg, Atom, Domain, Entry, Graph, Library, Nums, Operation, Pattern, World, choices, inferred,
-    denial, guided, lit, openFrom, var
-from Rattle.laws.specs.Network use Topology, analyze, required, runnable
+    atom, denial, guided, lit, openFrom, var
+from Rattle.laws.specs.Network use Topology, analyze, outputs, required, runnable, schedules
 from Rattle.laws.specs.Release use Intent, family, present, selected
 use Rattle.laws.specs.Outline as O
 from Rattle.laws.specs.Select use
-    Opportunity, Plan, Request, Search, Step, admissible, advance, any, complete, discover, initial
+    Opportunity, Plan, Request, Search, Step, admissible, advance, any, arrange, complete, discover,
+    initial, permitted
 from native.Bool use eqb
 from std.Bool use false, true
 from std.Bool use Bool, cond, not, ◌&&◌
@@ -93,16 +95,28 @@ structure t = array [ b t.unique, b t.exported, b t.typed, b t.ordered ]
 
 abbrev pub plan : (w : World) (q : Search w) → Plan w q → Data
 plan w q p =
-    let inputs = dependencies w q.lib q.checked q.scope q.domain (schedule p.graph) in
+    let sorted = arrange w q p.graph in
+    let inputs = dependencies w q.lib q.checked q.scope q.domain sorted in
     array [ array (map step p.steps), graph p.graph, b (complete w q p && not q.callerProof),
       graph (keep (λ a. not (runnable q.lib q.scope a)) p.graph),
       nums (unique (
           concatMap (required q.lib) (p.graph ++ q.domain)
           ++ concatMap (rights q.lib) inputs
           ++ concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)),
-      graph (blocked w q.lib q.checked q.scope q.domain p.graph),
-      b (q.permitsRun (schedule p.graph)), array (map instance inputs),
-      graph (keep (λ a. not (validInputs q.lib a)) p.graph), b q.callerProof, b (complete w q p) ]
+      graph (blocked w q.lib q.checked q.scope q.domain sorted),
+      b (q.permitsRun sorted), array (map instance inputs),
+      graph (keep (λ a. not (validInputs q.lib a)) p.graph), b q.callerProof, b (complete w q p),
+      nums (outputs sorted) ]
+
+abbrev pub sequence : (w : World) (q : Search w) → Graph → Data
+sequence w q sorted = array [ nums (outputs sorted), b (q.permitsRun sorted),
+    b (permitted w q sorted), graph (blocked w q.lib q.checked q.scope q.domain sorted),
+    array (map instance (dependencies w q.lib q.checked q.scope q.domain sorted)) ]
+
+abbrev pub sequences : (w : World) (q : Search w) → Intent → Data
+sequences w q i = array [ b (admissible w q),
+    array (map (λ p. array [ plan w q p, array (map (sequence w q) (schedules p.graph)) ])
+      (family w q i)) ]
 
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
 option w q o =
@@ -126,13 +140,23 @@ why w q known trace a =
       array (map reason (concatMap (explain q.scope known (denial a)) q.lib.rules)),
       array (map instance (trace [ a ])), array (map instance (trace [ denial a ])) ]
 
-abbrev pub deductions : (w : World) (q : Search w) → Graph → Graph → Data
-deductions w q hypotheses goals =
-    let c = close w hypotheses (focus q.scope goals) q.lib.rules q.checked in
+abbrev pub joint : List Pattern → (Graph → List Instance) → Match → Data
+joint rows proof m =
+    let term = value (resolve m.params) in
+    let facts = map (λ r. atom (term r.head) (map term r.args) (map (resolve m.links) r.ports)) rows in
+    array [ bindings m.params, bindings m.links, graph facts, array (map instance (proof facts)) ]
+
+abbrev pub deductions : (w : World) (q : Search w) → Graph → Intent → Data
+deductions w q hypotheses i =
+    let c = close w hypotheses (focus q.scope i.goals) q.lib.rules q.checked in
+    let hits : List Match = elim i.lookFor [
+      | [] ↦ []
+      | x ∷ xs ↦ matches q.scope.index c.evidence.known (x ∷ xs) i.initialMatch
+    ] in
     array [ graph hypotheses, graph c.evidence.known, b c.stable,
-      array (map instance c.evidence.used), array (map (why w q c.evidence.known (support c.evidence)) goals),
+      array (map instance c.evidence.used), array (map (why w q c.evidence.known (support c.evidence)) i.goals),
       array (map schema (concatMap (forwards q.scope c.evidence.known) q.lib.rules)),
-      b (every finite q.lib.rules) ]
+      b (every finite q.lib.rules), array (map (joint i.lookFor (support c.evidence)) hits) ]
 
 abbrev pub patterns : (w : World) (q : Search w) → Intent → Plan w q → Data
 patterns w q i p =
@@ -164,7 +188,7 @@ abbrev pub describe : (w : World) (q : Search w) → Intent → Plan w q → Dat
 describe w q i p =
     let options = discover w q p i.ask in
     array
-      [ plan w q p, deductions w q (p.graph ++ q.domain) i.goals, array (map (option w q) options),
+      [ plan w q p, deductions w q (p.graph ++ q.domain) i, array (map (option w q) options),
         patterns w q i p ]
 
 abbrev pub failures : (w : World) (q : Search w) → Intent → List Request → Plan w q → List Data
@@ -188,7 +212,7 @@ query w q i = array [ b (admissible w q), b (every finite q.lib.rules),
 abbrev pub choose : (w : World) (q : Search w) → Intent → Data
 choose w q i = elim (selected w q i) [
   | none ↦ array []
-  | some p ↦ array [ plan w q p, graph (schedule p.graph) ]
+  | some p ↦ array [ plan w q p, graph (arrange w q p.graph) ]
 ]
 
 abbrev pub analysis : (w : World) (q : Search w) → Intent → Data
@@ -207,7 +231,7 @@ frontier w q (suc fuel) p = elim (advance w q p any) [
 
 abbrev pub diagnose : (w : World) (q : Search w) → Intent → Data
 diagnose w q i = elim (selected w q i) [
-  | some p ↦ array [ array [ plan w q p, graph (schedule p.graph) ], array [] ]
+  | some p ↦ array [ array [ plan w q p, graph (arrange w q p.graph) ], array [] ]
   | none ↦ array [ array [], array (concatMap (frontier w q i.depth) (family w q i)),
       b (completeDepth w q i), b (completeProofs w q i), b (exhausted w q i) ]
 ]

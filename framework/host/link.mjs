@@ -32,7 +32,9 @@ function certificate(schedule, output, guarded, caller, exports, previous) {
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.laws.specs.Model use Value, State, Graph, atom, All
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Input use local, justify, schedule
+from Rattle.laws.specs.Input use local, justify
+from Rattle.laws.specs.Select use arrange
+from Rattle.laws.specs.Orders use Feasible, delivered
 from Rattle.laws.specs.Coverage use realized
 from Rattle.laws.specs.Execution use Log, Recorded
 ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join("\n")}
@@ -99,10 +101,14 @@ abbrev scheduled : Graph
 scheduled = ${graph(schedule)}
 
 abbrev pub Executed : Log → Type 0
-Executed = Recorded (schedule (extract (selected world searchFor intent) refl).graph) searchFor.visible
+Executed = Recorded (arrange world searchFor (extract (selected world searchFor intent) refl).graph) searchFor.visible
 
-pub exactSchedule : scheduled ≡ schedule (extract (selected world searchFor intent) refl).graph
+pub exactSchedule : scheduled ≡ arrange world searchFor (extract (selected world searchFor intent) refl).graph
 exactSchedule = refl
+
+pub legalOrder : Feasible world searchFor (extract (selected world searchFor intent) refl).graph scheduled
+legalOrder = delivered world searchFor (extract (selected world searchFor intent) refl).graph
+    (realized world searchFor intent refl)
 ${
   caller
     ? `

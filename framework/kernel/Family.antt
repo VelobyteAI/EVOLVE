@@ -1,0 +1,49 @@
+from Rattle.laws.specs.Gain use Apart, point
+from Rattle.laws.specs.Model use Nums, Operation, Value, World
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ◌≡◌, ◌∙◌, sym
+
+abbrev pub Same : World → Operation → Operation → Nums → Nums → Type 0
+Same w a b p q = (xs : List Value) → w a.key p xs ↔ w b.key q xs
+
+pub record Includes (w : World) (a b : Operation) (scope : Nums → Bool) : Type 0 where
+  pub embed : Nums → Nums
+  pub width : a.arity ≡ b.arity
+  pub rights : a.rights ≡ b.rights
+  pub valid : (p : Nums) → point a p ≡ true → scope p ≡ true → point b (embed p) ≡ true
+  pub requires : (p : Nums) → point a p ≡ true → scope p ≡ true → a.requires p ≡ b.requires (embed p)
+  pub same : (p : Nums) → point a p ≡ true → scope p ≡ true → Same w a b p (embed p)
+
+pub chain : (w : World) (a b c : Operation) (s t : Nums → Bool)
+    → (x : Includes w a b s) → (y : Includes w b c t)
+    → Includes w a c (λ p. s p && t (x.embed p))
+chain w a b c s t x y = record {
+  embed = λ p. y.embed (x.embed p);
+  width = x.width ∙ y.width;
+  rights = x.rights ∙ y.rights;
+  valid = λ p ok both. y.valid (x.embed p) (x.valid p ok grind_qf) grind_qf;
+  requires = λ p ok both. x.requires p ok grind_qf
+    ∙ y.requires (x.embed p) (x.valid p ok grind_qf) grind_qf;
+  same = λ p ok both xs.
+    let l = x.same p ok grind_qf xs in
+    let r = y.same (x.embed p) (x.valid p ok grind_qf) grind_qf xs in
+    (λ before. r.0 (l.0 before), λ after. l.1 (r.1 after));
+}
+
+pub record Strict (w : World) (a b : Operation) : Type 0 where
+  pub earlier : Includes w a b (λ _. true)
+  pub extra : Nums
+  pub valid : point b extra ≡ true
+  pub different : Apart w b extra a
+
+pub additional : (w : World) (a b : Operation) (e : Strict w a b)
+    → (p : Nums) → point a p ≡ true → ¬ Same w a b p e.extra
+additional w a b e p ok same =
+    let witness = e.different (sym e.earlier.width) p grind_qf ok in
+    let equiv = same witness.0 in
+    elim witness.2 [
+      | inl newer ↦ newer.1 (equiv.1 newer.0)
+      | inr older ↦ older.1 (equiv.0 older.0)
+    ]

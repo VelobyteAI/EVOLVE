@@ -1,0 +1,58 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌≤◌, ◌+◌
+from Rattle.laws.specs.Contract use Change, Completion, Done, Supported, deliversDefault
+from Rattle.laws.specs.Model use Graph, Nums, World
+from Rattle.laws.specs.Network use largest, splice
+from Rattle.laws.specs.Release use Intent, present, selected
+from Rattle.laws.specs.Select use Request, Search, admissible, any
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌
+
+pub data Construction (w : World) (q : Search w) : Graph → ℕ → Type 0 where
+  direct : {g : Graph} {n : ℕ} → Done w q g → Construction w q g n
+  useStep : {g : Graph} {n : ℕ} (c : Change w q g n any)
+      → Construction w q (splice g c.entry.rule c.instanceOf) (n + length c.entry.rule.fresh)
+      → Construction w q g n
+
+abbrev pub cost : {w : World} {q : Search w} {g : Graph} {n : ℕ} → Construction w q g n → ℕ
+cost (direct ok) = 0
+cost (useStep c rest) = suc (cost rest)
+
+pub enough : (w : World) (q : Search w) (g : Graph) (n : ℕ)
+    (r : Construction w q g n) (budget : ℕ)
+    → cost r ≤ budget → Completion w q g n budget
+enough w q g n (direct ok) zero le = ok
+enough w q g n (direct ok) (suc extra) le = inl ok
+enough w q g n (useStep c r) zero le = absurd omega
+enough w q g n (useStep c r) (suc extra) le =
+    inr (c, enough w q _ _ r extra omega)
+
+abbrev pub Realizable :
+    (w : World) → Search w → Intent → Graph → ℕ → List Nums → List Request → Type 0
+Realizable w q i g n ps [] = (i.accepts ps ≡ true) × Construction w q g n
+Realizable w q i g n ps (r ∷ rs) =
+    (c : Change w q g n r) × Realizable w q i (splice g c.entry.rule c.instanceOf)
+        (n + length c.entry.rule.fresh) (ps ++ [ c.instanceOf.p ]) rs
+
+pub sufficient :
+    (w : World) (q : Search w) (i : Intent) (g : Graph) (n : ℕ) (ps : List Nums) (rs : List Request)
+    → Realizable w q i g n ps rs
+    → (d : ℕ) × ((budget : ℕ) → d ≤ budget → Supported w q (record i { depth = budget }) g n ps rs)
+sufficient w q i g n ps [] witness =
+    (cost witness.1, λ budget le. (witness.0, enough w q g n witness.1 budget le))
+sufficient w q i g n ps (r ∷ rs) witness =
+    let c = witness.0 in
+    let tail = sufficient w q i (splice g c.entry.rule c.instanceOf)
+        (n + length c.entry.rule.fresh) (ps ++ [ c.instanceOf.p ]) rs witness.1 in
+    (tail.0, λ budget le. (c, tail.1 budget le))
+
+pub eventual : (w : World) (q : Search w) (i : Intent)
+    → admissible w q ≡ true
+    → Realizable w q i q.root (largest q.root) [] i.actions
+    → (d : ℕ) × ((budget : ℕ) → d ≤ budget
+       → present (selected w q (record i { depth = budget })) ≡ true)
+eventual w q i ready witness =
+    let limit = sufficient w q i q.root (largest q.root) [] i.actions witness in
+    (limit.0, λ budget le. deliversDefault w q (record i { depth = budget }) ready (limit.1 budget le))
