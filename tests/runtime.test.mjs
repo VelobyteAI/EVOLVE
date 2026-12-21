@@ -22,6 +22,19 @@ const extended = open({ authority, extra });
 const input = Buffer.from([1, 2, 0, 1]);
 const expected = Buffer.from([0, 1, 1]);
 
+test("drive commits accepted transitions in order and stops on rejection", () => {
+  const lib = open({ extra: ["examples/letters/base", "examples/letters/library"] });
+  const request = JSON.parse(text("examples/history/program.json"));
+  const program = lib.build(request);
+  const linked = linkClient(lib, program, "examples/history", join(scratch, "history"));
+  assert.deepEqual(program.receipt.key.plan.schedule, [["Compact", [2], [1, 0]]]);
+  for (const initial of [Buffer.alloc(0), Buffer.from([0, 255, 66])]) {
+    const result = spawnSync(linked.program, [], { input: initial });
+    assert.equal(result.status, 0);
+    assert.deepEqual(result.stdout, Buffer.concat([Buffer.from([65, 66, 2, 65, 66, 1]), initial, Buffer.from([2])]));
+  }
+});
+
 test("staged activation, deferred work and rollback", async () => {
   const operator = deployment(original, root);
   const defaultProgram = operator.prepare([]);

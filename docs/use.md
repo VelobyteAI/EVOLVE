@@ -213,6 +213,37 @@ denotes a rejected input in the process interface. A custom main owns its
 exit contract. `build` prints the artifact directory and receipt. A binary
 copied outside the launcher has no automatic grant checks.
 
+### State and histories
+
+A Rattle client can call `evolve::drive(initial, &events)` on a process
+component. Both the state and each event are byte vectors. The caller owns
+the encoding. Each input is the event followed by the current state. Use
+fixed-size events or a self-delimiting encoding when that matters. The
+primary result is the next state. The returned history has one row per
+committed step, starting with the new state and followed by the requested
+exports in order. The driver checks each input before invoking the
+computation. A rejected event returns status 2, leaves the state as of the
+last accepted transition and produces no row. No later event is consumed.
+Success returns status 0.
+
+The [journal caller](../examples/history/src/main.rt) proves the state and
+status for every starting value. It exercises two accepted events and one
+rejection. Run it using the same proved linking interface.
+
+```sh
+./evolve link examples/history/program.json "${base[@]}" --client examples/history --to "$out/journal"
+printf abc | "$out/journal/program" | od -An -tu1
+```
+
+[History.lift](../framework/kernel/History.antt) transports the selected
+trace to the original caller graph. `progress` relates its length to the
+request list and success. `invariant` lifts an arbitrary one-step state
+invariant through successes and rejections. An event can describe an
+external effect. Performing that effect and establishing that the real
+effect corresponds to its description belong to the calling application.
+The adapter uses recursion and stores its trace. Use finite batches within
+the process stack and memory budget.
+
 ## Pin an installation and operate it
 
 ```sh

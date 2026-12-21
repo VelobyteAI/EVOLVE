@@ -1,0 +1,64 @@
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.laws.specs.Model use All, Value, World
+from Rattle.laws.specs.Release use Intent, Joint, start
+from Rattle.laws.specs.Select use Search
+from native.List use length
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Effect : Type 1
+Effect = Value → Value → List Value → Type 0
+
+abbrev pub Trace : (Value → Type 0) → Effect → Value → List Value → Value → List (List Value) → ℕ → Type 0
+Trace accept effect state [] out log status = (out ≡ state) × (log ≡ []) × (status ≡ 0)
+Trace accept effect state (event ∷ rest) out [] status =
+    (out ≡ state) × (status ≡ 2) × ¬ accept (event ++ state)
+Trace accept effect state (event ∷ rest) out ([] ∷ log) status = ⊥
+Trace accept effect state (event ∷ rest) out ((next ∷ exports) ∷ log) status =
+    accept (event ++ state) × effect (event ++ state) next exports
+    × Trace accept effect next rest out log status
+
+abbrev pub Promised : (w : World) → Search w → Intent → Effect
+Promised w q i input out exports =
+    (s : ℕ → Value) × All w s (q.root ++ q.domain)
+    × (s 0 ≡ input) × (s i.outputWire ≡ out)
+    × (map s q.visible ≡ input ∷ out ∷ exports)
+
+abbrev pub Domain : (w : World) → Search w → Value → Type 0
+Domain w q input = All w (start input) q.domain
+
+pub lift : (w : World) (q : Search w) (i : Intent)
+    (state : Value) (events : List Value) (out : Value) (log : List (List Value)) (status : ℕ)
+    → Trace (Domain w q) (Joint w q i) state events out log status
+    → Trace (Domain w q) (Promised w q i) state events out log status
+lift w q i state [] out log status h = h
+lift w q i state (event ∷ rest) out [] status h = h
+lift w q i state (event ∷ rest) out ([] ∷ log) status h = absurd h
+lift w q i state (event ∷ rest) out ((next ∷ exports) ∷ log) status h =
+    let old = h.1.0.3 in
+    (h.0, (old.0, old.1, old.2, old.3, h.1.2), lift w q i next rest out log status h.2)
+
+pub progress : (accept : Value → Type 0) (effect : Effect)
+    (state : Value) (events : List Value) (out : Value) (log : List (List Value)) (status : ℕ)
+    → Trace accept effect state events out log status
+    → (length log ≤ length events) × ((status ≡ 0) → length log ≡ length events)
+      × ((length log ≡ length events) → status ≡ 0)
+progress accept effect state [] out log status h = rw h.1 (omega, λ _. omega, λ _. h.2)
+progress accept effect state (event ∷ rest) out [] status h =
+    (omega, λ ok. absurd (omega h.1), λ impossible. absurd omega)
+progress accept effect state (event ∷ rest) out ([] ∷ log) status h = absurd h
+progress accept effect state (event ∷ rest) out ((next ∷ exports) ∷ log) status h =
+    let ih = progress accept effect next rest out log status h.2 in
+    (omega ih.0, λ ok. omega (ih.1 ok), λ eq. ih.2 omega)
+
+pub invariant : (accept : Value → Type 0) (effect : Effect) (safe : Value → Type 0)
+    → ((state event next : Value) (exports : List Value) → safe state
+        → accept (event ++ state) → effect (event ++ state) next exports → safe next)
+    → (state : Value) (events : List Value) (out : Value) (log : List (List Value)) (status : ℕ)
+    → safe state → Trace accept effect state events out log status → safe out
+invariant accept effect safe step state [] out log status holds h = rw h.0 holds
+invariant accept effect safe step state (event ∷ rest) out [] status holds h = rw h.0 holds
+invariant accept effect safe step state (event ∷ rest) out ([] ∷ log) status holds h = absurd h
+invariant accept effect safe step state (event ∷ rest) out ((next ∷ exports) ∷ log) status holds h =
+    invariant accept effect safe step next rest out log status
+      (step state event next exports holds h.0 h.1) h.2

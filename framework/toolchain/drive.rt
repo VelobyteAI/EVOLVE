@@ -1,0 +1,67 @@
+ghost { from Rattle.evolve.specs.Run use Steps, History };
+
+#[total]
+pub fn process(input: Vec<u8>) -> (Vec<u8>, u8)
+    ensures { Processed input result.0 result.1 }
+{
+    if !allowed(&input) {
+        return (Vec::new(), 2);
+    }
+    (assemble(input), 0)
+}
+
+#[total]
+fn packet(event: &Vec<u8>, state: &Vec<u8>) -> Vec<u8>
+    ensures { result ≡ event.now ++ state.now }
+{
+    let mut input = event.clone();
+    input.extend_from_slice(state);
+    input
+}
+
+#[total]
+fn entry(next: &Vec<u8>, mut exports: Vec<Vec<u8>>) -> Vec<Vec<u8>>
+    ensures { result ≡ next.now ∷ exports }
+{
+    let mut row = Vec::new();
+    row.push(next.clone());
+    row.append(&mut exports);
+    row
+}
+
+#[total]
+fn prepend(row: Vec<Vec<u8>>, mut log: Vec<Vec<Vec<u8>>>) -> Vec<Vec<Vec<u8>>>
+    ensures { result ≡ row ∷ log }
+{
+    let mut result = Vec::new();
+    result.push(row);
+    result.append(&mut log);
+    result
+}
+
+#[total]
+fn walk(state: Vec<u8>, events: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<Vec<u8>>>, u8)
+    ensures { Steps state events.now result.0 result.1 result.2 }
+{
+    match events {
+        [] => return (state, Vec::new(), 0),
+        [event, rest @ ..] => {
+            let input = packet(event, &state);
+            if !allowed(&input) {
+                return (state, Vec::new(), 2);
+            }
+            let (next, exports) = observe(input);
+            let row = entry(&next, exports);
+            let (out, tail, code) = walk(next, rest);
+            let log = prepend(row, tail);
+            return (out, log, code);
+        }
+    }
+}
+
+#[total]
+pub fn drive(state: Vec<u8>, events: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<Vec<u8>>>, u8)
+    ensures { History state events.now result.0 result.1 result.2 }
+{
+    walk(state, events)
+}

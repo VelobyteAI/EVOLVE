@@ -37,6 +37,7 @@ ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join(
 from Rattle.evolve.specs.Session use searchFor, intent
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
 from Rattle.laws.specs.Release use Delivers, Joint, observe, start, write, selected, extract
+from Rattle.laws.specs.History use Trace, Promised, lift
 from Rattle.laws.specs.Logic use weaken
 from std.Path use refl, ◌≡◌
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -52,6 +53,16 @@ Delivered = Delivers world searchFor intent
 
 abbrev pub Observed : Value → Value → List Value → Type 0
 Observed = Joint world searchFor intent
+
+abbrev pub Steps : Value → List Value → Value → List (List Value) → ℕ → Type 0
+Steps = Trace Accepts Observed
+
+abbrev pub History : Value → List Value → Value → List (List Value) → ℕ → Type 0
+History = Trace Accepts (Promised world searchFor intent)
+
+pub original : (state : Value) (events : List Value) (out : Value) (log : List (List Value)) (status : ℕ)
+    → Steps state events out log status → History state events out log status
+original = lift world searchFor intent
 
 abbrev pub Processed : Value → Value → ℕ → Type 0
 Processed input result code = ((code ≡ 0) × Delivers world searchFor intent input result)
@@ -127,17 +138,18 @@ pub fn decide_${name}(args: &[u64], input: &Vec<u8>) -> bool
 
 function boundary(domain) {
   const checks = domain.map(
-    ([name, args]) => `    if !unit_${name}::decide_${name}(&[${args.join(", ")}], &input) {
-        return (Vec::new(), 2);
+    ([name, args]) => `    if !unit_${name}::decide_${name}(&[${args.join(", ")}], input) {
+        return false;
     }`,
   );
   return `#[total]
-pub fn process(input: Vec<u8>) -> (Vec<u8>, u8)
-    ensures { Processed input result.0 result.1 }
+fn allowed(input: &Vec<u8>) -> bool
+    ensures { (result ≡ true) ↔ Accepts input.now }
 {
 ${checks.join("\n")}
-    (assemble(input), 0)
-}`;
+    true
+}
+${text("framework/toolchain/drive.rt")}`;
 }
 
 function assemble(schedule, output, exports) {
@@ -228,6 +240,8 @@ export function link(work, dest, plan, output, verifyAll) {
   const entry = join(dest, "evolve");
   mkdirSync(join(entry, "src"), { recursive: true });
   mkdirSync(join(entry, "proofs"));
+  if (!plan.callerProof)
+    save(join(entry, "proofs/Invariants.antt"), text("framework/toolchain/Drive.antt"));
   cpSync(work.specs, join(entry, "specs"), { recursive: true });
   const parts = join(dest, "parts");
   mkdirSync(join(parts, "laws/src"), { recursive: true });
@@ -254,7 +268,8 @@ export function link(work, dest, plan, output, verifyAll) {
   );
   save(
     join(entry, "proofs/Lib.antt"),
-    text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded) + "\n",
+    text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded) +
+      (plan.callerProof ? "" : "\n" + text("framework/toolchain/Walk.antt")) + "\n",
   );
 }
 
