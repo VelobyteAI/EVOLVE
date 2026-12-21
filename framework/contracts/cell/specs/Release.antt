@@ -1,0 +1,212 @@
+from Rattle.cell.specs.Model use
+    Key, Octets, List, Library, Proposition, Use, Claim, Seal, Run, Law, Bool, true, false,
+    [], ◌∷◌, ◌↔◌, ◌≡◌, refl, sym, subst, Has, ◌⊎◌, inl, inr
+from Rattle.cell.specs.Open use Origin, Definitions, language, elaboration, Linker, Image, Install, Stable
+from Rattle.cell.specs.Interface use Codec, Bind
+from Rattle.cell.specs.Rules use Valid, Admission, Match
+from Rattle.cell.specs.Search use Page, Query, Cold, Question
+from Rattle.cell.specs.Access use Program, Point, Readout, Resolve, Shown, Posted, Listed, public_answers
+from Rattle.cell.specs.Joint use Descriptor, Plan
+from Rattle.cell.specs.Binding use Option, some, none, Selection, Permission, realized
+from Rattle.cell.specs.Invocation use Observation, Performed, Delivered
+from std.Option use some-ne-none, some_inj
+from std.Path use ap, ◌∙◌
+
+pub record Reference (o : Origin) : Type 1 where
+  pub host : Linker o
+  pub initial : Key
+  pub extend : Key → Key → Key
+  pub definitions : Key → Definitions
+  pub packet : Library → Key → Key
+  pub canonical : (bytes : Key) (l : Library) (k : Key) → o.fixed.packet bytes l k → packet l k ≡ bytes
+  pub exports : Key → Key → Type 0
+  pub artifact : Key → Use → Key → Key → Key → Key → Key → Key → Option Key
+  pub linked : (e : Key) (s : Seal) (source : Key) → host.reader.identity source ≡ s.choice.member →
+      o.fixed.caller.verdict e s →
+      artifact source s.choice s.caller s.assumptions s.closure s.proof s.recipe s.provider ≡ some s.bytes
+  pub request : Key → Option Query
+  pub select : Key → Option Selection
+  pub point : Key → Key → Point
+  pub wire : Readout
+  pub describe : Key → Key → Option (Descriptor Key)
+  pub unpack : Resolve
+  pub layout : Library → Key → Key → Plan Key Key Key
+  pub offered : Library → Key → Key → Type 0
+  pub restricted : Library → Key → Key → Type 0
+
+pub record Machine : Type 0 where
+  pub install : Key → Key → Key × Bool
+  pub restore : Key → Option Library
+  pub fetch : Key → Key → Option Key
+  pub query : Key → Key → Key × Bool
+  pub bind : Key → Key → Key → Option Seal
+  pub invoke : Key → Key → Key → Key → Option Key × List (Key × Run)
+
+abbrev pub Actual : Law → Key → Option Seal → Key → Option Key × List (Key × Run) → Type 0
+Actual p e none input (none, []) = Unit
+Actual p e (some s) input (some y, (digest, run) ∷ []) =
+    (digest ≡ s.bytes) × Performed p e (record { target = s; input = input; output = y; run = run })
+Actual _ _ _ _ _ = ⊥
+
+pub actual : (p : Law) (e : Key) (s : Seal) (input : Key) (receipt : Option Key × List (Key × Run)) →
+    Actual p e (some s) input receipt →
+    (y : Key) × (run : Run) × (receipt ≡ (some y, (s.bytes, run) ∷ [])) ×
+    Performed p e (record { target = s; input = input; output = y; run = run })
+actual p e s input (none, _) bad = absurd bad
+actual p e s input (some _, []) bad = absurd bad
+actual p e s input (some y, (digest, run) ∷ []) h =
+    (y, run, ap (λ d. (some y, (d, run) ∷ [])) h.0, h.1)
+actual p e s input (some _, _ ∷ _ ∷ _) bad = absurd bad
+
+pub idle : (p : Law) (e input : Key) (receipt : Option Key × List (Key × Run)) →
+    Actual p e none input receipt → receipt ≡ (none, [])
+idle p e input (none, []) ok = refl
+idle p e input (none, _ ∷ _) bad = absurd bad
+idle p e input (some _, _) bad = absurd bad
+
+mod _ (o : Origin) (r : Reference o) where
+  abbrev pub at : Key → Law
+  at id = language o (r.definitions id)
+
+  pub record Proposal (id bytes : Key) (l : Library) (k : Key) : Type 1 where
+    pub serial : Octets bytes
+    pub envelope : o.fixed.packet bytes l k
+    pub prior : Stable (r.definitions id) (r.definitions (r.extend id k)) l
+    pub decoded : (content : Key) × (r.host.material bytes ≡ some (l, content)) ×
+        (r.host.reader.read content ≡ some ((r.definitions (r.extend id k)).member k))
+    pub exports : (old : Key) → Has old l → (e : Key) (j : Proposition) → r.exports old j.meaning →
+        r.host.elaborate id e j ≡ r.host.elaborate (r.extend id k) e j
+    pub certificate : Admission (elaboration o (r.definitions (r.extend id k))) l k
+
+  pub data Built : Key → Library → Type 1 where
+    start : Built r.initial []
+    append : {id bytes k : Key} {l : Library} → Built id l → Proposal id bytes l k →
+        Built (r.extend id k) (k ∷ l)
+
+  pub record Format (id : Key) (c : Codec (at id)) (v : Program (at id) c) : Type 1 where
+    pub requests : c.query ≡ r.request
+    pub replay : c.select ≡ r.select
+    pub index : v.point ≡ r.point
+    pub reader : v.reader ≡ r.host.reader
+    pub interface : v.wire ≡ r.wire
+    pub values : v.describe ≡ r.describe
+    pub resolution : v.unpack ≡ r.unpack
+    pub plans : v.space.original ≡ r.layout
+    pub offered : v.space.offered ≡ r.offered
+    pub locked : v.space.restricted ≡ r.restricted
+
+  pub record Serves (m : Machine) (id : Key) (l : Library) : Type 1 where
+    pub image : Image o (r.definitions id) r.host.reader id l
+    pub declared : (k : Key) → Has k l → (e : Key) (j : Proposition) → r.exports k j.meaning →
+        (r.definitions id).meaning e j ≡ r.host.elaborate id e j
+    pub codec : Codec (at id)
+    pub api : Program (at id) codec
+    pub format : Format id codec api
+    pub reloaded : m.restore id ≡ some l
+    pub files : (key : Key) → m.fetch id key ≡ r.host.reader.fetch id key
+    pub answers : (raw : Key) → Octets raw → (page : Page) ×
+        Shown (at id) codec api l raw (codec.query raw) page (m.query id raw).0 (m.query id raw).1
+    pub pins : (key e : Key) → Octets key → Octets e →
+        Bind (at id) l (codec.select key) e (m.bind id key e)
+    pub calls : (key e input : Key) → Octets key → Octets e → Octets input →
+        Actual (at id) e (m.bind id key e) input (m.invoke id key e input)
+
+  pub record Complete (m : Machine) : Type 1 where
+    pub authentic : (id : Key) (l : Library) → m.restore id ≡ some l → Built id l
+    pub untrusted : (id : Key) → m.restore id ≡ none → (bytes e input : Key) →
+        (m.install id bytes ≡ (id, false)) × (m.query id bytes ≡ ([], false)) ×
+        (m.fetch id bytes ≡ none) ×
+        (m.bind id bytes e ≡ none) × (m.invoke id bytes e input ≡ (none, []))
+    pub opened : (id : Key) (l : Library) → Built id l → Serves m id l
+    pub admit : (id bytes k : Key) (l : Library) (before : Built id l) (h : Proposal id bytes l k) →
+        let after = r.extend id k in
+        let next = opened after (k ∷ l) (append before h) in
+        (m.install id bytes ≡ (after, true)) ×
+        (link : Install o (r.definitions id) (r.definitions after) r.host id after bytes l k next.codec) ×
+        (link.api ≡ next.api)
+    pub decision : (id bytes : Key) (l : Library) → Built id l → Octets bytes →
+        (m.install id bytes ≡ (id, false)) ⊎
+        ((k : Key) × Proposal id bytes l k × (m.install id bytes ≡ (r.extend id k, true)))
+
+  mod _ (m : Machine) (proof : Complete m) (id : Key) (l : Library) (base : Built id l) where
+    abbrev here : Serves m id l
+    here = proof.opened id l base
+
+    pub keeps : (bytes k : Key) (step : Proposal id bytes l k) →
+        (old : Key) → Has old l → (e : Key) (j : Proposition) → r.exports old j.meaning →
+        (r.definitions id).meaning e j ≡ (r.definitions (r.extend id k)).meaning e j
+    keeps bytes k step old seen e j declared =
+        let next = proof.opened (r.extend id k) (k ∷ l) (append base step) in
+        here.declared old seen e j declared ∙ step.exports old seen e j declared ∙
+        sym (next.declared old (inr seen) e j declared)
+
+    pub rejected : (bytes : Key) → Octets bytes → ((k : Key) → Proposal id bytes l k → ⊥) →
+        m.install id bytes ≡ (id, false)
+    rejected bytes finite absent =
+        elim (proof.decision id bytes l base finite) [
+          | inl h ↦ h
+          | inr h ↦ absurd (absent h.0 h.1)
+        ]
+
+    pub read : (raw : Key) (q : Query) → Octets raw → r.request raw ≡ some q →
+        (u : Use) (j : Question) →
+        Listed r.wire (m.query id raw).0 u j ↔ Cold (at id) l q u j
+    read raw q finite decoded u j =
+        let result = here.answers raw finite in
+        let dec = ap (λ f. f raw) here.format.requests ∙ decoded in
+        let hit = subst (λ x. Shown (at id) here.codec here.api l raw x result.0
+          (m.query id raw).0 (m.query id raw).1) dec result.1 in
+        subst (λ wire. Listed wire (m.query id raw).0 u j ↔ Cold (at id) l q u j)
+          here.format.interface
+          (public_answers (at id) here.codec here.api l raw q result.0 (m.query id raw).0
+             (m.query id raw).1 here.image.opened.valid dec hit u j)
+
+    pub mounted : (s : Selection) (key e : Key) → Octets key → Octets e →
+        r.select key ≡ some s → Permission (at id) l s e → m.bind id key e ≡ some s.artifact
+    mounted s key e bytes context decoded permit =
+        let dec = ap (λ f. f key) here.format.replay ∙ decoded in
+        let bound = subst (λ x. Bind (at id) l x e (m.bind id key e)) dec (here.pins key e bytes context) in
+        check _ bound
+      where
+        check : (pin : Option Seal) → Bind (at id) l (some s) e pin → pin ≡ some s.artifact
+        check none denied = absurd (denied permit)
+        check (some a) h = ap some h.1
+
+    pub serves : (s : Selection) (key e input : Key) → Octets key → Octets e → Octets input →
+        r.select key ≡ some s → Permission (at id) l s e →
+        (y : Key) × (run : Run) × (m.invoke id key e input ≡ (some y, (s.artifact.bytes, run) ∷ [])) ×
+        Performed (at id) e (record { target = s.artifact; input = input; output = y; run = run })
+    serves s key e input bytes ctx finite dec permit =
+        actual (at id) e s.artifact input (m.invoke id key e input)
+          (subst (λ a. Actual (at id) e a input (m.invoke id key e input))
+             (mounted s key e bytes ctx dec permit) (here.calls key e input bytes ctx finite))
+
+    pub silent : (key e input : Key) → Octets key → Octets e → Octets input →
+        m.bind id key e ≡ none → m.invoke id key e input ≡ (none, [])
+    silent key e input bytes ctx finite denied =
+        idle (at id) e input (m.invoke id key e input)
+          (subst (λ a. Actual (at id) e a input (m.invoke id key e input))
+             denied (here.calls key e input bytes ctx finite))
+
+    pub available : (s : Selection) (e : Key) → Permission (at id) l s e →
+        (key : Key) × Octets key × (r.select key ≡ some s) × (m.bind id key e ≡ some s.artifact)
+    available s e ok =
+        let code = here.codec.restorable l s e here.image.opened.valid ok in
+        let ctx = here.codec.environment e ok.available.0.1.1 in
+        let decoded = sym (ap (λ f. f code.0) here.format.replay) ∙ code.2 in
+        (code.0, code.1, decoded, mounted s code.0 e code.1 ctx decoded ok)
+
+    pub source : (s : Selection) (e : Key) → Permission (at id) l s e →
+        let a = s.artifact in
+        (content : Key) × (m.fetch id s.root.member ≡ some content) ×
+        (r.host.reader.identity content ≡ s.root.member) ×
+        (r.artifact content a.choice a.caller a.assumptions a.closure a.proof a.recipe a.provider ≡ some a.bytes)
+    source s e ok =
+        let member = here.image.opened.all s.root.member ok.available.0.0 in
+        let proof = realized (at id) l s e s.artifact here.image.opened.valid (ok, refl) in
+        (member.content, here.files s.root.member ∙ member.present, member.pinned,
+         r.linked e s.artifact member.content (member.pinned ∙ sym (ap (λ u. u.member) ok.exact)) proof.checked)
+
+  pub record Implements (runs : Machine → Type 0) : Type 1 where
+    pub exists : (m : Machine) × runs m
+    pub all : (m : Machine) → runs m → Complete m

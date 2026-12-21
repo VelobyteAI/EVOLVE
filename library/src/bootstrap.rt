@@ -6,30 +6,25 @@ pub use crate::extend::copy_bytes as clone_bytes;
 pub use crate::fact::{ParsedFact, eq_bytes, eq_fact, has_fact};
 pub use crate::insertion::admit_store;
 pub use crate::lookup::encode_varint;
-use crate::lookup::RESULT_UNBOUND;
 pub use crate::membership::{ParsedSeal, eq_key_list, has_member, has_seal};
 pub use crate::offer::{MAGIC_CONTRIBUTION, ParsedOffer, decode_offer};
 pub use crate::request::{MAGIC_QUERY, ParsedQuery, QUERY_FULL, QUERY_SCOPED, decode_query};
 use crate::selection::decode_selection;
 
-ghost { from native.Bool use ltb };
 ghost { from std.Bool use false, cond };
 ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Option use none, some };
 ghost { from Rattle.cell.specs.Rules use Valid };
 ghost { from Rattle.cell.specs.Interface use Bind };
-ghost { from Rattle.cell.specs.Invocation use Called };
+ghost { from Rattle.cell.specs.Invocation use Called, Granted };
 ghost { from Rattle.cell.specs.InvocationBody use read_pin_fields };
-ghost { from Rattle.cell.specs.Unsigned use U64_LIMIT };
 ghost {
     from Rattle.cell.specs.Provider use
         dec_member as spec_dec_member,
         dec_varint_exact as spec_dec_varint_exact,
-        eval_matcher as spec_eval_matcher,
         greedy_codec,
         greedy_law,
-        make_seal as spec_make_seal,
-        make_use as spec_make_use
+        make_seal as spec_make_seal
 };
 ghost { from std.Path use ◌≡◌, refl };
 use std::vec::Vec;
@@ -94,54 +89,11 @@ impl Origin for Greedy {
     }
 }
 
-pub fn inactive_pin() -> GreedyPin
-    ensures active_false { result.active ≡ false }
-    ensures caller_empty { result.caller ≡ [] }
-    ensures member_empty { result.member ≡ [] }
-    ensures param_empty { result.param ≡ [] }
-    spec { λ run. total (λ _. IsWithin allocations) requires run ensures }
-{
-    GreedyPin {
-        active: false,
-        caller: Vec::new(),
-        member: Vec::new(),
-        param: Vec::new(),
-    }
-}
-
 pub fn pin_active(pin: &GreedyPin) -> bool
     ensures { result ≡ pin.now.active }
     spec { λ run. total (λ _ _. no_effects) requires run ensures }
 {
     pin.active
-}
-
-fn invoke_bytes(pin: &GreedyPin, input: &[u8]) -> Vec<u8>
-    ensures {
-        result ≡ cond pin.now.active
-            (elim (spec_dec_member pin.now.member) [
-                | none ↦ [ 0 ]
-                | some _ ↦ elim (spec_dec_varint_exact pin.now.param) [
-                    | none ↦ [ 0 ]
-                    | some st ↦ cond (ltb st U64_LIMIT)
-                        (spec_eval_matcher (spec_make_use pin.now.member pin.now.param) input.now)
-                        [ 0 ]
-                ]
-            ])
-            [ 0 ]
-    }
-    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
-{
-    if !pin_active(pin) {
-        return crate::lookup::encode_lookup(crate::lookup::LookupOutcome::Unbound);
-    }
-    let Some(m) = decode_member(pin.member.as_slice()) else {
-        return crate::lookup::encode_lookup(crate::lookup::LookupOutcome::Unbound);
-    };
-    let Some(start) = decode_varint_exact(pin.param.as_slice()) else {
-        return crate::lookup::encode_lookup(crate::lookup::LookupOutcome::Unbound);
-    };
-    crate::execute::run_lookup(input, m.target.as_slice(), start)
 }
 
 pub fn invoke_store(
@@ -163,68 +115,68 @@ pub fn invoke_store(
     }
     spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
-    let out = invoke_bytes(pin, input);
-    if out.len() == 0 || out[0] == RESULT_UNBOUND {
+    if !pin_active(pin) {
         return None;
     }
-    Some(out)
+    if !eq_bytes(pin.caller.as_slice(), environment) {
+        return None;
+    }
+    let Some(m) = decode_member(pin.member.as_slice()) else {
+        return None;
+    };
+    let Some(start) = decode_varint_exact(pin.param.as_slice()) else {
+        return None;
+    };
+    Some(crate::execute::run_lookup(input, m.target.as_slice(), start))
 }
 
-pub fn bind_store(l: &GreedyStore, selection: &[u8], environment: &[u8]) -> GreedyPin
+pub fn bind_store(l: &GreedyStore, selection: &[u8], environment: &[u8]) -> Option<GreedyPin>
     requires valid { Valid greedy_law l.now.members }
     ensures {
-        Bind greedy_law l.now.members (greedy_codec.select selection.now) environment.now
-            (cond result.active
-                (elim (spec_dec_member result.member) [
-                    | none ↦ none
-                    | some _ ↦ elim (spec_dec_varint_exact result.param) [
-                        | none ↦ none
-                        | some _ ↦ some (spec_make_seal result.caller result.member result.param)
-                    ]
-                ])
-                none)
+        Granted greedy_law l.now.members (greedy_codec.select selection.now) environment.now
+            (λ pin. read_pin_fields pin.active pin.caller pin.member pin.param) result
     }
     spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let Some(sel) = decode_selection(selection) else {
-        return inactive_pin();
+        return None;
     };
     if !eq_bytes(sel.query_env_bytes.as_slice(), environment) {
-        return inactive_pin();
+        return None;
     }
     if !eq_key_list(sel.snapshot.as_slice(), l.members.as_slice()) {
-        return inactive_pin();
+        return None;
     }
     if !eq_bytes(sel.artifact_member.as_slice(), sel.root_member.as_slice())
         || !eq_bytes(sel.artifact_param.as_slice(), sel.root_param.as_slice())
     {
-        return inactive_pin();
+        return None;
     }
     let Some(env) = decode_env(environment) else {
-        return inactive_pin();
+        return None;
     };
     if !has_seal(
         env.seals.as_slice(),
         sel.artifact_member.as_slice(),
         sel.artifact_param.as_slice(),
     ) {
-        return inactive_pin();
+        return None;
     }
     if !has_member(l.members.as_slice(), sel.root_member.as_slice()) {
-        return inactive_pin();
+        return None;
     }
     let Some(start) = decode_varint_exact(sel.root_param.as_slice()) else {
-        return inactive_pin();
+        return None;
     };
     if start > env.max_start {
-        return inactive_pin();
+        return None;
     }
     let Some(m) = decode_member(sel.root_member.as_slice()) else {
-        return inactive_pin();
+        return None;
     };
     if m.kind == TAG_CONDITIONAL {
         if !has_member(l.members.as_slice(), m.producer_member.as_slice()) {
-            return inactive_pin();
+            return None;
         }
         let req = crate::reply::make_required_fact(
             sel.root_member.as_slice(),
@@ -232,13 +184,13 @@ pub fn bind_store(l: &GreedyStore, selection: &[u8], environment: &[u8]) -> Gree
             sel.root_param.as_slice(),
         );
         if !has_fact(env.facts.as_slice(), &req) {
-            return inactive_pin();
+            return None;
         }
     }
-    GreedyPin {
+    Some(GreedyPin {
         active: true,
         caller: crate::extend::copy_bytes(environment),
         member: sel.artifact_member,
         param: sel.artifact_param,
-    }
+    })
 }

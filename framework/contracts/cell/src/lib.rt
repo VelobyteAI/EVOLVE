@@ -62,13 +62,13 @@ pub trait Cell<P: Origin> {
                     × P-Origin.renders (P-Origin.model l.now) requirement.now (P-Origin.payload result.0))
         };
 
-    fn bind(l: &P::Store, selection: &[u8], environment: &[u8]) -> P::Pin
+    fn bind(l: &P::Store, selection: &[u8], environment: &[u8]) -> Option<P::Pin>
         spec {
             λ run. total (λ _ _ _ _. IsWithin allocations)
                 (λ _ l _ _. specs.Valid P-Origin.law (P-Origin.model l.now)) run
                 (λ _ l selection environment result.
-                    specs.Bind P-Origin.law (P-Origin.model l.now)
-                        ((P-Origin.codec).select selection.now) environment.now (P-Origin.read result))
+                    specs.Granted P-Origin.law (P-Origin.model l.now)
+                        ((P-Origin.codec).select selection.now) environment.now P-Origin.read result)
         };
 }
 
@@ -85,7 +85,8 @@ pub trait Native<P: Origin> {
                 (λ _ store selection environment pin _.
                     specs.Valid P-Origin.law (P-Origin.model store.now) ×
                     specs.Bind P-Origin.law (P-Origin.model store.now)
-                        ((P-Origin.codec).select selection.now) environment.now (P-Origin.read pin.now)) run
+                        ((P-Origin.codec).select selection.now) environment.now (P-Origin.read pin.now) ×
+                    specs.active_pin (P-Origin.read pin.now) ≡ true) run
                 (λ _ _ _ environment pin input result.
                     specs.Called P-Origin.law environment.now (P-Origin.read pin.now)
                         input.now result)

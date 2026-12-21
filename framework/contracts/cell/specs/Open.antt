@@ -21,8 +21,8 @@ pub record Definitions : Type 1 where
   pub member : Key → Twin
   pub meaning : Key → Proposition → Type 0
 
-abbrev pub language : Origin → Definitions → Law
-language o d = record o.fixed {
+abbrev pub elaboration : Origin → Definitions → Law
+elaboration o d = record o.fixed {
     caller = record o.fixed.caller {
       interprets = λ e j. cond (o.reserved j) (o.fixed.caller.interprets e j) (d.meaning e j)
     };
@@ -30,6 +30,11 @@ language o d = record o.fixed {
     applies = λ e u. (d.member u.member).applies e u;
     premises = λ e u. (d.member u.member).subjects e u;
     conclusion = λ e u. (d.member u.member).concludes e u;
+}
+
+abbrev pub language : Origin → Definitions → Law
+language o d = record (elaboration o d) {
+    packet = λ x l k. o.fixed.packet x l k × Admission (elaboration o d) l k
 }
 
 mod _ (o : Origin) (d : Definitions) where
@@ -197,3 +202,19 @@ mod _ (o : Origin) (a b : Definitions) (host : Linker o)
   old_selection s e prior =
       unchanged_pin (language o b) l (k ∷ l) s e (retained o a b l h.stable.initial s e prior)
           (λ _ there. inr there)
+
+pub referenced : (a b : Definitions) (l : Library) (k name : Key) →
+    Agrees a b l → Uses a l name → Uses b (k ∷ l) name
+referenced a b l k name same (e, u, seen, j, symbol, proof) =
+    (e, u, inr seen, j, symbol,
+      subst (λ t. t.concludes e u ≡ assertion j ⊎ Has (assertion j) (t.subjects e u))
+        (same u.member seen) proof)
+
+pub persists : (o : Origin) (a b : Definitions) (host : Linker o)
+    (before after bytes : Key) (l : Library) (k : Key) (c : Codec (language o b)) →
+    Install o a b host before after bytes l k c →
+    (e : Key) (j : Proposition) → Uses a l j.meaning →
+    host.elaborate before e j ≡ host.elaborate after e j
+persists o a b host before after bytes l k c h e j old =
+    sym (h.initial e j old) ∙ h.stable.symbols e j old ∙
+      h.final e j (referenced a b l k j.meaning h.stable.initial old)

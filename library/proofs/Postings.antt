@@ -1,0 +1,352 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Postings ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    postings-all_ids_ready-returns-goal,
+    postings-all_ids_ready-returns-then-not-has_id-goal,
+    postings-assess-loop-r-preserved-goal,
+    postings-assess-returns-goal,
+    postings-has_id-returns-goal,
+    postings-has_id-returns-then-ids-target-goal,
+    postings-needs_ready-returns-goal,
+    postings-needs_ready-returns-then-not-has_id-goal,
+    postings-propagate_pass-loop-r-preserved-goal,
+    postings-propagate_pass-returns-clause-settled-goal,
+    postings-settle-returns-goal
+from Rattle.cell.crate.proofs.PostingsInvariants use inv-postings-propagate_pass
+from Rattle.cell.specs.Index use Decisions
+from Rattle.cell.specs.Model use Has, Key, Subset
+from Rattle.cell.specs.Postings use All, Closed, Reached, Solved
+from Rattle.cell.specs.PostingsBody use
+    NoDup,
+    all-snoc,
+    closed-from-elems,
+    closed-from-heads-sub,
+    cons-of-nonempty-elem0,
+    decisions-snoc,
+    drop1-has-of-elem,
+    elem-has,
+    elem-lt-length,
+    has-drop1-to-elem,
+    has-head-heads,
+    has-to-elem,
+    heads,
+    heads-length,
+    no-elem-not-has,
+    nodup-snoc,
+    nodup-subset-full,
+    reached-from-elem,
+    subset-snoc,
+    take-suc-snoc
+from native.List use drop, get_elem?, get_elem?-eq-none, length, length-append, take, take-length
+from std.Bool use Bool, false, true, true≢false
+from std.List use List, [], cons≢nil, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌, ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+len0-nil : {A : Type 0} (xs : List A) → length xs ≡ 0 → xs ≡ []
+len0-nil [] _ = refl
+len0-nil (_ ∷ _) h = absurd (omega only h)
+
+pub postings-has_id-returns-then-ids-target {𝓁} : postings-has_id-returns-then-ids-target-goal {𝓁}
+postings-has_id-returns-then-ids-target known =
+    (λ _. elem-has known.args.target known.args.ids.now known.loop-i.i
+        (known.element-ids.is ∙ ap some known.if-ids-target.is),
+     λ _. refl)
+
+pub postings-has_id-returns {𝓁} : postings-has_id-returns-goal {𝓁}
+postings-has_id-returns known =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ has. absurd (no-elem-not-has known.args.target known.args.ids.now miss has))
+  where
+    miss : (k : ℕ) → get_elem? known.args.ids.now k ≢ some known.args.target
+    miss k eq =
+        let cases : (k < known.loop-i.i) ⊎ (known.loop-i.i ≤ k) = omega in
+        elim cases [
+          | inl lt ↦ known.loop-i.invariant.1 k lt eq
+          | inr ge ↦
+              some-ne-none _
+                  (sym eq ∙ get_elem?-eq-none known.args.ids.now {n = k}
+                      (omega only (ge, known.loop-i-test.is, known.len.ensures.value)))
+        ]
+
+pub postings-needs_ready-returns-then-not-has_id {𝓁} : postings-needs_ready-returns-then-not-has_id-goal {𝓁}
+postings-needs_ready-returns-then-not-has_id known =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ all.
+         let h_in_drop : Has known.element-row.value (drop 1 known.args.row.now) =
+             drop1-has-of-elem known.args.row.now known.loop-j.j known.element-row.value
+                 known.loop-j.invariant.0 known.element-row.is in
+         let h_in_known : Has known.element-row.value known.args.known.now =
+             all known.element-row.value h_in_drop in
+         let h_true : known.has_id.result ≡ true = known.has_id.ensures.value.1 h_in_known in
+         absurd (true≢false (sym h_true ∙ known.if-not-has_id.is)))
+
+pub postings-needs_ready-returns {𝓁} : postings-needs_ready-returns-goal {𝓁}
+postings-needs_ready-returns known =
+    (λ _ x hx.
+        let r = has-drop1-to-elem known.args.row.now x hx in
+        let lt_len : r.0 < length known.args.row.now =
+            elem-lt-length known.args.row.now r.0 x r.2 in
+        let lt_j : r.0 < known.loop-j.j =
+            omega only (lt_len, known.loop-j-test.is, known.len-2.ensures.value) in
+        known.loop-j.invariant.2 r.0 r.1 lt_j x r.2,
+     λ _. refl)
+
+pub postings-propagate_pass-loop-r-preserved {𝓁} : postings-propagate_pass-loop-r-preserved-goal {𝓁}
+postings-propagate_pass-loop-r-preserved known =
+    let inv = known.loop-r.invariant in
+    let rows = known.args.rows.now in
+    let cur_r = known.loop-r.r in
+    let next_r = known.r.result in
+    let r_le : next_r ≤ length rows =
+        omega only (known.loop-r-test.is, known.len.ensures.value, known.r.is) in
+    let r_step : suc cur_r ≡ next_r = omega only known.r.is in
+    let row_val = known.element-rows.value in
+    let row_eq : known.as_slice-row.result.now ≡ row_val = known.as_slice-row.ensures.value in
+    let at_cur : get_elem? rows cur_r ≡ some row_val = known.element-rows.is in
+    let mk = λ (k' : Key) (c' : Bool).
+        (inv-postings-propagate_pass {𝓁}).loop-r (record {
+            this-call = known.this-call;
+            args = known.args;
+            rows = known.args.rows;
+            known = record { old = k'; new = known.args.known.new; };
+            changed = c';
+            r = next_r;
+            known-initial = known.args.known;
+            changed-initial = false;
+            r-initial = 0;
+            target = known.target;
+        }) in
+    elim known.if-len-gt0.branch [
+      | inr w ↦
+          let len0 : length row_val ≡ 0 =
+              omega only (w.if-len-gt0.is, known.len-2.ensures.value, ap length row_eq) in
+          let nil_row : row_val ≡ [] = len0-nil row_val len0 in
+          let at_nil : get_elem? rows cur_r ≡ some [] = at_cur ∙ ap some nil_row in
+          let inv_closed : known.loop-r.changed ≡ false →
+              (k head : ℕ) (needs : Key) → k < next_r →
+              get_elem? rows k ≡ some (head ∷ needs) →
+              All (λ i. Has i known.loop-r.known) needs →
+              Has head known.loop-r.known = λ ch k head needs k_lt eq all_n.
+              let cases : (k < cur_r) ⊎ (k ≡ cur_r) = omega only (k_lt, r_step) in
+              elim cases [
+                | inl lt ↦ inv.5 ch k head needs lt eq all_n
+                | inr keq ↦
+                    let bad_eq : some [] ≡ some (head ∷ needs) =
+                        sym at_nil ∙ ap (get_elem? rows) (sym keq) ∙ eq in
+                    absurd (cons≢nil (sym (some_inj.0 bad_eq)))
+              ] in
+          subst (λ k'. mk k' known.if-len-gt0.changed) (sym w.known-is)
+          (subst (λ c'. mk known.loop-r.known c') (sym w.changed-is)
+          (r_le, inv.1, inv.2, inv.3, inv.4, inv_closed, inv.6))
+      | inl w ↦
+          let len_pos : 0 < length row_val =
+              omega only (w.if-len-gt0.is, known.len-2.ensures.value, ap length row_eq) in
+          let head = w.element-row.value in
+          let at0 : get_elem? row_val 0 ≡ some head =
+              ap (λ xs. get_elem? xs 0) (sym row_eq) ∙ w.element-row.is in
+          let needs = drop 1 row_val in
+          let row_cons : row_val ≡ head ∷ needs = cons-of-nonempty-elem0 row_val len_pos head at0 in
+          let at_cons : get_elem? rows cur_r ≡ some (head ∷ needs) =
+              at_cur ∙ ap some row_cons in
+          let hit_row : Has (head ∷ needs) rows = elem-has (head ∷ needs) rows cur_r at_cons in
+          subst (λ k'. mk k' known.if-len-gt0.changed) (sym w.known-is)
+          (subst (λ c'. mk w.if-not-has_id.known c') (sym w.changed-is)
+          (elim w.if-not-has_id.branch [
+            | inr w2 ↦
+                let has_head : Has head known.loop-r.known =
+                    subst (Has head) w.as_slice.ensures.value
+                        (w.has_id.ensures.value.0 w2.if-not-has_id.is) in
+                let inv_closed : known.loop-r.changed ≡ false →
+                    (k h' : ℕ) (n' : Key) → k < next_r →
+                    get_elem? rows k ≡ some (h' ∷ n') →
+                    All (λ i. Has i known.loop-r.known) n' →
+                    Has h' known.loop-r.known = λ ch k h' n' k_lt eq all_n.
+                    let cases : (k < cur_r) ⊎ (k ≡ cur_r) = omega only (k_lt, r_step) in
+                    elim cases [
+                      | inl lt ↦ inv.5 ch k h' n' lt eq all_n
+                      | inr keq ↦
+                          let cons_eq : head ∷ needs ≡ h' ∷ n' =
+                              some_inj.0 (sym at_cons ∙ ap (get_elem? rows) (sym keq) ∙ eq) in
+                          let h_eq : head ≡ h' =
+                              ap (λ xs. elim xs [ | [] ↦ head | y ∷ _ ↦ y ]) cons_eq in
+                          subst (λ v. Has v known.loop-r.known) h_eq has_head
+                    ] in
+                subst (λ k'. mk k' w.if-not-has_id.changed) (sym w2.known-is)
+                (subst (λ c'. mk known.loop-r.known c') (sym w2.changed-is)
+                (r_le, inv.1, inv.2, inv.3, inv.4, inv_closed, inv.6))
+            | inl w2 ↦
+                let not_has_head : Has head known.loop-r.known → ⊥ = λ hh.
+                    let hh_sl : Has head w.as_slice.result.now =
+                        subst (Has head) (sym w.as_slice.ensures.value) hh in
+                    true≢false (sym (w.has_id.ensures.value.1 hh_sl) ∙ w2.if-not-has_id.is) in
+                subst (λ k'. mk k' w.if-not-has_id.changed) (sym w2.known-is)
+                (subst (λ c'. mk w2.if-needs_ready.known c') (sym w2.changed-is)
+                (elim w2.if-needs_ready.branch [
+                  | inr w3 ↦
+                      let inv_closed : known.loop-r.changed ≡ false →
+                          (k h' : ℕ) (n' : Key) → k < next_r →
+                          get_elem? rows k ≡ some (h' ∷ n') →
+                          All (λ i. Has i known.loop-r.known) n' →
+                          Has h' known.loop-r.known = λ ch k h' n' k_lt eq all_n.
+                          let cases : (k < cur_r) ⊎ (k ≡ cur_r) = omega only (k_lt, r_step) in
+                          elim cases [
+                            | inl lt ↦ inv.5 ch k h' n' lt eq all_n
+                            | inr keq ↦
+                                let cons_eq : h' ∷ n' ≡ head ∷ needs =
+                                    some_inj.0 (sym eq ∙ ap (get_elem? rows) keq ∙ at_cons) in
+                                let n_eq : n' ≡ needs =
+                                    ap (drop 1) cons_eq in
+                                let all_needs : All (λ i. Has i known.loop-r.known) needs =
+                                    subst (All (λ i. Has i known.loop-r.known)) n_eq all_n in
+                                let all_sl : All (λ i. Has i w2.as_slice-then-not-has_id.result.now) (drop 1 known.as_slice-row.result.now) =
+                                    subst (λ xs. All (λ i. Has i xs) (drop 1 known.as_slice-row.result.now))
+                                        (sym w2.as_slice-then-not-has_id.ensures.value)
+                                        (subst (λ r'. All (λ i. Has i known.loop-r.known) (drop 1 r'))
+                                            (sym row_eq) all_needs) in
+                                let nr_true = w2.needs_ready.ensures.value.1 all_sl in
+                                absurd (true≢false (sym nr_true ∙ w3.if-needs_ready.is))
+                          ] in
+                      subst (λ k'. mk k' w2.if-needs_ready.changed) (sym w3.known-is)
+                      (subst (λ c'. mk known.loop-r.known c') (sym w3.changed-is)
+                      (r_le, inv.1, inv.2, inv.3, inv.4, inv_closed, inv.6))
+                  | inl w3 ↦
+                      let new_known = w3.borrow-push.new in
+                      let push_eq : new_known ≡ known.loop-r.known ++ [ head ] = w3.push.ensures.value in
+                      let all_needs : All (λ i. Has i known.loop-r.known) needs =
+                          subst (λ xs. All (λ i. Has i xs) needs)
+                              w2.as_slice-then-not-has_id.ensures.value
+                              (subst (λ r'. All (λ i. Has i w2.as_slice-then-not-has_id.result.now) (drop 1 r'))
+                                  row_eq
+                                  (w2.needs_ready.ensures.value.0 w3.if-needs_ready.is)) in
+                      let r_head : Reached rows head =
+                          reached-from-elem rows known.loop-r.known head needs hit_row inv.1 all_needs in
+                      let inv_reached : All (Reached rows) new_known =
+                          subst (All (Reached rows)) (sym push_eq)
+                              (all-snoc (Reached rows) known.loop-r.known head inv.1 r_head) in
+                      let inv_nodup : NoDup new_known =
+                          subst NoDup (sym push_eq)
+                              (nodup-snoc known.loop-r.known head inv.2 not_has_head) in
+                      let inv_heads : Subset new_known (heads rows) =
+                          subst (λ xs. Subset xs (heads rows)) (sym push_eq)
+                              (subset-snoc known.loop-r.known (heads rows) head inv.3
+                                  (has-head-heads rows head needs hit_row)) in
+                      let len_push : length new_known ≡ length known.loop-r.known + 1 =
+                          ap length push_eq ∙ length-append known.loop-r.known [ head ] in
+                      let grew : true ≡ true → length known.args.known.old < length new_known = λ _.
+                          elim known.loop-r.changed as (λ b. known.loop-r.changed ≡ b → length known.args.known.old < length new_known) [
+                            | false ↦ λ cf.
+                                let eq_old = inv.4 cf in
+                                omega only (len_push, ap length eq_old)
+                            | true ↦ λ ct.
+                                let lt_prev = inv.6 ct in
+                                omega only (len_push, lt_prev)
+                          ] refl in
+                      subst (λ k'. mk k' w2.if-needs_ready.changed) (sym w3.known-is)
+                      (subst (λ c'. mk new_known c') (sym w3.changed-is)
+                      (r_le, inv_reached, inv_nodup, inv_heads,
+                       (λ bad. absurd (true≢false bad)),
+                       (λ bad. absurd (true≢false bad)),
+                       grew))
+                ]))
+          ]))
+    ]
+
+pub postings-propagate_pass-returns-clause-settled {𝓁} :
+    postings-propagate_pass-returns-clause-settled-goal {𝓁}
+postings-propagate_pass-returns-clause-settled known ch =
+    let cl : Closed known.args.rows.now (λ i. Has i known.loop-r.known) =
+        closed-from-elems known.args.rows.now known.loop-r.known
+            (λ k head needs k_lt eq all_n.
+                let k_lt_r : k < known.loop-r.r =
+                    omega only (k_lt, known.loop-r-test.is, known.len.ensures.value) in
+                known.loop-r.invariant.5 ch k head needs k_lt_r eq all_n) in
+    subst (λ xs. Closed known.args.rows.now (λ i. Has i xs)) (sym known.end-known) cl
+
+pub postings-settle-returns {𝓁} : postings-settle-returns-goal {𝓁}
+postings-settle-returns known =
+    let rows = known.args.rows.now in
+    let ans = known.loop-round.known in
+    let inv = known.loop-round.invariant in
+    let len_le : length (heads rows) ≤ length ans =
+        omega only (heads-length rows, known.loop-round-test.is, known.len.ensures.value, inv.1) in
+    let h_sub : Subset (heads rows) ans =
+        nodup-subset-full ans (heads rows) inv.3 inv.4 len_le in
+    (inv.2, closed-from-heads-sub rows ans h_sub)
+
+pub postings-all_ids_ready-returns-then-not-has_id {𝓁} :
+    postings-all_ids_ready-returns-then-not-has_id-goal {𝓁}
+postings-all_ids_ready-returns-then-not-has_id known =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ all.
+         let h_in_needs : Has known.element-needs.value known.args.needs.now =
+             elem-has known.element-needs.value known.args.needs.now
+                 known.loop-j.j known.element-needs.is in
+         let h_in_known : Has known.element-needs.value known.args.known.now =
+             all known.element-needs.value h_in_needs in
+         let h_true : known.has_id.result ≡ true = known.has_id.ensures.value.1 h_in_known in
+         absurd (true≢false (sym h_true ∙ known.if-not-has_id.is)))
+
+pub postings-all_ids_ready-returns {𝓁} : postings-all_ids_ready-returns-goal {𝓁}
+postings-all_ids_ready-returns known =
+    (λ _ i hi.
+        let r = has-to-elem i known.args.needs.now hi in
+        let lt_len : r.0 < length known.args.needs.now =
+            elem-lt-length known.args.needs.now r.0 i r.1 in
+        let lt_j : r.0 < known.loop-j.j =
+            omega only (lt_len, known.loop-j-test.is, known.len.ensures.value) in
+        known.loop-j.invariant.1 r.0 lt_j i r.1,
+     λ _. refl)
+
+pub postings-assess-loop-r-preserved {𝓁} : postings-assess-loop-r-preserved-goal {𝓁}
+postings-assess-loop-r-preserved known =
+    let r_le : known.r.result ≤ length known.args.requirements.now =
+        omega only (known.loop-r-test.is, known.len.ensures.value, known.r.is) in
+    let r_step : suc known.loop-r.r ≡ known.r.result = omega only known.r.is in
+    let needs = known.element-requirements.value in
+    let at_r : get_elem? known.args.requirements.now known.loop-r.r ≡ some needs =
+        known.element-requirements.is in
+    let req_eq : known.as_slice-req.result.now ≡ needs = known.as_slice-req.ensures.value in
+    let known_eq : known.as_slice.result.now ≡ known.settle-known.result =
+        known.as_slice.ensures.value in
+    let ok = known.all_ids_ready-ok.result in
+    let ok_iff0 =
+        subst (λ xs. (ok ≡ true) ↔ ((i : ℕ) → Has i xs → Has i known.as_slice.result.now))
+            req_eq known.all_ids_ready-ok.ensures.value in
+    let ok_iff : (ok ≡ true) ↔ ((i : ℕ) → Has i needs → Has i known.settle-known.result) =
+        subst (λ xs. (ok ≡ true) ↔ ((i : ℕ) → Has i needs → Has i xs)) known_eq ok_iff0 in
+    let dec_snoc =
+        decisions-snoc (take known.loop-r.r known.args.requirements.now)
+            known.settle-known.result known.loop-r.flags needs ok
+            known.loop-r.invariant.1 ok_iff in
+    let take_eq : take (suc known.loop-r.r) known.args.requirements.now
+            ≡ take known.loop-r.r known.args.requirements.now ++ [ needs ] =
+        take-suc-snoc known.args.requirements.now known.loop-r.r needs at_r in
+    let dec_suc : Decisions (take (suc known.loop-r.r) known.args.requirements.now)
+            known.settle-known.result known.borrow-push.new =
+        subst (λ fs. Decisions (take (suc known.loop-r.r) known.args.requirements.now)
+                known.settle-known.result fs)
+            (sym known.push.ensures.value)
+            (subst (λ rs. Decisions rs known.settle-known.result (known.loop-r.flags ++ [ ok ]))
+                (sym take_eq) dec_snoc) in
+    let dec_next : Decisions (take known.r.result known.args.requirements.now)
+            known.settle-known.result known.borrow-push.new =
+        subst (λ n. Decisions (take n known.args.requirements.now)
+                known.settle-known.result known.borrow-push.new)
+            r_step dec_suc in
+    (r_le, dec_next)
+
+pub postings-assess-returns {𝓁} : postings-assess-returns-goal {𝓁}
+postings-assess-returns known =
+    let r_eq : known.loop-r.r ≡ length known.args.requirements.now =
+        omega only (known.loop-r.invariant.0, known.loop-r-test.is, known.len.ensures.value) in
+    let take_full : take known.loop-r.r known.args.requirements.now ≡ known.args.requirements.now =
+        ap (λ n. take n known.args.requirements.now) r_eq
+        ∙ take-length known.args.requirements.now in
+    let dec : Decisions known.args.requirements.now known.settle-known.result known.loop-r.flags =
+        subst (λ rs. Decisions rs known.settle-known.result known.loop-r.flags)
+            take_full known.loop-r.invariant.1 in
+    (known.settle-known.ensures.value, dec)

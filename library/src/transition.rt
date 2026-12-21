@@ -2,15 +2,11 @@ use std::vec::Vec;
 use crate::{Cell, Native, Origin};
 use crate::extend::copy_bytes;
 
-ghost { from std.Option use none, some };
 ghost { from RattleDescriptions.Mode use IsWithin, allocations };
-ghost { from Rattle.cell.specs.Interface use Bind };
-ghost { from Rattle.cell.specs.Invocation use Called, Invoked };
 ghost { from Rattle.cell.specs.Rules use Valid };
 ghost {
     from Rattle.cell.specs.TransitionBody use
-        BoundInvocation, InstalledExecutionSpec, InstalledSuccessor,
-        InstalledTransitionSpec, PinDecision, VisibleDescriptor
+        BoundInvocation, InstalledSuccessor, VisibleDescriptor
 };
 
 pub struct InstalledStore<P: Origin> {
@@ -26,25 +22,9 @@ pub struct VisiblePage<P: Origin> {
     pub complete: bool,
 }
 
-pub struct InstalledTransition<P: Origin> {
-    pub store: P::Store,
-    pub admitted: bool,
-    pub archive: P::Archive,
-    pub prior: Option<P::Store>,
-    pub page: P::Page,
-    pub descriptor: Vec<u8>,
-    pub complete: bool,
-    pub pin: P::Pin,
-}
-
 pub struct InvokedSelection<P: Origin> {
-    pub pin: P::Pin,
+    pub pin: Option<P::Pin>,
     pub output: Option<Vec<u8>>,
-}
-
-pub struct InstalledExecution<P: Origin> {
-    pub transition: InstalledTransition<P>,
-    pub execution: Option<Vec<u8>>,
 }
 
 pub fn install_store<P: Origin, C: Cell<P>>(
@@ -97,46 +77,6 @@ pub fn query_reopened<P: Origin, C: Cell<P>>(
     }
 }
 
-pub fn bind_reopened<P: Origin, C: Cell<P>>(
-    store: &P::Store,
-    selection: &[u8],
-    environment: &[u8],
-) -> P::Pin
-    requires valid { Valid P-Origin.law (P-Origin.model store.now) }
-    ensures decision {
-        PinDecision P-Origin.law P-Origin.codec
-            P-Origin.model P-Origin.read
-            store.now selection.now environment.now result
-    }
-    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
-{
-    C::bind(store, selection, environment)
-}
-
-pub fn invoke_reopened<P: Origin, N: Native<P>>(
-    store: &P::Store,
-    selection: &[u8],
-    environment: &[u8],
-    pin: &P::Pin,
-    input: &[u8],
-) -> Option<Vec<u8>>
-    requires valid { Valid P-Origin.law (P-Origin.model store.now) }
-    requires bound {
-        Bind P-Origin.law (P-Origin.model store.now)
-            ((P-Origin.codec).select selection.now) environment.now (P-Origin.read pin.now)
-    }
-    ensures called {
-        Called P-Origin.law environment.now (P-Origin.read pin.now) input.now result
-    }
-    ensures invoked {
-        Invoked P-Origin.law P-Origin.codec (P-Origin.model store.now)
-            selection.now environment.now input.now result
-    }
-    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
-{
-    N::invoke(store, selection, environment, pin, input)
-}
-
 pub fn bind_and_invoke<P: Origin, C: Cell<P>, N: Native<P>>(
     store: &P::Store,
     selection: &[u8],
@@ -152,95 +92,17 @@ pub fn bind_and_invoke<P: Origin, C: Cell<P>, N: Native<P>>(
     }
     spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
-    let pin = bind_reopened::<P, C>(store, selection, environment);
-    let output = invoke_reopened::<P, N>(store, selection, environment, &pin, input);
-    InvokedSelection { pin, output }
-}
-
-pub fn installed_transition<P: Origin, C: Cell<P>>(
-    store: P::Store,
-    contribution: &[u8],
-    requirement: &[u8],
-    selection: &[u8],
-    environment: &[u8],
-) -> InstalledTransition<P>
-    requires valid { Valid P-Origin.law (P-Origin.model store) }
-    ensures transition {
-        InstalledTransitionSpec P-Origin.law P-Origin.codec P-Origin.view
-            P-Origin.model P-Origin.identity P-Origin.archived
-            P-Origin.report P-Origin.payload P-Origin.renders P-Origin.read
-            store contribution.now requirement.now selection.now environment.now
-            result.store result.admitted result.archive result.prior
-            result.page result.descriptor result.complete result.pin
-    }
-    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
-{
-    let InstalledStore {
-        store: reopened,
-        admitted,
-        archive,
-        prior,
-    } = install_store::<P, C>(store, contribution);
-    let VisiblePage {
-        page,
-        descriptor,
-        complete,
-    } = query_reopened::<P, C>(&reopened, requirement);
-    let pin = bind_reopened::<P, C>(&reopened, selection, environment);
-    InstalledTransition {
-        store: reopened,
-        admitted,
-        archive,
-        prior,
-        page,
-        descriptor,
-        complete,
-        pin,
-    }
-}
-
-pub fn execute_installed<P: Origin, C: Cell<P>, N: Native<P>>(
-    store: P::Store,
-    contribution: &[u8],
-    requirement: &[u8],
-    selection: &[u8],
-    environment: &[u8],
-    input: Option<&[u8]>,
-) -> InstalledExecution<P>
-    requires valid { Valid P-Origin.law (P-Origin.model store) }
-    ensures executed {
-        InstalledExecutionSpec P-Origin.law P-Origin.codec P-Origin.view
-            P-Origin.model P-Origin.identity P-Origin.archived
-            P-Origin.report P-Origin.payload P-Origin.renders P-Origin.read
-            store contribution.now requirement.now selection.now environment.now
-            (elim input [ | none ↦ none | some inp ↦ some inp.now ])
-            result.transition.store result.transition.admitted
-            result.transition.archive result.transition.prior
-            result.transition.page result.transition.descriptor
-            result.transition.complete result.transition.pin
-            result.execution
-    }
-    spec { λ run. total (λ _ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
-{
-    let transition = installed_transition::<P, C>(
-        store,
-        contribution,
-        requirement,
-        selection,
-        environment,
-    );
-    let execution = match input {
-        Some(inp) => invoke_reopened::<P, N>(
-            &transition.store,
-            selection,
-            environment,
-            &transition.pin,
-            inp,
-        ),
-        None => None,
-    };
-    InstalledExecution {
-        transition,
-        execution,
+    match C::bind(store, selection, environment) {
+        Some(pin) => {
+            let output = N::invoke(store, selection, environment, &pin, input);
+            InvokedSelection {
+                pin: Some(pin),
+                output,
+            }
+        }
+        None => InvokedSelection {
+            pin: None,
+            output: None,
+        },
     }
 }

@@ -1,0 +1,135 @@
+use std::vec::Vec;
+use crate::extend::copy_bytes;
+use crate::fact::eq_bytes;
+use crate::postings::{assess, has_id};
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from native.List use get_elem?, length, take };
+ghost { from std.Bool use true };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌↔◌, ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys };
+ghost { from Rattle.cell.specs.Index use Report };
+ghost { from Rattle.cell.specs.Model use Has, Key };
+
+pub fn intern_claim(table: &mut Vec<Vec<u8>>, key: &[u8]) -> usize
+    requires nodup { NoDupKeys table.old }
+    ensures nodup { NoDupKeys table.new }
+    ensures at { get_elem? table.new result ≡ Some key.now }
+    ensures prefix { take (length table.old) table.new ≡ table.old }
+    ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ (k ≡ key.now)) }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i = 0;
+    while i < table.len() {
+        if eq_bytes(table[i].as_slice(), key) {
+            return i;
+        }
+        i += 1;
+    }
+    let id = table.len();
+    table.push(copy_bytes(key));
+    id
+}
+
+pub fn add_given(table: &mut Vec<Vec<u8>>, rows: &mut Vec<Vec<usize>>, key: &[u8]) -> usize
+    requires nodup { NoDupKeys table.old }
+    ensures nodup { NoDupKeys table.new }
+    ensures at { get_elem? table.new result ≡ Some key.now }
+    ensures prefix { take (length table.old) table.new ≡ table.old }
+    ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ (k ≡ key.now)) }
+    ensures rows_snoc { rows.new ≡ rows.old ++ [ [ result ] ] }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let id = intern_claim(table, key);
+    let mut row = Vec::new();
+    row.push(id);
+    rows.push(row);
+    id
+}
+
+pub fn intern_claims(table: &mut Vec<Vec<u8>>, keys: &[Vec<u8>]) -> Vec<usize>
+    requires nodup { NoDupKeys table.old }
+    ensures nodup { NoDupKeys table.new }
+    ensures prefix { take (length table.old) table.new ≡ table.old }
+    ensures aligned { KeysAligned table.new result keys.now }
+    ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ Has k keys.now) }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut ids = Vec::new();
+    let mut j = 0;
+    while j < keys.len() {
+        let id = intern_claim(table, keys[j].as_slice());
+        ids.push(id);
+        j += 1;
+    }
+    ids
+}
+
+pub fn add_rule(
+    table: &mut Vec<Vec<u8>>,
+    rows: &mut Vec<Vec<usize>>,
+    head_key: &[u8],
+    premise_keys: &[Vec<u8>],
+)
+    requires nodup { NoDupKeys table.old }
+    ensures nodup { NoDupKeys table.new }
+    ensures prefix { take (length table.old) table.new ≡ table.old }
+    ensures rows_snoc {
+        (head : ℕ) × (needs : Key) ×
+        (rows.new ≡ rows.old ++ [ head ∷ needs ]) ×
+        (get_elem? table.new head ≡ Some head_key.now) ×
+        KeysAligned table.new needs premise_keys.now
+    }
+    ensures member {
+        (k : Key) → Has k table.new ↔ (Has k table.old ⊎ (k ≡ head_key.now) ⊎ Has k premise_keys.now)
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let head = intern_claim(table, head_key);
+    let mut row = Vec::new();
+    row.push(head);
+    let mut j = 0;
+    while j < premise_keys.len() {
+        let id = intern_claim(table, premise_keys[j].as_slice());
+        row.push(id);
+        j += 1;
+    }
+    rows.push(row);
+}
+
+pub fn add_requirement(
+    table: &mut Vec<Vec<u8>>,
+    requirements: &mut Vec<Vec<usize>>,
+    premise_keys: &[Vec<u8>],
+)
+    requires nodup { NoDupKeys table.old }
+    ensures nodup { NoDupKeys table.new }
+    ensures prefix { take (length table.old) table.new ≡ table.old }
+    ensures req_snoc {
+        (ids : Key) ×
+        (requirements.new ≡ requirements.old ++ [ ids ]) ×
+        KeysAligned table.new ids premise_keys.now
+    }
+    ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ Has k premise_keys.now) }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let ids = intern_claims(table, premise_keys);
+    requirements.push(ids);
+}
+
+pub fn evaluate(rows: &[Vec<usize>], requirements: &[Vec<usize>]) -> (Vec<usize>, Vec<bool>)
+    ensures report { Report rows.now requirements.now result.0 result.1 }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    assess(rows, requirements)
+}
+
+pub fn claim_known(answer: &[usize], id: usize) -> bool
+    ensures { (result ≡ true) ↔ Has id answer.now }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    has_id(answer, id)
+}

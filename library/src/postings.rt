@@ -1,0 +1,118 @@
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from native.List use drop, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Index use Report };
+ghost { from Rattle.cell.specs.Model use Has, Subset };
+ghost { from Rattle.cell.specs.Postings use All, Closed, Reached, Solved };
+ghost { from Rattle.cell.specs.PostingsBody use NoDup, heads };
+
+pub fn has_id(ids: &[usize], target: usize) -> bool
+    ensures { (result ≡ true) ↔ Has target ids.now }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut i = 0;
+    while i < ids.len() {
+        if ids[i] == target {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn needs_ready(known: &[usize], row: &[usize]) -> bool
+    ensures { (result ≡ true) ↔ All (λ i. Has i known.now) (drop 1 row.now) }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if row.len() == 0 {
+        return true;
+    }
+    let mut j = 1;
+    while j < row.len() {
+        if !has_id(known, row[j]) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+fn propagate_pass(rows: &[Vec<usize>], known: &mut Vec<usize>) -> bool
+    requires reached { All (Reached rows.now) known.old }
+    requires nodup { NoDup known.old }
+    requires heads_sub { Subset known.old (heads rows.now) }
+    ensures reached { All (Reached rows.now) known.new }
+    ensures nodup { NoDup known.new }
+    ensures heads_sub { Subset known.new (heads rows.now) }
+    ensures grew { result ≡ true → length known.old < length known.new }
+    ensures settled { result ≡ false → Closed rows.now (λ i. Has i known.new) }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut changed = false;
+    let mut r = 0;
+    while r < rows.len() {
+        let row = rows[r].as_slice();
+        if row.len() > 0 {
+            let head = row[0];
+            if !has_id(known.as_slice(), head) {
+                if needs_ready(known.as_slice(), row) {
+                    known.push(head);
+                    changed = true;
+                }
+            }
+        }
+        r += 1;
+    }
+    changed
+}
+
+pub fn settle(rows: &[Vec<usize>]) -> Vec<usize>
+    ensures { Solved rows.now result }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut known = Vec::new();
+    let mut round = 0;
+    while round < rows.len() {
+        if !propagate_pass(rows, &mut known) {
+            return known;
+        }
+        round += 1;
+    }
+    known
+}
+
+fn all_ids_ready(known: &[usize], needs: &[usize]) -> bool
+    ensures { (result ≡ true) ↔ ((i : ℕ) → Has i needs.now → Has i known.now) }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut j = 0;
+    while j < needs.len() {
+        if !has_id(known, needs[j]) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+pub fn assess(rows: &[Vec<usize>], requirements: &[Vec<usize>]) -> (Vec<usize>, Vec<bool>)
+    ensures { Report rows.now requirements.now result.0 result.1 }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let known = settle(rows);
+    let mut flags = Vec::new();
+    let mut r = 0;
+    while r < requirements.len() {
+        let req = requirements[r].as_slice();
+        let ok = all_ids_ready(known.as_slice(), req);
+        flags.push(ok);
+        r += 1;
+    }
+    (known, flags)
+}

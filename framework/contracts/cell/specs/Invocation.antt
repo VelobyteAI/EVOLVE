@@ -2,7 +2,7 @@ from Rattle.cell.specs.Access use Contains, Posted
 from Rattle.cell.specs.Search use Page, Query
 from Rattle.cell.specs.Joint use Descriptor, root_hit, present
 from Rattle.cell.specs.Search.Question use selected
-from Rattle.cell.specs.Model use Bool
+from Rattle.cell.specs.Model use Bool, true, false
 
 from Rattle.cell.specs.Model use
     Law, Key, Library, Seal, Run, Correct, Sees, ◌≡◌, refl, sym, subst
@@ -13,6 +13,16 @@ from Rattle.cell.specs.Binding use Selection, Permission, execution, Option, som
 from Rattle.cell.specs.Greedy use actual
 from std.Option use some-ne-none, some_inj
 from std.Path use ap, ◌∙◌
+
+abbrev pub active_pin : Option Seal → Bool
+active_pin none = false
+active_pin (some _) = true
+
+abbrev pub Granted : {A : Type 0} → (p : Law) → Library → Option Selection → Key →
+    (A → Option Seal) → Option A → Type 0
+Granted p l selection e read none = Bind p l selection e none
+Granted p l selection e read (some pin) =
+    Bind p l selection e (read pin) × (active_pin (read pin) ≡ true)
 
 abbrev pub Called : Law → Key → Option Seal → Key → Option Key → Type 0
 Called p e none input output = output ≡ none

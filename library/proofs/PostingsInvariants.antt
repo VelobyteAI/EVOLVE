@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod PostingsInvariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.given use
+    postings-all_ids_ready-given,
+    postings-assess-given,
+    postings-has_id-given,
+    postings-needs_ready-given,
+    postings-propagate_pass-given,
+    postings-settle-given
+from Rattle.cell.specs.Index use Decisions
+from Rattle.cell.specs.Model use Has, Key, Subset
+from Rattle.cell.specs.Postings use All, Reached
+from Rattle.cell.specs.PostingsBody use NoDup, heads
+from native.List use get_elem?, length, take
+from std.Bool use false, true
+from std.List use ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub inv-postings-has_id {𝓁} : postings-has_id-given {𝓁, _}
+inv-postings-has_id = record {
+  loop-i = λ now.
+    (now.i ≤ length now.ids.now)
+    × ((k : ℕ) → k < now.i → get_elem? now.ids.now k ≢ some now.target);
+  loop-i-measure = λ now. length now.ids - now.i;
+}
+
+abbrev pub inv-postings-needs_ready {𝓁} : postings-needs_ready-given {𝓁, _}
+inv-postings-needs_ready = record {
+  loop-j = λ now.
+    (1 ≤ now.j)
+    × (now.j ≤ length now.row.now)
+    × ((k : ℕ) → 1 ≤ k → k < now.j → (x : ℕ) → get_elem? now.row.now k ≡ some x → Has x now.known.now);
+  loop-j-measure = λ now. length now.row - now.j;
+}
+
+abbrev pub inv-postings-propagate_pass {𝓁} : postings-propagate_pass-given {𝓁, _}
+inv-postings-propagate_pass = record {
+  loop-r = λ now.
+    (now.r ≤ length now.rows.now)
+    × All (Reached now.rows.now) now.known.old
+    × NoDup now.known.old
+    × Subset now.known.old (heads now.rows.now)
+    × (now.changed ≡ false → now.known.old ≡ now.args.known.old)
+    × (now.changed ≡ false →
+        (k head : ℕ) (needs : Key) →
+        k < now.r →
+        get_elem? now.rows.now k ≡ some (head ∷ needs) →
+        All (λ i. Has i now.known.old) needs →
+        Has head now.known.old)
+    × (now.changed ≡ true → length now.args.known.old < length now.known.old);
+  loop-r-measure = λ now. length now.rows - now.r;
+}
+
+abbrev pub inv-postings-settle {𝓁} : postings-settle-given {𝓁, _}
+inv-postings-settle = record {
+  loop-round = λ now.
+    (now.round ≤ length now.rows.now)
+    × (now.round ≤ length now.known)
+    × All (Reached now.rows.now) now.known
+    × NoDup now.known
+    × Subset now.known (heads now.rows.now);
+  loop-round-measure = λ now. length now.rows - now.round;
+}
+
+abbrev pub inv-postings-all_ids_ready {𝓁} : postings-all_ids_ready-given {𝓁, _}
+inv-postings-all_ids_ready = record {
+  loop-j = λ now.
+    (now.j ≤ length now.needs.now)
+    × ((k : ℕ) → k < now.j → (x : ℕ) → get_elem? now.needs.now k ≡ some x → Has x now.known.now);
+  loop-j-measure = λ now. length now.needs - now.j;
+}
+
+abbrev pub inv-postings-assess {𝓁} : postings-assess-given {𝓁, _}
+inv-postings-assess = record {
+  loop-r = λ now.
+    (now.r ≤ length now.requirements.now)
+    × Decisions (take now.r now.requirements.now) now.known now.flags;
+  loop-r-measure = λ now. length now.requirements - now.r;
+}

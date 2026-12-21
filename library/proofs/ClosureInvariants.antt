@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ClosureInvariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.given use
+    closure-add_rule-given,
+    closure-intern_claim-given,
+    closure-intern_claims-given
+from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys
+from Rattle.cell.specs.Model use Has, Key
+from native.List use get_elem?, length, take
+from std.List use ◌∷◌
+from std.Logic use ◌↔◌, ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub inv-closure-intern_claim {𝓁} : closure-intern_claim-given {𝓁, _}
+inv-closure-intern_claim = record {
+  loop-i = λ now.
+    (now.i ≤ length now.table.old)
+    × ((k : ℕ) → k < now.i → get_elem? now.table.old k ≢ some now.key.now);
+  loop-i-measure = λ now. length now.table - now.i;
+}
+
+abbrev pub inv-closure-intern_claims {𝓁} : closure-intern_claims-given {𝓁, _}
+inv-closure-intern_claims = record {
+  loop-j = λ now.
+    (now.j ≤ length now.keys.now)
+    × NoDupKeys now.table.old
+    × (take (length now.args.table.old) now.table.old ≡ now.args.table.old)
+    × KeysAligned now.table.old now.ids (take now.j now.keys.now)
+    × ((k : Key) → Has k now.table.old ↔ (Has k now.args.table.old ⊎ Has k (take now.j now.keys.now)));
+  loop-j-measure = λ now. length now.keys - now.j;
+}
+
+abbrev pub inv-closure-add_rule {𝓁} : closure-add_rule-given {𝓁, _}
+inv-closure-add_rule = record {
+  loop-j = λ now.
+    (now.j ≤ length now.premise_keys.now)
+    × NoDupKeys now.table.old
+    × (take (length now.args.table.old) now.table.old ≡ now.args.table.old)
+    × (get_elem? now.table.old now.head ≡ some now.head_key.now)
+    × ((needs : Key) × (now.row ≡ now.head ∷ needs) ×
+        KeysAligned now.table.old needs (take now.j now.premise_keys.now))
+    × ((k : Key) → Has k now.table.old ↔
+        (Has k now.args.table.old ⊎ (k ≡ now.head_key.now) ⊎ Has k (take now.j now.premise_keys.now)));
+  loop-j-measure = λ now. length now.premise_keys - now.j;
+}

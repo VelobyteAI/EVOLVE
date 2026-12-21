@@ -23,6 +23,7 @@ from Rattle.cell.crate.needs use
     bootstrap-bind_store-returns-2-goal
 from Rattle.cell.specs.CodecBridge use decode_varint_exact-to-dec_varint_exact
 from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Invocation use active_pin
 from Rattle.cell.specs.Model use Has, Key, Library, Octets, Fact, Seal
 from Rattle.cell.specs.Pinning use
     bind_of_bind_eval,
@@ -362,26 +363,11 @@ bootstrap-bind_store-returns known =
     let am_eq = sd_p.5 in
     let ap_eq = sd_p.6 in
     let qeb_eq = sd_p.8 in
-    let res = known.after-match-decode_selection-2.value in
-    let close_none : res.active ≡ false → bind_eval l sel_b env_b ≡ none →
-        Bind greedy_law l (greedy_codec.select sel_b) env_b
-            (cond res.active
-                (elim (dec_member res.member) [
-                    | none ↦ none
-                    | some _ ↦ elim (dec_varint_exact res.param) [
-                        | none ↦ none
-                        | some _ ↦ some (make_seal res.caller res.member res.param)
-                    ]
-                ])
-                none) =
-        λ af be.
-        subst (Bind greedy_law l (greedy_codec.select sel_b) env_b)
-            (sym (read_pin_inactive res.active res.caller res.member res.param af))
-            (bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env be) in
+    let close_none : bind_eval l sel_b env_b ≡ none →
+        Bind greedy_law l (greedy_codec.select sel_b) env_b none =
+        λ be. bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env be in
     elim known.after-match-decode_selection-2.branch [
       | inl w ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-eq_bytes.ensures.active_false in
           let ne_eb : sd.query_data.env_bytes ≡ env_b → ⊥ = λ eq.
               let eq_sl : known.as_slice.result.now ≡ env_b =
                   known.as_slice.ensures.value ∙ qeb_eq ∙ eq in
@@ -391,10 +377,8 @@ bootstrap-bind_store-returns known =
               && eq_key sd.artifact_member sd.root_member
               && eq_key sd.artifact_param sd.root_param) ≡ false =
               grind only (eq_key-false-of-ne sd.query_data.env_bytes env_b ne_eb) in
-          close_none af (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
+          close_none (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
       | inr (inl w) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-eq_key_list.ensures.active_false in
           let ne_sn : sd.snapshot ≡ l → ⊥ = λ eq.
               let eq_sl : w.as_slice-2.result.now ≡ w.as_slice-3.result.now =
                   w.as_slice-2.ensures.value ∙ snap_eq ∙ eq ∙ sym w.as_slice-3.ensures.value in
@@ -404,10 +388,8 @@ bootstrap-bind_store-returns known =
               && eq_key sd.artifact_member sd.root_member
               && eq_key sd.artifact_param sd.root_param) ≡ false =
               grind only (eq_key_list-false-of-ne sd.snapshot l ne_sn) in
-          close_none af (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
+          close_none (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
       | inr (inr (inl w)) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-eq_bytes-2.ensures.active_false in
           let c1_f : (eq_key sd.query_data.env_bytes env_b
               && eq_key_list sd.snapshot l
               && eq_key sd.artifact_member sd.root_member
@@ -426,16 +408,12 @@ bootstrap-bind_store-returns known =
                         true≢false (sym (w1.eq_bytes-else-not-eq_bytes.ensures.value.1 eq_sl) ∙ w1.if-not-eq_bytes-else-not-eq_bytes.is) in
                     grind only (eq_key-false-of-ne sd.artifact_param sd.root_param ne_ap)
               ] in
-          close_none af (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
+          close_none (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
       | inr (inr (inr (inl w))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-else-decode_env.ensures.active_false in
           let de_none : dec_env env_b ≡ none =
               w.decode_env-env.ensures.decode_none.0 w.in-None-decode_env.is in
-          close_none af (bind_eval_env_none l sel_b env_b sd ds de_none)
+          close_none (bind_eval_env_none l sel_b env_b sd ds de_none)
       | inr (inr (inr (inr (inl w)))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-has_seal.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
@@ -450,10 +428,8 @@ bootstrap-bind_store-returns known =
               true≢false (sym (w.has_seal.ensures.value.1 hs_sl) ∙ w.if-not-has_seal.is) in
           let c2_f : (has_raw_seal e.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ false =
               grind only (has_raw_seal-false-of-not-has e.seals sd.artifact_member sd.artifact_param nh_seal) in
-          close_none af (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f)
+          close_none (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f)
       | inr (inr (inr (inr (inr (inl w))))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-has_member.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
@@ -464,20 +440,16 @@ bootstrap-bind_store-returns known =
               true≢false (sym (w.has_member.ensures.value.1 hm_sl) ∙ w.if-not-has_member.is) in
           let c2_f : (has_raw_seal e.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ false =
               grind only (has_key-false-of-not-has l sd.root_member nh_mem) in
-          close_none af (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f)
+          close_none (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f)
       | inr (inr (inr (inr (inr (inr (inl w)))))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-else-decode_varint_exact.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
           let uv_none : unsigned_decode_varint_exact sd.root_param ≡ none =
               subst (λ k. unsigned_decode_varint_exact k ≡ none) (w.as_slice-11.ensures.value ∙ rp_eq)
                   (w.decode_varint_exact-start.ensures.exact_none.0 w.in-None-decode_varint_exact.is) in
-          close_none af (bind_eval_bad_param l sel_b env_b sd e ds de uv_none)
+          close_none (bind_eval_bad_param l sel_b env_b sd e ds de uv_none)
       | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-start-max_start.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
@@ -490,10 +462,8 @@ bootstrap-bind_store-returns known =
               decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
           let gt : e.max_start < st =
               subst (λ m. m < st) ms_eq w.if-start-max_start.is in
-          close_none af (bind_eval_param_gt l sel_b env_b sd e st ds de dv gt)
+          close_none (bind_eval_param_gt l sel_b env_b sd e st ds de dv gt)
       | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-else-decode_member.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
@@ -509,10 +479,8 @@ bootstrap-bind_store-returns known =
           let dm_none : dec_member sd.root_member ≡ none =
               subst (λ k. dec_member k ≡ none) (w.as_slice-12.ensures.value ∙ rm_eq)
                   (w.decode_member-m.ensures.decode_none.0 w.in-None-decode_member.is) in
-          close_none af (bind_eval_member_none l sel_b env_b sd e st ds de dv le dm_none)
+          close_none (bind_eval_member_none l sel_b env_b sd e st ds de dv le dm_none)
       | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-has_member-2.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
@@ -537,10 +505,8 @@ bootstrap-bind_store-returns known =
                       (subst (λ k. Has k l) (sym m_p.4 ∙ sym w.as_slice-then-kind-eq2-2.ensures.value) hd) in
               true≢false (sym (w.has_member-then-kind-eq2.ensures.value.1 hd_sl) ∙ w.if-not-has_member-then-kind-eq2.is) in
           let hd_f : has_key l m.producer_member ≡ false = has_key-false-of-not-has l m.producer_member nh_dep in
-          close_none af (bind_eval_dep_missing l sel_b env_b sd e st m ds de dv le dm mk hd_f)
+          close_none (bind_eval_dep_missing l sel_b env_b sd e st m ds de dv le dm mk hd_f)
       | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr w))))))))) ↦
-          let af : res.active ≡ false =
-              ap (λ p. p.active) w.value-is ∙ w.inactive_pin-then-not-has_fact.ensures.active_false in
           let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
           let e = ed_p.0 in
           let de = ed_p.1 in
@@ -597,7 +563,7 @@ bootstrap-bind_store-returns known =
               true≢false (sym (w.has_fact.ensures.value.1 hf_sl) ∙ w.if-not-has_fact.is) in
           let hf_f : has_fact e.facts (req_fact_of_member m (make_use sd.root_member sd.root_param)) ≡ false =
               has_fact-false-of-not-has env_b e de m sd.root_member sd.root_param nh_fact in
-          close_none af (bind_eval_fact_missing l sel_b env_b sd e st m ds de dv le dm mk hf_f)
+          close_none (bind_eval_fact_missing l sel_b env_b sd e st m ds de dv le dm mk hf_f)
     ]
 
 pub bootstrap-bind_store-returns-2 {𝓁} :
@@ -748,5 +714,6 @@ bootstrap-bind_store-returns-2 known =
         none ≡ some (make_seal env_b sd.artifact_member sd.artifact_param) =
         read_pin_active known.copy_bytes.result known.in-Some.field-0.artifact_member known.in-Some.field-0.artifact_param m st dm_art dv_art
         ∙ (λ i. some (make_seal (known.copy_bytes.ensures.value i) (am_eq i) (ap_eq i))) in
-    subst (Bind greedy_law l (greedy_codec.select sel_b) env_b) (sym read_eq)
-        (bind_of_bind_eval l known.requires.valid sel_b env_b (some (make_seal env_b sd.artifact_member sd.artifact_param)) ok_env be_ok)
+    (subst (Bind greedy_law l (greedy_codec.select sel_b) env_b) (sym read_eq)
+        (bind_of_bind_eval l known.requires.valid sel_b env_b (some (make_seal env_b sd.artifact_member sd.artifact_param)) ok_env be_ok),
+     ap active_pin read_eq)

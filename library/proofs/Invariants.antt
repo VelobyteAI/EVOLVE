@@ -1,6 +1,22 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+pub from Rattle.cell.crate.proofs.PostingsInvariants use
+    inv-postings-all_ids_ready as postings-all_ids_ready,
+    inv-postings-assess as postings-assess,
+    inv-postings-has_id as postings-has_id,
+    inv-postings-needs_ready as postings-needs_ready,
+    inv-postings-propagate_pass as postings-propagate_pass,
+    inv-postings-settle as postings-settle
+pub from Rattle.cell.crate.proofs.ClosureInvariants use
+    inv-closure-add_rule as closure-add_rule,
+    inv-closure-intern_claim as closure-intern_claim,
+    inv-closure-intern_claims as closure-intern_claims
+pub from Rattle.cell.crate.proofs.ReplyInvariants use
+    inv-reply-collect_member_requirements as reply-collect_member_requirements,
+    inv-reply-load_given_facts as reply-load_given_facts,
+    inv-reply-query_store as reply-query_store
+
 from Rattle.cell.crate.given use session-process_stream-given
 from Rattle.cell.specs.FramingBody use stream_header
 from Rattle.cell.specs.SessionBody use init_state, state_of_fields, ValidState, Steps
@@ -35,8 +51,8 @@ from Rattle.cell.crate.given use extend-copy_bytes-given, extend-extend_snapshot
 use Rattle.cell.crate.given as given
 from Rattle.cell.crate.given use restore-decode_bytes-given, restore-decode_key_list-given, member-is_canonical_varint-given
 from Rattle.cell.specs.Restore use decode_key_list, decode_key_list_n
-from Rattle.cell.crate.given use region-skip_nat-given, region-skip_nat_list-given, region-skip_nat_key_list-given, region-slice_copy-given, region-decode_region-given, anchors-encode_nat_list-given, reply-query_store-given
-from Rattle.cell.specs.Provider use dec_nat_items, dec_nat_list, dec_nat_list_items, dec_nat_key_list, enc_varint, enc_nat_items, dec_fact_items, dec_seal_items, QueryData, dec_query, dec_env, dec_member, enc_site, enc_use, enc_page_entries, build_page_entries, build_page, build_flags_up_to
+from Rattle.cell.crate.given use region-skip_nat-given, region-skip_nat_list-given, region-skip_nat_key_list-given, region-slice_copy-given, region-decode_region-given, anchors-encode_nat_list-given
+from Rattle.cell.specs.Provider use dec_nat_items, dec_nat_list, dec_nat_list_items, dec_nat_key_list, enc_varint, enc_nat_items, dec_fact_items, dec_seal_items, QueryData, dec_query, dec_env, dec_member, enc_site, enc_use
 from Rattle.cell.specs.RegionBody use varint_tail_ok, list_tail_ok, sites_loop_ok, uses_loop_ok
 
 abbrev pub lookup-lookup_member {𝓁} : lookup-lookup_member-given {𝓁, _}
@@ -308,34 +324,6 @@ environment-decode_env = record {
     × collect_ok dec_seal_items project_seal all_ss end_xs
         (now.seal_count - now.m) (drop now.spos now.input.now) now.seals;
   loop-m-measure = λ now. now.seal_count - now.m;
-}
-
-abbrev pub reply-query_store {𝓁} : reply-query_store-given {𝓁, _}
-reply-query_store = record {
-  loop-i = λ now.
-    (now.i ≤ length now.l.now.members)
-    × ((qd : QueryData) →
-        dec_query now.requirement.now ≡ some qd →
-        now.out ++ enc_page_entries (build_page_entries now.l.now.members qd (drop now.i now.l.now.members))
-        ≡ build_page now.l.now.members qd);
-  loop-i-measure = λ now. length now.l.members - now.i;
-  loop-start = λ now.
-    let md : MemberData = record {
-      kind = now.m.kind;
-      target = now.m.target;
-      producer_member = now.m.producer_member;
-      producer_param = now.m.producer_param;
-      output_port = now.m.output_port;
-      input_port = now.m.input_port;
-      statement = now.m.statement;
-      generation = now.m.generation;
-    } in
-    (now.start ≤ now.row_count)
-    × ((qd : QueryData) →
-        dec_query now.requirement.now ≡ some qd →
-        dec_member now.tag.now ≡ some md →
-        now.flags_buf ≡ build_flags_up_to now.l.now.members qd now.tag.now md now.start);
-  loop-start-measure = λ now. now.row_count - now.start;
 }
 
 abbrev pub readout-decode_page {𝓁} : readout-decode_page-given {𝓁, _}

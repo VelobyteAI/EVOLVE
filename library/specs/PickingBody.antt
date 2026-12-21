@@ -11,8 +11,12 @@ from Rattle.cell.specs.Model use Key, Library, Octets, Has, Fact, Claim, Seal, U
 from Rattle.cell.specs.Model.Claim use fact, executable
 from Rattle.cell.specs.Rules use Valid, Closed
 from Rattle.cell.specs.Search use Included
+from Rattle.cell.specs.Search.Question use selected
 from Rattle.cell.specs.Binding use Selection, Permission, Bound
 from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Joint use Descriptor, root_hit
+from Rattle.cell.specs.Access use Point, Contains, Posted, Shown, resolve, resolves, linked
+from Rattle.cell.specs.Invocation use Active, Visible
 from Rattle.cell.specs.Provider use
     EnvData, MemberData, PageData, PageEntry, QueryData, RawSeal, SelectionData,
     applies_fn, available_fn, bind_eval, bit_has_premise, bit_included, bit_selectable,
@@ -23,11 +27,13 @@ from Rattle.cell.specs.Provider use
     dec_varint_exact, dec_varint_exact-enc_varint, derives_classify,
     enc_archive, enc_selection_point, enc_varint, enc_varint-octets,
     eq_key, eq_key-iff, eq_key_list, eq_key_list-iff,
-    flag_bits, flag_for_use, given_fn, greedy_codec, greedy_law,
+    find_entry, flag_bits, flag_for_use, given_fn,
+    greedy_codec, greedy_describe, greedy_law, greedy_report_bytes, greedy_view, greedy_wire,
     has_fact, has_fact-iff, has_key, has_key-iff, has_raw_seal,
-    inc_bool-iff, make_seal, make_use, rendered_page, req_fact_of, req_fact_of_member,
-    to_query, to_selection, valid-all-octets, valid-entries-props, valid-has-dec_member,
-    valid-subset-deps, within_region_bool
+    inc_bool-iff, make_seal, make_use, observed_query, observed_select, point_of,
+    query_bytes, rendered_page, req_fact_of, req_fact_of_member, select_bytes,
+    to_query, to_selection, valid-all-octets, valid-entries-props, valid-find_entry-hit,
+    valid-has-dec_member, valid-subset-deps, within_region_bool
 from Rattle.cell.specs.Pinning use
     bind_eval_ok_cond, bind_eval_ok_direct, bind_of_bind_eval, has_raw_seal-spec-iff
 
@@ -1010,3 +1016,280 @@ select_any_complete_visible current request qd s v oct_req dq full_t perm in_sco
             ]
         ]
     ]
+
+build_page_entries-unique : (l : Library) (qd : QueryData) (sub : Library) → Valid greedy_law sub →
+    (e : PageEntry) → Has e (build_page_entries l qd sub) →
+    (m : MemberData) → dec_member e.tag ≡ some m →
+    e.flags ≡ build_flags_up_to l qd e.tag m (suc qd.env.max_start)
+build_page_entries-unique _ _ [] _ _ h _ _ = absurd h
+build_page_entries-unique l qd (x ∷ xs) v e h m dm =
+    let mx = v.1.formed.1.0 in
+    let dmx = v.1.formed.1.1 in
+    let e0 : PageEntry = record { tag = x; flags = build_flags_up_to l qd x mx (suc qd.env.max_start) } in
+    let step : build_page_entries l qd (x ∷ xs) ≡ e0 ∷ build_page_entries l qd xs = grind only dmx in
+    elim (subst (Has e) step h) [
+      | inl eq ↦
+          let tag_eq : e.tag ≡ x = ap (λ z. z.tag) eq in
+          let mm : mx ≡ m = some_inj.0 (sym dmx ∙ ap dec_member (sym tag_eq) ∙ dm) in
+          ap (λ z. z.flags) eq ∙ (λ i. build_flags_up_to l qd (sym tag_eq i) (mm i) (suc qd.env.max_start))
+      | inr tl ↦ build_page_entries-unique l qd xs v.0 e tl m dm
+    ]
+
+slot_bindable-dec_selection : (entries : Library) (request : Key) (qd : QueryData) (tag : Key) (idx : ℕ) →
+    ((k : Key) → Has k entries → Octets k) →
+    Octets request →
+    dec_query request ≡ some qd →
+    slot_bindable entries qd tag idx ≡ true →
+    let param = enc_varint idx in
+    let sel = enc_selection_point entries tag param tag param request in
+    Has tag entries ×
+    ((m : MemberData) × (dec_member tag ≡ some m)) ×
+    (dec_selection sel ≡ some (record {
+        snapshot = entries;
+        root_member = tag;
+        root_param = param;
+        artifact_member = tag;
+        artifact_param = param;
+        request = request;
+        query_data = qd;
+    }))
+unfolding slot_bindable row_bindable_ok slot_bindable_with_member
+slot_bindable-dec_selection entries request qd tag idx hs oct_req dq sb =
+    let param = enc_varint idx in
+    let sel = enc_selection_point entries tag param tag param request in
+    let sd0 : SelectionData = record {
+        snapshot = entries;
+        root_member = tag;
+        root_param = param;
+        artifact_member = tag;
+        artifact_param = param;
+        request = request;
+        query_data = qd;
+    } in
+    elim (has_key entries tag) as (λ bh. has_key entries tag ≡ bh →
+        elim (cond bh (elim (dec_member tag) [ | none ↦ none | some m ↦ cond (eqb m.kind 2) (cond (has_key entries m.producer_member) (some m) none) (some m) ]) none)
+            [ | none ↦ false | some m ↦ slot_bindable_with_member qd tag m idx ] ≡ true →
+        Has tag entries × ((m : MemberData) × (dec_member tag ≡ some m)) × (dec_selection sel ≡ some sd0)) [
+      | false ↦ λ ebh h2. absurd (true≢false (sym h2 ∙ grind only ebh))
+      | true ↦ λ ebh h2.
+          let hk : Has tag entries = (has_key-iff entries tag).0 ebh in
+          let ok_tag : Octets tag = hs tag hk in
+          elim (dec_member tag) as (λ om. dec_member tag ≡ om →
+              elim (cond true (elim om [ | none ↦ none | some m ↦ cond (eqb m.kind 2) (cond (has_key entries m.producer_member) (some m) none) (some m) ]) none)
+                  [ | none ↦ false | some m ↦ slot_bindable_with_member qd tag m idx ] ≡ true →
+              Has tag entries × ((m : MemberData) × (dec_member tag ≡ some m)) × (dec_selection sel ≡ some sd0)) [
+            | none ↦ λ em h3. absurd (true≢false (sym h3 ∙ grind only (ebh, em)))
+            | some m ↦ λ em h3.
+                let info = dec_member-info tag m em in
+                let dsel = dec_selection-enc_selection_point entries tag param tag param request
+                    m m idx idx qd hs ok_tag (enc_varint-octets idx) ok_tag (enc_varint-octets idx) oct_req
+                    em (dec_varint_exact-enc_varint idx) em (dec_varint_exact-enc_varint idx) dq in
+                elim info.1 [
+                  | inl k1 ↦
+                      let h3' : slot_bindable_with_member qd tag m idx ≡ true = sym (grind only (ebh, em, k1)) ∙ h3 in
+                      let hscope : qd.universal || within_region_bool qd.scope (make_use tag param) ≡ true =
+                          grind only (k1, h3') in
+                      (hk, (m, em), dsel hscope)
+                  | inr c2m ↦
+                      let k2 = c2m.0 in
+                      elim (has_key entries m.producer_member) as (λ bd. has_key entries m.producer_member ≡ bd →
+                          elim (cond true (cond (eqb m.kind 2) (cond bd (some m) none) (some m)) none)
+                              [ | none ↦ false | some m0 ↦ slot_bindable_with_member qd tag m0 idx ] ≡ true →
+                          Has tag entries × ((m0 : MemberData) × (dec_member tag ≡ some m0)) × (dec_selection sel ≡ some sd0)) [
+                        | false ↦ λ ebd h4. absurd (true≢false (sym h4 ∙ grind only (ebh, em, k2, ebd)))
+                        | true ↦ λ ebd h4.
+                            let h4' : slot_bindable_with_member qd tag m idx ≡ true =
+                                sym (grind only (ebh, em, k2, ebd)) ∙ h4 in
+                            let hscope : qd.universal || within_region_bool qd.scope (make_use tag param) ≡ true =
+                                grind only (k2, h4') in
+                            (hk, (m, em), dsel hscope)
+                      ] refl (subst {A = Option MemberData} (λ b. elim b [ | none ↦ false | some m0 ↦ slot_bindable_with_member qd tag m0 idx ] ≡ true)
+                          (grind only (ebh, em, k2)) h3)
+                ]
+          ] refl (subst {A = Option MemberData} (λ b. elim b [ | none ↦ false | some m ↦ slot_bindable_with_member qd tag m idx ] ≡ true)
+              (grind only ebh) h2)
+    ] refl sb
+
+pub record SelectedFromPage (current : Library) (req_bytes page_bytes sel : Key) : Type 0 where
+  pub qd : QueryData
+  pub decoded_query : dec_query req_bytes ≡ some qd
+  pub complete : Bool
+  pub posted : Posted greedy_law greedy_codec greedy_view current req_bytes (to_query qd)
+      (greedy_report_bytes page_bytes) page_bytes complete
+  pub visible : (e : Key) → Visible greedy_law greedy_codec greedy_view req_bytes page_bytes sel e
+  pub selection : Selection
+  pub decoded_selection : greedy_codec.select sel ≡ some selection
+  pub permission : Permission greedy_law current selection qd.env_bytes
+  pub point : Point
+  pub point_request : point.request ≡ req_bytes
+  pub point_tag : point.tag ≡ selection.root.member
+  pub point_params : point.parameters ≡ selection.root.values
+  pub point_exact : (e : Key) → greedy_view.point sel e ≡ point
+  pub bind_exact : (answer : Option Seal) →
+      Bind greedy_law current (greedy_codec.select sel) qd.env_bytes answer →
+      (answer ≡ some selection.artifact) × (greedy_view.point sel qd.env_bytes ≡ point)
+  pub linked_artifact : resolve greedy_view.unpack selection.artifact ≡
+      some (resolves greedy_law greedy_codec greedy_view current point)
+  pub page_selected : greedy_report_bytes page_bytes selection.root selected
+
+pub selected_candidate_visible_and_bound :
+    (current : Library) (req_bytes page_bytes : Key) (complete cond_only : Bool) (sel : Key) →
+    Valid greedy_law current →
+    Octets req_bytes →
+    Shown greedy_law greedy_codec greedy_view current req_bytes (greedy_codec.query req_bytes)
+        (greedy_report_bytes page_bytes) page_bytes complete →
+    page_bytes ≡ rendered_page current req_bytes →
+    SelectedCandidate page_bytes (enc_archive current) req_bytes cond_only sel →
+    SelectedFromPage current req_bytes page_bytes sel
+selected_candidate_visible_and_bound current req_bytes page_bytes complete cond_only sel v oct_req hshown hrend cand =
+    let qd = cand.0 in
+    let dq = cand.1 in
+    let pd = cand.2 in
+    let dp = cand.3 in
+    let entries = cand.5 in
+    let ea = cand.6 in
+    let row = cand.7 in
+    let entry = cand.8 in
+    let idx = cand.9 in
+    let cur_eq : entries ≡ current =
+        some_inj.0 (sym ea ∙ dec_archive-enc_archive current (valid-all-octets current v)) in
+    let q_codec : greedy_codec.query req_bytes ≡ some (to_query qd) =
+        observed_query req_bytes ∙ (unfold query_bytes in grind only dq) in
+    let posted : Posted greedy_law greedy_codec greedy_view current req_bytes (to_query qd)
+        (greedy_report_bytes page_bytes) page_bytes complete =
+        subst (λ o. Shown greedy_law greedy_codec greedy_view current req_bytes o
+            (greedy_report_bytes page_bytes) page_bytes complete) q_codec hshown in
+    let row_hit : (get_elem? pd.entries row ≡ some entry) × (f : ℕ) × (get_elem? entry.flags idx ≡ some f) × (bit_selectable f ≡ true) =
+        elim cand.10 [
+          | inl fe ↦
+              let bsel : bit_selectable fe.1.0 ≡ true =
+                  unfold flag_conditional flag_eligible in grind only fe.1.2 in
+              (fe.0, fe.1.0, fe.1.1, bsel)
+          | inr r ↦
+              let fe = r.2 in
+              let bsel : bit_selectable fe.1.0 ≡ true =
+                  unfold flag_eligible in grind only fe.1.2 in
+              (fe.0, fe.1.0, fe.1.1, bsel)
+        ] in
+    let sb_cur : slot_bindable current qd entry.tag idx ≡ true =
+        subst (λ l. slot_bindable l qd entry.tag idx ≡ true) cur_eq cand.13 in
+    let param = enc_varint idx in
+    let sel_cur : sel ≡ enc_selection_point current entry.tag param entry.tag param req_bytes =
+        cand.12 ∙ ap (λ l. enc_selection_point l entry.tag param entry.tag param req_bytes) cur_eq in
+    let ds_info = slot_bindable-dec_selection current req_bytes qd entry.tag idx
+        (valid-all-octets current v) oct_req dq sb_cur in
+    let hk = ds_info.0 in
+    let m = ds_info.1.0 in
+    let dm = ds_info.1.1 in
+    let sd : SelectionData = record {
+        snapshot = current;
+        root_member = entry.tag;
+        root_param = param;
+        artifact_member = entry.tag;
+        artifact_param = param;
+        request = req_bytes;
+        query_data = qd;
+    } in
+    let dsel : dec_selection sel ≡ some sd = ap dec_selection sel_cur ∙ ds_info.2 in
+    let s : Selection = to_selection sd in
+    let hsel : greedy_codec.select sel ≡ some s =
+        observed_select sel ∙ (unfold select_bytes in grind only dsel) in
+    let at : Point = record { request = req_bytes; tag = entry.tag; parameters = param } in
+    let pt_exact : (e : Key) → greedy_view.point sel e ≡ at =
+        λ _. unfold greedy_view point_of in grind only dsel in
+    let tags_hit : Contains entry.tag (greedy_view.wire.tags page_bytes) =
+        (enc_varint row, enc_varint-octets row,
+         unfold greedy_view greedy_wire in grind only (dp, dec_varint_exact-enc_varint row, row_hit.0)) in
+    let es = build_page_entries current qd current in
+    let rend_eq : rendered_page current req_bytes ≡ build_page current qd =
+        unfold rendered_page in grind only dq in
+    let dp_es : dec_page page_bytes ≡ some (record { full = qd.full; env_bytes = qd.env_bytes; env = qd.env; entries = es }) =
+        ap dec_page (hrend ∙ rend_eq)
+        ∙ dec_page-enc_page qd.full qd.env_bytes qd.env es
+            (dec_query-env_octets req_bytes qd dq) (dec_query-env req_bytes qd dq)
+            (valid-entries-props current qd current v) in
+    let pd_eq : pd ≡ record { full = qd.full; env_bytes = qd.env_bytes; env = qd.env; entries = es } =
+        some_inj.0 (sym dp ∙ dp_es) in
+    let h_ent_pd : Has entry pd.entries = elem_to_has entry pd.entries row row_hit.0 in
+    let h_ent_es : Has entry es = subst (λ z. Has entry z.entries) pd_eq h_ent_pd in
+    let fl_eq : entry.flags ≡ build_flags_up_to current qd entry.tag m (suc qd.env.max_start) =
+        build_page_entries-unique current qd current v entry h_ent_es m dm in
+    let fe_es : find_entry es entry.tag ≡ some entry =
+        valid-find_entry-hit current qd current v entry.tag m hk dm
+        ∙ ap some (λ i. record { tag = entry.tag; flags = sym fl_eq i }) in
+    let fe_pd : find_entry pd.entries entry.tag ≡ some entry =
+        ap (λ z. find_entry z.entries entry.tag) pd_eq ∙ fe_es in
+    let d0 : Descriptor Key = record {
+        possible = λ x. (st : ℕ) × (st ≤ pd.env.max_start) × (x ≡ enc_varint st);
+        selectable = λ x.
+            (st : ℕ) × (st ≤ pd.env.max_start) × (x ≡ enc_varint st)
+            × (bit_selectable (get_or entry.flags st 0) ≡ true);
+        default = λ _. ⊥;
+        guards = λ _ _. Unit;
+        conflicts = λ _ _. ⊥;
+        obligations = λ x. Rattle.cell.specs.Provider.req_fact_of (make_use entry.tag x);
+        axes = [];
+        field = λ _ _. [];
+        sites = (entry.tag, Rattle.cell.specs.Provider.site_of entry.tag) ∷ [];
+    } in
+    let gd_eq : greedy_view.describe page_bytes entry.tag ≡ some d0 =
+        unfold greedy_view greedy_describe in grind only (dp, fe_pd) in
+    let pd_props = dec_page-props page_bytes pd dp in
+    let flen : length entry.flags ≡ suc pd.env.max_start = pd_props.1 entry h_ent_pd in
+    let ilt : idx < length entry.flags = get_elem?-lt entry.flags idx row_hit.1 row_hit.2 in
+    let idx_le : idx ≤ pd.env.max_start = omega only (ilt, flen) in
+    let go_eq : get_or entry.flags idx 0 ≡ row_hit.1 =
+        some_inj.0 (sym (native.List.get_elem?-eq-get_or entry.flags 0 ilt) ∙ row_hit.2) in
+    let bsel_go : bit_selectable (get_or entry.flags idx 0) ≡ true =
+        ap bit_selectable go_eq ∙ row_hit.3 in
+    let act_d0 : d0.selectable param = (idx, idx_le, refl, bsel_go) in
+    let act : Active param (greedy_view.describe page_bytes entry.tag) =
+        subst (Active param) (sym gd_eq) act_d0 in
+    let vis_fn : (e : Key) → Visible greedy_law greedy_codec greedy_view req_bytes page_bytes sel e =
+        λ e.
+            let pe = pt_exact e in
+            (ap (λ z. z.request) pe,
+             subst (λ t. Contains t (greedy_view.wire.tags page_bytes)) (sym (ap (λ z. z.tag) pe)) tags_hit,
+             subst (λ p. Active p.parameters (greedy_view.describe page_bytes p.tag)) (sym pe) act) in
+    let be_cur : bind_eval current sel qd.env_bytes ≡ some s.artifact =
+        subst (λ l. bind_eval l sel qd.env_bytes ≡ some s.artifact) cur_eq cand.14 in
+    let hbind : Bind greedy_law current (greedy_codec.select sel) qd.env_bytes (some s.artifact) =
+        bind_of_bind_eval current v sel qd.env_bytes (some s.artifact)
+            (dec_query-env_octets req_bytes qd dq) be_cur in
+    let hb_s : Bound greedy_law current s qd.env_bytes (some s.artifact) =
+        subst (λ ms. Bind greedy_law current ms qd.env_bytes (some s.artifact)) hsel hbind in
+    let hperm : Permission greedy_law current s qd.env_bytes = hb_s.0 in
+    let bind_ex : (answer : Option Seal) →
+        Bind greedy_law current (greedy_codec.select sel) qd.env_bytes answer →
+        (answer ≡ some s.artifact) × (greedy_view.point sel qd.env_bytes ≡ at) =
+        λ answer hb. elim answer as (λ ans. Bind greedy_law current (greedy_codec.select sel) qd.env_bytes ans →
+            (ans ≡ some s.artifact) × (greedy_view.point sel qd.env_bytes ≡ at)) [
+          | none ↦ λ hbn. absurd (subst (λ ms. Bind greedy_law current ms qd.env_bytes none) hsel hbn hperm)
+          | some a ↦ λ hbs. (ap some (subst (λ ms. Bind greedy_law current ms qd.env_bytes (some a)) hsel hbs).1, pt_exact qd.env_bytes)
+        ] hb in
+    let linked_art : resolve greedy_view.unpack s.artifact ≡
+        some (resolves greedy_law greedy_codec greedy_view current at) =
+        linked greedy_law greedy_codec greedy_view current sel qd.env_bytes s v hsel hperm
+        ∙ ap (λ p. some (resolves greedy_law greedy_codec greedy_view current p)) (pt_exact qd.env_bytes) in
+    let pg_sel : greedy_report_bytes page_bytes s.root selected =
+        root_hit greedy_law greedy_codec greedy_view.space (λ _. greedy_report_bytes page_bytes)
+            greedy_view.describe current req_bytes (to_query qd) page_bytes complete
+            q_codec posted.exact entry.tag d0 gd_eq param act_d0 in
+    record {
+        qd = qd;
+        decoded_query = dq;
+        complete = complete;
+        posted = posted;
+        visible = vis_fn;
+        selection = s;
+        decoded_selection = hsel;
+        permission = hperm;
+        point = at;
+        point_request = refl;
+        point_tag = refl;
+        point_params = refl;
+        point_exact = pt_exact;
+        bind_exact = bind_ex;
+        linked_artifact = linked_art;
+        page_selected = pg_sel;
+    }

@@ -1,0 +1,261 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, eqb-eq-false_iff
+from native.List use drop, get_elem?, length, length-append, take
+from std.Bool use Bool, false, true
+from std.List use List, [], cons≢nil, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌, ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Index use Decisions
+from Rattle.cell.specs.Model use Has, Key, Subset
+from Rattle.cell.specs.Postings use All, Closed, Reached, Rows
+from Rattle.cell.specs.Postings.Reached use visit
+
+abbrev pub NoDup : Key → Type 0
+NoDup [] = Unit
+NoDup (x ∷ xs) = (Has x xs → ⊥) × NoDup xs
+
+abbrev pub heads : Rows → Key
+heads [] = []
+heads ([] ∷ rs) = heads rs
+heads ((h ∷ _) ∷ rs) = h ∷ heads rs
+
+pub dec-nat : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+dec-nat a b =
+    elim (eqb a b) as (λ r. eqb a b ≡ r → (a ≡ b) ⊎ (a ≢ b)) [
+      | true ↦ λ h. inl ((eqb-eq-true_iff a b).0 h)
+      | false ↦ λ h. inr ((eqb-eq-false_iff a b).0 h)
+    ] refl
+
+pub dec-has-nat : (x : ℕ) (xs : Key) → Has x xs ⊎ (Has x xs → ⊥)
+dec-has-nat _ [] = inr (λ h. h)
+dec-has-nat x (y ∷ ys) =
+    elim (dec-nat x y) [
+      | inl eq ↦ inl (inl eq)
+      | inr ne ↦
+          elim (dec-has-nat x ys) [
+            | inl h ↦ inl (inr h)
+            | inr nh ↦ inr (λ h. elim h [ | inl eq ↦ ne eq | inr hy ↦ nh hy ])
+          ]
+    ]
+
+pub elem-has : {A : Type 0} (x : A) (xs : List A) (i : ℕ) → get_elem? xs i ≡ some x → Has x xs
+elem-has _ [] _ h = absurd (some-ne-none _ (sym h))
+elem-has x (_ ∷ _) zero h = inl (sym (some_inj.0 h))
+elem-has x (_ ∷ ys) (suc i) h = inr (elem-has x ys i h)
+
+pub has-to-elem : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-elem _ [] h = absurd h
+has-to-elem x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-elem x (_ ∷ ys) (inr h) =
+    let r = has-to-elem x ys h in
+    (suc r.0, r.1)
+
+pub elem-lt-length : {A : Type 0} (xs : List A) (i : ℕ) (x : A) →
+    get_elem? xs i ≡ some x → i < length xs
+elem-lt-length [] _ _ h = absurd (some-ne-none _ (sym h))
+elem-lt-length (_ ∷ _) zero _ _ = omega
+elem-lt-length (_ ∷ ys) (suc i) x h = omega only (elem-lt-length ys i x h)
+
+pub no-elem-not-has : {A : Type 0} (x : A) (xs : List A) →
+    ((i : ℕ) → get_elem? xs i ≢ some x) → Has x xs → ⊥
+no-elem-not-has _ [] _ h = h
+no-elem-not-has x (_ ∷ _) miss (inl eq) = miss 0 (ap some (sym eq))
+no-elem-not-has x (_ ∷ ys) miss (inr h) = no-elem-not-has x ys (λ i. miss (suc i)) h
+
+pub has-snoc : {A : Type 0} (x y : A) (xs : List A) → Has y (xs ++ [ x ]) → Has y xs ⊎ (y ≡ x)
+has-snoc x y [] h =
+    elim h [
+      | inl eq ↦ inr eq
+      | inr b ↦ absurd b
+    ]
+has-snoc x y (_ ∷ xs) h =
+    elim h [
+      | inl eq ↦ inl (inl eq)
+      | inr hy ↦
+          elim (has-snoc x y xs hy) [
+            | inl hxs ↦ inl (inr hxs)
+            | inr eq ↦ inr eq
+          ]
+    ]
+
+pub has-snoc-left : {A : Type 0} (x y : A) (xs : List A) → Has y xs → Has y (xs ++ [ x ])
+has-snoc-left _ _ [] h = absurd h
+has-snoc-left _ _ (_ ∷ _) (inl eq) = inl eq
+has-snoc-left x y (_ ∷ xs) (inr h) = inr (has-snoc-left x y xs h)
+
+pub has-snoc-right : {A : Type 0} (x : A) (xs : List A) → Has x (xs ++ [ x ])
+has-snoc-right x [] = inl refl
+has-snoc-right x (_ ∷ xs) = inr (has-snoc-right x xs)
+
+pub nodup-snoc : (xs : Key) (x : ℕ) → NoDup xs → (Has x xs → ⊥) → NoDup (xs ++ [ x ])
+nodup-snoc [] _ _ _ = (λ h. h, tt)
+nodup-snoc (y ∷ ys) x nd fresh =
+    (λ h. elim (has-snoc x y ys h) [
+       | inl hy ↦ nd.0 hy
+       | inr eq ↦ fresh (inl (sym eq))
+     ],
+     nodup-snoc ys x nd.1 (λ h. fresh (inr h)))
+
+pub all-snoc : (P : ℕ → Type 0) (xs : Key) (x : ℕ) → All P xs → P x → All P (xs ++ [ x ])
+all-snoc P xs x all px y hy =
+    elim (has-snoc x y xs hy) [
+      | inl hxs ↦ all y hxs
+      | inr eq ↦ subst P (sym eq) px
+    ]
+
+pub subset-snoc : {A : Type 0} (xs ys : List A) (x : A) →
+    Subset xs ys → Has x ys → Subset (xs ++ [ x ]) ys
+subset-snoc xs ys x sub hx y hy =
+    elim (has-snoc x y xs hy) [
+      | inl hxs ↦ sub y hxs
+      | inr eq ↦ subst (λ v. Has v ys) (sym eq) hx
+    ]
+
+pub heads-length : (rs : Rows) → length (heads rs) ≤ length rs
+heads-length [] = omega
+heads-length ([] ∷ rs) = omega only (heads-length rs)
+heads-length ((_ ∷ _) ∷ rs) = omega only (heads-length rs)
+
+pub has-head-heads : (rs : Rows) (h : ℕ) (needs : Key) →
+    Has (h ∷ needs) rs → Has h (heads rs)
+has-head-heads [] _ _ h = absurd h
+has-head-heads ([] ∷ rs) h needs hit =
+    elim hit [
+      | inl eq ↦ absurd (cons≢nil eq)
+      | inr rest ↦ has-head-heads rs h needs rest
+    ]
+has-head-heads ((h' ∷ _) ∷ rs) h needs hit =
+    elim hit [
+      | inl eq ↦ inl (ap (λ xs. elim xs [ | [] ↦ h | y ∷ _ ↦ y ]) eq)
+      | inr rest ↦ inr (has-head-heads rs h needs rest)
+    ]
+
+pub erase-nodup : (y : ℕ) (xs : Key) → NoDup xs → Has y xs →
+    (zs : Key) × (Has y zs → ⊥) × NoDup zs × (suc (length zs) ≡ length xs) ×
+    ((z : ℕ) → Has z zs → Has z xs)
+erase-nodup _ [] _ h = absurd h
+erase-nodup y (x ∷ xs) nd hy =
+    elim (dec-nat y x) [
+      | inl eq ↦
+          (xs,
+           subst (λ v. Has v xs → ⊥) (sym eq) nd.0,
+           nd.1,
+           refl,
+           λ _ h. inr h)
+      | inr ne ↦
+          let hy' : Has y xs = elim hy [ | inl eq ↦ absurd (ne eq) | inr h ↦ h ] in
+          let r = erase-nodup y xs nd.1 hy' in
+          (x ∷ r.0,
+           λ h. elim h [ | inl eq ↦ ne eq | inr h' ↦ r.1 h' ],
+           (λ hx. nd.0 (r.4 x hx), r.2),
+           ap suc r.3,
+           λ z h. elim h [ | inl eq ↦ inl eq | inr h' ↦ inr (r.4 z h') ])
+    ]
+
+pub nodup-subset-le : (xs ys : Key) → NoDup xs → Subset xs ys → length xs ≤ length ys
+nodup-subset-le [] ys _ _ = omega
+nodup-subset-le (_ ∷ _) [] _ sub = absurd (sub _ (inl refl))
+nodup-subset-le xs (y ∷ ys) nd sub =
+    elim (dec-has-nat y xs) [
+      | inl hy ↦
+          let r = erase-nodup y xs nd hy in
+          let sub' : Subset r.0 ys = λ z hz.
+              elim (sub z (r.4 z hz)) [
+                | inl eq ↦ absurd (r.1 (subst (λ v. Has v r.0) eq hz))
+                | inr h ↦ h
+              ] in
+          let ih = nodup-subset-le r.0 ys r.2 sub' in
+          omega only (ih, r.3)
+      | inr not_hy ↦
+          let sub' : Subset xs ys = λ z hz.
+              elim (sub z hz) [
+                | inl eq ↦ absurd (not_hy (subst (λ v. Has v xs) eq hz))
+                | inr h ↦ h
+              ] in
+          omega only (nodup-subset-le xs ys nd sub')
+    ]
+
+pub nodup-subset-full : (xs ys : Key) →
+    NoDup xs → Subset xs ys → length ys ≤ length xs → Subset ys xs
+nodup-subset-full _ [] _ _ _ = λ _ h. absurd h
+nodup-subset-full xs (y ∷ ys) nd sub len_le =
+    elim (dec-has-nat y xs) [
+      | inr not_hy ↦
+          let sub' : Subset xs ys = λ z hz.
+              elim (sub z hz) [
+                | inl eq ↦ absurd (not_hy (subst (λ v. Has v xs) eq hz))
+                | inr h ↦ h
+              ] in
+          let le = nodup-subset-le xs ys nd sub' in
+          absurd (omega only (le, len_le))
+      | inl hy ↦
+          let r = erase-nodup y xs nd hy in
+          let sub' : Subset r.0 ys = λ z hz.
+              elim (sub z (r.4 z hz)) [
+                | inl eq ↦ absurd (r.1 (subst (λ v. Has v r.0) eq hz))
+                | inr h ↦ h
+              ] in
+          let ih = nodup-subset-full r.0 ys r.2 sub' (omega only (len_le, r.3)) in
+          λ z hz. elim hz [
+            | inl eq ↦ subst (λ v. Has v xs) (sym eq) hy
+            | inr h ↦ r.4 z (ih z h)
+          ]
+    ]
+
+pub drop1-has-of-elem : (row : Key) (j x : ℕ) →
+    1 ≤ j → get_elem? row j ≡ some x → Has x (drop 1 row)
+drop1-has-of-elem [] _ _ _ h = absurd (some-ne-none _ (sym h))
+drop1-has-of-elem (_ ∷ _) zero _ le _ = absurd (omega only le)
+drop1-has-of-elem (_ ∷ xs) (suc k) x _ h = elem-has x xs k h
+
+pub has-drop1-to-elem : (row : Key) (x : ℕ) →
+    Has x (drop 1 row) → (j : ℕ) × (1 ≤ j) × (get_elem? row j ≡ some x)
+has-drop1-to-elem [] _ h = absurd h
+has-drop1-to-elem (_ ∷ xs) x h =
+    let r = has-to-elem x xs h in
+    (suc r.0, omega, r.1)
+
+pub cons-of-nonempty-elem0 : (row : Key) → 0 < length row → (h : ℕ) →
+    get_elem? row 0 ≡ some h → row ≡ h ∷ drop 1 row
+cons-of-nonempty-elem0 [] pos _ _ = absurd (omega only pos)
+cons-of-nonempty-elem0 (_ ∷ xs) _ h eq = ap (λ v. v ∷ xs) (some_inj.0 eq)
+
+pub closed-from-elems : (rows : Rows) (known : Key) →
+    ((k head : ℕ) (needs : Key) → k < length rows →
+     get_elem? rows k ≡ some (head ∷ needs) →
+     All (λ i. Has i known) needs → Has head known) →
+    Closed rows (λ i. Has i known)
+closed-from-elems rows known h head needs hit all =
+    let r = has-to-elem (head ∷ needs) rows hit in
+    h r.0 head needs (elem-lt-length rows r.0 (head ∷ needs) r.1) r.1 all
+
+pub closed-from-heads-sub : (rows : Rows) (known : Key) →
+    Subset (heads rows) known → Closed rows (λ i. Has i known)
+closed-from-heads-sub rows known sub head needs hit _ =
+    sub head (has-head-heads rows head needs hit)
+
+pub reached-from-elem : (rows : Rows) (known : Key) (head : ℕ) (needs : Key) →
+    Has (head ∷ needs) rows →
+    All (Reached rows) known →
+    All (λ i. Has i known) needs →
+    Reached rows head
+reached-from-elem rows known head needs hit reached_known needs_known =
+    visit hit (λ j hj. reached_known j (needs_known j hj))
+
+pub take-suc-snoc : {A : Type 0} (xs : List A) (r : ℕ) (x : A) →
+    get_elem? xs r ≡ some x → take (suc r) xs ≡ take r xs ++ [ x ]
+take-suc-snoc [] _ _ h = absurd (some-ne-none _ (sym h))
+take-suc-snoc (_ ∷ _) zero x h = ap (λ v. [ v ]) (some_inj.0 h)
+take-suc-snoc (y ∷ ys) (suc r) x h = ap (λ zs. y ∷ zs) (take-suc-snoc ys r x h)
+
+pub decisions-snoc : (req : Rows) (ans : Key) (flags : List Bool)
+    (needs : Key) (flag : Bool) →
+    Decisions req ans flags →
+    ((flag ≡ true) ↔ ((i : ℕ) → Has i needs → Has i ans)) →
+    Decisions (req ++ [ needs ]) ans (flags ++ [ flag ])
+decisions-snoc [] ans [] needs flag _ ok = (ok, tt)
+decisions-snoc [] _ (_ ∷ _) _ _ bad _ = absurd bad
+decisions-snoc (_ ∷ _) _ [] _ _ bad _ = absurd bad
+decisions-snoc (_ ∷ rest) ans (_ ∷ fs) needs flag dec ok =
+    (dec.0, decisions-snoc rest ans fs needs flag dec.1 ok)

@@ -2,24 +2,28 @@ from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from std.Bool use Bool, true, false, cond
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Logic use ◌⊎◌, inl, inr, ◌≢◌, ◌↔◌
-from std.Option use Option, none, some
+from std.Option use Option, none, some, some_inj
 from std.Path use ap, refl, sym, subst, ◌∙◌, ◌≡◌
 from Rattle.cell.types use freeze-GreedyStore
-from Rattle.cell.specs.Model use Key, Library, Law, Run, Correct, Sees
+from Rattle.cell.specs.Model use Key, Library, Law, Octets, Seal, Run, Correct, Sees
 from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Search.Question use selected
 from Rattle.cell.specs.Binding use Selection, Permission
 from Rattle.cell.specs.Extension use Offer, preserves
-from Rattle.cell.specs.Interface use Admit
+from Rattle.cell.specs.Interface use Admit, Bind
 from Rattle.cell.specs.Access use Loaded, Shown, resolve, resolves
-from Rattle.cell.specs.Invocation use Invoked, authorized, required
+from Rattle.cell.specs.Invocation use
+    Invoked, Visible, Observation, Delivered, authorized, required, from_page
 from Rattle.cell.specs.Provider use
-    greedy_law, greedy_codec, greedy_view, greedy_report_bytes, enc_archive, rendered_page
+    greedy_law, greedy_codec, greedy_view, greedy_report_bytes, enc_archive,
+    observed_query, query_bytes, rendered_page, to_query
 from Rattle.cell.specs.FramingBody use
     stream_header, encode_frame, decode_byte, decode_stream_header
 from Rattle.cell.specs.Restore use decode_bytes
 from Rattle.cell.specs.PickingBody use
-    select_from_descriptor_spec, SelectedCandidate, SelectionRejected
-from Rattle.cell.specs.RunningBody use run_selection_spec
+    select_from_descriptor_spec, SelectedCandidate, SelectedFromPage, SelectionRejected
+from Rattle.cell.specs.RunningBody use run_selection_spec, bind_det
+from Rattle.cell.specs.TransitionBody use delivered_of_invoked
 
 abbrev pub OP_RESTORE : ℕ
 OP_RESTORE = 0x01
@@ -111,12 +115,38 @@ state_of_fields s a p r sel = record {
   last_selection = sel;
 }
 
+abbrev pub ValidPage : SessionState → Type 0
+ValidPage st =
+    elim st.last_page [
+      | none ↦ st.last_request ≡ none
+      | some page_bytes ↦
+          (current : Library) × (req_bytes : Key) × (complete : Bool) ×
+          (st.store ≡ some current) ×
+          (st.last_request ≡ some req_bytes) ×
+          Octets req_bytes ×
+          Shown greedy_law greedy_codec greedy_view current req_bytes
+              (greedy_codec.query req_bytes)
+              (greedy_report_bytes page_bytes) page_bytes complete ×
+          (page_bytes ≡ rendered_page current req_bytes)
+    ]
+
+abbrev pub ValidSelection : SessionState → Type 0
+ValidSelection st =
+    elim st.last_selection [
+      | none ↦ Unit
+      | some sel ↦
+          (current : Library) × (req_bytes page_bytes : Key) ×
+          (st.store ≡ some current) ×
+          (st.last_request ≡ some req_bytes) × (st.last_page ≡ some page_bytes) ×
+          SelectedFromPage current req_bytes page_bytes sel
+    ]
+
 abbrev pub ValidState : SessionState → Type 0
 ValidState st =
-    elim st.store [
+    (elim st.store [
       | none ↦ Unit
       | some l ↦ Valid greedy_law l
-    ]
+    ]) × ValidPage st × ValidSelection st
 
 pub admit_preserves_valid : (p : Law) (l : Library) (mo : Option (Offer p)) (next : Library) (ok : Bool) →
     Valid p l → Admit p l mo next ok → Valid p next
@@ -248,6 +278,7 @@ pub data StepOk : SessionState → Key → SessionState → Key → Key → Type
       (st : SessionState) (rem req rem' page_bytes : Key) (current : Library) (complete : Bool) →
       decode_bytes rem ≡ some (req, rem') →
       st.store ≡ some current →
+      Octets req →
       Shown greedy_law greedy_codec greedy_view current req (greedy_codec.query req)
           (greedy_report_bytes page_bytes) page_bytes complete →
       page_bytes ≡ rendered_page current req →
@@ -257,7 +288,7 @@ pub data StepOk : SessionState → Key → SessionState → Key → Key → Type
               last_archive = st.last_archive;
               last_page = some page_bytes;
               last_request = some req;
-              last_selection = st.last_selection;
+              last_selection = none;
           })
           rem'
           (encode_frame OP_QUERY (bool_byte complete) page_bytes)
@@ -271,6 +302,7 @@ pub data StepOk : SessionState → Key → SessionState → Key → Key → Type
       st.last_request ≡ some req_bytes →
       select_from_descriptor_spec page_bytes (enc_archive current) req_bytes cond_only ≡ some sel →
       SelectedCandidate page_bytes (enc_archive current) req_bytes cond_only sel →
+      SelectedFromPage current req_bytes page_bytes sel →
       StepOk st (OP_SELECT ∷ rem)
           (record {
               store = some current;
@@ -438,20 +470,110 @@ pub data Processed : Key → Key → ℕ → Type 0 where
 
 pub step_preserves_valid : {st0 st1 : SessionState} {rem0 rem1 frame : Key} →
     StepOk st0 rem0 st1 rem1 frame → ValidState st0 → ValidState st1
-step_preserves_valid (step_restore_some _ _ _ _ _ _ loaded) _ = loaded.1
-step_preserves_valid (step_restore_none _ _ _ _ _ _) _ = tt
+step_preserves_valid (step_restore_some _ _ _ _ _ _ loaded) _ = (loaded.1, refl, tt)
+step_preserves_valid (step_restore_none _ _ _ _ _ _) _ = (tt, refl, tt)
 step_preserves_valid (step_admit st _ contrib _ current next admitted _ hst hadmit) v0 =
     let vc : Valid greedy_law current =
-        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0 in
-    admit_preserves_valid greedy_law current (greedy_codec.offer contrib) next admitted vc hadmit
+        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0.0 in
+    (admit_preserves_valid greedy_law current (greedy_codec.offer contrib) next admitted vc hadmit, refl, tt)
 step_preserves_valid (step_freeze st _ current hst) v0 =
-    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
-step_preserves_valid (step_query st _ _ _ _ current _ _ hst _ _) v0 =
-    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
-step_preserves_valid (step_select_some st _ _ _ _ _ current _ _ hst _ _ _ _) v0 =
-    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
-step_preserves_valid (step_select_none st _ _ _ _ current _ _ hst _ _ _ _) v0 =
-    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
+    let vp : ValidPage (record {
+            store = some current;
+            last_archive = some (enc_archive current);
+            last_page = st.last_page;
+            last_request = st.last_request;
+            last_selection = st.last_selection;
+        }) =
+        subst (λ os. ValidPage (record {
+            store = os;
+            last_archive = some (enc_archive current);
+            last_page = st.last_page;
+            last_request = st.last_request;
+            last_selection = st.last_selection;
+        })) hst v0.1 in
+    let vs : ValidSelection (record {
+            store = some current;
+            last_archive = some (enc_archive current);
+            last_page = st.last_page;
+            last_request = st.last_request;
+            last_selection = st.last_selection;
+        }) =
+        subst (λ os. ValidSelection (record {
+            store = os;
+            last_archive = some (enc_archive current);
+            last_page = st.last_page;
+            last_request = st.last_request;
+            last_selection = st.last_selection;
+        })) hst v0.2 in
+    (subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0.0, vp, vs)
+step_preserves_valid (step_query st _ req _ page_bytes current complete _ hst oct_req hshown hrend) v0 =
+    let vc : Valid greedy_law current =
+        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0.0 in
+    (vc, (current, req, complete, refl, refl, oct_req, hshown, hrend), tt)
+step_preserves_valid (step_select_some st _ _ page_bytes req_bytes sel current _ _ hst hpg hreq _ _ sf) v0 =
+    let vc : Valid greedy_law current =
+        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0.0 in
+    let vp : ValidPage (record {
+            store = some current;
+            last_archive = st.last_archive;
+            last_page = some page_bytes;
+            last_request = some req_bytes;
+            last_selection = some sel;
+        }) =
+        subst (λ os. ValidPage (record {
+            store = os;
+            last_archive = st.last_archive;
+            last_page = some page_bytes;
+            last_request = some req_bytes;
+            last_selection = some sel;
+        })) hst
+            (subst (λ op. ValidPage (record {
+                store = st.store;
+                last_archive = st.last_archive;
+                last_page = op;
+                last_request = some req_bytes;
+                last_selection = some sel;
+            })) hpg
+                (subst (λ oreq. ValidPage (record {
+                    store = st.store;
+                    last_archive = st.last_archive;
+                    last_page = st.last_page;
+                    last_request = oreq;
+                    last_selection = some sel;
+                })) hreq v0.1)) in
+    (vc, vp, (current, req_bytes, page_bytes, refl, refl, refl, sf))
+step_preserves_valid (step_select_none st _ _ page_bytes req_bytes current _ _ hst hpg hreq _ _) v0 =
+    let vc : Valid greedy_law current =
+        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0.0 in
+    let vp : ValidPage (record {
+            store = some current;
+            last_archive = st.last_archive;
+            last_page = some page_bytes;
+            last_request = some req_bytes;
+            last_selection = none;
+        }) =
+        subst (λ os. ValidPage (record {
+            store = os;
+            last_archive = st.last_archive;
+            last_page = some page_bytes;
+            last_request = some req_bytes;
+            last_selection = none;
+        })) hst
+            (subst (λ op. ValidPage (record {
+                store = st.store;
+                last_archive = st.last_archive;
+                last_page = op;
+                last_request = some req_bytes;
+                last_selection = none;
+            })) hpg
+                (subst (λ oreq. ValidPage (record {
+                    store = st.store;
+                    last_archive = st.last_archive;
+                    last_page = st.last_page;
+                    last_request = oreq;
+                    last_selection = none;
+                })) hreq v0.1)) in
+    (vc, vp, tt)
 step_preserves_valid (step_bind_exec_some _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) v0 = v0
 step_preserves_valid (step_bind_exec_none _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) v0 = v0
 
@@ -477,3 +599,67 @@ pub step_bind_exec_required : (current : Library) (sel_bytes env_bytes exec_inpu
     Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input none → ⊥
 step_bind_exec_required current sel_bytes env_bytes exec_input v s hsel hperm inv =
     required greedy_law greedy_codec greedy_view current sel_bytes env_bytes exec_input v s hsel hperm inv
+
+pub step_bind_exec_denied : (current : Library) (sel_bytes env_bytes exec_input : Key) (out : Option Key) →
+    Bind greedy_law current (greedy_codec.select sel_bytes) env_bytes none →
+    Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input out →
+    out ≡ none
+step_bind_exec_denied current sel_bytes env_bytes exec_input out denied (pin, hbind, hcalled) =
+    let pnone : pin ≡ none = bind_det greedy_law current (greedy_codec.select sel_bytes) env_bytes pin none hbind denied in
+    subst (λ r. Rattle.cell.specs.Invocation.Called greedy_law env_bytes r exec_input out) pnone hcalled
+
+pub step_bind_exec_from_page :
+    (current : Library) (req_bytes page_bytes sel_bytes env_bytes exec_input code : Key) →
+    Valid greedy_law current →
+    (sf : SelectedFromPage current req_bytes page_bytes sel_bytes) →
+    Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) →
+    let at = greedy_view.point sel_bytes env_bytes in
+    let plan = greedy_view.space.original current req_bytes at.tag in
+    (x : Observation) ×
+    Delivered greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) (some x) ×
+    (sf.qd.env_bytes ≡ env_bytes) ×
+    (at ≡ sf.point) ×
+    (resolve greedy_view.unpack x.target ≡
+        some (plan.uses at.parameters, plan.needs at.parameters, plan.root at.parameters)) ×
+    greedy_report_bytes page_bytes (plan.root at.parameters) selected
+step_bind_exec_from_page current req_bytes page_bytes sel_bytes env_bytes exec_input code v sf inv =
+    let q_codec = observed_query req_bytes ∙ (unfold query_bytes in grind only sf.decoded_query) in
+    let del = delivered_of_invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input code inv in
+    let fp = from_page greedy_law greedy_codec greedy_view current sel_bytes env_bytes exec_input code v
+        req_bytes page_bytes (to_query sf.qd) (greedy_report_bytes page_bytes) sf.complete
+        q_codec sf.posted (sf.visible env_bytes) del.0 del.1 in
+    (del.0, del.1, fp.0, sf.point_exact env_bytes, fp.1, fp.2)
+
+pub step_bind_exec_last_from_page :
+    (st : SessionState) (current : Library) (sel_bytes env_bytes exec_input code : Key) →
+    ValidState st →
+    st.store ≡ some current →
+    st.last_selection ≡ some sel_bytes →
+    Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) →
+    (req_bytes page_bytes : Key) ×
+    (st.last_request ≡ some req_bytes) × (st.last_page ≡ some page_bytes) ×
+    (sf : SelectedFromPage current req_bytes page_bytes sel_bytes) ×
+    let at = greedy_view.point sel_bytes env_bytes in
+    let plan = greedy_view.space.original current req_bytes at.tag in
+    (x : Observation) ×
+    Delivered greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) (some x) ×
+    (sf.qd.env_bytes ≡ env_bytes) ×
+    (at ≡ sf.point) ×
+    (resolve greedy_view.unpack x.target ≡
+        some (plan.uses at.parameters, plan.needs at.parameters, plan.root at.parameters)) ×
+    greedy_report_bytes page_bytes (plan.root at.parameters) selected
+step_bind_exec_last_from_page st current sel_bytes env_bytes exec_input code vst hst hsel inv =
+    let v : Valid greedy_law current =
+        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst vst.0 in
+    let vs = subst (λ osel. elim osel [
+        | none ↦ Unit
+        | some s ↦
+            (cur : Library) × (req pg : Key) ×
+            (st.store ≡ some cur) ×
+            (st.last_request ≡ some req) × (st.last_page ≡ some pg) ×
+            SelectedFromPage cur req pg s
+      ]) hsel vst.2 in
+    let cur_eq : vs.0 ≡ current = some_inj.0 (sym vs.3 ∙ hst) in
+    let sf : SelectedFromPage current vs.1 vs.2 sel_bytes =
+        subst (λ l. SelectedFromPage l vs.1 vs.2 sel_bytes) cur_eq vs.6 in
+    (vs.1, vs.2, vs.4, vs.5, sf, step_bind_exec_from_page current vs.1 vs.2 sel_bytes env_bytes exec_input code v sf inv)

@@ -1,0 +1,196 @@
+from Rattle.cell.specs.Model use Law, Key, Library, Claim, Use, List, Has, ℕ, [], ◌∷◌,
+    ◌≡◌, ◌↔◌, sym, subst, inl, inr, refl, Bool, true
+from native.List use get_elem?
+from Prim.Native.Nat use zero, suc
+from std.Option use some, none-ne-some, some_inj
+from Rattle.cell.specs.Model.Claim use equivalent
+from Rattle.cell.specs.Rules use Derives, Match, Closed
+from Rattle.cell.specs.Rules.Derives use given, apply, identity, flip, join, plug
+from Rattle.cell.specs.Postings use Rows, Ground, Solved, exact
+from Rattle.cell.specs.Postings use Closed as Stable
+from Rattle.cell.specs.Knowledge use All
+from Rattle.cell.specs.Search use Page, Query, Question, Response, Relevant, Active, Detail
+from Rattle.cell.specs.Search.Question use offers, selected, known, missing, established
+
+pub record Address : Type 1 where
+  pub read : ℕ → Claim
+  pub present : ℕ → Type 0
+
+abbrev pub Names : Address → ℕ → Claim → Type 0
+Names a i c = a.present i × (a.read i ≡ c)
+
+abbrev pub Ordered : Address → Key → List Claim → Type 0
+Ordered a [] [] = Unit
+Ordered a (_ ∷ _) [] = ⊥
+Ordered a [] (_ ∷ _) = ⊥
+Ordered a (i ∷ is) (x ∷ xs) = Names a i x × Ordered a is xs
+
+abbrev pub Over : Address → (ℕ → Type 0) → Claim → Type 0
+Over a set c = (i : ℕ) → Names a i c → set i
+
+push : (a : Address) (set : ℕ → Type 0) (ks : Key) (cs : List Claim) →
+    Ordered a ks cs → All (Over a set) cs → (i : ℕ) → Has i ks → set i
+push a set [] _ _ _ _ missing_key = absurd missing_key
+push a set (_ ∷ _) [] bad _ _ _ = absurd bad
+push a set (j ∷ ks) (c ∷ cs) h all i (inl eq) =
+    subst set (sym eq) (all c (inl refl) j h.0)
+push a set (j ∷ ks) (c ∷ cs) h all i (inr found) =
+    push a set ks cs h.1 (λ x u. all x (inr u)) i found
+
+pull : (a : Address) (proven : Claim → Type 0) (ks : Key) (cs : List Claim) →
+    Ordered a ks cs → ((i : ℕ) → Has i ks → proven (a.read i)) → All proven cs
+pull a proven _ [] _ _ _ outside = absurd outside
+pull a proven [] (_ ∷ _) bad _ _ _ = absurd bad
+pull a proven (j ∷ ks) (c ∷ cs) h all x (inl eq) =
+    subst proven (sym eq) (subst proven h.0.1 (all j (inl refl)))
+pull a proven (j ∷ ks) (c ∷ cs) h all x (inr found) =
+    pull a proven ks cs h.1 (λ i u. all i (inr u)) x found
+
+mod _ (p : Law) (l : Library) (e : Key) where
+  abbrev pub parents : (c : Claim) → Derives p l e c → List Claim
+  parents _ (given _ _) = []
+  parents _ (identity _ _) = []
+  parents _ (apply u _ _) = p.premises e u
+  parents _ (flip {a} {b} _) = equivalent a b ∷ []
+  parents _ (join {a} {b} {c} _ _) = equivalent a b ∷ equivalent b c ∷ []
+  parents _ (plug {a} {b} _ _ _ _) = equivalent a b ∷ []
+
+  pub record Projection (rows : Rows) (a : Address) : Type 0 where
+    pub checked : (i : ℕ) (ns : Key) → Has (i ∷ ns) rows →
+        (needs : List Claim) × Ordered a ns needs ×
+        (All (Derives p l e) needs → Derives p l e (a.read i))
+    pub support : (c : Claim) (h : Derives p l e c) (i : ℕ) → Names a i c →
+        (ns : Key) × Has (i ∷ ns) rows × Ordered a ns (parents c h)
+
+  mod _ (rows : Rows) (a : Address) (g : Projection rows a)
+      (set : ℕ → Type 0) (fixed : Stable rows set) where
+    post : (c : Claim) (h : Derives p l e c) → All (Over a set) (parents c h) → Over a set c
+    post c h pass i addr =
+        let x = g.support c h i addr in
+        fixed i x.0 x.1 (push a set x.0 (parents c h) x.2 pass)
+
+    one : (c : Claim) → Over a set c → All (Over a set) (c ∷ [])
+    one c h z (inl eq) = subst (Over a set) (sym eq) h
+    one c _ z (inr bad) = absurd bad
+
+    two : (c d : Claim) → Over a set c → Over a set d → All (Over a set) (c ∷ d ∷ [])
+    two c d left right z (inl eq) = subst (Over a set) (sym eq) left
+    two c d left right z (inr next) = one d right z next
+
+    pub covers : (c : Claim) → Derives p l e c → Over a set c
+    covers _ (given h k) = post _ (given h k) (λ _ impossible. absurd impossible)
+    covers _ (identity h k) = post _ (identity h k) (λ _ impossible. absurd impossible)
+    covers _ (apply u m h) = post _ (apply u m h) (λ j used. covers j (h j used))
+    covers _ (flip h) = post _ (flip h) (one _ (covers _ h))
+    covers _ (join h j) = post _ (join h j) (two _ _ (covers _ h) (covers _ j))
+    covers _ (plug x y w h) = post _ (plug x y w h) (one _ (covers _ h))
+
+  pub compiled : (rows : Rows) (a : Address) → Projection rows a → Ground p l e rows
+  compiled rows a g = record {
+    statement = a.read;
+    scoped = a.present;
+    checked = λ i ns h before.
+      let row = g.checked i ns h in
+      row.2 (pull a (Derives p l e) ns row.0 row.1 before);
+    covers = λ set closed i live h. covers rows a g set closed _ h i (live, refl);
+  }
+
+abbrev pub Recorded : Address → Key → Claim → Type 0
+Recorded a answer c = (i : ℕ) × Names a i c × Has i answer
+
+abbrev pub Result : Law → Query → Address → Key → Use → Question → Type 0
+Result p q a answer u selected = All (Recorded a answer) (p.premises q.context u)
+Result p q a answer u (offers c) = p.conclusion q.context u ≡ c
+Result p q a answer u (known c) = Has c (p.premises q.context u) × Recorded a answer c
+Result p q a answer u (missing c) = Has c (p.premises q.context u) × (Recorded a answer c → ⊥)
+Result p q a answer u (established c) = Relevant u c × Recorded a answer c
+
+abbrev pub returned : Law → Library → Query → Address → Key → Page
+returned p l q a answer u detail = Active p l q u × Result p q a answer u detail
+
+pub record Scope (p : Law) (l : Library) (q : Query) (a : Address) : Type 0 where
+  pub required : (u : Use) → Active p l q u → (c : Claim) → Has c (p.premises q.context u) →
+      (i : ℕ) × Names a i c
+  pub facts : (u : Use) → Active p l q u → (c : Claim) → Relevant u c →
+      Derives p l q.context c → (i : ℕ) × Names a i c
+
+mod _ (p : Law) (l : Library) (q : Query) (a : Address) (rows : Rows)
+    (g : Projection p l q.context rows a) (scope : Scope p l q a) (answer : Key)
+    (solved : Solved rows answer) where
+  sound : (c : Claim) → Recorded a answer c → Derives p l q.context c
+  unfolding compiled
+  sound c (i, entry, found) =
+      subst (Derives p l q.context) entry.1
+          ((exact p l q.context rows (compiled p l q.context rows a g) answer solved i entry.0).0 found)
+
+  complete : (c : Claim) → ((i : ℕ) × Names a i c) → Derives p l q.context c → Recorded a answer c
+  unfolding compiled
+  complete c (i, entry) proof =
+      (i, entry, (exact p l q.context rows (compiled p l q.context rows a g) answer solved i entry.0).1
+          (subst (Derives p l q.context) (sym entry.1) proof))
+
+  mod _ (u : Use) (live : Active p l q u) where
+    required : (c : Claim) → Has c (p.premises q.context u) → Derives p l q.context c →
+        Recorded a answer c
+    required c needed = complete c (scope.required u live c needed)
+
+    pub detail : (x : Question) → Result p q a answer u x ↔ Detail p l q.context u x
+    detail selected =
+        ((λ all. (live.1, λ c used. sound c (all c used))),
+         λ closed c used. required c used (closed.1 c used))
+    detail (offers c) = ((λ h. h), λ h. h)
+    detail (known c) = ((λ x. (x.0, sound c x.1)), λ x. (x.0, required c x.0 x.1))
+    detail (missing c) =
+        ((λ x. (x.0, λ known. x.1 (required c x.0 known))), λ x. (x.0, λ found. x.1 (sound c found)))
+    detail (established c) =
+        ((λ x. (x.0, sound c x.1)), λ x. (x.0, complete c (scope.facts u live c x.0 x.1) x.1))
+
+  pub answers : Response p l q (returned p l q a answer) q.full
+  answers = (refl, λ u x.
+      ((λ h. (h.0, (detail u h.0 x).0 h.1)), λ h. (h.0, (detail u h.0 x).1 h.1)))
+
+present : (a : Address) (ns : Key) (cs : List Claim) → Ordered a ns cs → (i : ℕ) → Has i ns → a.present i
+present a [] _ _ _ outside = absurd outside
+present a (_ ∷ _) [] bad _ _ = absurd bad
+present a (n ∷ ns) (c ∷ cs) h i (inl eq) = subst a.present (sym eq) h.0.0
+present a (n ∷ ns) (c ∷ cs) h i (inr hit) = present a ns cs h.1 i hit
+
+abbrev pub Decisions : Rows → Key → List Bool → Type 0
+Decisions [] _ [] = Unit
+Decisions [] _ (_ ∷ _) = ⊥
+Decisions (_ ∷ _) _ [] = ⊥
+Decisions (needs ∷ rest) answer (flag ∷ tail) =
+    ((flag ≡ true) ↔ ((i : ℕ) → Has i needs → Has i answer)) × Decisions rest answer tail
+
+abbrev pub Report : Rows → Rows → Key → List Bool → Type 0
+Report rows requirements answer flags = Solved rows answer × Decisions requirements answer flags
+
+pub decision : (req : Rows) (answer : Key) (flags : List Bool) →
+    Decisions req answer flags → (at : ℕ) (needs : Key) (flag : Bool) →
+    get_elem? req at ≡ some needs → get_elem? flags at ≡ some flag →
+    (flag ≡ true) ↔ ((i : ℕ) → Has i needs → Has i answer)
+decision [] _ _ _ at _ _ found _ = absurd (none-ne-some _ found)
+decision (_ ∷ _) _ [] bad _ _ _ _ _ = absurd bad
+decision (ns ∷ rest) ans (f ∷ fs) ok zero claims flag found read =
+    subst (λ t. (flag ≡ true) ↔ ((i : ℕ) → Has i t → Has i ans)) (some_inj.0 found)
+        (subst (λ v. (v ≡ true) ↔ ((i : ℕ) → Has i ns → Has i ans)) (some_inj.0 read) ok.0)
+decision (_ ∷ rest) ans (_ ∷ fs) ok (suc n) claims flag found read =
+    decision rest ans fs ok.1 n claims flag found read
+
+pub per_occurrence : (p : Law) (l : Library) (q : Query) (a : Address) (rows : Rows)
+    (g : Projection p l q.context rows a)
+    (requirements : Rows) (answer : Key) (flags : List Bool) → Report rows requirements answer flags →
+    (u : Use) → Active p l q u → (at : ℕ) (needs : Key) (flag : Bool) →
+    get_elem? requirements at ≡ some needs → get_elem? flags at ≡ some flag →
+    Ordered a needs (p.premises q.context u) →
+    (flag ≡ true) ↔ Closed p l q.context u
+unfolding compiled
+per_occurrence p l q a rows g req ans fs report u live at ns flag found read mapped =
+    let key = compiled p l q.context rows a g in
+    let rule = decision req ans fs report.1 at ns flag found read in
+    ((λ enabled. (live.1, pull a (Derives p l q.context) ns (p.premises q.context u) mapped
+       (λ i used. (exact p l q.context rows key ans report.0 i
+         (present a ns (p.premises q.context u) mapped i used)).0 (rule.0 enabled i used)))),
+     λ ok. rule.1 (push a (λ i. Has i ans) ns (p.premises q.context u) mapped
+       (λ c active i name. (exact p l q.context rows key ans report.0 i name.0).1
+          (subst (Derives p l q.context) (sym name.1) (ok.1 c active)))))

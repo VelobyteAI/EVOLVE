@@ -22,7 +22,7 @@ from Rattle.cell.specs.SessionBody use
     SessionState, StepErr, StepOk, ValidState,
     admit_preserves_valid, bool_byte,
     err_admit_no_store, err_admit_truncated, err_freeze_no_store, err_restore,
-    state_of_fields, step_admit, step_freeze, step_restore_none, step_restore_some
+    state_of_fields, step_admit, step_freeze, step_preserves_valid, step_restore_none, step_restore_some
 from RattleGenerated.Prelude use Err
 from native.List use drop
 from std.List use ◌++◌, ◌∷◌, []
@@ -99,7 +99,7 @@ session-handle_restore-returns-clause-ok_step known =
                   st_new_eq
                   (step_restore_some st_old rem_old arch_b rem_new restored.members src_ok loaded_r) in
           let valid_new : ValidState st_new =
-              subst ValidState st_new_eq loaded_r.1 in
+              step_preserves_valid step_ok known.requires.valid_state in
           (frame, out_eq, step_ok, valid_new)
       | inr way ↦
           let loaded_n : Loaded greedy_law (λ l. l) greedy_view.reader arch_b none =
@@ -129,7 +129,7 @@ session-handle_restore-returns-clause-ok_step known =
                   st_new_eq
                   (step_restore_none st_old rem_old arch_b rem_new src_ok loaded_n) in
           let valid_new : ValidState st_new =
-              subst ValidState st_new_eq tt in
+              step_preserves_valid step_ok known.requires.valid_state in
           (frame, out_eq, step_ok, valid_new)
     ]
 
@@ -189,7 +189,7 @@ session-handle_admit-returns-clause-ok_step known =
                 known.args.sess.old.last_request known.args.sess.old.last_selection).store)
             (sym known.take-current.ensures.value ∙ known.in-Some.is) in
     let valid_old : Valid greedy_law current.members =
-        subst (λ o. elim o [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) store_some known.requires.valid_state in
+        subst (λ o. elim o [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) store_some known.requires.valid_state.0 in
     let succ = known.install_store-next_store.ensures.installed in
     let next_store = known.install_store-next_store.result.store in
     let admitted = known.install_store-next_store.result.admitted in
@@ -228,7 +228,7 @@ session-handle_admit-returns-clause-ok_step known =
             (step_admit st_old rem_old contrib rem_new current.members next_store.members admitted
                 dec_some store_some hadmit) in
     let valid_new : ValidState st_new =
-        subst ValidState st_new_eq succ.valid_reopened in
+        step_preserves_valid step_ok known.requires.valid_state in
     λ _. (frame, out_eq, step_ok, valid_new)
 
 pub session-handle_freeze-returns-else-store-clause-err_step {𝓁} :
@@ -259,7 +259,7 @@ session-handle_freeze-returns-clause-ok_step known =
                 known.args.sess.old.last_request known.args.sess.old.last_selection).store)
             known.in-Some.is in
     let valid_old : Valid greedy_law current.members =
-        subst (λ o. elim o [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) store_some known.requires.valid_state in
+        subst (λ o. elim o [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) store_some known.requires.valid_state.0 in
     let frozen_eq : known.freeze-frozen.result.bytes ≡ enc_archive current.members =
         known.freeze-frozen.ensures.value in
     let arch_copy_eq : known.copy_bytes.result ≡ enc_archive current.members =
@@ -285,5 +285,5 @@ session-handle_freeze-returns-clause-ok_step known =
             st_new_eq
             (step_freeze st_old rem current.members store_some) in
     let valid_new : ValidState st_new =
-        subst ValidState st_new_eq valid_old in
+        step_preserves_valid (step_ok []) known.requires.valid_state in
     λ _. (frame, out_eq, step_ok, valid_new)

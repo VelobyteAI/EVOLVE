@@ -4,16 +4,12 @@ mod Transition ⦃this_target : ThisTarget⦄ where
 from Rattle.cell.crate.needs use
     transition-install_store-returns-clause-installed-goal,
     transition-query_reopened-returns-clause-visible-goal,
-    transition-bind_reopened-returns-clause-decision-goal,
-    transition-invoke_reopened-returns-clause-called-goal,
-    transition-invoke_reopened-returns-clause-invoked-goal,
-    transition-bind_and_invoke-returns-clause-invocation-goal,
-    transition-installed_transition-returns-clause-transition-goal,
-    transition-execute_installed-returns-clause-executed-goal
+    transition-bind_and_invoke-returns-clause-invocation-goal
 from Rattle.cell.crate.proofs.Chain use readable, no_silent_drop, permanent
 from Rattle.cell.specs.Access use Loaded, Program, Shown
 from Rattle.cell.specs.Binding use Option, some, none
 from Rattle.cell.specs.Interface use Admit, Bind, Codec, issued
+from Rattle.cell.specs.Invocation use Called, Granted
 from Rattle.cell.specs.Joint use Descriptor
 from Rattle.cell.specs.Model use Bool, Has, Key, Law, Library, Octets, Seal, true
 from Rattle.cell.specs.Model.Claim use executable
@@ -21,10 +17,9 @@ from Rattle.cell.specs.Registration use Readable, Ready
 from Rattle.cell.specs.Rules use Valid
 from Rattle.cell.specs.Search use Page
 from Rattle.cell.specs.Search.Question use selected
-from Rattle.cell.specs.Invocation use Called, Invoked
 from Rattle.cell.specs.TransitionBody use
-    BoundInvocation, InstalledExecutionSpec, InstalledSuccessor, InstalledTransitionSpec,
-    admit_valid, installed_ready, pin_decision_of_bind, readback_installed
+    InstalledSuccessor, VisibleDescriptor,
+    admit_valid, installed_ready, pin_decision_of_granted, read_granted, readback_installed
 from std.Logic use inl, inr
 from std.Option use some-ne-none, some_inj
 from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
@@ -104,100 +99,53 @@ transition-query_reopened-returns-clause-visible generics known =
         rendered = hrend;
     }
 
-pub transition-bind_reopened-returns-clause-decision {𝓁} :
-    transition-bind_reopened-returns-clause-decision-goal {𝓁}
-transition-bind_reopened-returns-clause-decision generics known =
-    let P = generics.P-Origin in
-    pin_decision_of_bind P.law P.codec P.model P.read
-        known.args.store.now known.args.selection.now known.args.environment.now
-        known.bind.result known.bind.ensures.value
-
-pub transition-invoke_reopened-returns-clause-called {𝓁} :
-    transition-invoke_reopened-returns-clause-called-goal {𝓁}
-transition-invoke_reopened-returns-clause-called _ known =
-    known.invoke.ensures.value
-
-pub transition-invoke_reopened-returns-clause-invoked {𝓁} :
-    transition-invoke_reopened-returns-clause-invoked-goal {𝓁}
-transition-invoke_reopened-returns-clause-invoked generics known =
-    let P = generics.P-Origin in
-    (P.read known.args.pin.now, known.requires.bound, known.invoke.ensures.value)
-
 pub transition-bind_and_invoke-returns-clause-invocation {𝓁} :
     transition-bind_and_invoke-returns-clause-invocation-goal {𝓁}
-transition-bind_and_invoke-returns-clause-invocation _ known =
-    record {
-        decision = known.bind_reopened-pin.ensures.decision;
-        called = known.invoke_reopened-output.ensures.called;
-        invoked = known.invoke_reopened-output.ensures.invoked;
-    }
-
-pub transition-installed_transition-returns-clause-transition {𝓁} :
-    transition-installed_transition-returns-clause-transition-goal {𝓁}
-transition-installed_transition-returns-clause-transition _ known =
-    record {
-        successor = known.install_store-reopened.ensures.installed;
-        visible = known.query_reopened-page.ensures.visible;
-        decision = known.bind_reopened-pin.ensures.decision;
-    }
-
-pub transition-execute_installed-returns-clause-executed {𝓁} :
-    transition-execute_installed-returns-clause-executed-goal {𝓁}
-transition-execute_installed-returns-clause-executed generics known =
+transition-bind_and_invoke-returns-clause-invocation generics known =
     let P = generics.P-Origin in
-    let tr = known.installed_transition-transition.result in
-    let tr_spec = known.installed_transition-transition.ensures.transition in
-    let exec_res = known.match-input.execution in
-    let called_pf : elim (elim known.args.input as (λ _. Option Key) [ | none ↦ none | some inp ↦ some inp.now ]) [
-        | none ↦ exec_res ≡ none
-        | some inp ↦ Called P.law known.args.environment.now (P.read tr.pin) inp exec_res
-    ] =
-        elim known.match-input.branch [
-          | inl way ↦
-              let inp = way.in-Some.field-0 in
-              let hcall : Called P.law known.args.environment.now (P.read tr.pin) inp.now exec_res =
-                  subst (Called P.law known.args.environment.now (P.read tr.pin) inp.now)
-                      (sym way.execution-is) way.invoke_reopened-execution.ensures.called in
-              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
-                  | none ↦ exec_res ≡ none
-                  | some i ↦ Called P.law known.args.environment.now (P.read tr.pin) i exec_res
-              ]) (sym way.in-Some.is) hcall
-          | inr way ↦
-              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
-                  | none ↦ exec_res ≡ none
-                  | some i ↦ Called P.law known.args.environment.now (P.read tr.pin) i exec_res
-              ]) (sym way.in-None.is) way.execution-is
-        ] in
-    let invoked_pf : elim (elim known.args.input as (λ _. Option Key) [ | none ↦ none | some inp ↦ some inp.now ]) [
-        | none ↦ exec_res ≡ none
-        | some inp ↦ Invoked P.law P.codec (P.model tr.store)
-            known.args.selection.now known.args.environment.now inp exec_res
-    ] =
-        elim known.match-input.branch [
-          | inl way ↦
-              let inp = way.in-Some.field-0 in
-              let hinv : Invoked P.law P.codec (P.model tr.store)
-                  known.args.selection.now known.args.environment.now inp.now exec_res =
-                  subst (Invoked P.law P.codec (P.model tr.store)
-                      known.args.selection.now known.args.environment.now inp.now)
-                      (sym way.execution-is) way.invoke_reopened-execution.ensures.invoked in
-              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
-                  | none ↦ exec_res ≡ none
-                  | some i ↦ Invoked P.law P.codec (P.model tr.store)
-                      known.args.selection.now known.args.environment.now i exec_res
-              ]) (sym way.in-Some.is) hinv
-          | inr way ↦
-              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
-                  | none ↦ exec_res ≡ none
-                  | some i ↦ Invoked P.law P.codec (P.model tr.store)
-                      known.args.selection.now known.args.environment.now i exec_res
-              ]) (sym way.in-None.is) way.execution-is
-        ] in
-    record {
-        transition = tr_spec;
-        called = called_pf;
-        invoked = invoked_pf;
-    }
+    let store0 = known.args.store.now in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let inp = known.args.input.now in
+    let pin_res = known.bind.result in
+    let hgranted = known.bind.ensures.value in
+    let res_pin = known.match-bind.value.pin in
+    let res_out = known.match-bind.value.output in
+    elim known.match-bind.branch [
+      | inl way ↦
+          let p0 = way.in-Some.field-0 in
+          let res_pin_is = ap (λ x. x.pin) way.value-is in
+          let res_out_is = ap (λ x. x.output) way.value-is in
+          let pin_eq : pin_res ≡ res_pin = way.in-Some.is ∙ sym res_pin_is in
+          let hgr_res = subst (Granted P.law (P.model store0) (P.codec.select sel) env P.read) pin_eq hgranted in
+          let dec = pin_decision_of_granted P.law P.codec P.model P.read store0 sel env res_pin hgr_res in
+          let hcalled0 = way.invoke-output.ensures.value in
+          let hcalled = subst (λ pr. Called P.law env (read_granted P.read pr) inp res_out)
+              (sym res_pin_is)
+              (subst (Called P.law env (P.read p0) inp) (sym res_out_is) hcalled0) in
+          let hbind0 = (subst (Granted P.law (P.model store0) (P.codec.select sel) env P.read) way.in-Some.is hgranted).0 in
+          let hcalled_inv = subst (Called P.law env (P.read p0) inp) (sym res_out_is) hcalled0 in
+          record {
+              decision = dec;
+              called = hcalled;
+              invoked = (P.read p0, hbind0, hcalled_inv);
+          }
+      | inr way ↦
+          let res_pin_is = ap (λ x. x.pin) way.value-is in
+          let res_out_is = ap (λ x. x.output) way.value-is in
+          let pin_eq : pin_res ≡ res_pin = way.in-None.is ∙ sym res_pin_is in
+          let hgr_res = subst (Granted P.law (P.model store0) (P.codec.select sel) env P.read) pin_eq hgranted in
+          let dec = pin_decision_of_granted P.law P.codec P.model P.read store0 sel env res_pin hgr_res in
+          let hbind_none = subst (Granted P.law (P.model store0) (P.codec.select sel) env P.read) way.in-None.is hgranted in
+          let hcalled : Called P.law env (read_granted P.read res_pin) inp res_out =
+              subst (λ pr. Called P.law env (read_granted P.read pr) inp res_out)
+                  (sym res_pin_is) res_out_is in
+          record {
+              decision = dec;
+              called = hcalled;
+              invoked = (none, hbind_none, res_out_is);
+          }
+    ]
 
 pub installed_transition_readable :
     {S A : Type 0}
@@ -219,25 +167,23 @@ installed_transition_readable p c view model identity archived registered before
      no_silent_drop p c view (archived archive) (model before) (model reopened) contribution v_before succ.admitted_step reg)
 
 pub installed_transition_permanent :
-    {S A Pg Pn : Type 0}
+    {S A Pg : Type 0}
     (p : Law) (c : Codec p) (view : Program p c)
     (model : S → Library) (identity : S → Key) (archived : A → Key)
     (report : Pg → Page) (payload : Pg → Key)
     (renders : Library → Key → Key → Type 0)
-    (read : Pn → Option Seal)
     (registered : (s : S) → Valid p (model s) → Ready p view.reader (identity s) (model s))
-    (before : S) (contribution selection environment : Key)
+    (before : S) (contribution : Key)
     (reopened : S) (archive : A) (prior : Option S)
-    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn)
+    (page : Pg) (descriptor : Key) (complete : Bool)
     (v_before : Valid p (model before))
     (succ : InstalledSuccessor p c view model identity archived
         before contribution reopened true archive prior) →
     let added = issued p c (model before) v_before contribution (model reopened) succ.admitted_step in
     let gain = added.2.gain in
     let a = c.answerable gain.context gain.legal in
-    InstalledTransitionSpec p c view model identity archived report payload renders read
-        before contribution a.0 selection environment
-        reopened true archive prior page descriptor complete pin →
+    VisibleDescriptor p c view model report payload renders
+        reopened a.0 page descriptor complete →
     (complete ≡ true) × report page gain.occurrence selected ×
     ((tag : Key) × (d : Descriptor Key) × (view.describe descriptor tag ≡ some d) ×
      (x : Key) × d.selectable x × Has gain.occurrence ((view.space.original (model reopened) a.0 tag).uses x) ×
@@ -247,8 +193,8 @@ pub installed_transition_permanent :
          ((answer : Option Seal) → Bind p (model reopened) (c.select bytes) gain.context answer →
              (answer ≡ some seal) × (view.point bytes gain.context ≡
                  record { request = a.0; tag = tag; parameters = x }))))
-installed_transition_permanent p c view model identity archived report payload renders read registered before contribution selection environment reopened archive prior page descriptor complete pin v_before succ spec =
+installed_transition_permanent p c view model identity archived report payload renders registered before contribution reopened archive prior page descriptor complete v_before succ vis =
     let reg = installed_ready p c view model identity archived registered
         before contribution reopened true archive prior succ in
     permanent p c view (archived archive) (model before) (model reopened) contribution v_before
-        succ.admitted_step reg (report page) descriptor complete spec.visible.shown
+        succ.admitted_step reg (report page) descriptor complete vis.shown

@@ -1,4 +1,4 @@
-from std.Bool use Bool, true, false
+from std.Bool use Bool, true, false, true≢false
 from std.List use ◌∷◌
 from std.Logic use ◌↔◌
 from std.Option use Option, none, some, some-ne-none, some_inj
@@ -6,12 +6,15 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.cell.specs.Model use Key, Library, Law, Seal, Run, Realizes, Correct, Sees
 from Rattle.cell.specs.Rules use Valid, Admission
 from Rattle.cell.specs.Extension use Offer, preserves
-from Rattle.cell.specs.Search use Page
+from Rattle.cell.specs.Search use Page, Query
+from Rattle.cell.specs.Search.Question use selected
 from Rattle.cell.specs.Binding use Selection, Permission, Bound, realized, execution
 from Rattle.cell.specs.Interface use Codec, Admit, QueryResult, Bind, issued, refused
 from Rattle.cell.specs.Registration use Ready
-from Rattle.cell.specs.Access use Program, Shown, Loaded, queried, resolve, resolves
-from Rattle.cell.specs.Invocation use Called, Invoked, authorized, required
+from Rattle.cell.specs.Access use Program, Posted, Shown, Loaded, queried, resolve, resolves
+from Rattle.cell.specs.Invocation use
+    Called, Invoked, Visible, Observation, Delivered, authorized, required, from_page,
+    active_pin, Granted
 
 pub admit_valid : (p : Law) (l : Library) (mo : Option (Offer p)) (next : Library) (ok : Bool) →
     Valid p l → Admit p l mo next ok → Valid p next
@@ -53,129 +56,125 @@ pub record VisibleDescriptor
       (report page) descriptor complete
   pub rendered : renders (model reopened) requirement descriptor
 
+abbrev pub read_granted : {Pn : Type 0} → (Pn → Option Seal) → Option Pn → Option Seal
+read_granted _ none = none
+read_granted read (some pin) = read pin
+
+pub active_pin_some : (x : Option Seal) → active_pin x ≡ true → (a : Seal) × (x ≡ some a)
+active_pin_some none h = absurd (true≢false (sym h))
+active_pin_some (some a) _ = (a, refl)
+
 pub record PinDecision
     {S Pn : Type 0}
     (p : Law) (c : Codec p)
     (model : S → Library) (read : Pn → Option Seal)
-    (reopened : S) (selection environment : Key) (pin : Pn) : Type 0 where
-  pub bound : Bind p (model reopened) (c.select selection) environment (read pin)
+    (reopened : S) (selection environment : Key) (pin : Option Pn) : Type 0 where
+  pub granted : Granted p (model reopened) (c.select selection) environment read pin
+  pub bound : Bind p (model reopened) (c.select selection) environment (read_granted read pin)
   pub exact_pin : (s : Selection) → c.select selection ≡ some s →
       Permission p (model reopened) s environment →
-      read pin ≡ some s.artifact
-  pub exact_refusal : (read pin ≡ none) ↔
+      (p0 : Pn) × (pin ≡ some p0) × (read p0 ≡ some s.artifact)
+  pub exact_refusal : (pin ≡ none) ↔
       ((s : Selection) → c.select selection ≡ some s →
        Permission p (model reopened) s environment → ⊥)
-  pub only_permitted : (a : Seal) → read pin ≡ some a →
-      (s : Selection) × (c.select selection ≡ some s) ×
+  pub only_permitted : (a : Seal) → read_granted read pin ≡ some a →
+      (p0 : Pn) × (pin ≡ some p0) × (s : Selection) × (c.select selection ≡ some s) ×
       Permission p (model reopened) s environment × (a ≡ s.artifact)
-
-pub record InstalledTransitionSpec
-    {S A Pg Pn : Type 0}
-    (p : Law) (c : Codec p) (view : Program p c)
-    (model : S → Library) (identity : S → Key) (archived : A → Key)
-    (report : Pg → Page) (payload : Pg → Key)
-    (renders : Library → Key → Key → Type 0)
-    (read : Pn → Option Seal)
-    (before : S) (contribution requirement selection environment : Key)
-    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S)
-    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn) : Type 0 where
-  pub successor : InstalledSuccessor p c view model identity archived
-      before contribution reopened admitted archive prior
-  pub visible : VisibleDescriptor p c view model report payload renders
-      reopened requirement page descriptor complete
-  pub decision : PinDecision p c model read reopened selection environment pin
 
 pub record BoundInvocation
     {S Pn : Type 0}
     (p : Law) (c : Codec p)
     (model : S → Library) (read : Pn → Option Seal)
     (reopened : S) (selection environment input : Key)
-    (pin : Pn) (output : Option Key) : Type 0 where
+    (pin : Option Pn) (output : Option Key) : Type 0 where
   pub decision : PinDecision p c model read reopened selection environment pin
-  pub called : Called p environment (read pin) input output
+  pub called : Called p environment (read_granted read pin) input output
   pub invoked : Invoked p c (model reopened) selection environment input output
 
-pub record InstalledExecutionSpec
-    {S A Pg Pn : Type 0}
-    (p : Law) (c : Codec p) (view : Program p c)
-    (model : S → Library) (identity : S → Key) (archived : A → Key)
-    (report : Pg → Page) (payload : Pg → Key)
-    (renders : Library → Key → Key → Type 0)
-    (read : Pn → Option Seal)
-    (before : S) (contribution requirement selection environment : Key)
-    (input : Option Key)
-    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S)
-    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn)
-    (execution : Option Key) : Type 0 where
-  pub transition : InstalledTransitionSpec p c view model identity archived
-      report payload renders read
-      before contribution requirement selection environment
-      reopened admitted archive prior page descriptor complete pin
-  pub called : elim input [
-      | none ↦ execution ≡ none
-      | some inp ↦ Called p environment (read pin) inp execution
-  ]
-  pub invoked : elim input [
-      | none ↦ execution ≡ none
-      | some inp ↦ Invoked p c (model reopened) selection environment inp execution
-  ]
-
-pub pin_decision_of_bind :
+pub pin_decision_of_granted :
     {S Pn : Type 0}
     (p : Law) (c : Codec p)
     (model : S → Library) (read : Pn → Option Seal)
-    (reopened : S) (selection environment : Key) (pin : Pn) →
-    Bind p (model reopened) (c.select selection) environment (read pin) →
+    (reopened : S) (selection environment : Key) (pin : Option Pn) →
+    Granted p (model reopened) (c.select selection) environment read pin →
     PinDecision p c model read reopened selection environment pin
-pin_decision_of_bind p c model read reopened selection environment pin hbind =
+pin_decision_of_granted {Pn = Pn} p c model read reopened selection environment pin hgranted =
     record {
-        bound = hbind;
+        granted = hgranted;
+        bound = hbound;
         exact_pin = ep;
         exact_refusal = (ref_fwd, ref_bwd);
         only_permitted = op;
     }
   where
-    ep : (s : Selection) → c.select selection ≡ some s →
-        Permission p (model reopened) s environment → read pin ≡ some s.artifact
-    ep s hsel hperm = go (read pin) refl (subst (λ ms. Bind p (model reopened) ms environment (read pin)) hsel hbind)
-      where
-        go : (r : Option Seal) → read pin ≡ r → Bound p (model reopened) s environment r → read pin ≡ some s.artifact
-        go none _ bad = absurd (bad hperm)
-        go (some a) hr ok = hr ∙ ap some ok.1
+    hbound : Bind p (model reopened) (c.select selection) environment (read_granted read pin)
+    hbound = elim pin as (λ op. Granted p (model reopened) (c.select selection) environment read op →
+        Bind p (model reopened) (c.select selection) environment (read_granted read op)) [
+        | none ↦ λ hg. hg
+        | some _ ↦ λ hg. hg.0
+    ] hgranted
 
-    ref_fwd : read pin ≡ none →
+    ep : (s : Selection) → c.select selection ≡ some s →
+        Permission p (model reopened) s environment →
+        (p0 : Pn) × (pin ≡ some p0) × (read p0 ≡ some s.artifact)
+    ep s hsel hperm = elim pin as (λ op. pin ≡ op →
+        Granted p (model reopened) (c.select selection) environment read op →
+        (p0 : Pn) × (pin ≡ some p0) × (read p0 ≡ some s.artifact)) [
+        | none ↦ λ _ hg.
+            let bad : Bound p (model reopened) s environment none =
+                subst (λ ms. Bind p (model reopened) ms environment none) hsel hg in
+            absurd (bad hperm)
+        | some p0 ↦ λ hp hg.
+            let act = active_pin_some (read p0) hg.1 in
+            let ok0 : Bound p (model reopened) s environment (read p0) =
+                subst (λ ms. Bind p (model reopened) ms environment (read p0)) hsel hg.0 in
+            let ok : Bound p (model reopened) s environment (some act.0) =
+                subst (Bound p (model reopened) s environment) act.1 ok0 in
+            (p0, hp, act.1 ∙ ap some ok.1)
+    ] refl hgranted
+
+    ref_fwd : pin ≡ none →
         (s : Selection) → c.select selection ≡ some s →
         Permission p (model reopened) s environment → ⊥
     ref_fwd rnone s hsel hperm =
-        some-ne-none s.artifact (sym (ep s hsel hperm) ∙ rnone)
+        let res = ep s hsel hperm in
+        some-ne-none res.0 (sym res.1 ∙ rnone)
 
     ref_bwd : ((s : Selection) → c.select selection ≡ some s →
-        Permission p (model reopened) s environment → ⊥) → read pin ≡ none
-    ref_bwd denied = check (c.select selection) refl hbind
+        Permission p (model reopened) s environment → ⊥) → pin ≡ none
+    ref_bwd denied = elim pin as (λ op. Granted p (model reopened) (c.select selection) environment read op → op ≡ none) [
+        | none ↦ λ _. refl
+        | some p0 ↦ λ hg.
+            let act = active_pin_some (read p0) hg.1 in
+            check_ref p0 act.0 (c.select selection) refl
+                (subst (Bind p (model reopened) (c.select selection) environment) act.1 hg.0)
+    ] hgranted
       where
-        check : (ms : Option Selection) → c.select selection ≡ ms →
-            Bind p (model reopened) ms environment (read pin) → read pin ≡ none
-        check none _ hb = hb
-        check (some s) hsel hb = check_r (read pin) refl hb
-          where
-            check_r : (r : Option Seal) → read pin ≡ r →
-                Bound p (model reopened) s environment r → read pin ≡ none
-            check_r none hr _ = hr
-            check_r (some _) _ ok = absurd (denied s hsel ok.0)
+        check_ref : (p0 : Pn) (a : Seal) (ms : Option Selection) → c.select selection ≡ ms →
+            Bind p (model reopened) ms environment (some a) → some p0 ≡ none
+        check_ref _ a none _ hb = absurd (some-ne-none a hb)
+        check_ref _ _ (some s) hsel hb = absurd (denied s hsel hb.0)
 
-    op : (a : Seal) → read pin ≡ some a →
-        (s : Selection) × (c.select selection ≡ some s) ×
+    op : (a : Seal) → read_granted read pin ≡ some a →
+        (p0 : Pn) × (pin ≡ some p0) × (s : Selection) × (c.select selection ≡ some s) ×
         Permission p (model reopened) s environment × (a ≡ s.artifact)
-    op a ha = check (c.select selection) refl hbind
+    op a ha = elim pin as (λ op0. pin ≡ op0 → read_granted read op0 ≡ some a →
+        Granted p (model reopened) (c.select selection) environment read op0 →
+        (p0 : Pn) × (pin ≡ some p0) × (s : Selection) × (c.select selection ≡ some s) ×
+        Permission p (model reopened) s environment × (a ≡ s.artifact)) [
+        | none ↦ λ _ ha0 _. absurd (some-ne-none a (sym ha0))
+        | some p0 ↦ λ hp ha0 hg. check_op p0 hp ha0 (c.select selection) refl hg.0
+    ] refl ha hgranted
       where
-        check : (ms : Option Selection) → c.select selection ≡ ms →
-            Bind p (model reopened) ms environment (read pin) →
-            (s : Selection) × (c.select selection ≡ some s) ×
+        check_op : (p0 : Pn) → pin ≡ some p0 → read p0 ≡ some a →
+            (ms : Option Selection) → c.select selection ≡ ms →
+            Bind p (model reopened) ms environment (read p0) →
+            (p0' : Pn) × (pin ≡ some p0') × (s : Selection) × (c.select selection ≡ some s) ×
             Permission p (model reopened) s environment × (a ≡ s.artifact)
-        check none _ hb = absurd (some-ne-none a (sym ha ∙ hb))
-        check (some s) hsel hb =
-            let ok = subst (Bound p (model reopened) s environment) ha hb in
-            (s, hsel, ok.0, ok.1)
+        check_op _ _ ha0 none _ hb = absurd (some-ne-none a (sym ha0 ∙ hb))
+        check_op p0 hp ha0 (some s) hsel hb =
+            let ok = subst (Bound p (model reopened) s environment) ha0 hb in
+            (p0, hp, s, hsel, ok.0, ok.1)
 
 pub installed_ready :
     {S A : Type 0}
@@ -238,19 +237,19 @@ pub installed_pin_execution :
     {S Pn : Type 0}
     (p : Law) (c : Codec p)
     (model : S → Library) (read : Pn → Option Seal)
-    (reopened : S) (selection environment : Key) (pin : Pn) (a : Seal) →
+    (reopened : S) (selection environment : Key) (pin : Option Pn) (a : Seal) →
     Valid p (model reopened) →
     PinDecision p c model read reopened selection environment pin →
-    read pin ≡ some a →
-    (s : Selection) × (c.select selection ≡ some s) ×
+    read_granted read pin ≡ some a →
+    (p0 : Pn) × (pin ≡ some p0) × (s : Selection) × (c.select selection ≡ some s) ×
     Permission p (model reopened) s environment × (a ≡ s.artifact) ×
     Realizes p.caller environment a ×
     ((r : Run) → p.caller.executes environment a r → Correct p.caller environment s.root r)
 installed_pin_execution p c model read reopened selection environment pin a v_re dec ha =
     let op = dec.only_permitted a ha in
-    let s = op.0 in
-    let bnd : Bound p (model reopened) s environment (some a) = (op.2, op.3) in
-    (s, op.1, op.2, op.3,
+    let s = op.2 in
+    let bnd : Bound p (model reopened) s environment (some a) = (op.4, op.5) in
+    (op.0, op.1, s, op.3, op.4, op.5,
      realized p (model reopened) s environment a v_re bnd,
      execution p (model reopened) s environment a v_re bnd)
 
@@ -258,7 +257,7 @@ pub bound_invocation_authorized :
     {S Pn : Type 0}
     (p : Law) (c : Codec p) (view : Program p c)
     (model : S → Library) (read : Pn → Option Seal)
-    (reopened : S) (selection environment input output : Key) (pin : Pn) →
+    (reopened : S) (selection environment input output : Key) (pin : Option Pn) →
     Valid p (model reopened) →
     BoundInvocation p c model read reopened selection environment input pin (some output) →
     (s : Selection) × (c.select selection ≡ some s) × Permission p (model reopened) s environment ×
@@ -272,48 +271,60 @@ pub bound_invocation_required :
     {S Pn : Type 0}
     (p : Law) (c : Codec p) (view : Program p c)
     (model : S → Library) (read : Pn → Option Seal)
-    (reopened : S) (selection environment input : Key) (pin : Pn) →
+    (reopened : S) (selection environment input : Key) (pin : Option Pn) →
     Valid p (model reopened) →
     (s : Selection) → c.select selection ≡ some s → Permission p (model reopened) s environment →
     BoundInvocation p c model read reopened selection environment input pin none → ⊥
 bound_invocation_required p c view model read reopened selection environment input pin v s hsel hperm inv =
     required p c view (model reopened) selection environment input v s hsel hperm inv.invoked
 
-pub installed_execution_authorized :
-    {S A Pg Pn : Type 0}
-    (p : Law) (c : Codec p) (view : Program p c)
-    (model : S → Library) (identity : S → Key) (archived : A → Key)
-    (report : Pg → Page) (payload : Pg → Key)
-    (renders : Library → Key → Key → Type 0)
-    (read : Pn → Option Seal)
-    (before : S) (contribution requirement selection environment input output : Key)
-    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S)
-    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn) →
-    InstalledExecutionSpec p c view model identity archived report payload renders read
-        before contribution requirement selection environment (some input)
-        reopened admitted archive prior page descriptor complete pin (some output) →
-    (s : Selection) × (c.select selection ≡ some s) × Permission p (model reopened) s environment ×
-    (resolve view.unpack s.artifact ≡ some (resolves p c view (model reopened) (view.point selection environment))) ×
-    (r : Run) × p.caller.executes environment s.artifact r × Correct p.caller environment s.root r ×
-    p.caller.observe s.root.site environment input (λ t. t ≡ r) output × Sees p.caller environment s.root input output
-installed_execution_authorized p c view model identity archived report payload renders read before contribution requirement selection environment input output reopened admitted archive prior page descriptor complete pin spec =
-    authorized p c view (model reopened) selection environment input
-        spec.transition.successor.valid_reopened output spec.invoked
+pub delivered_of_invoked :
+    (p : Law) (c : Codec p) (l : Library) (k e input output : Key) →
+    Invoked p c l k e input (some output) →
+    (x : Observation) × Delivered p c l k e input (some output) (some x)
+delivered_of_invoked _ _ _ _ _ _ output (none, _, h) = absurd (some-ne-none output h)
+delivered_of_invoked _ _ _ _ _ input output (some a, b, called) =
+    (record { target = a; run = called.0; input = input; output = output },
+     (refl, refl, b, (called.1, called.2, called.3)))
 
-pub installed_execution_required :
-    {S A Pg Pn : Type 0}
+pub bound_invocation_denied :
+    {S Pn : Type 0}
+    (p : Law) (c : Codec p)
+    (model : S → Library) (read : Pn → Option Seal)
+    (reopened : S) (selection environment input : Key) (pin : Option Pn) (output : Option Key) →
+    BoundInvocation p c model read reopened selection environment input pin output →
+    ((s : Selection) → c.select selection ≡ some s →
+     Permission p (model reopened) s environment → ⊥) →
+    (pin ≡ none) × (read_granted read pin ≡ none) × (output ≡ none)
+bound_invocation_denied p c model read reopened selection environment input pin output inv denied =
+    let pnone = inv.decision.exact_refusal.1 denied in
+    let rnone = ap (read_granted read) pnone in
+    let onone = subst (λ r. Called p environment r input output) rnone inv.called in
+    (pnone, rnone, onone)
+
+pub bound_invocation_from_page :
+    {S Pg Pn : Type 0}
     (p : Law) (c : Codec p) (view : Program p c)
-    (model : S → Library) (identity : S → Key) (archived : A → Key)
-    (report : Pg → Page) (payload : Pg → Key)
-    (renders : Library → Key → Key → Type 0)
-    (read : Pn → Option Seal)
-    (before : S) (contribution requirement selection environment input : Key)
-    (reopened : S) (admitted : Bool) (archive : A) (prior : Option S)
-    (page : Pg) (descriptor : Key) (complete : Bool) (pin : Pn) →
-    (s : Selection) → c.select selection ≡ some s → Permission p (model reopened) s environment →
-    InstalledExecutionSpec p c view model identity archived report payload renders read
-        before contribution requirement selection environment (some input)
-        reopened admitted archive prior page descriptor complete pin none → ⊥
-installed_execution_required p c view model identity archived report payload renders read before contribution requirement selection environment input reopened admitted archive prior page descriptor complete pin s hsel hperm spec =
-    required p c view (model reopened) selection environment input
-        spec.transition.successor.valid_reopened s hsel hperm spec.invoked
+    (model : S → Library) (report : Pg → Page) (payload : Pg → Key)
+    (renders : Library → Key → Key → Type 0) (read : Pn → Option Seal)
+    (reopened : S) (raw : Key) (q : Query) (page : Pg) (descriptor : Key) (complete : Bool)
+    (selection environment input output : Key) (pin : Option Pn) →
+    Valid p (model reopened) →
+    c.query raw ≡ some q →
+    VisibleDescriptor p c view model report payload renders reopened raw page descriptor complete →
+    Visible p c view raw descriptor selection environment →
+    BoundInvocation p c model read reopened selection environment input pin (some output) →
+    let at = view.point selection environment in
+    let plan = view.space.original (model reopened) raw at.tag in
+    (x : Observation) ×
+    Delivered p c (model reopened) selection environment input (some output) (some x) ×
+    (q.context ≡ environment) ×
+    (resolve view.unpack x.target ≡
+        some (plan.uses at.parameters, plan.needs at.parameters, plan.root at.parameters)) ×
+    report page (plan.root at.parameters) selected
+bound_invocation_from_page p c view model report payload renders read reopened raw q page descriptor complete selection environment input output pin v dq vis seen inv =
+    let posted : Posted p c view (model reopened) raw q (report page) descriptor complete =
+        subst (λ o. Shown p c view (model reopened) raw o (report page) descriptor complete) dq vis.shown in
+    let del = delivered_of_invoked p c (model reopened) selection environment input output inv.invoked in
+    let fp = from_page p c view (model reopened) selection environment input output v raw descriptor q (report page) complete dq posted seen del.0 del.1 in
+    (del.0, del.1, fp.0, fp.1, fp.2)

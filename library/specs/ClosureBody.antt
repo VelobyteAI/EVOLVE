@@ -1,0 +1,289 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from native.List use drop, get_elem?, length, take, take-length
+from std.Bool use Bool, false, true, true≢false
+from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
+from std.Logic use ◌↔◌, ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Index use Address, Names, Ordered, Projection, Report, covers, per_occurrence
+from Rattle.cell.specs.Knowledge use All
+from Rattle.cell.specs.Model use Claim, Has, Key, Law, Library, Use
+from Rattle.cell.specs.Postings use Rows, least
+from Rattle.cell.specs.PostingsBody use elem-has, elem-lt-length, has-snoc, no-elem-not-has, take-suc-snoc
+from Rattle.cell.specs.Rules use Closed, Derives
+from Rattle.cell.specs.Search use Active, Detail, Query
+from Rattle.cell.specs.Search.Question use known, missing, selected
+
+abbrev pub NoDupKeys : List Key → Type 0
+NoDupKeys [] = Unit
+NoDupKeys (x ∷ xs) = (Has x xs → ⊥) × NoDupKeys xs
+
+abbrev pub KeysAligned : List Key → Key → List Key → Type 0
+KeysAligned _ [] [] = Unit
+KeysAligned _ (_ ∷ _) [] = ⊥
+KeysAligned _ [] (_ ∷ _) = ⊥
+KeysAligned table (i ∷ is) (k ∷ ks) = (get_elem? table i ≡ some k) × KeysAligned table is ks
+
+abbrev pub RequirementsAligned : List Key → Rows → List (List Key) → Type 0
+RequirementsAligned _ [] [] = Unit
+RequirementsAligned _ (_ ∷ _) [] = ⊥
+RequirementsAligned _ [] (_ ∷ _) = ⊥
+RequirementsAligned table (ids ∷ rs) (ks ∷ kss) =
+    KeysAligned table ids ks × RequirementsAligned table rs kss
+
+abbrev pub DecodedList : (Key → Option Claim) → List Key → List Claim → Type 0
+DecodedList _ [] [] = Unit
+DecodedList _ (_ ∷ _) [] = ⊥
+DecodedList _ [] (_ ∷ _) = ⊥
+DecodedList dec (k ∷ ks) (c ∷ cs) = (dec k ≡ some c) × DecodedList dec ks cs
+
+pub get_elem?-take-lt : {A : Type 0} (n i : ℕ) (xs : List A) →
+    i < n → get_elem? (take n xs) i ≡ get_elem? xs i
+get_elem?-take-lt zero _ _ lt = absurd (omega only lt)
+get_elem?-take-lt (suc _) _ [] _ = refl
+get_elem?-take-lt (suc _) zero (_ ∷ _) _ = refl
+get_elem?-take-lt (suc n) (suc i) (_ ∷ xs) lt = get_elem?-take-lt n i xs (omega only lt)
+
+pub get_elem?-prefix : {A : Type 0} (t1 t2 : List A) (i : ℕ) (x : A) →
+    take (length t1) t2 ≡ t1 → get_elem? t1 i ≡ some x → get_elem? t2 i ≡ some x
+get_elem?-prefix t1 t2 i x pref at =
+    let lt : i < length t1 = elem-lt-length t1 i x at in
+    sym (get_elem?-take-lt (length t1) i t2 lt) ∙ ap (λ zs. get_elem? zs i) pref ∙ at
+
+pub take-take-le : {A : Type 0} (m n : ℕ) (xs : List A) →
+    m ≤ n → take m (take n xs) ≡ take m xs
+take-take-le zero _ _ _ = refl
+take-take-le (suc _) zero _ le = absurd (omega only le)
+take-take-le (suc _) (suc _) [] _ = refl
+take-take-le (suc m) (suc n) (x ∷ xs) le = ap (λ zs. x ∷ zs) (take-take-le m n xs (omega only le))
+
+pub prefix-length-le : {A : Type 0} (t1 t2 : List A) →
+    take (length t1) t2 ≡ t1 → length t1 ≤ length t2
+prefix-length-le [] _ _ = omega
+prefix-length-le (_ ∷ _) [] pref = absurd (grind only pref)
+prefix-length-le (_ ∷ xs) (_ ∷ ys) pref =
+    let tail_eq : take (length xs) ys ≡ xs =
+        ap (drop 1) pref in
+    omega only (prefix-length-le xs ys tail_eq)
+
+pub prefix-trans : {A : Type 0} (t1 t2 t3 : List A) →
+    take (length t1) t2 ≡ t1 → take (length t2) t3 ≡ t2 → take (length t1) t3 ≡ t1
+prefix-trans t1 t2 t3 p12 p23 =
+    let le : length t1 ≤ length t2 = prefix-length-le t1 t2 p12 in
+    sym (take-take-le (length t1) (length t2) t3 le) ∙ ap (take (length t1)) p23 ∙ p12
+
+pub get_elem?-snoc-at : {A : Type 0} (xs : List A) (x : A) →
+    get_elem? (xs ++ [ x ]) (length xs) ≡ some x
+get_elem?-snoc-at [] _ = refl
+get_elem?-snoc-at (_ ∷ xs) x = get_elem?-snoc-at xs x
+
+pub take-len-snoc : {A : Type 0} (xs : List A) (x : A) →
+    take (length xs) (xs ++ [ x ]) ≡ xs
+take-len-snoc [] _ = refl
+take-len-snoc (y ∷ xs) x = ap (λ zs. y ∷ zs) (take-len-snoc xs x)
+
+pub nodup_keys-snoc : (xs : List Key) (x : Key) →
+    NoDupKeys xs → (Has x xs → ⊥) → NoDupKeys (xs ++ [ x ])
+nodup_keys-snoc [] _ _ _ = (λ h. h, tt)
+nodup_keys-snoc (y ∷ ys) x nd fresh =
+    (λ h. elim (has-snoc x y ys h) [
+       | inl hy ↦ nd.0 hy
+       | inr eq ↦ fresh (inl (sym eq))
+     ],
+     nodup_keys-snoc ys x nd.1 (λ h. fresh (inr h)))
+
+pub nodup_keys-unique : (xs : List Key) (i j : ℕ) (k : Key) →
+    NoDupKeys xs → get_elem? xs i ≡ some k → get_elem? xs j ≡ some k → i ≡ j
+nodup_keys-unique [] _ _ _ _ hi _ = absurd (some-ne-none _ (sym hi))
+nodup_keys-unique (x ∷ xs) zero zero k _ _ _ = refl
+nodup_keys-unique (x ∷ xs) zero (suc j) k nd hi hj =
+    let xk : x ≡ k = some_inj.0 hi in
+    let hk : Has k xs = elem-has k xs j hj in
+    absurd (nd.0 (subst (λ v. Has v xs) (sym xk) hk))
+nodup_keys-unique (x ∷ xs) (suc i) zero k nd hi hj =
+    let xk : x ≡ k = some_inj.0 hj in
+    let hk : Has k xs = elem-has k xs i hi in
+    absurd (nd.0 (subst (λ v. Has v xs) (sym xk) hk))
+nodup_keys-unique (_ ∷ xs) (suc i) (suc j) k nd hi hj =
+    ap suc (nodup_keys-unique xs i j k nd.1 hi hj)
+
+pub keys_aligned-extend : (t1 t2 : List Key) (ids : Key) (ks : List Key) →
+    take (length t1) t2 ≡ t1 → KeysAligned t1 ids ks → KeysAligned t2 ids ks
+keys_aligned-extend _ _ [] [] _ _ = tt
+keys_aligned-extend _ _ (_ ∷ _) [] _ bad = absurd bad
+keys_aligned-extend _ _ [] (_ ∷ _) _ bad = absurd bad
+keys_aligned-extend t1 t2 (i ∷ is) (k ∷ ks) pref (hi, rest) =
+    (get_elem?-prefix t1 t2 i k pref hi, keys_aligned-extend t1 t2 is ks pref rest)
+
+pub keys_aligned-snoc : (t : List Key) (ids : Key) (ks : List Key) (id : ℕ) (k : Key) →
+    KeysAligned t ids ks → get_elem? t id ≡ some k →
+    KeysAligned t (ids ++ [ id ]) (ks ++ [ k ])
+keys_aligned-snoc _ [] [] _ _ _ at = (at, tt)
+keys_aligned-snoc _ (_ ∷ _) [] _ _ bad _ = absurd bad
+keys_aligned-snoc _ [] (_ ∷ _) _ _ bad _ = absurd bad
+keys_aligned-snoc t (_ ∷ is) (_ ∷ ks) id k (hi, rest) at =
+    (hi, keys_aligned-snoc t is ks id k rest at)
+
+pub reqs_aligned-extend : (t1 t2 : List Key) (rs : Rows) (kss : List (List Key)) →
+    take (length t1) t2 ≡ t1 → RequirementsAligned t1 rs kss → RequirementsAligned t2 rs kss
+reqs_aligned-extend _ _ [] [] _ _ = tt
+reqs_aligned-extend _ _ (_ ∷ _) [] _ bad = absurd bad
+reqs_aligned-extend _ _ [] (_ ∷ _) _ bad = absurd bad
+reqs_aligned-extend t1 t2 (ids ∷ rs) (ks ∷ kss) pref (h1, h2) =
+    (keys_aligned-extend t1 t2 ids ks pref h1, reqs_aligned-extend t1 t2 rs kss pref h2)
+
+pub reqs_aligned-append : (t : List Key) (r1 r2 : Rows) (k1 k2 : List (List Key)) →
+    RequirementsAligned t r1 k1 → RequirementsAligned t r2 k2 →
+    RequirementsAligned t (r1 ++ r2) (k1 ++ k2)
+reqs_aligned-append _ [] _ [] _ _ h2 = h2
+reqs_aligned-append _ (_ ∷ _) _ [] _ bad _ = absurd bad
+reqs_aligned-append _ [] _ (_ ∷ _) _ bad _ = absurd bad
+reqs_aligned-append t (_ ∷ r1) r2 (_ ∷ k1) k2 (ha, hb) h2 =
+    (ha, reqs_aligned-append t r1 r2 k1 k2 hb h2)
+
+pub reqs_aligned-snoc : (t : List Key) (rs : Rows) (kss : List (List Key))
+    (ids : Key) (ks : List Key) →
+    RequirementsAligned t rs kss → KeysAligned t ids ks →
+    RequirementsAligned t (rs ++ [ ids ]) (kss ++ [ ks ])
+reqs_aligned-snoc t rs kss ids ks hr hk =
+    reqs_aligned-append t rs [ ids ] kss [ ks ] hr (hk, tt)
+
+abbrev pub table_address : List Key → (Key → Option Claim) → Claim → Address
+table_address table decode fallback = record {
+  read = λ i.
+    elim (get_elem? table i) [
+      | none ↦ fallback
+      | some k ↦
+          elim (decode k) [
+            | none ↦ fallback
+            | some c ↦ c
+          ]
+    ];
+  present = λ i.
+    (k : Key) × (get_elem? table i ≡ some k) × (c : Claim) × (decode k ≡ some c);
+}
+
+pub names_of_elem : (table : List Key) (decode : Key → Option Claim) (fallback : Claim)
+    (i : ℕ) (k : Key) (c : Claim) →
+    get_elem? table i ≡ some k → decode k ≡ some c →
+    Names (table_address table decode fallback) i c
+names_of_elem table decode fallback i k c at dec =
+    ((k, at, c, dec), grind only (at, dec))
+
+pub ordered_of_aligned : (table : List Key) (decode : Key → Option Claim) (fallback : Claim)
+    (ids : Key) (ks : List Key) (cs : List Claim) →
+    KeysAligned table ids ks → DecodedList decode ks cs →
+    Ordered (table_address table decode fallback) ids cs
+ordered_of_aligned _ _ _ [] [] [] _ _ = tt
+ordered_of_aligned _ _ _ (_ ∷ _) [] _ bad _ = absurd bad
+ordered_of_aligned _ _ _ [] (_ ∷ _) _ bad _ = absurd bad
+ordered_of_aligned _ _ _ [] [] (_ ∷ _) _ bad = absurd bad
+ordered_of_aligned _ _ _ (_ ∷ _) (_ ∷ _) [] _ bad = absurd bad
+ordered_of_aligned table decode fallback (i ∷ is) (k ∷ ks) (c ∷ cs) (at, al) (dec, dl) =
+    (names_of_elem table decode fallback i k c at dec,
+     ordered_of_aligned table decode fallback is ks cs al dl)
+
+pub occurrence_closed : (p : Law) (l : Library) (q : Query)
+    (table : List Key) (decode : Key → Option Claim) (fallback : Claim)
+    (rows : Rows) (g : Projection p l q.context rows (table_address table decode fallback))
+    (requirements : Rows) (answer : Key) (flags : List Bool) →
+    Report rows requirements answer flags →
+    (u : Use) → Active p l q u →
+    (at : ℕ) (needs : Key) (flag : Bool) (ks : List Key) →
+    get_elem? requirements at ≡ some needs →
+    get_elem? flags at ≡ some flag →
+    KeysAligned table needs ks →
+    DecodedList decode ks (p.premises q.context u) →
+    (flag ≡ true) ↔ Closed p l q.context u
+occurrence_closed p l q table decode fallback rows g reqs ans flags report u live at needs flag ks found read al dl =
+    per_occurrence p l q (table_address table decode fallback) rows g reqs ans flags report
+        u live at needs flag found read
+        (ordered_of_aligned table decode fallback needs ks (p.premises q.context u) al dl)
+
+pull_ordered : (a : Address) (proven : Claim → Type 0) (ks : Key) (cs : List Claim) →
+    Ordered a ks cs → ((i : ℕ) → Has i ks → proven (a.read i)) → All proven cs
+pull_ordered _ _ _ [] _ _ _ outside = absurd outside
+pull_ordered _ _ [] (_ ∷ _) bad _ _ _ = absurd bad
+pull_ordered a proven (j ∷ ks) (c ∷ cs) h all x (inl eq) =
+    subst proven (sym eq) (subst proven h.0.1 (all j (inl refl)))
+pull_ordered a proven (j ∷ ks) (c ∷ cs) h all x (inr found) =
+    pull_ordered a proven ks cs h.1 (λ i u. all i (inr u)) x found
+
+pub premise_derived : (p : Law) (l : Library) (q : Query)
+    (table : List Key) (decode : Key → Option Claim) (fallback : Claim)
+    (rows : Rows) (g : Projection p l q.context rows (table_address table decode fallback))
+    (requirements : Rows) (answer : Key) (flags : List Bool) →
+    Report rows requirements answer flags →
+    (pid : ℕ) (k : Key) (c : Claim) →
+    get_elem? table pid ≡ some k → decode k ≡ some c →
+    Has pid answer ↔ Derives p l q.context c
+premise_derived p l q table decode fallback rows g _ ans _ report pid k c at dec =
+    let a = table_address table decode fallback in
+    let nm = names_of_elem table decode fallback pid k c at dec in
+    ((λ h. subst (Derives p l q.context) nm.1
+        (least rows (λ j. Derives p l q.context (a.read j))
+            (λ i ns hit before.
+                let row = g.checked i ns hit in
+                row.2 (pull_ordered a (Derives p l q.context) ns row.0 row.1 before))
+            pid (report.0.0 pid h))),
+     (λ d. covers p l q.context rows a g (λ j. Has j ans) report.0.1 c d pid nm))
+
+pub premise_known_iff : (p : Law) (l : Library) (q : Query)
+    (table : List Key) (decode : Key → Option Claim) (fallback : Claim)
+    (rows : Rows) (g : Projection p l q.context rows (table_address table decode fallback))
+    (requirements : Rows) (answer : Key) (flags : List Bool) →
+    Report rows requirements answer flags →
+    (u : Use) (pid : ℕ) (k : Key) (c : Claim) →
+    Has c (p.premises q.context u) →
+    get_elem? table pid ≡ some k → decode k ≡ some c →
+    Has pid answer ↔ Detail p l q.context u (known c)
+premise_known_iff p l q table decode fallback rows g reqs ans flags report u pid k c hc at dec =
+    let pd = premise_derived p l q table decode fallback rows g reqs ans flags report pid k c at dec in
+    ((λ h. (hc, pd.0 h)), (λ det. pd.1 det.1))
+
+pub premise_missing_iff : (p : Law) (l : Library) (q : Query)
+    (table : List Key) (decode : Key → Option Claim) (fallback : Claim)
+    (rows : Rows) (g : Projection p l q.context rows (table_address table decode fallback))
+    (requirements : Rows) (answer : Key) (flags : List Bool) →
+    Report rows requirements answer flags →
+    (u : Use) (pid : ℕ) (k : Key) (c : Claim) →
+    Has c (p.premises q.context u) →
+    get_elem? table pid ≡ some k → decode k ≡ some c →
+    (Has pid answer → ⊥) ↔ Detail p l q.context u (missing c)
+premise_missing_iff p l q table decode fallback rows g reqs ans flags report u pid k c hc at dec =
+    let pd = premise_derived p l q table decode fallback rows g reqs ans flags report pid k c at dec in
+    ((λ nh. (hc, λ d. nh (pd.1 d))), (λ det h. det.1 (pd.0 h)))
+
+pub withheld_premise_changes_eligibility :
+    (p : Law) (l : Library) (q1 q2 : Query)
+    (decode : Key → Option Claim) (fallback : Claim)
+    (t1 t2 : List Key) (rows1 rows2 : Rows)
+    (g1 : Projection p l q1.context rows1 (table_address t1 decode fallback))
+    (g2 : Projection p l q2.context rows2 (table_address t2 decode fallback))
+    (reqs1 reqs2 : Rows) (ans1 ans2 : Key) (flags1 flags2 : List Bool) →
+    Report rows1 reqs1 ans1 flags1 →
+    Report rows2 reqs2 ans2 flags2 →
+    (u : Use) → Active p l q1 u → Active p l q2 u →
+    (at1 at2 : ℕ) (needs1 needs2 : Key) (flag1 flag2 : Bool) (ks1 ks2 : List Key) →
+    get_elem? reqs1 at1 ≡ some needs1 → get_elem? flags1 at1 ≡ some flag1 →
+    KeysAligned t1 needs1 ks1 → DecodedList decode ks1 (p.premises q1.context u) →
+    get_elem? reqs2 at2 ≡ some needs2 → get_elem? flags2 at2 ≡ some flag2 →
+    KeysAligned t2 needs2 ks2 → DecodedList decode ks2 (p.premises q2.context u) →
+    Closed p l q1.context u →
+    (c : Claim) → Has c (p.premises q2.context u) → (Derives p l q2.context c → ⊥) →
+    (flag1 ≡ true) × (flag2 ≡ false) × (flag1 ≢ flag2)
+withheld_premise_changes_eligibility
+    p l q1 q2 decode fallback t1 t2 rows1 rows2 g1 g2 reqs1 reqs2 ans1 ans2 flags1 flags2
+    rep1 rep2 u live1 live2 at1 at2 needs1 needs2 flag1 flag2 ks1 ks2
+    f1 r1 al1 dl1 f2 r2 al2 dl2 cl1 c hc nd2 =
+    let iff1 = occurrence_closed p l q1 t1 decode fallback rows1 g1 reqs1 ans1 flags1 rep1
+        u live1 at1 needs1 flag1 ks1 f1 r1 al1 dl1 in
+    let iff2 = occurrence_closed p l q2 t2 decode fallback rows2 g2 reqs2 ans2 flags2 rep2
+        u live2 at2 needs2 flag2 ks2 f2 r2 al2 dl2 in
+    let eq1 : flag1 ≡ true = iff1.1 cl1 in
+    let eq2 : flag2 ≡ false =
+        elim flag2 as (λ b. flag2 ≡ b → flag2 ≡ false) [
+          | false ↦ λ eb. eb
+          | true ↦ λ eb. absurd (nd2 ((iff2.0 eb).1 c hc))
+        ] refl in
+    (eq1, eq2, λ same. true≢false (sym eq1 ∙ same ∙ eq2))

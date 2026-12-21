@@ -1,7 +1,8 @@
 from RattleGenerated.Prelude use Err, ThisTarget
 mod ReplyClaims ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌
+from RattleChecker.Goals.EachItem {0} use EachItem
 from Rattle.cell.crate.needs use
     session-handle_query-returns-in_err-requirement-clause-err_step-goal,
     session-handle_query-returns-else-store-clause-err_step-goal,
@@ -19,29 +20,115 @@ from Rattle.cell.crate.needs use
 from Rattle.cell.specs.Access use Shown
 from Rattle.cell.specs.FramingBody use encode_frame
 from Rattle.cell.specs.Invocation use Invoked
-from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.Model use Has, Key, Library, Octets
 from Rattle.cell.specs.PickingBody use
-    SelectedCandidate, SelectionRejected, select_from_descriptor_spec
+    SelectedCandidate, SelectedFromPage, SelectionRejected,
+    select_from_descriptor_spec, selected_candidate_visible_and_bound
 from Rattle.cell.specs.Provider use
     enc_archive, greedy_codec, greedy_law, greedy_report_bytes, greedy_view, rendered_page
 from Rattle.cell.specs.Restore use decode_bytes
 from Rattle.cell.specs.Rules use Valid
-from Rattle.cell.specs.RunningBody use run_selection_spec
+from Rattle.cell.specs.RunningBody use run_selection_spec, invoked_eq_run_selection_spec
 from Rattle.cell.specs.SessionBody use
     InputSourceOk, OP_BIND_EXEC, OP_QUERY, OP_SELECT, SelSourceOk, SelectKindOk,
     SessionState, StepErr, StepOk, ValidState, bool_byte,
     err_bind_exec_env, err_bind_exec_input, err_bind_exec_no_store, err_bind_exec_sel,
     err_query_no_store, err_query_truncated,
     err_select_kind, err_select_no_page, err_select_no_store,
-    state_of_fields,
+    state_of_fields, step_preserves_valid,
     step_bind_exec_none, step_bind_exec_some,
     step_query,
     step_select_none, step_select_some
-from native.List use drop
+from Rattle.cell.specs.Unsigned use decode_varint, decode_varint_aux
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
-from std.Option use Option, none, some
-from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+octets-take : (n : ℕ) (xs : Key) → Octets xs → Octets (take n xs)
+octets-take zero _ _ _ h = absurd h
+octets-take (suc _) [] _ _ h = absurd h
+octets-take (suc _) (_ ∷ _) h x (inl eq) = h x (inl eq)
+octets-take (suc n) (_ ∷ ys) h x (inr tl) = octets-take n ys (λ z hz. h z (inr hz)) x tl
+
+octets-drop : (n : ℕ) (xs : Key) → Octets xs → Octets (drop n xs)
+octets-drop zero _ h x hx = h x hx
+octets-drop (suc _) [] _ _ h = absurd h
+octets-drop (suc n) (_ ∷ ys) h x hx = octets-drop n ys (λ z hz. h z (inr hz)) x hx
+
+octets-decode_varint_aux : (rem : ℕ) (xs : Key) (n : ℕ) (rest : Key) →
+    Octets xs → decode_varint_aux rem xs ≡ some (n, rest) → Octets rest
+octets-decode_varint_aux _ [] _ _ _ h = absurd (some-ne-none _ (sym h))
+octets-decode_varint_aux zero (b ∷ tl) n rest hok h =
+    elim (eqb b 1) as (λ eb. eqb b 1 ≡ eb → decode_varint_aux zero (b ∷ tl) ≡ some (n, rest) → Octets rest) [
+      | false ↦ λ e h2. absurd (some-ne-none _ (sym h2 ∙ grind only e))
+      | true ↦ λ e h2.
+          let step : decode_varint_aux zero (b ∷ tl) ≡ some (1, tl) = grind only e in
+          let eq : tl ≡ rest = ap (λ p. p.1) (some_inj.0 (sym step ∙ h2)) in
+          subst Octets eq (λ z hz. hok z (inr hz))
+    ] refl h
+octets-decode_varint_aux (suc rem) (b ∷ tl) n rest hok h =
+    let htl : Octets tl = λ z hz. hok z (inr hz) in
+    elim (ltb b 256) as (λ e1. ltb b 256 ≡ e1 → decode_varint_aux (suc rem) (b ∷ tl) ≡ some (n, rest) → Octets rest) [
+      | false ↦ λ e h2. absurd (some-ne-none _ (sym h2 ∙ grind only e))
+      | true ↦ λ e1 h2.
+          elim (ltb b 128) as (λ e2. ltb b 128 ≡ e2 → decode_varint_aux (suc rem) (b ∷ tl) ≡ some (n, rest) → Octets rest) [
+            | true ↦ λ e2 h3.
+                elim (eqb rem 8) as (λ e3. eqb rem 8 ≡ e3 → decode_varint_aux (suc rem) (b ∷ tl) ≡ some (n, rest) → Octets rest) [
+                  | true ↦ λ e3 h4.
+                      let step : decode_varint_aux (suc rem) (b ∷ tl) ≡ some (b, tl) = grind only (e1, e2, e3) in
+                      let eq : tl ≡ rest = ap (λ p. p.1) (some_inj.0 (sym step ∙ h4)) in
+                      subst Octets eq htl
+                  | false ↦ λ e3 h4.
+                      elim (eqb b 0) as (λ e4. eqb b 0 ≡ e4 → decode_varint_aux (suc rem) (b ∷ tl) ≡ some (n, rest) → Octets rest) [
+                        | true ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, e4)))
+                        | false ↦ λ e4 h5.
+                            let step : decode_varint_aux (suc rem) (b ∷ tl) ≡ some (b, tl) = grind only (e1, e2, e3, e4) in
+                            let eq : tl ≡ rest = ap (λ p. p.1) (some_inj.0 (sym step ∙ h5)) in
+                            subst Octets eq htl
+                      ] refl h4
+                ] refl h3
+            | false ↦ λ e2 h3.
+                elim (decode_varint_aux rem tl) as (λ ov. decode_varint_aux rem tl ≡ ov → decode_varint_aux (suc rem) (b ∷ tl) ≡ some (n, rest) → Octets rest) [
+                  | none ↦ λ ev h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, ev)))
+                  | some p ↦ λ ev h4.
+                      let step : decode_varint_aux (suc rem) (b ∷ tl) ≡ some ((b - 128) + 128 * p.0, p.1) = grind only (e1, e2, ev) in
+                      let eq : p.1 ≡ rest = ap (λ q. q.1) (some_inj.0 (sym step ∙ h4)) in
+                      subst Octets eq (octets-decode_varint_aux rem tl p.0 p.1 htl ev)
+                ] refl h3
+          ] refl h2
+    ] refl h
+
+octets-decode_bytes : (xs payload rest : Key) →
+    Octets xs → decode_bytes xs ≡ some (payload, rest) → Octets payload
+unfolding decode_bytes decode_varint
+octets-decode_bytes xs payload rest hok h =
+    elim (decode_varint_aux 9 xs) as (λ ov. decode_varint_aux 9 xs ≡ ov → decode_bytes xs ≡ some (payload, rest) → Octets payload) [
+      | none ↦ λ ev h2. absurd (some-ne-none _ (sym h2 ∙ grind only ev))
+      | some p ↦ λ ev h2.
+          elim (leb p.0 (length p.1)) as (λ el. leb p.0 (length p.1) ≡ el → decode_bytes xs ≡ some (payload, rest) → Octets payload) [
+            | false ↦ λ el h3. absurd (some-ne-none _ (sym h3 ∙ grind only (ev, el)))
+            | true ↦ λ el h3.
+                let step : decode_bytes xs ≡ some (take p.0 p.1, drop p.0 p.1) = grind only (ev, el) in
+                let eq : take p.0 p.1 ≡ payload = ap (λ q. q.0) (some_inj.0 (sym step ∙ h3)) in
+                subst Octets eq (octets-take p.0 p.1 (octets-decode_varint_aux 9 xs p.0 p.1 hok ev))
+          ] refl h2
+    ] refl h
 
 pub session-handle_query-returns-in_err-requirement-clause-err_step {𝓁} :
     session-handle_query-returns-in_err-requirement-clause-err_step-goal {𝓁}
@@ -114,13 +201,17 @@ session-handle_query-returns-clause-ok_step known _ =
     let hrendered : page_bytes ≡ rendered_page current req =
         subst (λ r. page_bytes ≡ rendered_page current r)
             req_eq vis.rendered in
-    let step0 = step_query st_old rem req rem' page_bytes current complete dec_some hstore hshown hrendered in
+    let ok_in : Octets known.args.input.now =
+        octets-of-each_item known.args.input.now known.ranges.input-items in
+    let oct_req : Octets req =
+        octets-decode_bytes rem req rem' (octets-drop known.args.pos.old known.args.input.now ok_in) dec_some in
+    let step0 = step_query st_old rem req rem' page_bytes current complete dec_some hstore oct_req hshown hrendered in
     let st_expected : SessionState = record {
         store = some current;
         last_archive = st_old.last_archive;
         last_page = some page_bytes;
         last_request = some req;
-        last_selection = st_old.last_selection;
+        last_selection = none;
     } in
     let st_eq : st_expected ≡ st_new =
         (λ i. record {
@@ -128,15 +219,13 @@ session-handle_query-returns-clause-ok_step known _ =
             last_archive = known.args.sess.old.last_archive;
             last_page = some page_bytes;
             last_request = some req;
-            last_selection = known.args.sess.old.last_selection;
+            last_selection = none;
           })
         ∙ ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
             (sym known.end-sess) in
     let step = subst (λ st. StepOk st_old (OP_QUERY ∷ rem) st rem' frame) st_eq step0 in
     let valid_new : ValidState st_new =
-        subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
-            (hstore ∙ ap (λ z. z.store) st_eq)
-            known.requires.valid_state in
+        step_preserves_valid step known.requires.valid_state in
     (frame, out_eq, step, valid_new)
 
 pub session-handle_select-returns-in_err-conditional_only-clause-err_step {𝓁} :
@@ -247,8 +336,38 @@ session-handle_select-returns-clause-ok_step known _ =
               subst (λ p. SelectedCandidate p (enc_archive current) req_bytes cond_only sel) pg_eq
                   (subst (λ f. SelectedCandidate known.as_slice.result.now f req_bytes cond_only sel) fr_eq
                       (subst (λ r. SelectedCandidate known.as_slice.result.now known.as_slice-2.result.now r cond_only sel) rq_eq cand0)) in
+          let v_cur : Valid greedy_law current =
+              subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
+                  hstore known.requires.valid_state.0 in
+          let vp = subst (λ op. elim op [
+              | none ↦ st_old.last_request ≡ none
+              | some pb ↦
+                  (cur_p : Library) × (req_p : Key) × (comp_p : Bool) ×
+                  (st_old.store ≡ some cur_p) ×
+                  (st_old.last_request ≡ some req_p) ×
+                  Octets req_p ×
+                  Shown greedy_law greedy_codec greedy_view cur_p req_p
+                      (greedy_codec.query req_p)
+                      (greedy_report_bytes pb) pb comp_p ×
+                  (pb ≡ rendered_page cur_p req_p)
+            ]) hpage known.requires.valid_state.1 in
+          let cur_eq : vp.0 ≡ current = some_inj.0 (sym vp.3 ∙ hstore) in
+          let req_eq : vp.1 ≡ req_bytes = some_inj.0 (sym vp.4 ∙ hreq) in
+          let oct_req : Octets req_bytes = subst Octets req_eq vp.5 in
+          let hshown : Shown greedy_law greedy_codec greedy_view current req_bytes
+              (greedy_codec.query req_bytes)
+              (greedy_report_bytes page_bytes) page_bytes vp.2 =
+              subst (λ r. Shown greedy_law greedy_codec greedy_view current r
+                  (greedy_codec.query r) (greedy_report_bytes page_bytes) page_bytes vp.2) req_eq
+                  (subst (λ l. Shown greedy_law greedy_codec greedy_view l vp.1
+                      (greedy_codec.query vp.1) (greedy_report_bytes page_bytes) page_bytes vp.2) cur_eq vp.6) in
+          let hrend : page_bytes ≡ rendered_page current req_bytes =
+              vp.7 ∙ (λ i. rendered_page (cur_eq i) (req_eq i)) in
+          let sf : SelectedFromPage current req_bytes page_bytes sel =
+              selected_candidate_visible_and_bound current req_bytes page_bytes vp.2 cond_only sel
+                  v_cur oct_req hshown hrend cand in
           let step0 = step_select_some st_old rem rem' page_bytes req_bytes sel current cond_only
-              ok_k hstore hpage hreq spec_some cand in
+              ok_k hstore hpage hreq spec_some cand sf in
           let st_expected : SessionState = record {
               store = some current;
               last_archive = st_old.last_archive;
@@ -268,9 +387,7 @@ session-handle_select-returns-clause-ok_step known _ =
                   (sym known.end-sess) in
           let step = subst (λ st. StepOk st_old (OP_SELECT ∷ rem) st rem' frame) st_eq step0 in
           let valid_new : ValidState st_new =
-              subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
-                  (hstore ∙ ap (λ z. z.store) st_eq)
-                  known.requires.valid_state in
+              step_preserves_valid step known.requires.valid_state in
           (frame, out_eq, step, valid_new)
       | inr way ↦
           let frame = encode_frame OP_SELECT 0 [] in
@@ -305,9 +422,7 @@ session-handle_select-returns-clause-ok_step known _ =
                   (sym known.end-sess) in
           let step = subst (λ st. StepOk st_old (OP_SELECT ∷ rem) st rem' frame) st_eq step0 in
           let valid_new : ValidState st_new =
-              subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
-                  (hstore ∙ ap (λ z. z.store) st_eq)
-                  known.requires.valid_state in
+              step_preserves_valid step known.requires.valid_state in
           (frame, out_eq, step, valid_new)
     ]
 
@@ -414,33 +529,39 @@ session-handle_bind_exec-returns-clause-ok_step known _ =
         ap (λ s. (state_of_fields s known.args.sess.old.last_archive
             known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
             known.in-Some.is in
-    let run_eq : known.run_selection.result ≡ run_selection_spec current sel_bytes env_bytes exec_input =
-        known.run_selection.ensures.value
-        ∙ (λ i. run_selection_spec current (known.as_slice.ensures.value i)
-            (known.as_slice-2.ensures.value i) (known.as_slice-3.ensures.value i)) in
-    let run_inv : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input known.run_selection.result =
-        subst (λ s. Invoked greedy_law greedy_codec current s env_bytes exec_input known.run_selection.result)
+    let v_cur : Valid greedy_law current =
+        subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
+            hstore known.requires.valid_state.0 in
+    let ok_in : Octets known.args.input.now =
+        octets-of-each_item known.args.input.now known.ranges.input-items in
+    let ok_env : Octets env_bytes =
+        octets-decode_bytes r1 env_bytes r2 (octets-drop known.borrow-read_sel_source.new known.args.input.now ok_in) dec_env in
+    let out_opt = known.bind_and_invoke-output.result.output in
+    let run_inv : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input out_opt =
+        subst (λ s. Invoked greedy_law greedy_codec current s env_bytes exec_input out_opt)
             known.as_slice.ensures.value
-            (subst (λ e. Invoked greedy_law greedy_codec current known.as_slice.result.now e exec_input known.run_selection.result)
+            (subst (λ e. Invoked greedy_law greedy_codec current known.as_slice.result.now e exec_input out_opt)
                 known.as_slice-2.ensures.value
-                (subst (λ inp. Invoked greedy_law greedy_codec current known.as_slice.result.now known.as_slice-2.result.now inp known.run_selection.result)
-                    known.as_slice-3.ensures.value known.run_selection.ensures.invoked)) in
+                (subst (λ inp. Invoked greedy_law greedy_codec current known.as_slice.result.now known.as_slice-2.result.now inp out_opt)
+                    known.as_slice-3.ensures.value known.bind_and_invoke-output.ensures.invocation.invoked)) in
+    let run_eq : out_opt ≡ run_selection_spec current sel_bytes env_bytes exec_input =
+        invoked_eq_run_selection_spec current v_cur sel_bytes env_bytes exec_input ok_env out_opt run_inv in
     let st_eq : st_old ≡ st_new =
         ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
             (sym known.end-sess) in
     let valid_new : ValidState st_new = subst ValidState st_eq known.requires.valid_state in
-    elim known.match-run_selection.branch [
+    elim known.match-output.branch [
       | inl way ↦
-          let code = way.in-Some-run_selection.field-0 in
+          let code = way.in-Some-output.field-0 in
           let frame = encode_frame OP_BIND_EXEC 1 code in
           let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
               way.emit_frame.ensures.value
               ∙ ap (λ c. known.args.out.old ++ encode_frame 6 1 c) way.as_slice-in-Some.ensures.value in
           let spec_some : run_selection_spec current sel_bytes env_bytes exec_input ≡ some code =
-              sym run_eq ∙ way.in-Some-run_selection.is in
+              sym run_eq ∙ way.in-Some-output.is in
           let inv_some : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) =
               subst (Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input)
-                  way.in-Some-run_selection.is run_inv in
+                  way.in-Some-output.is run_inv in
           let step0 = step_bind_exec_some st_old rem sel_bytes r1 env_bytes r2 exec_input rem' code current
               ok_sel dec_env ok_inp hstore spec_some inv_some in
           let step = subst (λ st. StepOk st_old (OP_BIND_EXEC ∷ rem) st rem' frame) st_eq step0 in
@@ -450,10 +571,10 @@ session-handle_bind_exec-returns-clause-ok_step known _ =
           let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
               way.emit_frame-in-None.ensures.value in
           let spec_none : run_selection_spec current sel_bytes env_bytes exec_input ≡ none =
-              sym run_eq ∙ way.in-None-run_selection.is in
+              sym run_eq ∙ way.in-None-output.is in
           let inv_none : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input none =
               subst (Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input)
-                  way.in-None-run_selection.is run_inv in
+                  way.in-None-output.is run_inv in
           let step0 = step_bind_exec_none st_old rem sel_bytes r1 env_bytes r2 exec_input rem' current
               ok_sel dec_env ok_inp hstore spec_none inv_none in
           let step = subst (λ st. StepOk st_old (OP_BIND_EXEC ∷ rem) st rem' frame) st_eq step0 in
