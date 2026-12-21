@@ -1,0 +1,88 @@
+from Prim.Native.Nat use max, suc, zero, ℕ
+from Rattle.entry.specs.Closure use Scope, permits
+from Rattle.entry.specs.Cut use every, wires
+from Rattle.entry.specs.Logic use has, rows
+from Rattle.entry.specs.Match use Instance, first, keep
+from Rattle.entry.specs.Model use Atom, Graph, Library, Nums, Operation, Rule, at, member
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub output : Atom → ℕ
+output a = at a.ports 0
+
+abbrev pub inputs : Atom → Nums
+inputs a = elim a.ports [ [] ↦ [] | _ ∷ rest ↦ rest ]
+
+abbrev pub outputs : Graph → Nums
+outputs g = map output g
+
+abbrev pub distinct : Nums → Bool
+distinct [] = true
+distinct (x ∷ xs) = not (member x xs) && distinct xs
+
+abbrev pub contains : Nums → Nums → Bool
+contains xs ys = every (λ i. member i xs) ys
+
+abbrev pub remove : Graph → Graph → Graph
+remove g used = keep (λ a. not (has used a)) g
+
+abbrev pub ready : Nums → Atom → Bool
+ready seen a = contains seen (inputs a)
+
+abbrev pub order : ℕ → Nums → Graph → Option Graph
+order _ _ [] = some []
+order zero seen (_ ∷ _) = none
+order (suc n) seen (x ∷ xs) =
+    let g = x ∷ xs in
+    elim (first (ready seen) g) [
+      | none ↦ none
+      | some a ↦ elim (order n (output a ∷ seen) (remove g [ a ])) [
+        | none ↦ none
+        | some rest ↦ some (a ∷ rest)
+      ]
+    ]
+
+abbrev pub symbol : Library → ℕ → Option Operation
+symbol lib k = first (λ op. eqb op.key k) lib.operations
+
+abbrev pub word : ℕ → Bool
+word n = ltb n 18446744073709551616
+
+abbrev pub wellFormed : Library → Atom → Bool
+wellFormed lib a = elim (symbol lib a.key) [
+  | none ↦ false
+  | some op ↦ eqb (length a.ports) (suc op.arity) && every word a.args && op.accepts a.args
+]
+
+abbrev pub valid : Library → Nums → Graph → Bool
+valid lib visible g =
+    let labels = 0 ∷ outputs g in
+    distinct labels
+    && contains labels visible
+    && every (wellFormed lib) g
+    && elim (order (length g) [ 0 ] g) [ none ↦ false | some _ ↦ true ]
+
+abbrev pub runnable : Library → Scope → Atom → Bool
+runnable lib scope a = elim (symbol lib a.key) [
+  | none ↦ false
+  | some op ↦ op.executable && permits scope op.rights
+]
+
+abbrev pub required : Library → Atom → Nums
+required lib a = elim (symbol lib a.key) [ none ↦ [] | some op ↦ op.rights ]
+
+abbrev pub high : Nums → ℕ
+high [] = 0
+high (x ∷ xs) = max x (high xs)
+
+abbrev pub splice : Graph → Rule → Instance → Graph
+splice g r u = remove g (rows u.bs u.p r.before) ++ rows u.bs u.p r.after
+
+abbrev pub endpoints : Rule → Instance → Nums
+endpoints r u = outputs (rows u.bs u.p r.before)
+
+abbrev pub largest : Graph → ℕ
+largest g = suc (high (wires g))

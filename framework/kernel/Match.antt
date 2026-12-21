@@ -1,0 +1,110 @@
+from Prim.Native.Nat use suc, ℕ
+from Rattle.entry.specs.Logic use Bindings, read
+from Rattle.entry.specs.Model use
+    Arg, Atom, Domain, Entry, Graph, Nums, Pattern, choices, inferred, lit, member, openFrom, var
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub concatMap {ℓ} : {A B : Type ℓ} → (A → List B) → List A → List B
+concatMap f [] = []
+concatMap f (x ∷ xs) = f x ++ concatMap f xs
+
+abbrev pub keep {ℓ} : {A : Type ℓ} → (A → Bool) → List A → List A
+keep f [] = []
+keep f (x ∷ xs) = cond (f x) [ x ] [] ++ keep f xs
+
+abbrev pub unique : Nums → Nums
+unique [] = []
+unique (x ∷ xs) = cond (member x xs) [] [ x ] ++ unique xs
+
+abbrev pub first {ℓ} : {A : Type ℓ} → (A → Bool) → List A → Option A
+first test [] = none
+first test (x ∷ xs) = cond (test x) (some x) (first test xs)
+
+abbrev pub singleton {ℓ} : {A : Type ℓ} → Option A → List A
+singleton none = []
+singleton (some x) = [ x ]
+
+abbrev pub bind : Bindings → ℕ → ℕ → Option Bindings
+bind env i v = elim (read env i) [
+  | none ↦ some ((i, v) ∷ env)
+  | some old ↦ cond (eqb v old) (some env) none
+]
+
+abbrev pub matchArg : Bindings → Arg → ℕ → Option Bindings
+matchArg env (lit x) v = cond (eqb x v) (some env) none
+matchArg env (var i) v = bind env i v
+
+abbrev pub unify : Bindings → List Arg → Nums → Option Bindings
+unify env [] [] = some env
+unify env [] (_ ∷ _) = none
+unify env (_ ∷ _) [] = none
+unify env (a ∷ more) (v ∷ vs) = elim (matchArg env a v) [
+  | none ↦ none
+  | some ext ↦ unify ext more vs
+]
+
+pub record Match : Type 0 where
+  pub params : Bindings
+  pub links : Bindings
+
+abbrev pub empty : Match
+empty = record { params = []; links = [] }
+
+abbrev pub fit : Pattern → Atom → Match → Option Match
+fit p a m = elim (unify m.params (p.head ∷ p.args) (a.key ∷ a.args)) [
+  | none ↦ none
+  | some ps ↦ elim (unify m.links (map var p.ports) a.ports) [
+    | none ↦ none
+    | some ws ↦ some record { params = ps; links = ws }
+  ]
+]
+
+abbrev pub matches : Graph → List Pattern → Match → List Match
+matches g [] m = [ m ]
+matches g (p ∷ ps) m =
+    concatMap (λ a. elim (fit p a m) [ none ↦ [] | some next ↦ matches g ps next ]) g
+
+abbrev pub fits : Domain → ℕ → Bool
+fits inferred _ = true
+fits (openFrom _) _ = true
+fits (choices ns) n = member n ns
+
+abbrev pub candidates : Domain → Nums → Option ℕ → Nums
+candidates d hints (some v) = cond (fits d v) [ v ] []
+candidates inferred hints none = []
+candidates (openFrom d) hints none = unique (d ∷ hints)
+candidates (choices ns) hints none = ns
+
+abbrev pub product : List Domain → Bindings → Nums → ℕ → List Nums
+product [] bs hints n = [ [] ]
+product (d ∷ ds) bs hints n =
+    let tail = product ds bs hints (suc n) in
+    concatMap (λ v. map (λ rest. v ∷ rest) tail) (candidates d hints (read bs n))
+
+abbrev pub finite : Domain → Bool
+finite (openFrom _) = false
+finite _ = true
+
+abbrev pub allocate : Nums → ℕ → Bindings
+allocate [] n = []
+allocate (x ∷ xs) n = (x, n) ∷ allocate xs (suc n)
+
+pub record Instance : Type 0 where
+  pub id : ℕ
+  pub p : Nums
+  pub bs : Bindings
+
+abbrev pub ground : Entry → Nums → Bindings → Match → List Instance
+ground e hints extra m =
+    let links = extra ++ m.links in
+    map (λ p. record { id = e.id; p = p; bs = links }) (product e.rule.params m.params hints 0)
+
+abbrev pub offers : Entry → Graph → Nums → ℕ → List Instance
+offers e g hints next =
+    concatMap (ground e hints (allocate e.rule.fresh next)) (matches g e.rule.before empty)
+
+abbrev pub instances : Entry → Graph → Nums → List Instance
+instances e g hints = concatMap (ground e hints []) (matches g (e.rule.after ++ e.rule.needs) empty)

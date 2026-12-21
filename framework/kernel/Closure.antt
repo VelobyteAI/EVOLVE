@@ -1,0 +1,102 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.entry.specs.Cut use Enabled, every, infer
+from Rattle.entry.specs.Logic use Consequence, covers, has, rows, same
+from Rattle.entry.specs.Match use
+    Instance, concatMap, empty, fit, ground, instances, keep, singleton
+from Rattle.entry.specs.Model use Atom, Entry, Graph, Nums, Rule, Sound, Verified, World, member
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub decide : (b : Bool) → Option (b ≡ true)
+decide true = some refl
+decide false = none
+
+pub record Scope : Type 0 where
+  pub hints : Nums
+  pub grants : Nums
+  pub rounds : ℕ
+
+abbrev pub permits : Scope → Nums → Bool
+permits scope rights = every (λ r. member r scope.grants) rights
+
+pub record Evidence (w : World) (src : Graph) : Type 0 where
+  pub known : Graph
+  pub proof : Consequence w src known
+  pub used : List Instance
+
+abbrev pub premise : (w : World) (g : Graph) → Evidence w g
+premise w g = record { known = g; proof = λ _ h. h; used = [] }
+
+abbrev pub add :
+    (w : World) (g : Graph) (r : Rule) → Sound w r → Evidence w g → Instance → Evidence w g
+add w g r sound state u =
+    let new = rows u.bs u.p r.before in
+    elim (decide (Enabled state.known r u.p u.bs)) [
+      | none ↦ state
+      | some ok ↦ cond (covers state.known new) state record {
+        known = new ++ state.known;
+        proof = λ s h. infer w state.known r u.p u.bs sound ok s (state.proof s h);
+        used = u ∷ state.used;
+      }
+    ]
+
+abbrev pub extend :
+    (w : World) (g : Graph) (r : Rule) → Sound w r → Evidence w g → List Instance → Evidence w g
+extend w g r sound state [] = state
+extend w g r sound state (u ∷ rest) = extend w g r sound (add w g r sound state u) rest
+
+abbrev pub sweep : (w : World) (g : Graph)
+    → Scope
+    → (es : List Entry) → Verified w es
+    → Evidence w g
+    → Evidence w g
+sweep w g scope [] valid state = state
+sweep w g scope (e ∷ es) valid state =
+    let active = same e.rule.hide [] && permits scope e.rule.rights in
+    let more = cond active (instances e state.known scope.hints) [] in
+    sweep w g scope es valid.1 (extend w g e.rule valid.0 state more)
+
+pub record Closure (w : World) (g : Graph) : Type 0 where
+  pub evidence : Evidence w g
+  pub stable : Bool
+
+abbrev pub closeFrom : (w : World) (g : Graph)
+    → Scope
+    → (es : List Entry) → Verified w es
+    → ℕ
+    → Evidence w g
+    → Closure w g
+closeFrom w g scope es valid zero state = record { evidence = state; stable = false }
+closeFrom w g scope es valid (suc n) state =
+    let next = sweep w g scope es valid state in
+    cond (eqb (length next.used) (length state.used)) record { evidence = next; stable = true }
+      (closeFrom w g scope es valid n next)
+
+abbrev pub close : (w : World) (g : Graph) → Scope → (es : List Entry) → Verified w es → Closure w g
+close w g scope es valid = closeFrom w g scope es valid scope.rounds (premise w g)
+
+pub record Reason : Type 0 where
+  pub instance : Instance
+  pub missing : Graph
+  pub guarded : Bool
+  pub granted : Bool
+
+abbrev pub missing : Graph → Graph → Graph
+missing known need = keep (λ a. not (has known a)) need
+
+abbrev pub explain : Scope → Graph → Atom → Entry → List Reason
+explain scope known goal e =
+    let matchesOne = concatMap (λ p. singleton (fit p goal empty)) e.rule.before in
+    let possible = concatMap (ground e scope.hints []) matchesOne in
+    map
+      (λ u. record {
+        instance = u;
+        missing = missing known (rows u.bs u.p (e.rule.needs ++ e.rule.after));
+        guarded = e.rule.guard u.p;
+        granted = permits scope e.rule.rights;
+      })
+      possible

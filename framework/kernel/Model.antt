@@ -1,0 +1,140 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from native.List use get_or
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], map, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Nums : Type 0
+Nums = List ℕ
+
+abbrev pub Value : Type 0
+Value = List ℕ
+
+abbrev pub State : Type 0
+State = ℕ → Value
+
+abbrev pub Law : Type 1
+Law = Nums → List Value → Type 0
+
+abbrev pub World : Type 1
+World = ℕ → Law
+
+pub record Atom : Type 0 where
+  pub key : ℕ
+  pub args : Nums
+  pub ports : Nums
+
+abbrev pub atom : ℕ → Nums → Nums → Atom
+atom k a w = record { key = k; args = a; ports = w }
+
+abbrev pub Graph : Type 0
+Graph = List Atom
+
+abbrev pub Holds : World → State → Atom → Type 0
+Holds world s a = world a.key a.args (map s a.ports)
+
+abbrev pub All : World → State → Graph → Type 0
+All world s [] = Unit {0}
+All world s (a ∷ rest) = Holds world s a × All world s rest
+
+abbrev pub member : ℕ → Nums → Bool
+member x [] = false
+member x (y ∷ ys) = eqb x y || member x ys
+
+abbrev pub at : Nums → ℕ → ℕ
+at ns i = get_or ns i 0
+
+pub data Arg : Type 0 where
+  lit : ℕ → Arg
+  var : ℕ → Arg
+
+abbrev pub eval : Nums → Arg → ℕ
+eval ns (lit n) = n
+eval ns (var i) = at ns i
+
+pub record Pattern : Type 0 where
+  pub head : Arg
+  pub args : List Arg
+  pub ports : Nums
+
+abbrev pub pat : ℕ → List Arg → Nums → Pattern
+pat k a w = record { head = lit k; args = a; ports = w }
+
+abbrev pub instantiate : Nums → Pattern → Atom
+instantiate p a = atom (eval p a.head) (map (eval p) a.args) a.ports
+
+pub data Domain : Type 0 where
+  choices : Nums → Domain
+  openFrom : ℕ → Domain
+  inferred : Domain
+
+pub record Rule : Type 0 where
+  pub params : List Domain
+  pub guard : Nums → Bool
+  pub needs : List Pattern
+  pub before : List Pattern
+  pub after : List Pattern
+  pub hide : Nums
+  pub fresh : Nums
+  pub rights : Nums
+
+abbrev pub always : Nums → Bool
+always _ = true
+
+abbrev pub implies : List Pattern → List Pattern → Rule
+implies premises conclusions = record {
+  params = [];
+  guard = always;
+  needs = premises;
+  before = conclusions;
+  after = [];
+  hide = [];
+  fresh = [];
+  rights = [];
+}
+
+abbrev pub replace : List Pattern → List Pattern → Rule
+replace old new = record (implies [] old) { after = new }
+
+abbrev pub patch : Nums → State → State → State
+patch hidden extra env i = cond (member i hidden) (extra i) (env i)
+
+abbrev pub Result : World → Rule → Nums → State → Type 0
+Result w r p s = (old : State) × All w (patch r.hide old s) (map (instantiate p) r.before)
+
+abbrev pub Sound : World → Rule → Type 0
+Sound w r =
+    (p : Nums) (s : State)
+    → r.guard p ≡ true
+    → All w s (map (instantiate p) r.needs)
+    → All w s (map (instantiate p) r.after)
+    → Result w r p s
+
+abbrev pub Valuation : Graph → World → Type 0
+Valuation g w = (s : State) × All w s g
+
+abbrev pub Refines : World → Nums → Graph → Graph → Type 0
+Refines w visible old new =
+    (s : State)
+    → All w s new
+    → (t : State) × All w t old × ((i : ℕ) → member i visible ≡ true → t i ≡ s i)
+
+pub record Operation : Type 0 where
+  pub key : ℕ
+  pub arity : ℕ
+  pub accepts : Nums → Bool
+  pub executable : Bool
+  pub rights : Nums
+
+pub record Entry : Type 0 where
+  pub id : ℕ
+  pub rule : Rule
+
+pub record Library : Type 0 where
+  pub operations : List Operation
+  pub rules : List Entry
+
+abbrev pub Verified : World → List Entry → Type 0
+Verified w [] = Unit {0}
+Verified w (e ∷ es) = Sound w e.rule × Verified w es

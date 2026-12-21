@@ -1,0 +1,140 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.entry.specs.Closure use Scope, close, decide, missing, permits
+from Rattle.entry.specs.Cut use Legal, cut, every
+from Rattle.entry.specs.Logic use Bindings, identity, rows, same, transitive
+from Rattle.entry.specs.Match use Instance, concatMap, keep, offers, singleton
+from Rattle.entry.specs.Model use
+    Entry, Graph, Library, Nums, Refines, Sound, Verified, World, at, member
+from Rattle.entry.specs.Network use endpoints, largest, runnable, splice, valid
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub record Search (w : World) : Type 0 where
+  pub lib : Library
+  pub checked : Verified w lib.rules
+  pub scope : Scope
+  pub visible : Nums
+  pub root : Graph
+
+pub record Step : Type 0 where
+  pub choice : Instance
+  pub sites : Nums
+  pub support : List Instance
+
+pub record Plan (w : World) (q : Search w) : Type 0 where
+  pub graph : Graph
+  pub steps : List Step
+  pub next : ℕ
+  pub preserves : Refines w q.visible q.root graph
+
+abbrev pub initial : (w : World) (q : Search w) → Plan w q
+initial w q = record {
+  graph = q.root;
+  steps = [];
+  next = largest q.root;
+  preserves = identity w q.visible q.root;
+}
+
+pub record Opportunity (w : World) (q : Search w) : Type 0 where
+  pub step : Step
+  pub produced : Graph
+  pub need : Graph
+  pub absent : Graph
+  pub guard : Bool
+  pub connected : Bool
+  pub granted : Bool
+  pub saturated : Bool
+  pub selected : Option (Plan w q)
+
+abbrev pub inspect : (w : World) (q : Search w) (src : Plan w q) (e : Entry)
+    → Sound w e.rule
+    → Instance
+    → Opportunity w q
+inspect w q src e sound u =
+    let dst = splice src.graph e.rule u in
+    let facts = close w dst q.scope q.lib.rules q.checked in
+    let ev = facts.evidence in
+    let granted = permits q.scope e.rule.rights in
+    let need = rows u.bs u.p e.rule.needs in
+    let step : Step = record { choice = u; sites = endpoints e.rule u; support = ev.used } in
+    let connected = valid q.lib q.visible dst in
+    let legal = Legal q.visible src.graph dst ev.known e.rule u.p u.bs in
+    let selection : Option (Plan w q) =
+      cond (connected && granted)
+        (elim (decide legal) [
+          | none ↦ none
+          | some ok ↦ some record {
+            graph = dst;
+            steps = src.steps ++ [ step ];
+            next = src.next + length e.rule.fresh;
+            preserves =
+                transitive w q.visible q.root src.graph dst src.preserves
+                  (cut w q.visible src.graph dst ev.known e.rule u.p u.bs sound ev.proof ok);
+          }
+        ])
+        none in
+    record {
+      step = step;
+      produced = rows u.bs u.p e.rule.after;
+      need = need;
+      absent = missing ev.known need;
+      guard = e.rule.guard u.p;
+      connected = connected;
+      granted = granted;
+      saturated = facts.stable;
+      selected = selection;
+    }
+
+pub record Request : Type 0 where
+  pub ids : Nums
+  pub sites : Nums
+  pub locks : Bindings
+
+abbrev pub any : Request
+any = record { ids = []; sites = []; locks = [] }
+
+abbrev pub wanted : Request → Entry → Instance → Bool
+wanted request e u =
+    (same request.sites [] || same request.sites (endpoints e.rule u))
+    && every (λ item. ltb item.0 (length u.p) && eqb (at u.p item.0) item.1) request.locks
+
+abbrev pub propose : Scope → Graph → ℕ → Request → Entry → List Instance
+propose scope g next request e =
+    let hints = scope.hints ++ map (λ b. b.1) request.locks in
+    cond ((same request.ids [] || member e.id request.ids) && not (eqb (length e.rule.after) 0))
+      (keep (wanted request e) (offers e g hints next)) []
+
+abbrev pub scan : (w : World) (q : Search w)
+    → Plan w q
+    → Request
+    → (es : List Entry) → Verified w es
+    → List (Opportunity w q)
+scan w q src req [] checked = []
+scan w q src req (e ∷ es) checked =
+    map (inspect w q src e checked.0) (propose q.scope src.graph src.next req e)
+    ++ scan w q src req es checked.1
+
+abbrev pub discover : (w : World) (q : Search w) → Plan w q → Request → List (Opportunity w q)
+discover w q src req = scan w q src req q.lib.rules q.checked
+
+abbrev pub advance : (w : World) (q : Search w) → Plan w q → Request → List (Plan w q)
+advance w q src req = concatMap (λ o. singleton o.selected) (discover w q src req)
+
+abbrev pub replay : (w : World) (q : Search w) → List Request → Plan w q → List (Plan w q)
+replay w q [] src = [ src ]
+replay w q (req ∷ rest) src = concatMap (replay w q rest) (advance w q src req)
+
+abbrev pub combinations : (w : World) (q : Search w) → List Request → List (Plan w q)
+combinations w q requests =
+    cond (valid q.lib q.visible q.root) (replay w q requests (initial w q)) []
+
+abbrev pub complete : (w : World) (q : Search w) → Plan w q → Bool
+complete w q plan = every (runnable q.lib q.scope) plan.graph
+
+abbrev pub realize : (w : World) (q : Search w) → ℕ → Plan w q → List (Plan w q)
+realize w q zero src = cond (complete w q src) [ src ] []
+realize w q (suc n) src =
+    cond (complete w q src) [ src ] (concatMap (realize w q n) (advance w q src any))

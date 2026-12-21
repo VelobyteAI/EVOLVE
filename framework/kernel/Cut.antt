@@ -1,0 +1,138 @@
+from Prim.Native.Nat use ℕ
+from Rattle.entry.specs.Logic use
+    Bindings, Consequence, covers, join, pull, pull-all, push-all, read, resolve, rows, same, weaken
+from Rattle.entry.specs.Model use
+    All, Graph, Nums, Refines, Rule, Sound, State, World, instantiate, member, patch
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev pub every {ℓ} : {A : Type ℓ} → (A → Bool) → List A → Bool
+every test [] = true
+every test (x ∷ xs) = test x && every test xs
+
+abbrev pub wires : Graph → Nums
+wires [] = []
+wires (a ∷ g) = a.ports ++ wires g
+
+abbrev pub inverse : Bindings → Nums → Bindings
+inverse bs ns = map (λ n. (resolve bs n, n)) ns
+
+abbrev pub restored : Bindings → State → State → State
+restored rev old s i = elim (read rev i) [ none ↦ s i | some n ↦ old n ]
+
+abbrev pub unchanged : Bindings → ℕ → Bool
+unchanged rev i = elim (read rev i) [ none ↦ true | some _ ↦ false ]
+
+abbrev pub aligned : Bindings → Nums → ℕ → Bool
+aligned bs hide n = elim (read (inverse bs hide) (resolve bs n)) [
+  | none ↦ not (member n hide)
+  | some m ↦ member n hide && eqb n m
+]
+
+abbrev pub Agree : State → State → Nums → Type 0
+Agree s t ns = (n : ℕ) → member n ns ≡ true → s n ≡ t n
+
+pub under : (condition : ℕ → Bool) (ns : Nums)
+    → every condition ns ≡ true
+    → (n : ℕ) → member n ns ≡ true
+    → condition n ≡ true
+under condition [] ok n h = absurd grind_qf
+under condition (x ∷ xs) ok n h =
+    let split : (n ≡ x) ⊎ (member n xs ≡ true) = grind_qf in
+    elim split [ inl here ↦ grind_qf | inr later ↦ under condition xs grind_qf n later ]
+
+unchanged-at :
+    (rev : Bindings) (old s : State) (i : ℕ) → unchanged rev i ≡ true → restored rev old s i ≡ s i
+unchanged-at rev old s i h = grind_qf
+
+aligned-at : (bs : Bindings) (hide : Nums) (old s : State) (i : ℕ)
+    → aligned bs hide i ≡ true
+    → patch hide old (pull bs s) i ≡ pull bs (restored (inverse bs hide) old s) i
+aligned-at bs hide old s i h = grind_qf
+
+pub stable : (rev : Bindings) (old s : State) (ns : Nums)
+    → every (unchanged rev) ns ≡ true
+    → Agree (restored rev old s) s ns
+stable rev old s ns ok i h = unchanged-at rev old s i (under (unchanged rev) ns ok i h)
+
+in-first : (xs ys : Nums) (n : ℕ) → member n xs ≡ true → member n (xs ++ ys) ≡ true
+in-first [] ys n h = absurd grind_qf
+in-first (x ∷ xs) ys n h = grind_qf λ (k : member n xs ≡ true). in-first xs ys n k
+
+in-second : (xs ys : Nums) (n : ℕ) → member n ys ≡ true → member n (xs ++ ys) ≡ true
+in-second [] ys n h = h
+in-second (x ∷ xs) ys n h = grind_qf (in-second xs ys n h)
+
+same-values : (s t : State) (ns : Nums) → Agree s t ns → map s ns ≡ map t ns
+same-values s t [] h = refl
+same-values s t (x ∷ xs) h =
+    let first = h x grind_qf in
+    let rest = same-values s t xs λ i hi. h i grind_qf in λ i. first i ∷ rest i
+
+pub transport : (w : World) (s t : State) (g : Graph) → Agree s t (wires g) → All w s g → All w t g
+transport w s t [] h p = tt
+transport w s t (a ∷ g) h p =
+    let first = same-values s t a.ports λ i hi. h i (in-first a.ports (wires g) i hi) in
+    let rest : Agree s t (wires g) = λ i hi. h i (in-second a.ports (wires g) i hi) in
+    (subst (w a.key a.args) first p.0, transport w s t g rest p.1)
+
+abbrev pub Legal : Nums → Graph → Graph → Graph → Rule → Nums → Bindings → Bool
+Legal visible src dst known r p bs =
+    let rev = inverse bs r.hide in
+    r.guard p
+    && covers known (rows bs p r.needs)
+    && covers dst (rows bs p r.after)
+    && every (aligned bs r.hide) (wires (map (instantiate p) r.before))
+    && every (unchanged rev) visible
+    && every (unchanged rev) (wires dst)
+    && covers (rows bs p r.before ++ dst) src
+
+pub cut : (w : World) (visible : Nums) (src dst known : Graph) (r : Rule) (p : Nums) (bs : Bindings)
+    → Sound w r
+    → Consequence w dst known
+    → Legal visible src dst known r p bs ≡ true
+    → Refines w visible src dst
+cut w visible src dst known r p bs sound derive ok s h =
+    let rev = inverse bs r.hide in
+    let before = map (instantiate p) r.before in
+    let pre =
+      pull-all w bs s (map (instantiate p) r.needs)
+        (weaken w known (rows bs p r.needs) grind_qf s (derive s h)) in
+    let post =
+      pull-all w bs s (map (instantiate p) r.after)
+        (weaken w dst (rows bs p r.after) grind_qf s h) in
+    let result = sound p (pull bs s) grind_qf pre post in
+    let prior = restored rev result.0 s in
+    let related : Agree (patch r.hide result.0 (pull bs s)) (pull bs prior) (wires before) = λ i hi.
+      aligned-at bs r.hide result.0 s i (under (aligned bs r.hide) (wires before) grind_qf i hi) in
+    let local =
+      transport w (patch r.hide result.0 (pull bs s)) (pull bs prior) before related result.1 in
+    let context =
+      transport w s prior dst (λ i hi. sym (stable rev result.0 s (wires dst) grind_qf i hi)) h in
+    let all = join w prior (rows bs p r.before) dst (push-all w bs prior before local) context in
+    (prior, weaken w (rows bs p r.before ++ dst) src grind_qf prior all,
+      stable rev result.0 s visible grind_qf)
+
+abbrev pub Enabled : Graph → Rule → Nums → Bindings → Bool
+Enabled g r p bs =
+    same r.hide [] && r.guard p && covers g (rows bs p r.needs) && covers g (rows bs p r.after)
+
+pub infer : (w : World) (g : Graph) (r : Rule) (p : Nums) (bs : Bindings)
+    → Sound w r
+    → Enabled g r p bs ≡ true
+    → Consequence w g (rows bs p r.before ++ g)
+infer w g r p bs sound ok s h =
+    let pre =
+      pull-all w bs s (map (instantiate p) r.needs) (weaken w g (rows bs p r.needs) grind_qf s h) in
+    let post =
+      pull-all w bs s (map (instantiate p) r.after) (weaken w g (rows bs p r.after) grind_qf s h) in
+    let result = sound p (pull bs s) grind_qf pre post in
+    let hidden : r.hide ≡ [] = Rattle.entry.specs.Logic.same-iff r.hide [] grind_qf in
+    let local =
+      subst (λ ns. All w (patch ns result.0 (pull bs s)) (map (instantiate p) r.before)) hidden
+        result.1 in
+    join w s (rows bs p r.before) g (push-all w bs s (map (instantiate p) r.before) local) h

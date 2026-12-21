@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ
+from Rattle.entry.specs.Match use concatMap, keep
+from Rattle.entry.specs.Model use All, Graph, Nums, State, Value, World, member
+from Rattle.entry.specs.Select use Plan, Request, Search, combinations, complete, realize
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌∙◌, ◌≡◌
+
+pub record Intent : Type 0 where
+  pub actions : List Request
+  pub accepts : List Nums → Bool
+  pub depth : ℕ
+  pub outputWire : ℕ
+  pub ask : Request
+  pub goals : Graph
+
+abbrev pub family : (w : World) (q : Search w) → Intent → List (Plan w q)
+family w q intent =
+    keep (λ plan. intent.accepts (map (λ s. s.choice.p) plan.steps))
+      (combinations w q intent.actions)
+
+abbrev pub builds : (w : World) (q : Search w) → Intent → List (Plan w q)
+builds w q intent = concatMap (realize w q intent.depth) (family w q intent)
+
+abbrev pub head {ℓ} : {A : Type ℓ} → List A → Option A
+head [] = none
+head (x ∷ _) = some x
+
+abbrev pub present {ℓ} : {A : Type ℓ} → Option A → Bool
+present none = false
+present (some _) = true
+
+abbrev pub extract {ℓ} : {A : Type ℓ} (o : Option A) → present o ≡ true → A
+extract none h = absurd (false≢true h)
+extract (some a) _ = a
+
+abbrev pub selected : (w : World) (q : Search w) → Intent → Option (Plan w q)
+selected w q intent = head (builds w q intent)
+
+abbrev pub Observes : World → Graph → ℕ → Value → Value → Type 0
+Observes w g out input result = (s : State) × All w s g × (s 0 ≡ input) × (s out ≡ result)
+
+abbrev pub Delivers : (w : World) (q : Search w) → Intent → Value → Value → Type 0
+Delivers w q intent input result =
+    (ok : present (selected w q intent) ≡ true) × (complete w q (extract (selected w q intent) ok)
+      ≡ true)
+    × Observes w (extract (selected w q intent) ok).graph intent.outputWire input result
+    × Observes w q.root intent.outputWire input result
+
+pub deliver :
+    (w : World) (q : Search w) (intent : Intent) (ok : present (selected w q intent) ≡ true)
+    → complete w q (extract (selected w q intent) ok) ≡ true
+    → member 0 q.visible ≡ true
+    → member intent.outputWire q.visible ≡ true
+    → (input result : Value)
+    → Observes w (extract (selected w q intent) ok).graph intent.outputWire input result
+    → Delivers w q intent input result
+deliver w q intent ok ready pin pout input result actual =
+    let plan = extract (selected w q intent) ok in
+    let original = plan.preserves actual.0 actual.1 in
+    (ok, ready, actual, (original.0, original.1, original.2 0 pin ∙ actual.2,
+      original.2 intent.outputWire pout ∙ actual.3))
+
+abbrev pub write : ℕ → Value → State → State
+write n v s i = cond (eqb n i) v (s i)
+
+abbrev pub start : Value → State
+start input _ = input
