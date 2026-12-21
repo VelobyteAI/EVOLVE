@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,7 +8,6 @@ import {
   ensureRegularFileNoSymlinks,
   oid,
   positiveInt,
-  readJsonRegularFile,
   requireCondition,
   sanitizedEnv,
 } from "./verify-common.mjs";
@@ -19,83 +17,201 @@ import {
   createGitHubClient,
   verifyPullRequestIdentity,
 } from "./verify-budget.mjs";
-import { runGit, verifyPrObjects } from "./verify-git.mjs";
+import { ensureFullHistory, runGit, verifyPrObjects } from "./verify-git.mjs";
+import {
+  sha256Hex,
+  validateObservation,
+  validateSubject,
+  validateTransportReceipt,
+  verifyGateEvidence,
+} from "./verify-evidence.mjs";
+import {
+  deriveReportEvidence,
+  validateAdmitTransition,
+  validatePreAdmitQuery,
+} from "./verify-transition.mjs";
 
 const PROTECTED_BASE_FILES = [
   "framework/ci/verify-common.mjs",
   "framework/ci/verify-budget.mjs",
   "framework/ci/verify-git.mjs",
+  "framework/ci/verify-evidence.mjs",
+  "framework/ci/verify-transition.mjs",
   "framework/ci/verify-report.mjs",
 ];
 
-const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
-const hex64 = (v, l) => (requireCondition(typeof v === "string" && /^[0-9a-f]{64}$/.test(v), `Invalid ${l} SHA256`), v);
-const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const nonEmpty = (v) => typeof v === "string" && v.length > 0;
+const PROTECTED_ADMIT_FILES = [
+  "evolve",
+  "framework/ci/sdk.sh",
+  "framework/ci/check.sh",
+  "framework/ci/install.sh",
+  "framework/ci/git_io.sh",
+  "framework/launch/__init__.py",
+  "framework/launch/launcher.py",
+  "framework/launch/operator.py",
+  "framework/launch/packet.py",
+  "framework/launch/sealing.py",
+];
 
-function readVerifiedSide(outDir, side) {
-  const imageBuf = fs.readFileSync(ensureRegularFileNoSymlinks(outDir, `${side}/evolve`));
-  requireCondition(imageBuf.length > 0, `Empty ${side}/evolve`);
-  const imageSha = sha256Hex(imageBuf);
-  const raw = fs.readFileSync(ensureRegularFileNoSymlinks(outDir, `${side}/proof-hashes.txt`), "utf8");
-  requireCondition(raw.length > 0 && raw.endsWith("\n"), `Invalid ${side}/proof-hashes.txt`);
-  const byNorm = new Map();
-  for (const line of raw.slice(0, -1).split("\n")) {
-    const m = /^([0-9a-f]{64})  ([^\r\n]+)$/.exec(line);
-    requireCondition(m !== null, `Invalid line in ${side}/proof-hashes.txt`);
-    const rel = m[2].startsWith("bazel-out/k8-fastbuild/bin/") ? m[2].slice(27) : m[2];
-    requireCondition(rel && !rel.startsWith("/") && !rel.split("/").includes("..") && !byNorm.has(rel), `Invalid entry in ${side}/proof-hashes.txt`);
-    byNorm.set(rel, m[1]);
+const ISOLATED_ENV_DELETE = [
+  "EVOLVE_CHECK_DIR",
+  "EVOLVE_CHECK_OUT",
+  "EVOLVE_ADMIT_GATE_OUT",
+  "EVOLVE_SDK_ARCHIVE",
+  "EVOLVE_TOOLCHAIN_REPO",
+];
+
+async function verifyCurrentPullRequest({ eventName, client, repoId, prNumber, prId, prHead, base, deadline }) {
+  if (eventName !== "pull_request") {
+    return;
   }
-  requireCondition(byNorm.get("entry/entry.verdict") === imageSha, `Verdict mismatch in ${side}/proof-hashes.txt`);
-  const canonical = [...byNorm.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, v]) => `${v}  ${k}\n`).join("");
-  return { imageSha, proofSha: sha256Hex(Buffer.from(canonical, "utf8")) };
+  const pr = await verifyPullRequestIdentity({
+    api: client,
+    repoId,
+    prNumber,
+    prId,
+    prHead,
+    deadline,
+  });
+  requireCondition(
+    oid(pr?.base?.sha, "pull request base SHA") === base,
+    "Pull request base SHA moved; refresh before verification",
+  );
 }
 
-export function validateTransportReceipt(outDir, { base, head, tree, baseTree, preflight, policySha256 }) {
-  requireCondition(
-    isObj(preflight) && nonEmpty(preflight.key) && nonEmpty(preflight.workload) && nonEmpty(preflight.base_crate) &&
-      nonEmpty(preflight.generator) && (preflight.mode === "delta" || preflight.mode === "crate") &&
-      (preflight.caller === null || nonEmpty(preflight.caller)),
-    "Invalid gate preflight output",
-  );
-  const receipt = readJsonRegularFile(path.join(outDir, "receipt.json"), "gate receipt.json");
-  const { qualification: q, target, provider, proof, build, predecessor: pred, registry: reg, benchmark: bench } = receipt;
-  requireCondition(receipt.schema === "evolve.ci.receipt.v1", "Unexpected receipt schema");
-  requireCondition(
-    isObj(q) && q.level === "local_qualification" && q.authenticated_publication === false && q.challenge_verified === false,
-    "Receipt missing explicit local-only qualification",
-  );
-  requireCondition(oid(receipt.base, "receipt base") === base && oid(receipt.head, "receipt head") === head && receipt.base !== receipt.head, "Receipt commit mismatch");
-  requireCondition(oid(receipt.tree, "receipt tree") === tree && oid(receipt.base_tree, "receipt base_tree") === baseTree, "Receipt tree mismatch");
-  requireCondition(
-    receipt.key === preflight.key && isObj(provider) && provider.key === preflight.key && provider.mode === preflight.mode &&
-      isObj(target) && target.workload === preflight.workload && target.mode === preflight.mode &&
-      target.caller === preflight.caller && target.base_crate === preflight.base_crate &&
-      hex64(target.policy_sha256, "target.policy_sha256") === hex64(policySha256, "policy_sha256"),
-    "Receipt target or policy mismatch",
-  );
-  const before = readVerifiedSide(outDir, "before"), after = readVerifiedSide(outDir, "after");
-  requireCondition(before.imageSha !== after.imageSha, "Verified images must be distinct");
-  requireCondition(
-    isObj(proof) && isObj(build) && isObj(pred) && isObj(reg) &&
-      hex64(proof.before_sha256, "proof.before_sha256") === before.proofSha && hex64(proof.after_sha256, "proof.after_sha256") === after.proofSha &&
-      hex64(proof.before_verdict_sha256, "proof.before_verdict_sha256") === before.imageSha && hex64(proof.after_verdict_sha256, "proof.after_verdict_sha256") === after.imageSha &&
-      hex64(build.before_artifact_sha256, "build.before_artifact_sha256") === before.imageSha && hex64(build.after_artifact_sha256, "build.after_artifact_sha256") === after.imageSha &&
-      hex64(pred.proof_sha256, "predecessor.proof_sha256") === before.proofSha && hex64(pred.verdict_sha256, "predecessor.verdict_sha256") === before.imageSha &&
-      hex64(pred.artifact_sha256, "predecessor.artifact_sha256") === before.imageSha && hex64(reg.proof, "registry.proof") === after.proofSha &&
-      hex64(reg.artifact, "registry.artifact") === after.imageSha,
-    "Receipt image or proof hash mismatch",
-  );
-  const obj = isObj(bench) ? bench.objective : null;
-  requireCondition(
-    isObj(bench) && bench.workload_id === preflight.workload && bench.generator === preflight.generator &&
-      isObj(obj) && nonEmpty(obj.caller) && obj.verdict_byte === "01" &&
-      hex64(obj.artifact_sha256, "objective.artifact_sha256") === hex64(build.objective_artifact_sha256, "build.objective_artifact_sha256") &&
-      obj.artifact_sha256 === hex64(proof.objective_verdict_sha256, "proof.objective_verdict_sha256") &&
-      hex64(obj.proof_sha256, "objective.proof_sha256") === hex64(proof.objective_sha256, "proof.objective_sha256"),
-    "Receipt objective verdict mismatch",
-  );
+function isGateScriptMissing(repoDir) {
+  try {
+    const gateStat = fs.lstatSync(path.join(repoDir, "framework/ci/gate.sh"));
+    requireCondition(!gateStat.isSymbolicLink(), "Symlink disallowed in path: framework/ci/gate.sh");
+    return false;
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return true;
+    }
+    throw err;
+  }
+}
+
+function runIsolatedAdmission({
+  repoDir,
+  env,
+  gateNoTokenEnv,
+  runCmd,
+  nowFn,
+  deadline,
+  base,
+  verifyHead,
+  treeSha,
+  baseTree,
+  preflight,
+  policySha256,
+}) {
+  const workRoot = fs.mkdtempSync(path.join(env.RUNNER_TEMP || "/tmp", "evolve-report-"));
+  try {
+    fs.chmodSync(workRoot, 0o700);
+    const realWork = fs.realpathSync(workRoot);
+    const realRepo = fs.realpathSync(repoDir);
+    requireCondition(
+      realWork !== realRepo && !realWork.startsWith(`${realRepo}${path.sep}`),
+      "Temporary work area must be outside repository",
+    );
+    const sdkDest = path.join(realWork, "sdk-bundle");
+    const storeDir = path.join(realWork, "store");
+    const outDir = path.join(realWork, "out");
+    const workTmp = path.join(realWork, "tmp");
+    fs.mkdirSync(workTmp, { mode: 0o700 });
+
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "sdk.sh" });
+    runCmd("bash", ["framework/ci/sdk.sh", sdkDest], {
+      cwd: repoDir,
+      env: { ...sanitizedEnv(env, { allowToken: true }), TMPDIR: workTmp },
+      deadline,
+      nowFn,
+    });
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "post sdk.sh" });
+    ensureDirNoSymlinks(sdkDest, "SDK bundle directory");
+    ensureDirNoSymlinks(path.join(sdkDest, "sdk"), "SDK directory");
+    ensureRegularFileNoSymlinks(sdkDest, "source.tar.gz");
+
+    const evolveEnv = { ...gateNoTokenEnv };
+    for (const k of ISOLATED_ENV_DELETE) {
+      delete evolveEnv[k];
+    }
+    evolveEnv.EVOLVE_SDK_DIR = sdkDest;
+    evolveEnv.EVOLVE_RATTLE_SOURCE = path.join(sdkDest, "source.tar.gz");
+    evolveEnv.EVOLVE_DEADLINE = String(deadline);
+    evolveEnv.TMPDIR = workTmp;
+
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "evolve check" });
+    runCmd("./evolve", ["check", storeDir], { cwd: repoDir, env: evolveEnv, deadline, nowFn });
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "post evolve check" });
+    ensureDirNoSymlinks(storeDir, "evolve store");
+
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "pre-admit evolve query" });
+    const preQueryStdout = runCmd("./evolve", ["query", storeDir, "0".repeat(64)], {
+      cwd: repoDir,
+      env: evolveEnv,
+      deadline,
+      nowFn,
+    });
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "post pre-admit evolve query" });
+    const preState = validatePreAdmitQuery(preQueryStdout);
+
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "evolve admit" });
+    const admitStdout = runCmd("./evolve", ["admit", storeDir, base, verifyHead], {
+      cwd: repoDir,
+      env: { ...evolveEnv, EVOLVE_ADMIT_GATE_OUT: outDir },
+      deadline,
+      nowFn,
+    });
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "post evolve admit" });
+    ensureDirNoSymlinks(outDir, "admit gate output");
+
+    const evidence = verifyGateEvidence(outDir, {
+      base,
+      head: verifyHead,
+      tree: treeSha,
+      baseTree,
+      preflight,
+      policySha256,
+      deadline,
+    });
+
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "persisted evolve query" });
+    const postQueryStdout = runCmd("./evolve", ["query", storeDir, evidence.law], {
+      cwd: repoDir,
+      env: evolveEnv,
+      deadline,
+      nowFn,
+    });
+    checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "post persisted evolve query" });
+
+    const { queryOut } = validateAdmitTransition(admitStdout, {
+      base,
+      head: verifyHead,
+      receipt: evidence.receipt,
+      receiptSha: evidence.receiptSha,
+      prevGeneration: preState.generation,
+      prevSnapshot: preState.snapshot,
+      queryStdout: postQueryStdout,
+    });
+    requireCondition(
+      oid(runGit(repoDir, ["rev-parse", "HEAD"], runCmd, { deadline, timeoutMs: 15000, nowFn }).trim(), "HEAD") === base,
+      "Checked out workspace mutated during admission",
+    );
+    return deriveReportEvidence({
+      base,
+      head: verifyHead,
+      baseTree,
+      headTree: treeSha,
+      preState,
+      queryOut,
+      evidence,
+      policySha256,
+    });
+  } finally {
+    fs.rmSync(workRoot, { recursive: true, force: true });
+  }
 }
 
 export async function cmdVerifyReport({
@@ -126,7 +242,7 @@ export async function cmdVerifyReport({
   const currentRunId = positiveInt(env.GITHUB_RUN_ID, "GITHUB_RUN_ID");
   const prHead = eventName === "pull_request" ? oid(env.PR_HEAD, "PR_HEAD") : candidate;
   const prNumber = eventName === "pull_request" ? positiveInt(env.PR_NUMBER, "PR_NUMBER") : null;
-  const prId = eventName === "pull_request" && env.PR_ID ? positiveInt(env.PR_ID, "PR_ID") : null;
+  const prId = eventName === "pull_request" ? positiveInt(env.PR_ID, "PR_ID") : null;
   const client = api ?? createGitHubClient({ token: env.GH_TOKEN, repo: repoFullName, nowFn });
 
   const budget = await computeOriginAndDeadline({
@@ -141,16 +257,8 @@ export async function cmdVerifyReport({
     outerDeadline,
   });
 
-  if (eventName === "pull_request" && prId !== null) {
-    await verifyPullRequestIdentity({
-      api: client,
-      repoId,
-      prNumber,
-      prId,
-      prHead,
-      deadline: budget.deadline,
-    });
-  }
+  const prCheck = { eventName, client, repoId, prNumber, prId, prHead, base, deadline: budget.deadline };
+  await verifyCurrentPullRequest(prCheck);
 
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "git fetch" });
   const verified = verifyPrObjects(
@@ -163,6 +271,7 @@ export async function cmdVerifyReport({
       prNumber,
       token: env.GH_TOKEN || "",
       serverUrl: env.GITHUB_SERVER_URL || "https://github.com",
+      env,
       deadline: budget.deadline,
       nowFn,
     },
@@ -170,18 +279,8 @@ export async function cmdVerifyReport({
   );
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post git fetch" });
 
-  let gateMissing = false;
-  try {
-    const gateStat = fs.lstatSync(path.join(repoDir, "framework/ci/gate.sh"));
-    requireCondition(!gateStat.isSymbolicLink(), "Symlink disallowed in path: framework/ci/gate.sh");
-  } catch (err) {
-    if (err?.code === "ENOENT") {
-      gateMissing = true;
-    } else {
-      throw err;
-    }
-  }
-  if (gateMissing) {
+  if (isGateScriptMissing(repoDir)) {
+    await verifyCurrentPullRequest(prCheck);
     checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "bootstrap completion" });
     appendOutput(env.GITHUB_OUTPUT, "lane", "framework");
     appendOutput(env.GITHUB_OUTPUT, "deadline", String(budget.deadline));
@@ -201,6 +300,7 @@ export async function cmdVerifyReport({
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post gate classify" });
 
   if (lane === "framework") {
+    await verifyCurrentPullRequest(prCheck);
     checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "framework lane completion" });
     appendOutput(env.GITHUB_OUTPUT, "lane", "framework");
     appendOutput(env.GITHUB_OUTPUT, "deadline", String(budget.deadline));
@@ -208,46 +308,65 @@ export async function cmdVerifyReport({
   }
 
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "gate preflight" });
-  const preflight = JSON.parse(runCmd("bash", ["framework/ci/gate.sh", "preflight", base, verified.verifyHead], { cwd: repoDir, env: gateNoTokenEnv, deadline: budget.deadline, nowFn }));
+  const preflight = JSON.parse(
+    runCmd("bash", ["framework/ci/gate.sh", "preflight", base, verified.verifyHead], {
+      cwd: repoDir,
+      env: gateNoTokenEnv,
+      deadline: budget.deadline,
+      nowFn,
+    }),
+  );
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post gate preflight" });
   const baseTree = oid(runGit(repoDir, ["rev-parse", `${base}^{tree}`], runCmd, { deadline: budget.deadline, timeoutMs: 15000, nowFn }).trim(), "base tree");
   const policySha256 = sha256Hex(fs.readFileSync(ensureRegularFileNoSymlinks(repoDir, "framework/ci/policy.json")));
 
-  ensureRegularFileNoSymlinks(repoDir, "framework/ci/sdk.sh");
-  const workRoot = fs.mkdtempSync(path.join(env.RUNNER_TEMP || "/tmp", "evolve-report-"));
-  try {
-    const sdkDest = path.join(workRoot, "sdk-bundle");
-    const outDir = path.join(workRoot, "out");
-    fs.mkdirSync(outDir, { mode: 0o700 });
-
-    checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "sdk.sh" });
-    runCmd("bash", ["framework/ci/sdk.sh", sdkDest], {
-      cwd: repoDir,
-      env: sanitizedEnv(env, { allowToken: true }),
+  for (const relPath of PROTECTED_ADMIT_FILES) {
+    ensureRegularFileNoSymlinks(repoDir, relPath);
+  }
+  checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "base history verification" });
+  ensureFullHistory(
+    repoDir,
+    {
+      eventName,
+      base,
+      baseTree,
+      candidate,
+      verifyHead: verified.verifyHead,
+      treeSha: verified.treeSha,
+      prNumber: verified.prNumber,
+      token: env.GH_TOKEN || "",
+      serverUrl: env.GITHUB_SERVER_URL || "https://github.com",
+      env,
       deadline: budget.deadline,
       nowFn,
-    });
-    checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post sdk.sh" });
-    ensureDirNoSymlinks(path.join(sdkDest, "sdk"), "SDK directory");
-    ensureRegularFileNoSymlinks(sdkDest, "source.tar.gz");
+    },
+    runCmd,
+  );
+  checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post base history verification" });
 
-    checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "gate verify" });
-    const verifyEnv = { ...gateNoTokenEnv, EVOLVE_SDK_DIR: sdkDest };
-    runCmd(
-      "bash",
-      ["framework/ci/gate.sh", "verify", base, verified.verifyHead, outDir, String(budget.deadline)],
-      { cwd: repoDir, env: verifyEnv, deadline: budget.deadline, nowFn },
-    );
-    checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post gate verify" });
-    validateTransportReceipt(outDir, { base, head: verified.verifyHead, tree: verified.treeSha, baseTree, preflight, policySha256 });
-  } finally {
-    fs.rmSync(workRoot, { recursive: true, force: true });
-  }
+  const evidenceOutputs = runIsolatedAdmission({
+    repoDir,
+    env,
+    gateNoTokenEnv,
+    runCmd,
+    nowFn,
+    deadline: budget.deadline,
+    base,
+    verifyHead: verified.verifyHead,
+    treeSha: verified.treeSha,
+    baseTree,
+    preflight,
+    policySha256,
+  });
 
+  await verifyCurrentPullRequest(prCheck);
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "implementation lane completion" });
   appendOutput(env.GITHUB_OUTPUT, "lane", "implementation");
   appendOutput(env.GITHUB_OUTPUT, "deadline", String(budget.deadline));
-  return { lane: "implementation", deadline: budget.deadline };
+  for (const [k, v] of Object.entries(evidenceOutputs)) {
+    appendOutput(env.GITHUB_OUTPUT, k, v);
+  }
+  return { lane: "implementation", deadline: budget.deadline, evidence: evidenceOutputs };
 }
 
 export async function main() {

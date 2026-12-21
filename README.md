@@ -68,6 +68,32 @@ Later local additions extend the active state separately. Keep this store
 private, including receipts and measurements.
 
 
+## Reopen a checked installation
+
+Use a private cache when you need to restart, or to run the same installation
+on a compatible Linux x86-64 host. Start with a clean, full Git checkout and
+choose new directories outside it. Save the digest printed by the trusted
+installation separately from the cache.
+
+```sh
+./evolve check --checkpoint "$CACHE" "$STORE"
+./evolve restore "$CACHE" "$DIGEST" "$NEW_STORE"
+```
+
+Set `DIGEST` to the exact value you saved. Restore needs the same source
+commit, the complete cache and the normal CLI dependencies. It checks the
+stored objects and queries the staged registry before making the new store
+visible. No compiler download, measurement or execution grant is required.
+The cache includes private local receipts. Keep access restricted and
+protect the digest independently. Anyone who controls both could choose the
+executable that runs during the check.
+
+Use `check` again for a different commit. A new qualification can produce
+different timings and a new digest even at the same commit. Local proposals
+added after installation remain outside the checkpoint. A checkpoint carries
+runnable files and their manifests. It does not confer publication authority
+or archive the complete build workspace.
+
 ## Try a contribution
 
 From a clean checkout of the trusted base, use a locally available branch
@@ -98,8 +124,7 @@ GRANT=$(jq -r '[.snapshot,.generation,.member] | join(":")' "$STORE/admission.js
 Each invocation checks current evidence and the exact executable bytes.
 After a store change, query again. Review the new snapshot and generation
 before issuing another grant. Store contents include local qualification
-records, so keep them outside your checkout. The local launcher accepts up to 16 MiB of input
-and 4 MiB of output per invocation.
+records, so keep them outside your checkout.
 
 See [Contributing](CONTRIBUTING.md) for the package layout and the
 [registry contract](framework/registry/README.md) for the proof obligations.

@@ -23,6 +23,24 @@ A late result cannot authorize publication. Scheduling and cleanup can still
 extend the time shown in GitHub. A repeat attempt has no fresh budget for
 the same revision.
 
+The implementation check first compares the proposed package directory
+with the protected base. A copied package under a different key fails before
+the SDK is fetched. A distinct source tree must still prove correctness,
+demonstrate the required improvement and pass registry admission.
+
+After those initial checks, the job reconstructs the base in a private
+directory. It reads the current snapshot, calls the same `evolve admit`
+used locally and reopens the registry with an ungranted `evolve query`.
+The new member must appear exactly once with the qualified identity.
+A replay failure or an exhausted shared budget blocks the result. Replaying
+many additions may exhaust that budget. A local checkpoint cannot stand
+in for a trusted CI baseline.
+
+On success the job reports the source and snapshot identities, generation
+numbers and digests of the verification records. It discards the temporary
+store. Anyone making a publication decision still needs the original
+authenticated evidence and a current check of the proposed Git update.
+
 ## Distinguish evidence from permission
 
 A local qualification receipt records the subject and the comparison.

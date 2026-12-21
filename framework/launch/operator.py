@@ -5,7 +5,7 @@ from .launcher import _bind, _query
 from .packet import MAX_IMAGE_BYTES, MAX_RUN_OUTPUT_BYTES, MAX_STDIN_BYTES, as_key, snapshot_chain
 
 _FAMILIES = ("lookup", "registry", "authority", "objective")
-_STRIP_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT", "PYTHONOPTIMIZE")
+_STRIP_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SDK_GH_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT", "PYTHONOPTIMIZE", "EVOLVE_ADMIT_GATE_OUT")
 _HEX64, _OID = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _KEYS, _BIN_PREFIX = ("member", "law", "proof", "artifact", "requires_key"), "bazel-out/k8-fastbuild/bin/"
 _REC_KEYS = ("prior_snapshot", "receipt_sha256", "proof_manifest_sha256")
@@ -263,6 +263,19 @@ def _validate_receipt(fresh_dir: str, base_oid: str, head_oid: str, base_tree: s
     return offered, cand_bytes, rcp_bytes, rcp_sha, ph_after_bytes, ph_after_sha
 def _entry_dict(e: Entry, available: bool | None = None) -> dict: return {**{k: getattr(e, k).hex() for k in _KEYS}, **({} if available is None else {"available": available})}
 
+def _resolve_gate_out(raw: str, store_dir: str) -> tuple[str, str]:
+    clean = raw.rstrip("/") or "/"
+    if not raw or clean == "/" or not os.path.isabs(clean) or os.path.lexists(clean): raise LauncherError("invalid EVOLVE_ADMIT_GATE_OUT")
+    parent, name = os.path.dirname(clean), os.path.basename(clean)
+    if not name or name in (".", ".."): raise LauncherError("invalid EVOLVE_ADMIT_GATE_OUT")
+    _lstat_check(parent, True, 0o077)
+    real_parent = os.path.realpath(parent)
+    real_out, real_store = os.path.join(real_parent, name), os.path.realpath(store_dir)
+    if os.path.lexists(real_out): raise LauncherError("invalid EVOLVE_ADMIT_GATE_OUT")
+    if real_out == _ROOT or real_out.startswith(_ROOT + os.sep): raise LauncherError("EVOLVE_ADMIT_GATE_OUT must be outside repository")
+    if real_out == real_store or real_out.startswith(real_store + os.sep) or real_store.startswith(real_out + os.sep): raise LauncherError("EVOLVE_ADMIT_GATE_OUT must not overlap STORE")
+    return real_parent, real_out
+
 def cmd_admit(store_arg: str, base_ref: str, head_ref: str) -> int:
     dl_epoch, dl_mono = _budget()
     sdk = os.environ.get("EVOLVE_SDK_DIR", "")
@@ -273,31 +286,36 @@ def cmd_admit(store_arg: str, base_ref: str, head_ref: str) -> int:
     base_oid, head_oid, base_tree, head_tree = _resolve_trusted_pair(base_ref, head_ref, dl_mono, env)
     store_dir, reg_exe, reg_sha, fam_ok = _ensure_store(store_arg, dl_mono)
     if not fam_ok: raise LauncherError("incomplete checked package family in STORE")
+    gate_dest = _resolve_gate_out(os.environ["EVOLVE_ADMIT_GATE_OUT"], store_dir) if "EVOLVE_ADMIT_GATE_OUT" in os.environ else None
     lfd, pred_gen, pred_entries, _, _, _, _, _ = _open_state(store_dir, dl_mono, False); _close(lfd)
     pred_snap, gate = snapshot_identity(pred_entries), os.path.join(_ROOT, "framework", "ci", "gate.sh"); _lstat_check(gate, False, 0o022)
-    fresh_root = tempfile.mkdtemp(prefix="evolve-admit-")
+    fresh_root = tempfile.mkdtemp(prefix=".evolve-admit-" if gate_dest else "evolve-admit-", dir=gate_dest[0] if gate_dest else None)
     try:
         fresh_dir = os.path.join(fresh_root, "out")
         rc, _ = _run_proc(["bash", gate, "verify", base_oid, head_oid, fresh_dir, str(dl_epoch)], dl_mono, env)
         if rc != 0: return rc
         offered, cand_bytes, rcp_bytes, rcp_sha, ph_bytes, ph_sha = _validate_receipt(fresh_dir, base_oid, head_oid, base_tree, head_tree, dl_mono)
+        lfd, gen, entries, recs, img_dir, rcp_dir, prf_dir, _ = _open_state(store_dir, dl_mono, True)
+        try:
+            reg_exe2, reg_sha2, fam_ok2 = _verify_family(store_dir, dl_mono)
+            if not fam_ok2 or not hmac.compare_digest(reg_sha2, reg_sha): raise LauncherError("store family changed during verification")
+            if gen != pred_gen or entries != pred_entries or not hmac.compare_digest(snapshot_identity(entries), pred_snap): raise LauncherError("store snapshot changed during verification")
+            res = admit(_make_ctx(reg_exe2, reg_sha2, offered.law, entries, gen, img_dir, fam_ok2, min(MAX_DEADLINE_S, _rem(dl_mono)), Approval(pred_snap, offered)), offered, deadline=dl_mono)
+            if not res.accepted or res.entries != (offered, *entries): raise LauncherError("registry refused admission")
+            items = query(_make_ctx(reg_exe2, reg_sha2, offered.law, res.entries, gen + 1, img_dir, fam_ok2, min(MAX_DEADLINE_S, _rem(dl_mono))), deadline=dl_mono)
+            if sum(it.entry == offered and not it.available for it in items) != 1 or items[0].entry != offered: raise LauncherError("registry query did not return offered entry once")
+            if gate_dest is not None:
+                if os.path.lexists(gate_dest[1]): raise LauncherError("EVOLVE_ADMIT_GATE_OUT already exists")
+                try: os.rename(fresh_dir, gate_dest[1])
+                except OSError as exc: raise LauncherError(f"EVOLVE_ADMIT_GATE_OUT export failed: {exc}") from exc
+            _atomic_write(os.path.join(rcp_dir, rcp_sha.hex()), rcp_bytes, 0o600)
+            _atomic_write(os.path.join(prf_dir, ph_sha.hex()), ph_bytes, 0o600)
+            _atomic_write(os.path.join(img_dir, offered.artifact.hex()), cand_bytes, 0o500)
+            next_recs = {**recs, offered.member.hex(): {"prior_snapshot": pred_snap.hex(), "receipt_sha256": rcp_sha.hex(), "proof_manifest_sha256": ph_sha.hex()}}
+            _atomic_write(os.path.join(store_dir, ".evolve", "state.json"), json.dumps({"generation": gen + 1, "entries": [[getattr(e, k).hex() for k in _KEYS] for e in res.entries], "records": next_recs}, separators=(",", ":")).encode("utf-8") + b"\n", 0o600)
+            print(json.dumps({**_entry_dict(offered), "accepted": True, "prior_generation": gen, "generation": gen + 1, "prior_snapshot": pred_snap.hex(), "snapshot": snapshot_identity(res.entries).hex(), "base": base_oid, "head": head_oid, "receipt_sha256": rcp_sha.hex()}, indent=2), flush=True); return 0
+        finally: _close(lfd)
     finally: shutil.rmtree(fresh_root, ignore_errors=True)
-    lfd, gen, entries, recs, img_dir, rcp_dir, prf_dir, _ = _open_state(store_dir, dl_mono, True)
-    try:
-        reg_exe2, reg_sha2, fam_ok2 = _verify_family(store_dir, dl_mono)
-        if not fam_ok2 or not hmac.compare_digest(reg_sha2, reg_sha): raise LauncherError("store family changed during verification")
-        if gen != pred_gen or entries != pred_entries or not hmac.compare_digest(snapshot_identity(entries), pred_snap): raise LauncherError("store snapshot changed during verification")
-        res = admit(_make_ctx(reg_exe2, reg_sha2, offered.law, entries, gen, img_dir, fam_ok2, min(MAX_DEADLINE_S, _rem(dl_mono)), Approval(pred_snap, offered)), offered, deadline=dl_mono)
-        if not res.accepted: raise LauncherError("registry refused admission")
-        items = query(_make_ctx(reg_exe2, reg_sha2, offered.law, res.entries, gen + 1, img_dir, fam_ok2, min(MAX_DEADLINE_S, _rem(dl_mono))), deadline=dl_mono)
-        if sum(it.entry == offered for it in items) != 1: raise LauncherError("registry query did not return offered entry once")
-        _atomic_write(os.path.join(rcp_dir, rcp_sha.hex()), rcp_bytes, 0o600)
-        _atomic_write(os.path.join(prf_dir, ph_sha.hex()), ph_bytes, 0o600)
-        _atomic_write(os.path.join(img_dir, offered.artifact.hex()), cand_bytes, 0o500)
-        next_recs = {**recs, offered.member.hex(): {"prior_snapshot": pred_snap.hex(), "receipt_sha256": rcp_sha.hex(), "proof_manifest_sha256": ph_sha.hex()}}
-        _atomic_write(os.path.join(store_dir, ".evolve", "state.json"), json.dumps({"generation": gen + 1, "entries": [[getattr(e, k).hex() for k in _KEYS] for e in res.entries], "records": next_recs}, separators=(",", ":")).encode("utf-8") + b"\n", 0o600)
-        print(json.dumps({**_entry_dict(offered), "accepted": True, "generation": gen + 1, "snapshot": snapshot_identity(res.entries).hex(), "base": base_oid, "head": head_oid, "receipt_sha256": rcp_sha.hex()}, indent=2), flush=True); return 0
-    finally: _close(lfd)
 
 def _theorems(pm: dict[str, str]) -> dict[str, str]:
     thms = {k.split("/", 1)[0]: v for k, v in pm.items() if k.endswith(".theorem")}

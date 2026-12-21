@@ -11,25 +11,29 @@ EVOLVE local operator CLI (offline, account-free, explicit local operator scope)
 No automatic deployment, telemetry, or Git/GitHub changes are performed.
 
 Usage:
-  ./evolve check OUT
+  ./evolve check [--checkpoint CACHE] OUT
   ./evolve preflight BASE HEAD
   ./evolve admit STORE BASE HEAD
   ./evolve query [--grant SNAPSHOT:GENERATION:MEMBER] [--reader SNAPSHOT:GENERATION:MEMBER] STORE LAW
   ./evolve bind [--grant SNAPSHOT:GENERATION:MEMBER] [--reader SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
   ./evolve run [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
+  ./evolve restore CACHE DIGEST OUT
   ./evolve ci enable [--open]
   ./evolve help | -h | --help
 
 Commands:
-  check OUT                Verify and build the checked package family into OUT.
+  check [--checkpoint CACHE] OUT
+                           Verify and build the checked package family into OUT (optionally freeze verified checkpoint to CACHE).
   preflight BASE HEAD      Validate BASE matches checkout HEAD, classify lane, and run protected gate preflight.
   admit STORE BASE HEAD    Verify an implementation PR via protected gate and admit it into STORE.
   query [--grant G] ...    List admitted members for LAW in STORE (conditional unless granted).
   bind [--grant G] ...     Bind an explicitly granted MEMBER for LAW in STORE.
   run [--grant G] ...      Invoke an explicitly granted MEMBER for LAW with STDIN and emit verified output.
+  restore CACHE DIGEST OUT Restore a verified checkpoint from CACHE by DIGEST into OUT.
   ci enable [--open]       Print local operator instructions and Graphide dashboard URL.
 
 Options:
+  --checkpoint CACHE       Export a verified checkpoint from the just-verified install into CACHE and print its digest.
   --grant SNAPSHOT:GENERATION:MEMBER
                            Per-call, reversible local operator permission for one exact admitted entry.
   --reader SNAPSHOT:GENERATION:MEMBER
@@ -53,12 +57,13 @@ EOF
 usage() {
   cat >&2 <<'EOF'
 usage:
-  ./evolve check OUT
+  ./evolve check [--checkpoint CACHE] OUT
   ./evolve preflight BASE HEAD
   ./evolve admit STORE BASE HEAD
   ./evolve query [--grant SNAPSHOT:GENERATION:MEMBER] [--reader SNAPSHOT:GENERATION:MEMBER] STORE LAW
   ./evolve bind [--grant SNAPSHOT:GENERATION:MEMBER] [--reader SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
   ./evolve run [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
+  ./evolve restore CACHE DIGEST OUT
   ./evolve ci enable [--open]
   ./evolve --help
 EOF
@@ -209,14 +214,71 @@ resolve_offline_sdk() {
   export EVOLVE_RATTLE_SOURCE="$source_tar"
 }
 
+verify_clean_full_git_head() {
+  local expected_oid="${1:-}" top="" is_shallow="" head_oid="" status_bytes=""
+  not_symlink "$repo_root" && [ -d "$repo_root" ] || die "invalid repository root"
+  if [ -e "$repo_root/.git" ] || [ -L "$repo_root/.git" ]; then
+    not_symlink "$repo_root/.git" || die "invalid .git symlink"
+  fi
+  top="$(run_bounded_git rev-parse --show-toplevel)" || die "not a git repository"
+  [ "$top" = "$repo_root" ] || die "repository root mismatch"
+  check_no_git_grafts "$repo_root"
+  is_shallow="$(run_bounded_git rev-parse --is-shallow-repository)" || die "failed to check shallow repository state"
+  [ "$is_shallow" = "false" ] || die "unverifiable shallow repository history"
+  head_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options 'HEAD^{commit}')" || die "unresolved checkout HEAD"
+  valid_oid "$head_oid" || die "invalid checkout HEAD oid"
+  if [ -n "$expected_oid" ] && [ "$head_oid" != "$expected_oid" ]; then
+    die "checkout HEAD changed during check"
+  fi
+  status_bytes="$(run_bounded_git status --porcelain=v1 -z --untracked-files=all --ignored=matching | wc -c)" || die "git status failed"
+  [ "$status_bytes" -eq 0 ] || die "checkout is not clean"
+  printf '%s\n' "$head_oid"
+}
+
 cmd_check() {
-  [ "$#" -eq 1 ] || usage
+  local have_checkpoint=0 checkpoint_cache="" parse_opts=1
+  local -a pos=()
+  while [ "$#" -gt 0 ]; do
+    if [ "$parse_opts" -eq 1 ]; then
+      case "$1" in
+        --)
+          parse_opts=0
+          shift
+          continue
+          ;;
+        --checkpoint)
+          [ "$have_checkpoint" -eq 0 ] || usage
+          [ "$#" -ge 2 ] || usage
+          checkpoint_cache="$2"
+          have_checkpoint=1
+          shift 2
+          continue
+          ;;
+        --checkpoint=*)
+          [ "$have_checkpoint" -eq 0 ] || usage
+          checkpoint_cache="${1#--checkpoint=}"
+          have_checkpoint=1
+          shift
+          continue
+          ;;
+        -*)
+          usage
+          ;;
+      esac
+    fi
+    pos+=("$1")
+    shift
+  done
+  [ "${#pos[@]}" -eq 1 ] || usage
+
   sanitize_env
   unset EVOLVE_CHECK_DIR EVOLVE_CHECK_OUT
   init_check_deadline
   resolve_offline_sdk
 
-  local out_clean="$1" out_parent real_parent real_out scratch_base="${TMPDIR:-/tmp}"
+  local out_clean="${pos[0]}" out_parent real_parent real_out scratch_base="${TMPDIR:-/tmp}"
+  local cache_clean="" cache_parent="" real_cache_parent="" real_cache="" initial_head="" checkpoint_digest=""
+  local cp_host="$repo_root/framework/ci/checkpoint_host.mjs"
   local check_sh="$repo_root/framework/ci/check.sh" git_io_sh="$repo_root/framework/ci/git_io.sh" install_sh="$repo_root/framework/ci/install.sh"
   while [ "${#out_clean}" -gt 1 ] && [ "${out_clean%/}" != "$out_clean" ]; do out_clean="${out_clean%/}"; done
   [ -n "$out_clean" ] && [ "$out_clean" != "/" ] && not_symlink "$out_clean" && [ ! -e "$out_clean" ] && [ ! -L "$out_clean" ] || die "OUT already exists or is invalid"
@@ -227,6 +289,31 @@ cmd_check() {
   case "${real_out%/}/" in
     "${repo_root%/}/"*) die "OUT must be outside repository" ;;
   esac
+  if [ "$have_checkpoint" -eq 1 ]; then
+    cache_clean="$checkpoint_cache"
+    while [ "${#cache_clean}" -gt 1 ] && [ "${cache_clean%/}" != "$cache_clean" ]; do cache_clean="${cache_clean%/}"; done
+    [ -n "$cache_clean" ] && [ "$cache_clean" != "/" ] && not_symlink "$cache_clean" && [ ! -L "$cache_clean" ] || die "invalid CACHE"
+    cache_parent="$(dirname -- "$cache_clean")"
+    not_symlink "$cache_parent" && [ -d "$cache_parent" ] || die "invalid CACHE parent directory"
+    real_cache_parent="$(cd -- "$cache_parent" && pwd -P)"
+    if [ -e "$cache_clean" ]; then
+      [ -d "$cache_clean" ] && [ -O "$cache_clean" ] || die "invalid CACHE directory"
+      real_cache="$(cd -- "$cache_clean" && pwd -P)"
+    else
+      real_cache="${real_cache_parent%/}/$(basename -- "$cache_clean")"
+    fi
+    case "${real_cache%/}/" in
+      "${repo_root%/}/"*) die "CACHE must be outside repository" ;;
+      "${real_out%/}/"*) die "CACHE must not overlap OUT" ;;
+    esac
+    case "${repo_root%/}/" in
+      "${real_cache%/}/"*) die "CACHE must not contain repository" ;;
+    esac
+    case "${real_out%/}/" in
+      "${real_cache%/}/"*) die "OUT must not overlap CACHE" ;;
+    esac
+    not_symlink "$cp_host" && [ -f "$cp_host" ] || die "missing checkpoint_host.mjs"
+  fi
   not_symlink "$scratch_base" && [ -d "$scratch_base" ] || die "invalid TMPDIR"
   scratch_base="$(cd -- "$scratch_base" && pwd -P)"
   not_symlink "$repo_root" && [ -d "$repo_root" ] || die "invalid repository root"
@@ -242,6 +329,11 @@ cmd_check() {
     in_git=1
   elif command -v git >/dev/null 2>&1 && top="$(run_bounded_git rev-parse --show-toplevel 2>/dev/null)" && [ "$top" = "$repo_root" ]; then
     in_git=1
+  fi
+
+  if [ "$have_checkpoint" -eq 1 ]; then
+    [ "$in_git" -eq 1 ] || die "checkpoint export requires a git repository"
+    initial_head="$(verify_clean_full_git_head)"
   fi
 
   (
@@ -264,11 +356,28 @@ cmd_check() {
     source "$install_sh"
     install_cold_replay "$work" "$stage_out" "$in_git"
 
+    if [ "$have_checkpoint" -eq 1 ]; then
+      remaining_budget >/dev/null
+      verify_clean_full_git_head "$initial_head" >/dev/null
+      not_symlink "$stage_out" && [ -d "$stage_out" ] || die "missing verified install stage"
+      if [ -e "$stage_out/.evolve" ] || [ -L "$stage_out/.evolve" ]; then
+        not_symlink "$stage_out/.evolve" && [ -d "$stage_out/.evolve" ] && not_symlink "$stage_out/.evolve/lock" && [ -f "$stage_out/.evolve/lock" ] || die "invalid store lock"
+        checkpoint_digest="$( ( flock -s -w "$(remaining_budget)" 9 && run_bounded env EVOLVE_DEADLINE="$effective_deadline" node "$cp_host" freeze "$stage_out" "$cache_clean" ) 9< "$stage_out/.evolve/lock" )" || die "checkpoint freeze failed"
+      else
+        checkpoint_digest="$(run_bounded env EVOLVE_DEADLINE="$effective_deadline" node "$cp_host" freeze "$stage_out" "$cache_clean")" || die "checkpoint freeze failed"
+      fi
+      [[ "$checkpoint_digest" =~ ^[0-9a-f]{64}$ ]] || die "invalid checkpoint digest"
+      verify_clean_full_git_head "$initial_head" >/dev/null
+    fi
+
     remaining_budget >/dev/null
     [ ! -e "$out_clean" ] && [ ! -L "$out_clean" ] || die "OUT already exists"
     mv -T -- "$stage_out" "$out_clean"
     rmdir -- "$stage_root"
     published=1
+    if [ "$have_checkpoint" -eq 1 ]; then
+      printf '%s\n' "$checkpoint_digest"
+    fi
   )
 }
 
@@ -387,6 +496,14 @@ case "$subcmd" in
     ;;
   ci)
     cmd_ci_enable "$@"
+    ;;
+  restore)
+    [ "$#" -eq 3 ] || usage
+    sanitize_env; unset EVOLVE_CHECK_DIR EVOLVE_CHECK_OUT; init_deadline
+    cp_host="$repo_root/framework/ci/checkpoint_host.mjs"
+    not_symlink "$cp_host" && [ -f "$cp_host" ] || die "missing checkpoint_host.mjs"
+    [[ "$2" =~ ^[0-9a-f]{64}$ ]] || die "invalid DIGEST"
+    run_bounded env EVOLVE_DEADLINE="$effective_deadline" node "$cp_host" restore "$1" "$2" "$3"
     ;;
   *)
     usage
