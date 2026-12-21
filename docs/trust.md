@@ -102,11 +102,14 @@ else. Keep the machine lane to contributors you would let open a pull request.
 
 ## What has not been exercised
 
-- The admission workflow has run against a local Git remote with a stand-in for
-  GitHub's merge call, including a base that moved during verification. It has
-  not run on GitHub, and the branch protection it relies on has not been
-  inspected.
-- Nothing has been built on the runner. Fetching the toolchain, starting the
-  sandbox and the time each step takes are known from one development machine.
+- The admission workflow has not run on GitHub. Its script has run against a
+  local Git remote with a stand-in for GitHub's merge call, on the development
+  machine and on the Graphide runner, including a base that moved during
+  verification. The trigger, the real merge call and the branch protection it
+  relies on are untried, and the protection has not been inspected.
 - Nothing has been realized from a library of more than a dozen packages, so the
   engine's speed on a large library is unknown.
+
+`verify` has run on the Graphide runner: it fetched the toolchain, started the
+sandbox, verified every package, replayed every scenario and ran the admission
+trial in under four minutes.
