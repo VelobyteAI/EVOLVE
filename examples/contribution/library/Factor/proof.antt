@@ -1,0 +1,21 @@
+from Rattle.entry.specs.Catalog use world
+from Rattle.entry.specs.Model use Sound
+from Rattle.entry.specs.RuleFactor use rule
+from Prim.Native.Nat use ℕ
+from Rattle.entry.specs.Model use Nums
+use Rattle.entry.specs.OpCompare as C
+use Rattle.entry.specs.OpSubstitute as S
+use Rattle.entry.specs.OpPostings as P
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pair : (k : ℕ) (ts : Nums) → C.reduce k (S.reduce k ts) ≡ P.hits k ts
+pair k [] = refl
+pair k (t ∷ ts) = grind_qf (pair k ts)
+
+same : (xs : Nums) → C.apply (S.apply xs) ≡ P.index xs
+same [] = refl
+same (k ∷ xs) = pair k xs
+
+pub sound : Sound world rule
+sound p s guard needs after = (s, (after.1.0 ∙ ap C.apply after.0 ∙ same (s 0), tt))

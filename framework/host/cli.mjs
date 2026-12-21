@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { open } from "./engine.mjs";
+import { verify } from "./admit.mjs";
 import { text, requireThat } from "./package.mjs";
 
 function main() {
@@ -12,19 +13,21 @@ function main() {
     }});
     const [command, file] = positionals;
     if (values.help || !command) {
-        console.log("Usage: evolve check | list | query|plan|build|run GRAPH.json [--library DIR] [--index STEPS.json] [--grants FILE] [--where FILE.antt]");
+        console.log("Usage: evolve check | list | verify PACKAGE_DIR | query|plan|build|run GRAPH.json [--library DIR] [--index STEPS.json] [--grants FILE] [--where FILE.antt]");
         return;
     }
-    requireThat(["check","list","query","plan","build","run"].includes(command), "Unknown command");
+    requireThat(["check","list","verify","query","plan","build","run"].includes(command), "Unknown command");
     requireThat(positionals.length === (["list","check"].includes(command) ? 1 : 2), "Wrong number of arguments");
-    const input = file && JSON.parse(text(file));
+    const proposal = command === "verify" && resolve(file);
+    const input = !proposal && file && JSON.parse(text(file));
     const where = values.where && text(values.where);
     const index = values.index && JSON.parse(text(values.index));
     const extra = values.library?.map(p => resolve(p));
     const authority = values.grants && resolve(values.grants);
     process.chdir(fileURLToPath(new URL("../..",import.meta.url)));
-    const engine = open({extra,index,authority});
     const print = data => console.log(JSON.stringify(data,null,2));
+    if (proposal) return print(verify(proposal, extra));
+    const engine = open({extra,index,authority});
     if (command === "check") return print({state:engine.state,index:engine.index.path});
     if (command === "list") return print(engine.catalog);
     if (command === "query" || command === "plan") return print(engine[command](input, where));

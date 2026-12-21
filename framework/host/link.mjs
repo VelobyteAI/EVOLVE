@@ -88,10 +88,17 @@ export function link(work, dest, plan, output) {
     for (const n of executable) save(join(entry, "src/native_" + n + ".rt"), files[n].body);
     save(join(entry, "src/main.rt"), [text("framework/toolchain/main.rt"),
         ...executable.map(wrapper), ...schedule.map(call), assemble(schedule,output)].join("\n\n") + "\n");
-    save(join(entry, "proofs/Lib.antt"), [text("framework/toolchain/Entry.antt"),
-        proofs(schedule), ...executable.map(n => files[n].proofs || "")].join("\n"));
-    const invariants = executable.map(n => files[n].invariants).filter(Boolean);
-    if (invariants.length) save(join(entry, "proofs/Invariants.antt"), invariants.join("\n"));
+    const modules = (names, kind, prefix) => {
+        const base = join(entry, "proofs", prefix);
+        mkdirSync(base, {recursive:true});
+        for (const n of names) save(join(base, "Native" + n + ".antt"), files[n][kind]);
+        return names.map(n => "pub mod Native" + n + "\n").join("") +
+            names.map(n => "pub from Native" + n + " use *\n").join("");
+    };
+    const imports = modules(executable.filter(n => files[n].proofs), "proofs", "");
+    save(join(entry, "proofs/Lib.antt"), imports + text("framework/toolchain/Entry.antt") + "\n" + proofs(schedule) + "\n");
+    const invariants = modules(executable.filter(n => files[n].invariants), "invariants", "Invariants");
+    if (invariants) save(join(entry, "proofs/Invariants.antt"), invariants);
 }
 
 export function compile(dest) {

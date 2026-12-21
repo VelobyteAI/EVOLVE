@@ -1,0 +1,120 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.List use length, get_or, get_elem?
+from std.Bool use Bool, true, false, not, cond, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌, subst
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.entry.specs.Model use
+    Nums, Value, State, Law, World, Atom, atom, Graph, Holds, All, member, at, Arg, lit, var,
+    eval, Pattern, pat, instantiate, Domain, choices, openFrom, inferred, Rule, always, implies,
+    replace, patch, Result, Sound, Refines, Operation, Entry, Library, Verified
+
+from Rattle.entry.specs.Logic use
+    Bindings, read, resolve, rename, rows, same, equal, has, covers, Consequence, project, weaken, join,
+    transitive, identity, pull, pull-all, push-all
+from Rattle.entry.specs.Cut use every, wires, inverse, unchanged, Legal, cut, Enabled, infer
+from Rattle.entry.specs.Match use
+    concatMap, keep, unique, first, singleton, Match, empty, fit, matches, fits, candidates, product,
+    finite, allocate, Instance, ground, offers, instances, bind
+from Rattle.entry.specs.Closure use Scope, permits, Closure, close, Evidence, decide, Reason, missing, explain
+from Rattle.entry.specs.Network use
+    output, inputs, outputs, distinct, contains, remove, order, symbol, word, wellFormed,
+    valid, runnable, required, high, splice, endpoints, largest
+from Rattle.entry.specs.Select use
+    Search, Step, Plan, initial, Opportunity, inspect, Request, any, wanted, propose,
+    discover, advance, replay, combinations, complete, realize
+from Rattle.entry.specs.Release use
+    Intent, family, builds, head, present, extract, selected, Observes, Delivers, deliver, write, start
+from Rattle.entry.specs.Index use all
+from Rattle.entry.specs.Model use Valuation
+
+abbrev pub Sample : Operation → List Value → Type 0
+Sample op xs =
+    (length xs ≡ suc op.arity) × (every (every (λ v. ltb v 256)) xs ≡ true)
+
+abbrev pub Apart : World → Operation → Nums → Operation → Type 0
+Apart w op p other =
+    op.arity ≡ other.arity →
+    (q : Nums) → other.accepts q ≡ true → every word q ≡ true →
+    (xs : List Value) × Sample op xs ×
+    ((w op.key p xs × ¬ w other.key q xs) ⊎ (w other.key q xs × ¬ w op.key p xs))
+
+abbrev pub Unique : World → Operation → Nums → List Operation → Type 0
+Unique w op p [] = Unit {0}
+Unique w op p (other ∷ rest) = Apart w op p other × Unique w op p rest
+
+abbrev pub NewMeaning : World → Library → ℕ → Type 0
+NewMeaning w lib k = (op : Operation) × (symbol lib k ≡ some op) ×
+    (p : Nums) × (op.accepts p ≡ true) × (every word p ≡ true) ×
+    (positive negative : List Value) × Sample op positive × Sample op negative ×
+    w op.key p positive × (¬ w op.key p negative) ×
+    Unique w op p (keep (λ o. not (eqb o.key k)) lib.operations)
+
+pub record Subset (w : World) : Type 0 where
+  pub entries : List Entry
+  pub checked : Verified w entries
+
+abbrev pub without : (w : World) → ℕ → (es : List Entry) → Verified w es → Subset w
+without w id [] ok = record { entries = []; checked = tt }
+without w id (e ∷ rest) ok =
+    let tail = without w id rest ok.1 in
+    cond (eqb id e.id) tail record {
+        entries = e ∷ tail.entries; checked = (ok.0, tail.checked)
+    }
+
+abbrev pub scopeFor : Library → Nums → ℕ → Scope
+scopeFor lib hints rounds = record {
+    index = all; hints = hints; rounds = rounds;
+    grants = concatMap (λ e. e.rule.rights) lib.rules ++ concatMap (λ op. op.rights) lib.operations
+}
+
+abbrev pub possible : World → Graph → Type 0
+possible w g = (s : State) × All w s g × ((i : ℕ) → every (λ v. ltb v 256) (s i) ≡ true)
+
+abbrev pub newFact : (w : World) (lib : Library) → Verified w lib.rules → ℕ →
+    Graph → Atom → Nums → ℕ → Bool
+newFact w lib ok id given goal hints rounds =
+    let old = without w id lib.rules ok in
+    let scope = scopeFor lib hints rounds in
+    let base = close w given scope old.entries old.checked in
+    let next = close w given scope lib.rules ok in
+    base.stable && not (has base.evidence.known goal) && has next.evidence.known goal
+
+abbrev pub sameGraph : Graph → Graph → Bool
+sameGraph a b = covers a b && covers b a
+
+abbrev pub offersGraph : (w : World) (q : Search w) → ℕ → Graph → Opportunity w q → Bool
+offersGraph w q skip target option =
+    not (eqb option.step.choice.id skip) && elim option.selected [
+        none ↦ false
+      | some p ↦ sameGraph p.graph target
+    ]
+
+abbrev pub newChoice : (w : World) (lib : Library) → Verified w lib.rules → ℕ →
+    Graph → Graph → Nums → Nums → ℕ → Bool
+newChoice w lib ok id before after visible hints rounds =
+    let scope = scopeFor lib hints rounds in
+    let base = without w id lib.rules ok in
+    let q : Search w = record {
+        lib = lib; checked = ok; root = before; visible = visible; scope = scope
+    } in
+    let old : Search w = record {
+        lib = record lib { rules = base.entries }; checked = base.checked;
+        root = before; visible = visible; scope = scope
+    } in
+    let seen = discover w old (initial w old) any in
+    let mine = discover w q (initial w q) (record any { ids = [ id ] }) in
+    valid lib visible before && valid lib visible after &&
+    not (sameGraph before after) && every (λ o. o.saturated) seen &&
+    every (λ o. not (offersGraph w old id after o)) seen &&
+    present (first (offersGraph w q 0 after) mine)
+
+pub data Useful (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 0 where
+  learns : (given : Graph) (goal : Atom) (hints : Nums) (rounds : ℕ) →
+      possible w given →
+      newFact w lib ok id given goal hints rounds ≡ true → Useful w lib ok id
+  exposes : (before after : Graph) (visible hints : Nums) (rounds : ℕ) →
+      possible w after →
+      newChoice w lib ok id before after visible hints rounds ≡ true → Useful w lib ok id

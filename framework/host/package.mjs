@@ -39,7 +39,7 @@ export function collect(roots) {
             const files = {};
             for (const leaf of readdirSync(dir).sort()) {
                 const path = join(dir, leaf);
-                requireThat(/^(operation\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt)$/.test(leaf),
+                requireThat(/^(operation\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt|gain\.antt)$/.test(leaf),
                     "Unknown package file " + path);
                 regular(path);
                 const src = text(path);
@@ -117,7 +117,13 @@ abbrev pub jobs : Data
 jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`);
     module("Checked", `from Rattle.entry.specs.Model use Verified
 from Rattle.entry.specs.Catalog use world, library
+from Rattle.entry.specs.Shape use aligned
+from std.Path use refl, ◌≡◌
+from std.Bool use true
 ${modules(rules.map(n => "Proof"+n))}
+
+pub wellFormed : aligned library ≡ true
+wellFormed = refl
 
 pub checked : Verified world library.rules
 checked = ${rules.reduceRight((t,n) => "(Proof" + n + ".sound, " + t + ")", "tt")}`);
