@@ -21,6 +21,7 @@ function main() {
       to: { type: "string" },
       digest: { type: "string" },
       client: { type: "string" },
+      levels: { type: "string" },
     },
   });
   const [command, file] = positionals;
@@ -34,6 +35,7 @@ function main() {
   evolve query GRAPH.json [--to PROOF_DIR]
   evolve patterns|outline|possible GRAPH.json
   evolve configurations|orders|diagnose|plan|pin GRAPH.json
+  evolve deepen GRAPH.json [--levels COUNT]
   evolve space GRAPH.json --to PROOF_DIR
   evolve build|run GRAPH.json [--client CRATE]
   evolve link GRAPH.json --client CRATE --to DIR
@@ -46,7 +48,7 @@ Supply --grants FILE for current authority. For a graph you can also specify
     return;
   }
   const questions = ["configurations", "outline", "patterns", "orders", "query", "possible", "diagnose", "plan"];
-  const graphCommands = ["space", ...questions, "pin", "pack", "build", "run", "link"];
+  const graphCommands = ["space", ...questions, "deepen", "pin", "pack", "build", "run", "link"];
   requireThat(
     ["check", "list", "show", "history", "verify", "derive", "restore", "resume", ...graphCommands].includes(command),
     "Unknown command",
@@ -64,6 +66,7 @@ Supply --grants FILE for current authority. For a graph you can also specify
     client: ["link", "run", "build", "pack"],
     to: ["pack", "link", "derive", "space", "verify", "query"],
     digest: ["restore", "resume"],
+    levels: ["deepen"],
   };
   for (const [name, value] of Object.entries(values)) {
     requireThat(uses[name]?.includes(command), "Unsupported --" + name + " for " + command);
@@ -101,6 +104,18 @@ Supply --grants FILE for current authority. For a graph you can also specify
   if (command === "show") return print(engine.show(file));
   if (command === "derive") return print(engine.derive(input, dest));
   if (command === "query") return print(engine.query(input, where, dest));
+  if (command === "deepen") {
+    const limit = values.levels === undefined ? Infinity : Number(values.levels);
+    requireThat(values.levels === undefined || (Number.isSafeInteger(limit) && limit > 0),
+      "Expected a positive level count");
+    const attempts = [];
+    for (const level of engine.deepen(input, where)) {
+      const { depth, rounds } = level.request;
+      attempts.push({ depth, rounds, status: level.result.status });
+      if (attempts.length >= limit || !["depth-limit", "proof-limit"].includes(level.result.status))
+        return print({ attempts, ...level });
+    }
+  }
   if (command === "space") return print(engine.space(input, dest, where));
   if (command === "pin") return print(pin(input, engine.plan(input, where)));
   if (questions.includes(command)) return print(engine[command](input, where));

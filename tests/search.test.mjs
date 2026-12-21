@@ -54,6 +54,11 @@ test("denied and hypothetical work cannot authorize a launch", () => {
   const early = lib.diagnose({ ...fixture("combined"), rounds: 0 });
   assert.equal(early.status, "proof-limit");
   assert.equal(early.exhausted, false);
+  const recovered = Array.from(lib.deepen({ ...fixture("combined"), rounds: 0 }));
+  assert.equal(recovered.at(0).result.status, "proof-limit");
+  assert.equal(recovered.at(-1).result.status, "complete");
+  assert.ok(recovered.at(-1).pinned.rounds > 0);
+  assert.deepEqual(lib.plan(recovered.at(-1).pinned), recovered.at(-1).result.result);
   assert.ok(result.frontier[0].partial.pending.length);
   assert.throws(() => lib.build(input), /No runnable/);
   assert.throws(() => lib.authorize(page), /Stale/);

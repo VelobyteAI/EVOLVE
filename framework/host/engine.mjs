@@ -199,17 +199,22 @@ export function open({ base = installed("library"), extra = [], index = [], auth
     const fixed = structuredClone(input);
     const grants = permissions();
     let depth = BigInt(nat(fixed.depth ?? 0));
+    let rounds = BigInt(nat(fixed.rounds ?? 16));
+    const exact = (n) => n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : String(n);
+    const more = (n) => n === 0n ? 1n : 2n * n;
     return (function* () {
       for (;;) {
         current(grants);
-        const limit = depth <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(depth) : String(depth);
-        const request = { ...structuredClone(fixed), depth: limit };
+        const request = { ...structuredClone(fixed), depth: exact(depth), rounds: exact(rounds) };
         const result = api.diagnose(request, where);
         current(grants);
-        const end = result.status !== "depth-limit";
-        yield { request, result };
-        if (end) return;
-        depth = depth === 0n ? 1n : 2n * depth;
+        const advance = ["depth-limit", "proof-limit"].includes(result.status);
+        if (advance && !result.completeDepth) depth = more(depth);
+        if (advance && !result.completeProofs) rounds = more(rounds);
+        yield result.status === "complete"
+          ? { request, result, pinned: pin(request, result.result) }
+          : { request, result };
+        if (!advance) return;
       }
     })();
   }

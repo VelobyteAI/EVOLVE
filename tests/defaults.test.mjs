@@ -14,6 +14,7 @@ test("a cycle before an eight-step default cannot strand the program", () => {
   const search = Array.from(lib.deepen({ ...input, depth: 1 }));
   assert.deepEqual(search.map((level) => level.request.depth), [1, 2, 4, 8]);
   assert.deepEqual(search.at(-1).result.result, answer);
+  assert.deepEqual(lib.plan(search.at(-1).pinned), answer);
   assert.deepEqual(explore(lib, picked).restrict(["=", ["arg", 0, 1], 1]).plan(), answer);
   assert.throws(() => explore(lib, picked).restrict(["=", ["arg", 0, 1], 2]).plan(), /No runnable/);
   const record = lib.build(input);
