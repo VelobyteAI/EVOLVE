@@ -1,5 +1,7 @@
 #![targets("x86_64-linux")]
 
+pub mod course;
+pub mod lower;
 pub mod numbers;
 pub mod offers;
 pub mod sites;
@@ -23,6 +25,7 @@ pub const MOD: u8 = 12;
 pub const COMPUTED: u8 = 100;
 pub const GIVEN: u8 = 101;
 pub const BY: u8 = 102;
+pub const REFLEXIVE: u8 = 103;
 
 #[derive(Clone, Drop)]
 pub enum Term {
@@ -108,4 +111,97 @@ pub struct Setting {
     pub flat: Vec<(Vec<u8>, Term)>,
     pub reach: u64,
     pub depth: u64,
+}
+
+#[derive(Clone, Drop)]
+pub struct Library {
+    pub means: Vec<Mean>,
+    pub knows: Vec<Know>,
+    pub impls: Vec<Impl>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Site {
+    pub wire: u64,
+    pub path: Vec<u8>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Problem {
+    pub inputs: Vec<Binder>,
+    pub params: Vec<Binder>,
+    pub assume: Vec<Term>,
+    pub require: Vec<Term>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub out: Term,
+    pub sort: Term,
+    pub ensure: Vec<Term>,
+}
+
+#[derive(Clone, Drop)]
+pub enum Step {
+    Rewrite(Site, Vec<u8>, u64, bool, Vec<(Vec<u8>, Term)>),
+    Bind(Vec<u8>, Term),
+    Restrict(Term),
+    Pick(Site, Vec<u8>),
+}
+
+#[derive(Clone, Drop)]
+pub struct Move {
+    pub frame: Term,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub forth: bool,
+    pub arguments: Vec<(Vec<u8>, Term)>,
+    pub premises: Vec<Term>,
+}
+
+#[derive(Clone, Drop)]
+pub struct State {
+    pub inputs: Vec<Binder>,
+    pub params: Vec<Binder>,
+    pub hyps: Vec<Term>,
+    pub duties: Vec<Term>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub out: Term,
+    pub goal: Term,
+    pub sort: Term,
+    pub ensure: Vec<Term>,
+    pub moves: Vec<Move>,
+    pub picks: Vec<(Site, Vec<u8>)>,
+}
+
+#[derive(Clone, Drop)]
+pub enum Refusal {
+    NameTaken(Vec<u8>),
+    NoSite,
+    NoRule(Vec<u8>),
+    NoConclusion,
+    NotEquation,
+    NoFit,
+    NotBinder(Vec<u8>),
+    Unproved(Term),
+    Refuted(Term),
+    NoParam(Vec<u8>),
+    NoImpl(Vec<u8>),
+    Unbound(Vec<u8>),
+    NoCover(Site, Term),
+    Endless(Site),
+    BareInput,
+}
+
+#[derive(Clone, Drop)]
+pub enum Line {
+    Call(Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<Term>, Vec<Term>),
+    Literal(Vec<u8>, u64),
+}
+
+pub type Offers = Vec<Offer>;
+
+ghost { use Rattle.evolve.specs.Offers as twin };
+
+pub fn find_all(setting: &Setting, out: &Term) -> Vec<Offer>
+    ensures { result ≡ twin.offers setting.now out.now }
+{
+    offers::offers(setting, out)
 }

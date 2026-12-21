@@ -1,0 +1,424 @@
+#![dialect(Rust)]
+
+use crate::course::{holder, impl_named, rewrite, same_site, setting_of, settle, sides, wire_index};
+use crate::sites::part;
+use crate::solve::judge;
+use crate::terms::{fill, fit, replace, same_name};
+use crate::wires::fit_in;
+use crate::{Impl, Know, Library, Line, Refusal, Setting, Site, State, Term, Verdict};
+
+pub struct Lowered {
+    pub state: State,
+    pub lines: Vec<Line>,
+    pub result: Vec<u8>,
+}
+
+struct Work {
+    lines: Vec<Line>,
+    built: Vec<(u64, Vec<u8>)>,
+    counter: u64,
+}
+
+pub fn package_of(name: &Vec<u8>) -> Vec<u8> {
+    let mut package = Vec::new();
+    for byte in name {
+        if *byte == 46u8 {
+            break;
+        }
+        package.push(*byte);
+    }
+    package
+}
+
+pub fn head_of(term: &Term) -> Term {
+    match term {
+        Term::App(f, _) => head_of(f),
+        _ => term.clone(),
+    }
+}
+
+fn owner_of(term: &Term) -> Option<Vec<u8>> {
+    match head_of(term) {
+        Term::Sym(name) => Some(package_of(&name)),
+        _ => None,
+    }
+}
+
+fn owned(owner: &Option<Vec<u8>>, name: &Vec<u8>) -> bool {
+    match owner {
+        Some(package) => same_name(package, &package_of(name)),
+        None => true,
+    }
+}
+
+fn premises_hold(
+    setting: &Setting,
+    choice: &Impl,
+    bindings: &[(Vec<u8>, Term)],
+) -> Result<(Vec<Term>, Vec<Term>), Refusal> {
+    let mut proofs = Vec::new();
+    let mut atoms = Vec::new();
+    for premise in &choice.premises {
+        let atom = replace(&setting.flat, &fill(bindings, premise));
+        match judge(setting.depth, &setting.knows, &setting.facts, &atom) {
+            Verdict::Proved(proof) => {
+                proofs.push(proof);
+                atoms.push(atom);
+            }
+            Verdict::Refuted => return Err(Refusal::Refuted(atom)),
+            _ => return Err(Refusal::Unproved(atom)),
+        }
+    }
+    Ok((proofs, atoms))
+}
+
+fn default_impl(library: &Library, setting: &Setting, term: &Term) -> Option<Impl> {
+    let owner = owner_of(term);
+    for choice in &library.impls {
+        if owned(&owner, &choice.name) {
+            if let Some(bindings) =
+                fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, term, Vec::new())
+            {
+                if premises_hold(setting, choice, &bindings).is_ok() {
+                    return Some(choice.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn pick_at(state: &State, site: &Site) -> Option<Vec<u8>> {
+    for pick in &state.picks {
+        if same_site(&pick.0, site) {
+            return Some(pick.1.clone());
+        }
+    }
+    None
+}
+
+fn resolve(state: &State, site: &Site) -> Site {
+    let mut spot = site.clone();
+    let mut fuel = state.wires.len() + 1;
+    while fuel > 0 {
+        fuel -= 1;
+        let held = match holder(state, spot.wire) {
+            Some(term) => term,
+            None => return spot,
+        };
+        match part(&held, &spot.path) {
+            Some(Term::Var(name)) => match wire_index(state, &name) {
+                Some(index) => {
+                    spot = Site { wire: index, path: Vec::new() };
+                }
+                None => return spot,
+            },
+            _ => return spot,
+        }
+    }
+    spot
+}
+
+fn placed(found: &[(Vec<u8>, Site)], name: &Vec<u8>) -> Option<Site> {
+    for entry in found {
+        if same_name(&entry.0, name) {
+            return Some(entry.1.clone());
+        }
+    }
+    None
+}
+
+fn place(state: &State, pattern: &Term, site: &Site, found: &mut Vec<(Vec<u8>, Site)>) {
+    match pattern {
+        Term::Hole(name) => {
+            if placed(found, name).is_none() {
+                found.push((name.clone(), site.clone()));
+            }
+        }
+        Term::App(f, a) => {
+            let spot = resolve(state, site);
+            let mut left = spot.clone();
+            left.path.push(0u8);
+            let mut right = spot.clone();
+            right.path.push(1u8);
+            place(state, f, &left, found);
+            place(state, a, &right, found);
+        }
+        _ => {}
+    }
+}
+
+fn fresh(work: &mut Work) -> Vec<u8> {
+    work.counter += 1;
+    let mut name = Vec::new();
+    name.push(101u8);
+    name.push(95u8);
+    let mut digits = Vec::new();
+    let mut rest = work.counter;
+    while rest > 0 {
+        digits.push(48u8 + (rest % 10) as u8);
+        rest = rest / 10;
+    }
+    while let Some(digit) = digits.pop() {
+        name.push(digit);
+    }
+    name
+}
+
+fn is_input(state: &State, name: &Vec<u8>) -> bool {
+    for binder in &state.inputs {
+        if same_name(&binder.name, name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn built(work: &Work, wire: u64) -> Option<Vec<u8>> {
+    for entry in &work.built {
+        if entry.0 == wire {
+            return Some(entry.1.clone());
+        }
+    }
+    None
+}
+
+fn value_at(
+    library: &Library,
+    setting: &Setting,
+    state: &State,
+    work: &mut Work,
+    site: &Site,
+) -> Result<Vec<u8>, Refusal> {
+    let held = match holder(state, site.wire) {
+        Some(term) => term,
+        None => return Err(Refusal::NoSite),
+    };
+    let term = match part(&held, &site.path) {
+        Some(found) => found,
+        None => return Err(Refusal::NoSite),
+    };
+    match &term {
+        Term::Var(name) => match wire_index(state, name) {
+            Some(index) => {
+                if let Some(variable) = built(work, index) {
+                    return Ok(variable);
+                }
+                let root = Site { wire: index, path: Vec::new() };
+                let variable = value_at(library, setting, state, work, &root)?;
+                work.built.push((index, variable.clone()));
+                Ok(variable)
+            }
+            None => {
+                if is_input(state, name) {
+                    Ok(name.clone())
+                } else {
+                    Err(Refusal::Unbound(name.clone()))
+                }
+            }
+        },
+        Term::Num(value) => {
+            let variable = fresh(work);
+            work.lines.push(Line::Literal(variable.clone(), *value));
+            Ok(variable)
+        }
+        _ => node_at(library, setting, state, work, site, &term),
+    }
+}
+
+fn node_at(
+    library: &Library,
+    setting: &Setting,
+    state: &State,
+    work: &mut Work,
+    site: &Site,
+    term: &Term,
+) -> Result<Vec<u8>, Refusal> {
+    let choice = match pick_at(state, site) {
+        Some(name) => match impl_named(&library.impls, &name) {
+            Some(found) => found,
+            None => return Err(Refusal::NoImpl(name)),
+        },
+        None => match default_impl(library, setting, term) {
+            Some(found) => found,
+            None => return Err(Refusal::NoCover(site.clone(), term.clone())),
+        },
+    };
+    let bindings = match fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, term, Vec::new()) {
+        Some(found) => found,
+        None => return Err(Refusal::NoFit),
+    };
+    let (proofs, atoms) = premises_hold(setting, &choice, &bindings)?;
+    let mut places = Vec::new();
+    place(state, &choice.pattern, site, &mut places);
+    let mut arguments = Vec::new();
+    for binder in &choice.binders {
+        let spot = match placed(&places, &binder.name) {
+            Some(found) => found,
+            None => return Err(Refusal::Unbound(binder.name.clone())),
+        };
+        arguments.push(value_at(library, setting, state, work, &spot)?);
+    }
+    let variable = if site.path.len() == 0 && (site.wire as usize) < state.wires.len() {
+        state.wires[site.wire as usize].0.clone()
+    } else {
+        fresh(work)
+    };
+    work.lines.push(Line::Call(variable.clone(), choice.name.clone(), arguments, proofs, atoms));
+    Ok(variable)
+}
+
+pub fn plan(library: &Library, state: &State, depth: u64) -> Result<(Vec<Line>, Vec<u8>), Refusal> {
+    if state.params.len() > 0 {
+        return Err(Refusal::Unbound(state.params[0].name.clone()));
+    }
+    settle(library, state, depth)?;
+    let setting = setting_of(library, state, depth);
+    let mut work = Work { lines: Vec::new(), built: Vec::new(), counter: 0 };
+    let top = Site { wire: state.wires.len() as u64, path: Vec::new() };
+    let result = value_at(library, &setting, state, &mut work, &top)?;
+    if is_input(state, &result) {
+        return Err(Refusal::BareInput);
+    }
+    Ok((work.lines, result))
+}
+
+fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64) -> Option<State> {
+    let owner = owner_of(term);
+    if owner.is_none() {
+        return None;
+    }
+    for rule in &library.knows {
+        if owned(&owner, &rule.name) {
+            let mut index: u64 = 0;
+            for conclusion in &rule.conclusions {
+                if sides(conclusion).is_some() {
+                    if let Ok(next) = rewrite(library, state, site, &rule.name, index, true, &[], depth) {
+                        if next.params.len() == state.params.len() {
+                            return Some(next);
+                        }
+                    }
+                }
+                index += 1;
+            }
+        }
+    }
+    None
+}
+
+fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) -> Option<State> {
+    if fuel == 0 {
+        return None;
+    }
+    let held = match holder(state, site.wire) {
+        Some(term) => term,
+        None => return None,
+    };
+    let term = match part(&held, &site.path) {
+        Some(found) => found,
+        None => return None,
+    };
+    match &term {
+        Term::Var(name) => match wire_index(state, name) {
+            Some(index) => repair(library, state, &Site { wire: index, path: Vec::new() }, depth, fuel - 1),
+            None => None,
+        },
+        Term::App(_, _) => {
+            let mut left = site.clone();
+            left.path.push(0u8);
+            if let Some(next) = repair(library, state, &left, depth, fuel - 1) {
+                return Some(next);
+            }
+            let mut right = site.clone();
+            right.path.push(1u8);
+            if let Some(next) = repair(library, state, &right, depth, fuel - 1) {
+                return Some(next);
+            }
+            let setting = setting_of(library, state, depth);
+            if default_impl(library, &setting, &term).is_none() {
+                return unfold(library, state, site, &term, depth);
+            }
+            None
+        }
+        Term::Sym(_) => {
+            let setting = setting_of(library, state, depth);
+            if default_impl(library, &setting, &term).is_none() {
+                return unfold(library, state, site, &term, depth);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub fn lower(library: &Library, state: &State, depth: u64) -> Result<Lowered, Refusal> {
+    let mut current = state.clone();
+    let mut fuel: u64 = 256;
+    loop {
+        match plan(library, &current, depth) {
+            Ok((lines, result)) => return Ok(Lowered { state: current, lines, result }),
+            Err(Refusal::NoCover(site, term)) => {
+                if fuel == 0 {
+                    return Err(Refusal::Endless(site));
+                }
+                fuel -= 1;
+                match repair(library, &current, &site, depth, 256) {
+                    Some(next) => {
+                        current = next;
+                    }
+                    None => return Err(Refusal::NoCover(site, term)),
+                }
+            }
+            Err(other) => return Err(other),
+        }
+    }
+}
+
+pub fn redundant(knows: &[Know], rule: &Know, depth: u64) -> bool {
+    let mut rigid = Vec::new();
+    for binder in &rule.binders {
+        rigid.push((binder.name.clone(), Term::Var(binder.name.clone())));
+    }
+    let mut hyps = Vec::new();
+    for premise in &rule.premises {
+        hyps.push(fill(&rigid, premise));
+    }
+    let facts = crate::course::facts_of(&hyps, knows);
+    for conclusion in &rule.conclusions {
+        match judge(depth, knows, &facts, &fill(&rigid, conclusion)) {
+            Verdict::Proved(_) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub fn covered(knows: &[Know], impls: &[Impl], choice: &Impl, depth: u64) -> bool {
+    let mut rigid = Vec::new();
+    for binder in &choice.binders {
+        rigid.push((binder.name.clone(), Term::Var(binder.name.clone())));
+    }
+    let mut hyps = Vec::new();
+    for premise in &choice.premises {
+        hyps.push(fill(&rigid, premise));
+    }
+    let facts = crate::course::facts_of(&hyps, knows);
+    let subject = fill(&rigid, &choice.pattern);
+    for other in impls {
+        if let Some(bindings) = fit(&other.pattern, &subject, Vec::new()) {
+            let mut holds = true;
+            for premise in &other.premises {
+                match judge(depth, knows, &facts, &fill(&bindings, premise)) {
+                    Verdict::Proved(_) => {}
+                    _ => {
+                        holds = false;
+                    }
+                }
+            }
+            if holds {
+                return true;
+            }
+        }
+    }
+    false
+}

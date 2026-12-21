@@ -1,6 +1,6 @@
-use crate::numbers::decide;
+use crate::numbers::{decide, reflexive};
 use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
-use crate::{Binder, Know, Term, Verdict, BY, COMPUTED};
+use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, REFLEXIVE};
 
 ghost { use Rattle.evolve.specs.Solve as twin };
 
@@ -21,7 +21,11 @@ pub fn settled(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     match decide(atom) {
         Some(holds) => {
             if holds {
-                Some(Term::Op(COMPUTED))
+                if reflexive(atom) {
+                    Some(Term::Op(REFLEXIVE))
+                } else {
+                    Some(Term::Op(COMPUTED))
+                }
             } else {
                 known(facts, atom)
             }
