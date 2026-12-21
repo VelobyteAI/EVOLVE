@@ -31,7 +31,8 @@ function main() {
   evolve show NAME
   evolve verify PACKAGE_DIR [--to PROOF_DIR]
   evolve derive QUESTION.json [--to PROOF_DIR]
-  evolve query|patterns|outline|possible GRAPH.json
+  evolve query GRAPH.json [--to PROOF_DIR]
+  evolve patterns|outline|possible GRAPH.json
   evolve configurations|orders|diagnose|plan|pin GRAPH.json
   evolve space GRAPH.json --to PROOF_DIR
   evolve build|run GRAPH.json [--client CRATE]
@@ -61,7 +62,7 @@ Supply --grants FILE for current authority. For a graph you can also specify
     where: graphCommands,
     index: ["check", "list", "derive", ...graphCommands],
     client: ["link", "run", "build", "pack"],
-    to: ["pack", "link", "derive", "space", "verify"],
+    to: ["pack", "link", "derive", "space", "verify", "query"],
     digest: ["restore", "resume"],
   };
   for (const [name, value] of Object.entries(values)) {
@@ -99,6 +100,7 @@ Supply --grants FILE for current authority. For a graph you can also specify
   if (command === "list") return print(engine.catalog);
   if (command === "show") return print(engine.show(file));
   if (command === "derive") return print(engine.derive(input, dest));
+  if (command === "query") return print(engine.query(input, where, dest));
   if (command === "space") return print(engine.space(input, dest, where));
   if (command === "pin") return print(pin(input, engine.plan(input, where)));
   if (questions.includes(command)) return print(engine[command](input, where));

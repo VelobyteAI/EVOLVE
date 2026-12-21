@@ -1,4 +1,46 @@
-import { id, normalize, requireThat } from "./package.mjs";
+import { id, invoke, list, normalize, requireThat } from "./package.mjs";
+import { nat } from "./session.mjs";
+
+function encode(node) {
+  if (Array.isArray(node)) return "array " + list(node.map(encode));
+  if (typeof node === "boolean") return "b " + node;
+  if (typeof node === "object") return "k " + nat(node.unknown);
+  if (node === "!") return "k 0";
+  if (typeof node === "string" && /^[A-Z][A-Za-z0-9]*$/.test(node)) return "k " + id(node);
+  return "n " + nat(node);
+}
+
+function certificate(work, file, name, data) {
+  work.module("Answer", `from Rattle.evolve.specs.${file} use ${name}
+from Rattle.laws.specs.Report use Data, array, b, k, n
+from std.Bool use true, false
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub recorded : Data
+recorded = ${encode(data)}
+
+pub agrees : ${name} ≡ recorded
+agrees = refl`);
+}
+
+export function certifyPlan(work, p) {
+  const instance = (u) => [u.rule, u.params, u.links];
+  const evidence = (u) => [...instance(u), u.witnesses ?? []];
+  const steps = p.steps.map((s) => [instance(s), s.at, s.evidence.map(evidence)]);
+  certificate(work, "Session", "program", [[steps, p.nodes, p.runnable, p.pending, p.rights, p.unmet,
+    p.permitted, p.inputEvidence.map(evidence), p.invalidInputs, p.callerProof, p.linkable,
+    p.order, p.settings, p.domain], p.schedule]);
+}
+
+function reply(work, file, name, certify) {
+  const data = read(work, file, name);
+  if (certify) {
+    certificate(work, file, name, data);
+    invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
+  }
+  return data;
+}
 
 export function read(work, file, name) {
   const keys = new Map(work.library.names.map((n) => [id(n), n]));
@@ -160,8 +202,8 @@ export function outline(work) {
   };
 }
 
-export function implications(work) {
-  return knowledge(read(work, "Question", "answer"));
+export function implications(work, certify = false) {
+  return knowledge(reply(work, "Question", "answer", certify));
 }
 
 function page(data, scope) {
@@ -189,8 +231,8 @@ function page(data, scope) {
   };
 }
 
-export function describe(work, scope = "page") {
-  return page(read(work, "Session", scope), scope);
+export function describe(work, scope = "page", certify = false) {
+  return page(reply(work, "Session", scope, certify), scope);
 }
 
 export function configurations(work) {

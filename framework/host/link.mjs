@@ -2,6 +2,7 @@ import { cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { id, installed, list, text, save, invoke } from "./package.mjs";
 import { nums, graph, atom } from "./session.mjs";
+import { certifyPlan } from "./report.mjs";
 
 const template = (name) => text(installed("framework/toolchain", name));
 
@@ -339,6 +340,7 @@ function unit(parts, name, files) {
 export function link(work, dest, plan, output, verifyAll) {
   const { schedule } = plan;
   work.domain = plan.domain;
+  certifyPlan(work, plan);
   const { files, executable, validators } = work.library;
   const guarded = new Set(executable.filter((n) => files[n].requires));
   work.module("Run", certificate(schedule, output, guarded, work.boundary, work.observe, work.previous));

@@ -21,7 +21,9 @@ test("fusion across a decomposition recovers public conclusions without leaking 
     const prior = open({ extra: [...base, change], authority });
     assert.throws(() => prior.plan(config), /No runnable/);
     assert.ok(!prior.query(prefix).alternatives[0].goals[0].established);
-    const page = engine.query(config).alternatives[0];
+    const answer = engine.query(config, "", join(dir, "evidence"));
+    assert.match(text(join(answer.theory.path, "src/evolve/specs/Answer.antt")), /pub agrees/);
+    const page = answer.alternatives[0];
     assert.ok(page.goals.every((g) => g.established));
     assert.deepEqual(page.goals[0].proof, page.goals[1].proof);
     const trace = page.goals[0].proof;

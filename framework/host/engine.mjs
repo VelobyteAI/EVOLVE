@@ -234,7 +234,7 @@ export function open({ base = installed("library"), extra = [], index = [], auth
         input,
         "",
         (work) => {
-          const result = implications(work);
+          const result = implications(work, !!dest);
           if (dest) result.theory = saveTheory(work, dest, state, input, "Question");
           return result;
         },
@@ -245,7 +245,11 @@ export function open({ base = installed("library"), extra = [], index = [], auth
         space(work);
         return saveTheory(work, dest, state, input, "Space");
       }),
-    query: (input, where = "") => evaluate(input, where, (work) => describe(work)),
+    query: (input, where = "", dest) => evaluate(input, where, (work) => {
+      const result = describe(work, "page", !!dest);
+      if (dest) result.theory = saveTheory(work, dest, state, input, "Session");
+      return result;
+    }),
     configurations: (input, where = "") => evaluate(input, where, configurations),
     patterns: (input, where = "") => evaluate(input, where, patterns),
     outline: (input, where = "") => evaluate(input, where, outline),
