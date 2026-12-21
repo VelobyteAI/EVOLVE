@@ -80,16 +80,32 @@ transport w s t (a ∷ g) h p =
     let rest : Agree s t (wires g) = λ i hi. h i (in-second a.ports (wires g) i hi) in
     (subst (w a.key a.args) first p.0, transport w s t g rest p.1)
 
+pub record Conditions : Type 0 where
+  pub guard : Bool
+  pub sufficient : Bool
+  pub realized : Bool
+  pub aliases : Bool
+  pub observable : Bool
+  pub retained : Bool
+  pub context : Bool
+
+abbrev pub assess : Nums → Graph → Graph → Graph → Rule → Nums → Bindings → Conditions
+assess visible src dst known r p bs =
+    let rev = inverse bs r.hide in
+    record {
+      guard = r.guard p;
+      sufficient = covers known (rows bs p r.needs);
+      realized = covers dst (rows bs p r.after);
+      aliases = every (aligned bs r.hide) (wires (map (instantiate p) r.before));
+      observable = every (unchanged rev) visible;
+      retained = every (unchanged rev) (wires dst);
+      context = covers (rows bs p r.before ++ dst) src;
+    }
+
 abbrev pub Legal : Nums → Graph → Graph → Graph → Rule → Nums → Bindings → Bool
 Legal visible src dst known r p bs =
-    let rev = inverse bs r.hide in
-    r.guard p
-    && covers known (rows bs p r.needs)
-    && covers dst (rows bs p r.after)
-    && every (aligned bs r.hide) (wires (map (instantiate p) r.before))
-    && every (unchanged rev) visible
-    && every (unchanged rev) (wires dst)
-    && covers (rows bs p r.before ++ dst) src
+    let c = assess visible src dst known r p bs in
+    c.guard && c.sufficient && c.realized && c.aliases && c.observable && c.retained && c.context
 
 pub cut : (w : World) (visible : Nums) (src dst known : Graph) (r : Rule) (p : Nums) (bs : Bindings)
     → Sound w r

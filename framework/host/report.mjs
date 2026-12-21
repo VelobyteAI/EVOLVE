@@ -30,12 +30,15 @@ export function read(work, file, name) {
 
 const use = ([rule, params, links]) => ({rule, params, links});
 const step = ([choice, at, evidence]) => ({...use(choice), at, evidence: evidence.map(use)});
-const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted]) =>
-    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted});
+const topology = ([unique,exported,typed,ordered]) => ({unique,exported,typed,ordered});
+const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted, shape,
+    [sufficient,realized,aliases,observable,retained,context]]) =>
+    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted,
+        topology:topology(shape),preserves:{sufficient,realized,aliases,observable,retained,context}});
 const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
 const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
-const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted]) =>
-    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted});
+const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted, inputEvidence, invalidInputs]) =>
+    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted,inputEvidence:inputEvidence.map(use),invalidInputs});
 
 const knowledge = ([given, known, saturated, evidence, goals]) =>
     ({given, known, saturated, evidence: evidence.map(use), goals: goals.map(goal)});
@@ -45,10 +48,10 @@ export function implications(work) {
 }
 
 export function describe(work) {
-    const [valid, finite, alternatives, failed] = read(work, "Session", "page");
+    const [valid, finite, alternatives, failed,shape,rejectedInputs] = read(work, "Session", "page");
     const blocked = failed.map(([prefix, restriction, options]) =>
         ({prefix:plan(prefix), restriction, options:options.map(option)}));
-    return {valid, finite, blocked, alternatives: alternatives.map(([path, facts, options]) =>
+    return {valid, finite, blocked,topology:topology(shape),rejectedInputs, alternatives: alternatives.map(([path, facts, options]) =>
         ({...plan(path), ...knowledge(facts), options: options.map(option)}))};
 }
 

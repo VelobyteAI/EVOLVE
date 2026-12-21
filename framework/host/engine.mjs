@@ -5,6 +5,7 @@ import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } fr
 import { catalog, choose, describe, implications, read } from "./report.mjs";
 import { question, session, space } from "./session.mjs";
 import { saveTheory } from "./theory.mjs";
+import { sourceIdentity } from "./kit.mjs";
 
 const snapshots = new WeakMap();
 
@@ -44,7 +45,10 @@ function snapshot(library) {
     const manifest = hashFile(join(EVOLVE_SDK_DIR, "release.json"));
     requireThat(manifest === "1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec",
         "Unrecognized Rattle SDK");
-    return identity({library:library.files, framework:tree("framework"), manifest, antt:hashFile(ANTT),
+    const source=sourceIdentity(EVOLVE_SOURCE);
+    requireThat(source==="0d3d06d068a6abd916f9d5f3cda6876dd3f4d54803d6f1747ca12961ba89b323",
+        "Unrecognized Rattle proof sources");
+    return identity({library:library.files, framework:tree("framework"), manifest, source, antt:hashFile(ANTT),
         target:"x86_64-linux-v3"});
 }
 
@@ -67,6 +71,8 @@ function worker(library, version, config) {
 }
 
 export function open({extra=[], index=[], authority, boundary}={}) {
+    authority = authority && resolve(authority);
+    boundary = boundary && resolve(boundary);
     const contract = boundary ? text(boundary) : "";
     requireThat(!boundary || contract.trim(), "Empty boundary");
     const roots = extra.map(x => resolve(x));
@@ -131,6 +137,6 @@ export function open({extra=[], index=[], authority, boundary}={}) {
         plan:(input,where="") => evaluate(input,where,work => choose(work)),
         index:engine.record
     });
-    snapshots.set(api,{files:library.files,authority:authority && resolve(authority),framework:identity(tree("framework")),boundary:state.boundary});
+    snapshots.set(api,{files:library.files,authority,framework:identity(tree("framework")),boundary:state.boundary});
     return api;
 }

@@ -111,9 +111,11 @@ test("shared exports, repeated sites, region filters, ordered connections and hi
     const choices = shop.query(shared).alternatives[0].options.filter(fusion);
     assert.equal(choices.length,2);
     assert.ok(choices.every(o=>!o.connected && !o.selectable));
+    assert.ok(choices.every(o=>!o.topology.ordered && !o.preserves.retained));
     const hidden={nodes:shared.nodes.slice(0,2), steps:[{rule:"JoinEnvelope",at:[2,1]}]};
     assert.deepEqual(shop.plan(hidden).nodes,[["Envelope",[],[1,0]]]);
     assert.equal(shop.query({...hidden,observe:[2]}).alternatives.length,0);
+    assert.equal(shop.query({...hidden,observe:[2]}).blocked[0].options[0].preserves.observable,false);
     const twins=fixture("twins");
     const plan=shop.plan(twins);
     assert.ok(plan.nodes.some(n=>n[0]==="Envelope" && n[2][0]===2));

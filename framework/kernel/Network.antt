@@ -57,13 +57,25 @@ wellFormed lib a = elim (symbol lib a.key) [
   | some op ↦ eqb (length a.ports) (suc op.arity) && every word a.args && op.accepts a.args
 ]
 
+pub record Topology : Type 0 where
+  pub unique : Bool
+  pub exported : Bool
+  pub typed : Bool
+  pub ordered : Bool
+
+abbrev pub analyze : Library → Nums → Graph → Topology
+analyze lib visible g =
+    let labels = 0 ∷ outputs g in
+    record {
+      unique = distinct labels;
+      exported = contains labels visible;
+      typed = every (wellFormed lib) g;
+      ordered = elim (order (length g) [ 0 ] g) [ none ↦ false | some _ ↦ true ];
+    }
+
 abbrev pub valid : Library → Nums → Graph → Bool
 valid lib visible g =
-    let labels = 0 ∷ outputs g in
-    distinct labels
-    && contains labels visible
-    && every (wellFormed lib) g
-    && elim (order (length g) [ 0 ] g) [ none ↦ false | some _ ↦ true ]
+    let t = analyze lib visible g in t.unique && t.exported && t.typed && t.ordered
 
 abbrev pub runnable : Library → Scope → Atom → Bool
 runnable lib scope a = elim (symbol lib a.key) [

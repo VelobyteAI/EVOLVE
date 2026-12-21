@@ -1,13 +1,13 @@
 from std.Bool use false
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.evolve.specs.Closure use Scope, close, decide, missing, permits
-from Rattle.evolve.specs.Cut use Legal, cut, every
+from Rattle.evolve.specs.Cut use Legal, cut, every, Conditions, assess
 from Rattle.evolve.specs.Input use ready, checkable, schedule
 from Rattle.evolve.specs.Logic use Bindings, identity, read, rows, same, transitive
 from Rattle.evolve.specs.Match use Instance, concatMap, keep, offers, singleton
 from Rattle.evolve.specs.Model use
     Entry, Graph, Library, Nums, Refines, Sound, Verified, World, at, member
-from Rattle.evolve.specs.Network use contains, endpoints, largest, splice, valid
+from Rattle.evolve.specs.Network use Topology, analyze, contains, endpoints, largest, splice, valid
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
@@ -47,7 +47,8 @@ pub record Opportunity (w : World) (q : Search w) : Type 0 where
   pub produced : Graph
   pub need : Graph
   pub absent : Graph
-  pub guard : Bool
+  pub conditions : Conditions
+  pub topology : Topology
   pub connected : Bool
   pub granted : Bool
   pub permitted : Bool
@@ -90,7 +91,8 @@ inspect w q src e sound u =
       produced = rows u.bs u.p e.rule.after;
       need = need;
       absent = missing ev.known need;
-      guard = e.rule.guard u.p;
+      conditions = assess q.visible prior target ev.known e.rule u.p u.bs;
+      topology = analyze q.lib q.visible dst;
       connected = connected;
       granted = granted;
       permitted = permitted;

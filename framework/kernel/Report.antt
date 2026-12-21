@@ -4,13 +4,13 @@ from Rattle.evolve.specs.Input use schedule
 from Rattle.evolve.specs.Select use Request, initial, advance
 from std.Bool use true, false
 from Rattle.evolve.specs.Cut use every
-from Rattle.evolve.specs.Input use blocked
+from Rattle.evolve.specs.Input use blocked, dependencies, validInputs, checkable
 from Rattle.evolve.specs.Logic use has
 from Rattle.evolve.specs.Match use Instance, concatMap, finite, keep, unique
 from Rattle.evolve.specs.Model use
     Arg, Atom, Domain, Entry, Graph, Library, Nums, Operation, Pattern, World, choices, inferred,
     lit, openFrom, var
-from Rattle.evolve.specs.Network use order, required, runnable, valid
+from Rattle.evolve.specs.Network use order, required, runnable, valid, Topology, analyze
 from Rattle.evolve.specs.Release use Intent, family, present, selected
 from Rattle.evolve.specs.Select use Opportunity, Plan, Search, Step, admissible, complete, discover
 from native.Bool use eqb
@@ -75,17 +75,27 @@ step s = array [ instance s.choice, nums s.sites, array (map instance s.support)
 abbrev pub rights : Library → Instance → Nums
 rights lib u = concatMap (λ e. cond (eqb u.id e.id) e.rule.rights []) lib.rules
 
+abbrev pub structure : Topology → Data
+structure t = array [ b t.unique, b t.exported, b t.typed, b t.ordered ]
+
 abbrev pub plan : (w : World) (q : Search w) → Plan w q → Data
-plan w q p = array [ array (map step p.steps), graph p.graph, b (complete w q p),
+plan w q p =
+    let inputs = dependencies w q.lib q.checked q.scope q.domain (schedule p.graph) in
+    array [ array (map step p.steps), graph p.graph, b (complete w q p),
     graph (keep (λ a. not (runnable q.lib q.scope a)) p.graph),
     nums (unique (
-        concatMap (required q.lib) p.graph
+        concatMap (required q.lib) (p.graph ++ q.domain) ++ concatMap (rights q.lib) inputs
         ++ concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)),
-    graph (blocked w q.lib q.checked q.scope q.domain p.graph), b (q.permitsRun (schedule p.graph)) ]
+    graph (blocked w q.lib q.checked q.scope q.domain p.graph), b (q.permitsRun (schedule p.graph)),
+    array (map instance inputs), graph (keep (λ a. not (validInputs q.lib a)) p.graph) ]
 
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
-option w q o = array [ step o.step, graph o.produced, graph o.need, graph o.absent, b o.guard,
-    b o.connected, b o.granted, b o.saturated, b (present o.selected), b o.runnableNow, b o.permitted ]
+option w q o =
+    let c = o.conditions in
+    array [ step o.step, graph o.produced, graph o.need, graph o.absent, b c.guard,
+    b o.connected, b o.granted, b o.saturated, b (present o.selected), b o.runnableNow, b o.permitted,
+    structure o.topology,
+    array [ b c.sufficient, b c.realized, b c.aliases, b c.observable, b c.retained, b c.context ] ]
 
 abbrev pub reason : Reason → Data
 reason r = array [ instance r.instance, graph r.missing, b r.guarded, b r.granted ]
@@ -121,7 +131,9 @@ abbrev pub query : (w : World) (q : Search w) → Intent → Data
 query w q i = array [ b (admissible w q),
     b (every (λ e. every finite e.rule.params) q.lib.rules),
     array (map (describe w q i) (family w q i)),
-    array (cond (admissible w q) (failures w q i i.actions (initial w q)) []) ]
+    array (cond (admissible w q) (failures w q i i.actions (initial w q)) []),
+    structure (analyze q.lib q.visible q.root),
+    graph (keep (λ a. not (checkable q.lib q.scope a)) q.domain) ]
 
 abbrev pub choose : (w : World) (q : Search w) → Intent → Data
 choose w q i = elim (selected w q i) [

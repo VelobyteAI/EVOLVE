@@ -2,6 +2,7 @@ from Prim.Native.Nat use suc, ℕ
 from Rattle.evolve.specs.Closure use Evidence, Scope, close, missing, permits
 from Rattle.evolve.specs.Cut use every, wires
 from Rattle.evolve.specs.Logic use Bindings, covers, pull, pull-all, rename, same, weaken
+from Rattle.evolve.specs.Match use Instance
 from Rattle.evolve.specs.Model use All, Atom, Graph, Library, Nums, State, Value, Verified, World
 from Rattle.evolve.specs.Network use inputs, order, runnable, symbol, wellFormed
 from native.Bool use eqb, ltb
@@ -48,6 +49,12 @@ lacks w lib ok scope prefix (a ∷ g) =
 
 abbrev pub schedule : Graph → Graph
 schedule g = elim (order (length g) [ 0 ] g) [ none ↦ [] | some sorted ↦ sorted ]
+
+abbrev pub dependencies : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → List Instance
+dependencies w lib ok scope prefix [] = []
+dependencies w lib ok scope prefix (a ∷ g) =
+    let used : List Instance = elim (expected lib a) [ [] ↦ [] | _ ∷ _ ↦ (known w lib ok scope prefix).used ] in
+    used ++ dependencies w lib ok scope (a ∷ prefix) g
 
 abbrev pub blocked : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Graph
 blocked w lib ok scope domain g = lacks w lib ok scope domain (schedule g)
