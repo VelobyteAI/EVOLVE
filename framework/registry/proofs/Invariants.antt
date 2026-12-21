@@ -1,0 +1,113 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.registry.crate.given use
+    copy_bytes-given,
+    eq_bytes-given,
+    has_member-given,
+    has_evidence-given,
+    admit-given,
+    query-given,
+    bind-given
+from Rattle.registry.specs use
+    Entry, Evidence, QueryItem, EvidenceHolds, available, conditional, query_entries
+from Rattle.registry.types use
+    Entry as RtEntry, Evidence as RtEvidence, QueryEntry as RtQueryEntry, Availability as RtAvailability
+from native.List use get_elem?, length, take
+from std.List use map, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev to_entry : RtEntry → Entry
+to_entry e = record {
+    member = e.member;
+    law = e.law;
+    proof = e.proof;
+    artifact = e.artifact;
+    requires_key = e.requires_key;
+}
+
+abbrev to_evidence : RtEvidence → Evidence
+to_evidence ev = record {
+    member = ev.member;
+    requires_key = ev.requires_key;
+    artifact = ev.artifact;
+}
+
+abbrev to_query_item : RtQueryEntry → QueryItem
+to_query_item q = record {
+    entry = to_entry q.entry;
+    availability = elim q.availability [
+        | RtAvailability.Available ↦ available
+        | RtAvailability.Conditional ↦ conditional
+    ];
+}
+
+abbrev pub copy_bytes {𝓁} : copy_bytes-given {𝓁, _}
+copy_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.src.now)
+    × (now.out ≡ take now.i now.src.now);
+  loop-i-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub eq_bytes {𝓁} : eq_bytes-given {𝓁, _}
+eq_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now)
+    × (length now.a.now ≡ length now.b.now)
+    × ((j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub has_member {𝓁} : has_member-given {𝓁, _}
+has_member = record {
+  loop-i = λ now.
+    (now.i ≤ length now.entries.now)
+    × ((j : ℕ) → j < now.i → (e : RtEntry) →
+        get_elem? now.entries.now j ≡ some e → e.member ≢ now.member.now);
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub has_evidence {𝓁} : has_evidence-given {𝓁, _}
+has_evidence = record {
+  loop-i = λ now.
+    (now.i ≤ length now.evidence.now)
+    × ((j : ℕ) → j < now.i →
+        get_elem? now.evidence.now j ≢ some (record {
+            member = now.member.now;
+            requires_key = now.requires_key.now;
+            artifact = now.artifact.now;
+        }));
+  loop-i-measure = λ now. length now.evidence - now.i;
+}
+
+abbrev pub admit {𝓁} : admit-given {𝓁, _}
+admit = record {
+  loop-i = λ now.
+    (now.i ≤ length now.old_entries)
+    × (now.next ≡ now.args.offered ∷ take now.i now.old_entries);
+  loop-i-measure = λ now. length now.old_entries - now.i;
+}
+
+abbrev pub query {𝓁} : query-given {𝓁, _}
+query = record {
+  loop-i = λ now.
+    (now.i ≤ length now.store.now.entries)
+    × (map to_query_item now.out ≡
+        query_entries (map to_entry (take now.i now.store.now.entries)) now.law.now (map to_evidence now.evidence.now));
+  loop-i-measure = λ now. length now.store.entries - now.i;
+}
+
+abbrev pub bind {𝓁} : bind-given {𝓁, _}
+bind = record {
+  loop-i = λ now.
+    (now.i ≤ length now.store.now.entries)
+    × ((j : ℕ) → j < now.i → (e : RtEntry) →
+        get_elem? now.store.now.entries j ≡ some e →
+        ((e.law ≡ now.law.now) × (e ≡ now.requested.now) ×
+         EvidenceHolds (map to_evidence now.evidence.now) e.member e.requires_key e.artifact) → ⊥);
+  loop-i-measure = λ now. length now.store.entries - now.i;
+}

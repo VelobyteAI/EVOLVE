@@ -9,8 +9,13 @@ program, including the standard input and output calls.
 
 ```sh
 bash framework/entry/build.sh "$RATTLE_SDK" "$RATTLE_SOURCE" "$OUT"
+bash framework/entry/build.sh "$RATTLE_SDK" "$RATTLE_SOURCE" "$OUT" "$KEY"
 "$OUT/evolve" < commands.bin > replies.bin
 ```
+
+Omit `KEY` to link the checked bootstrap `cell::session::process_stream`. Pass an
+optional fourth argument `KEY` to link a single immutable candidate crate from
+`library/implementations/KEY/` through the [protected connector](../connector/README.md).
 
 The executable reads one finite binary stream to EOF. Each process starts
 without a store. To continue in another process, save the archive payload

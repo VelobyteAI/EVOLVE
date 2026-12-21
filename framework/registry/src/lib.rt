@@ -1,0 +1,472 @@
+#![targets("x86_64-linux")]
+
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from std.Bool use Bool, cond, true, false };
+ghost { from std.List use List, [], ◌∷◌, map };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Option use Option, none, some };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+
+#[derive(Clone)]
+pub struct Entry {
+    pub member: Vec<u8>,
+    pub law: Vec<u8>,
+    pub proof: Vec<u8>,
+    pub artifact: Vec<u8>,
+    pub requires_key: Vec<u8>,
+}
+
+impl Drop for Entry {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}
+
+#[derive(Clone)]
+pub struct Evidence {
+    pub member: Vec<u8>,
+    pub requires_key: Vec<u8>,
+    pub artifact: Vec<u8>,
+}
+
+impl Drop for Evidence {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Availability {
+    Available,
+    Conditional,
+}
+
+#[derive(Clone)]
+pub struct QueryEntry {
+    pub entry: Entry,
+    pub availability: Availability,
+}
+
+impl Drop for QueryEntry {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}
+
+#[derive(Clone)]
+pub struct Store {
+    pub entries: Vec<Entry>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}
+
+impl Store {
+    pub fn empty() -> Self
+        ensures empty { result.entries ≡ [] }
+        spec { λ run. total (λ _. IsWithin allocations) requires run ensures }
+    {
+        Store {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn from_entries(entries: Vec<Entry>) -> Self
+        ensures value { result.entries ≡ entries }
+        spec { λ run. total (λ _ _. no_effects) requires run ensures }
+    {
+        Store { entries }
+    }
+
+    pub fn entries(&self) -> &[Entry]
+        ensures value { result.now ≡ self.now.entries }
+        spec { λ run. total (λ _ _. no_effects) requires run ensures }
+    {
+        self.entries.as_slice()
+    }
+}
+
+pub fn empty_store() -> Store
+    ensures empty { result.entries ≡ [] }
+    spec { λ run. total (λ _. IsWithin allocations) requires run ensures }
+{
+    Store {
+        entries: Vec::new(),
+    }
+}
+
+pub fn copy_bytes(src: &[u8]) -> Vec<u8>
+    spec {
+        λ run. total (λ _ _. IsWithin allocations) (λ _ _. ⊤) run
+            (λ _ src result. result ≡ src.now)
+    }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        out.push(src[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn eq_bytes(a: &[u8], b: &[u8]) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ a b result. (result ≡ true) ↔ (a.now ≡ b.now))
+    }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn clone_entry(e: &Entry) -> Entry
+    ensures value { result ≡ e.now }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    Entry {
+        member: copy_bytes(e.member.as_slice()),
+        law: copy_bytes(e.law.as_slice()),
+        proof: copy_bytes(e.proof.as_slice()),
+        artifact: copy_bytes(e.artifact.as_slice()),
+        requires_key: copy_bytes(e.requires_key.as_slice()),
+    }
+}
+
+pub fn eq_entry(a: &Entry, b: &Entry) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ a b result. (result ≡ true) ↔ (a.now ≡ b.now))
+    }
+{
+    eq_bytes(a.member.as_slice(), b.member.as_slice())
+        && eq_bytes(a.law.as_slice(), b.law.as_slice())
+        && eq_bytes(a.proof.as_slice(), b.proof.as_slice())
+        && eq_bytes(a.artifact.as_slice(), b.artifact.as_slice())
+        && eq_bytes(a.requires_key.as_slice(), b.requires_key.as_slice())
+}
+
+pub fn eq_evidence(a: &Evidence, b: &Evidence) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ a b result. (result ≡ true) ↔ (a.now ≡ b.now))
+    }
+{
+    eq_bytes(a.member.as_slice(), b.member.as_slice())
+        && eq_bytes(a.requires_key.as_slice(), b.requires_key.as_slice())
+        && eq_bytes(a.artifact.as_slice(), b.artifact.as_slice())
+}
+
+pub fn has_member(entries: &[Entry], member: &[u8]) -> bool
+    ensures value {
+        (result ≡ true) ↔
+        specs.MemberPresent member.now
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) entries.now)
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut i = 0;
+    while i < entries.len() {
+        if eq_bytes(entries[i].member.as_slice(), member) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn has_evidence(
+    evidence: &[Evidence],
+    member: &[u8],
+    requires_key: &[u8],
+    artifact: &[u8],
+) -> bool
+    ensures value {
+        (result ≡ true) ↔
+        specs.EvidenceHolds
+            (map (λ ev. record {
+                member = ev.member;
+                requires_key = ev.requires_key;
+                artifact = ev.artifact;
+            }) evidence.now)
+            member.now requires_key.now artifact.now
+    }
+    spec { λ run. total (λ _ _ _ _ _. no_effects) requires run ensures }
+{
+    let mut i = 0;
+    while i < evidence.len() {
+        if eq_bytes(evidence[i].member.as_slice(), member)
+            && eq_bytes(evidence[i].requires_key.as_slice(), requires_key)
+            && eq_bytes(evidence[i].artifact.as_slice(), artifact)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn admit(old: Store, offered: Entry, approved: Option<Entry>) -> (Store, bool)
+    ensures admit_spec {
+        specs.Admit
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) old.entries)
+            (record {
+                member = offered.member;
+                law = offered.law;
+                proof = offered.proof;
+                artifact = offered.artifact;
+                requires_key = offered.requires_key;
+            })
+            (elim approved [
+                | None ↦ none
+                | Some a ↦ some (record {
+                    member = a.member;
+                    law = a.law;
+                    proof = a.proof;
+                    artifact = a.artifact;
+                    requires_key = a.requires_key;
+                })
+            ])
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) result.0.entries)
+            result.1
+    }
+    ensures exact {
+        let old_s : specs.Store = map (λ e. record {
+            member = e.member;
+            law = e.law;
+            proof = e.proof;
+            artifact = e.artifact;
+            requires_key = e.requires_key;
+        }) old.entries in
+        let off_s : specs.Entry = record {
+            member = offered.member;
+            law = offered.law;
+            proof = offered.proof;
+            artifact = offered.artifact;
+            requires_key = offered.requires_key;
+        } in
+        let app_s : Option specs.Entry = elim approved [
+            | None ↦ none
+            | Some a ↦ some (record {
+                member = a.member;
+                law = a.law;
+                proof = a.proof;
+                artifact = a.artifact;
+                requires_key = a.requires_key;
+            })
+        ] in
+        (map (λ e. record {
+            member = e.member;
+            law = e.law;
+            proof = e.proof;
+            artifact = e.artifact;
+            requires_key = e.requires_key;
+        }) result.0.entries ≡ specs.admit_entries old_s off_s app_s)
+        × (result.1 ≡ specs.can_admit old_s off_s app_s)
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(app) = approved else {
+        return (old, false);
+    };
+    if !eq_entry(&offered, &app) {
+        return (old, false);
+    }
+    if has_member(old.entries.as_slice(), offered.member.as_slice()) {
+        return (old, false);
+    }
+    let Store { entries: old_entries } = old;
+    let mut next = Vec::new();
+    next.push(offered);
+    let mut i = 0;
+    while i < old_entries.len() {
+        next.push(clone_entry(&old_entries[i]));
+        i += 1;
+    }
+    (Store { entries: next }, true)
+}
+
+pub fn query(store: &Store, law: &[u8], evidence: &[Evidence]) -> Vec<QueryEntry>
+    ensures query_spec {
+        specs.QuerySpec
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) store.now.entries)
+            law.now
+            (map (λ ev. record {
+                member = ev.member;
+                requires_key = ev.requires_key;
+                artifact = ev.artifact;
+            }) evidence.now)
+            (map (λ q. record {
+                entry = record {
+                    member = q.entry.member;
+                    law = q.entry.law;
+                    proof = q.entry.proof;
+                    artifact = q.entry.artifact;
+                    requires_key = q.entry.requires_key;
+                };
+                availability = elim q.availability [
+                    | types.Availability.Available ↦ specs.available
+                    | types.Availability.Conditional ↦ specs.conditional
+                ];
+            }) result)
+    }
+    ensures exact {
+        map (λ q. record {
+            entry = record {
+                member = q.entry.member;
+                law = q.entry.law;
+                proof = q.entry.proof;
+                artifact = q.entry.artifact;
+                requires_key = q.entry.requires_key;
+            };
+            availability = elim q.availability [
+                | types.Availability.Available ↦ specs.available
+                | types.Availability.Conditional ↦ specs.conditional
+            ];
+        }) result
+        ≡
+        specs.query_entries
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) store.now.entries)
+            law.now
+            (map (λ ev. record {
+                member = ev.member;
+                requires_key = ev.requires_key;
+                artifact = ev.artifact;
+            }) evidence.now)
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < store.entries.len() {
+        let e = &store.entries[i];
+        if eq_bytes(e.law.as_slice(), law) {
+            let availability = if has_evidence(
+                evidence,
+                e.member.as_slice(),
+                e.requires_key.as_slice(),
+                e.artifact.as_slice(),
+            ) {
+                Availability::Available
+            } else {
+                Availability::Conditional
+            };
+            out.push(QueryEntry {
+                entry: clone_entry(e),
+                availability,
+            });
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn bind(store: &Store, law: &[u8], requested: &Entry, evidence: &[Evidence]) -> Option<Vec<u8>>
+    ensures bind_spec {
+        specs.Bind
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) store.now.entries)
+            law.now
+            (record {
+                member = requested.now.member;
+                law = requested.now.law;
+                proof = requested.now.proof;
+                artifact = requested.now.artifact;
+                requires_key = requested.now.requires_key;
+            })
+            (map (λ ev. record {
+                member = ev.member;
+                requires_key = ev.requires_key;
+                artifact = ev.artifact;
+            }) evidence.now)
+            result
+    }
+    ensures exact {
+        result ≡ specs.bind_entries
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) store.now.entries)
+            law.now
+            (record {
+                member = requested.now.member;
+                law = requested.now.law;
+                proof = requested.now.proof;
+                artifact = requested.now.artifact;
+                requires_key = requested.now.requires_key;
+            })
+            (map (λ ev. record {
+                member = ev.member;
+                requires_key = ev.requires_key;
+                artifact = ev.artifact;
+            }) evidence.now)
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i = 0;
+    while i < store.entries.len() {
+        let e = &store.entries[i];
+        if eq_bytes(e.law.as_slice(), law)
+            && eq_entry(e, requested)
+            && has_evidence(
+                evidence,
+                e.member.as_slice(),
+                e.requires_key.as_slice(),
+                e.artifact.as_slice(),
+            )
+        {
+            return Some(copy_bytes(e.artifact.as_slice()));
+        }
+        i += 1;
+    }
+    None
+}

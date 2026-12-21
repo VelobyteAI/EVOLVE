@@ -1,0 +1,229 @@
+from Rattle.registry.specs use
+    Entry, Store, Key, Evidence, EvidenceHolds, Has, UniqueMembers, Admit, QuerySpec, Bind,
+    MemberPresent, QueryItem, status_for, status_for-available, status_for-conditional,
+    admit_preserves_unique, List, ◌∷◌, Option, some, none, Bool, true, false, ◌≡◌, ◌↔◌,
+    inl, inr, refl, subst, sym, ◌∙◌, ℕ, [], eq_key, eq_key-refl, cond, ap, some_inj,
+    query_entries, query_entries-spec, bind_entries, bind_entries-sound-complete
+from Rattle.registry.specs.Availability use available, conditional
+
+pub record Observation : Type 0 where
+  pub output : Key
+  pub exit : ℕ
+  pub effects : Key
+
+pub record Report : Type 0 where
+  pub image : Key
+  pub observation : Observation
+
+pub record Caller : Type 1 where
+  pub input : Key → Key → Key → Type 0
+  pub law : Key → Key → Key → Observation → Type 0
+  pub premise : Entry → Key → Type 0
+
+abbrev pub Execute : Type 0
+Execute = Key → Key → Key → Key → Option Report
+
+pub record World : Type 1 where
+  pub caller : Caller
+  pub execute : Execute
+  pub proof : Entry → Type 0
+  pub gain : Store → Entry → Type 0
+  pub authority : Store → Entry → Type 0
+
+abbrev pub Refines : World → Entry → Type 0
+Refines w e = (site input schedule : Key) → w.caller.premise e site → w.caller.input e.law site input →
+    (r : Report) × (w.execute e.artifact site input schedule ≡ some r) ×
+        (r.image ≡ e.artifact) × w.caller.law e.law site input r.observation
+
+abbrev pub Checked : World → Entry → Type 0
+Checked w e = w.proof e × Refines w e ×
+    ((site : Key) × (input : Key) × w.caller.premise e site × w.caller.input e.law site input)
+
+abbrev pub Valid : World → Store → Type 0
+Valid w s = UniqueMembers s × ((e : Entry) → Has e s → Checked w e)
+
+abbrev pub Qualified : World → Store → Entry → Type 0
+Qualified w s e = Checked w e × w.gain s e × w.authority s e
+
+abbrev pub Reviewed : World → Store → Entry → Option Entry → Type 0
+Reviewed w s e a = (a ≡ some e) ↔ Qualified w s e
+
+pub qualified-admission : (w : World) (s : Store) (e : Entry) (a : Option Entry) (n : Store) (ok : Bool) →
+    Reviewed w s e a → Admit s e a n ok →
+    (ok ≡ true) ↔ (Qualified w s e × (MemberPresent e.member s → ⊥))
+qualified-admission w s e a n ok review step =
+    (λ yes. (review.0 (step.0.0 yes).0, (step.0.0 yes).1),
+     λ good. step.0.1 (review.1 good.0, good.1))
+
+pub preserved : (w : World) (s : Store) (e : Entry) (a : Option Entry) (n : Store) (ok : Bool) →
+    Valid w s → Reviewed w s e a → Admit s e a n ok → Valid w n
+preserved w s e a n false valid _ step = subst (Valid w) (sym (step.2 refl)) valid
+preserved w s e a n true valid review step =
+    let law = (review.0 (step.0.0 refl).0).0 in
+    let extend : (x : Entry) → Has x (e ∷ s) → Checked w x =
+        λ x h. elim h [
+          | inl eq ↦ subst (Checked w) (sym eq) law
+          | inr old ↦ valid.1 x old
+        ] in
+    (admit_preserves_unique s e a n true valid.0 step,
+     subst (λ t. (x : Entry) → Has x t → Checked w x) (sym (step.1 refl)) extend)
+
+pub data History (w : World) : Store → Type 0 where
+  genesis : History w []
+  commit : {s n : Store} (e : Entry) (a : Option Entry) → History w s →
+      Reviewed w s e a → Admit s e a n true → History w n
+
+pub checked-history : (w : World) (s : Store) → History w s → Valid w s
+checked-history w _ genesis = (tt, λ _ h. absurd h)
+checked-history w _ (commit {s} {n} e a past review step) =
+    preserved w s e a n true (checked-history w s past) review step
+
+pub record Current : Type 1 where
+  pub context : Key
+  pub loaded : Key → Option Key
+  pub grant : Store → Entry → Type 0
+  pub facts : List Evidence
+
+abbrev pub Ready : World → Store → Current → Entry → Type 0
+Ready w s now e = w.caller.premise e now.context × now.grant s e ×
+    (now.loaded e.artifact ≡ some e.artifact)
+
+abbrev pub Exact : World → Store → Current → Type 0
+Exact w s now = (e : Entry) → Has e s →
+    EvidenceHolds now.facts e.member e.requires_key e.artifact ↔ Ready w s now e
+
+abbrev pub Listed : List QueryItem → Entry → Type 0
+Listed page e = Has (record { entry = e; availability = available }) page
+
+pub shown : (w : World) (s : Store) (now : Current) (law : Key) (page : List QueryItem) (e : Entry) →
+    Exact w s now → QuerySpec s law now.facts page →
+    Listed page e ↔ (Has e s × (e.law ≡ law) × Ready w s now e)
+shown w s now law page e facts query =
+    (λ hit. let found = query.1 (record { entry = e; availability = available }) hit in
+       (found.0, found.1, (facts e found.0).0 (found.2.0 refl)),
+     λ ok. subst (λ state. Has (record { entry = e; availability = state }) page)
+        ((status_for-available now.facts e).1 ((facts e ok.0).1 ok.2))
+        (query.2 e ok.0 ok.1))
+
+pub immediate : (s : Store) (e : Entry) (a : Option Entry) (n : Store) (ev : List Evidence)
+    (page : List QueryItem) → Admit s e a n true → QuerySpec n e.law ev page →
+    Has (record { entry = e; availability = status_for ev e }) page
+immediate s e a n ev page step q =
+    q.2 e (subst (Has e) (sym (step.1 refl)) (inl refl)) refl
+
+pub exact-pin : (w : World) (s : Store) (now : Current) (law : Key) (page : List QueryItem)
+    (e : Entry) (pin : Option Key) → Exact w s now → QuerySpec s law now.facts page →
+    Bind s law e now.facts pin → Listed page e ↔ (pin ≡ some e.artifact)
+exact-pin w s now law page e none facts q b =
+    (λ listed. let hit = (shown w s now law page e facts q).0 listed in
+       absurd (b (hit.0, hit.1, (facts e hit.0).1 hit.2)),
+     λ impossible. absurd (cc only impossible))
+exact-pin w s now law page e (some k) facts q b =
+    (λ _. subst (λ x. some k ≡ some x) b.3 refl,
+     λ _. (shown w s now law page e facts q).1 (b.0, b.1, (facts e b.0).0 b.2))
+
+abbrev pub Legal : World → Store → Current → Key → Entry → Type 0
+Legal w s now law e = Has e s × (e.law ≡ law) × Ready w s now e
+
+abbrev pub Choose : Type 0
+Choose = Store → List Evidence → Key → Entry → (Key → Option Key) → Option Key
+
+abbrev pub select : Choose
+select s facts law e load =
+    elim (bind_entries s law e facts) [
+      | none ↦ none
+      | some k ↦ elim (load k) [
+          | none ↦ none
+          | some image ↦ cond (eq_key image k) (some image) none
+        ]
+    ]
+
+abbrev pub Plan : Choose → Store → Current → Key → Entry → Option Key
+Plan choose s now law e = choose s now.facts law e now.loaded
+
+abbrev pub Universal : Choose → Type 1
+Universal choose = (w : World) (s : Store) (now : Current) (law : Key) (e : Entry) →
+    History w s → Exact w s now →
+    (Legal w s now law e → Plan choose s now law e ≡ some e.artifact) ×
+    ((Legal w s now law e → ⊥) → Plan choose s now law e ≡ none)
+
+pub arbitrates : Universal select
+arbitrates w s now law e past facts =
+    let page = query_entries s law now.facts in
+    let q = query_entries-spec s law now.facts in
+    let b = bind_entries-sound-complete s law e now.facts in
+    let showing = shown w s now law page e facts q in
+    let selection = exact-pin w s now law page e (bind_entries s law e now.facts) facts q b in
+    (λ legal. let pin = selection.0 (showing.1 legal) in
+       rw pin (rw legal.2.2 (rw (eq_key-refl e.artifact) refl)),
+     λ blocked.
+       let refuse : (p : Option Key) → Bind s law e now.facts p → p ≡ none =
+           λ p. elim p as (λ x. Bind s law e now.facts x → x ≡ none) [
+             | none ↦ λ _. refl
+             | some _ ↦ λ found. absurd (blocked (found.0, found.1, (facts e found.0).0 found.2))
+           ] in
+       rw (refuse (bind_entries s law e now.facts) b) refl)
+
+pub exact-selection : (choose : Choose) → Universal choose →
+    (w : World) (s : Store) (now : Current) (law : Key) (e : Entry) (k : Key) →
+    History w s → Exact w s now →
+    (Plan choose s now law e ≡ some k) ↔ (Legal w s now law e × (k ≡ e.artifact))
+exact-selection choose correct w s now law e k past facts =
+    let plan = correct w s now law e past facts in
+    let from-pin : (p : Option Key) → Bind s law e now.facts p →
+        Plan choose s now law e ≡ some k → Legal w s now law e =
+        λ p. elim p as (λ x. Bind s law e now.facts x →
+            Plan choose s now law e ≡ some k → Legal w s now law e) [
+          | none ↦ λ b hit. let no = plan.1 (λ ok. b (ok.0, ok.1, (facts e ok.0).1 ok.2)) in
+              absurd (cc only (no, hit))
+          | some _ ↦ λ b _. (b.0, b.1, (facts e b.0).0 b.2)
+        ] in
+    (λ hit. let legal = from-pin (bind_entries s law e now.facts)
+             (bind_entries-sound-complete s law e now.facts) hit in
+        (legal, some_inj.0 (sym hit ∙ plan.0 legal)),
+     λ ok. plan.0 ok.0 ∙ ap some (sym ok.1))
+
+pub record Request (w : World) (now : Current) (law : Key) : Type 0 where
+  pub input : Key
+  pub accepted : w.caller.input law now.context input
+
+abbrev pub Call : (choose : Choose) → Universal choose → (w : World) (s : Store) (now : Current) (law : Key) (e : Entry) →
+    History w s → Exact w s now → Request w now law → Key → Option Report
+Call choose correct w s now law e past facts req schedule =
+    elim (Plan choose s now law e) [
+      | none ↦ none
+      | some image ↦ w.execute image now.context req.input schedule
+    ]
+
+pub invoked : (choose : Choose) (correct : Universal choose) →
+    (w : World) (s : Store) (now : Current) (law : Key) (e : Entry)
+    (past : History w s) (facts : Exact w s now) (req : Request w now law) (schedule : Key) →
+    Legal w s now law e →
+    (r : Report) × (Call choose correct w s now law e past facts req schedule ≡ some r) ×
+    (w.execute e.artifact now.context req.input schedule ≡ some r) ×
+    (r.image ≡ e.artifact) × w.caller.law law now.context req.input r.observation
+invoked choose correct w s now law e past facts req schedule legal =
+    let checked = (checked-history w s past).1 e legal.0 in
+    let proof = checked.1 now.context req.input schedule legal.2.0
+        (subst (λ l. w.caller.input l now.context req.input) (sym legal.1) req.accepted) in
+    let pin = (correct w s now law e past facts).0 legal in
+    (proof.0, rw pin proof.1, proof.1, proof.2,
+     subst (λ l. w.caller.law l now.context req.input proof.0.observation) legal.1 proof.3)
+
+pub distinguishes : (choose : Choose) → Universal choose →
+    (w : World) (s : Store) (now : Current) (a b : Entry) →
+    History w s → Exact w s now → Legal w s now a.law a → Legal w s now b.law b →
+    (a.artifact ≡ b.artifact → ⊥) →
+    Plan choose s now a.law a ≡ Plan choose s now b.law b → ⊥
+distinguishes choose correct w s now a b past facts la lb distinct same =
+    let x = (correct w s now a.law a past facts).0 la in
+    let y = (correct w s now b.law b past facts).0 lb in
+    distinct (some_inj.0 (sym x ∙ same ∙ y))
+
+pub refused : (choose : Choose) (correct : Universal choose)
+    (w : World) (s : Store) (now : Current) (law : Key) (e : Entry)
+    (past : History w s) (facts : Exact w s now) (req : Request w now law) (schedule : Key) →
+    (Legal w s now law e → ⊥) →
+    (Plan choose s now law e ≡ none) × (Call choose correct w s now law e past facts req schedule ≡ none)
+refused choose correct w s now law e past facts req schedule blocked =
+    let stop = (correct w s now law e past facts).1 blocked in (stop, rw stop refl)

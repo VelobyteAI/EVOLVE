@@ -1,0 +1,575 @@
+pub from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+pub from native.Bool use eqb
+pub from native.List use get_elem?, get_elem?-eq-none, length, take, take-length
+pub from std.Bool use Bool, cond, false, true, not, true≢false, ◌&&◌, ◌||◌
+pub from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil, append_assoc
+pub from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+pub from std.Option use Option, none, some, some-ne-none, some_inj
+pub from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Key : Type 0
+Key = List ℕ
+
+pub record Entry : Type 0 where
+  pub member : Key
+  pub law : Key
+  pub proof : Key
+  pub artifact : Key
+  pub requires_key : Key
+
+abbrev pub Store : Type 0
+Store = List Entry
+
+pub record Evidence : Type 0 where
+  pub member : Key
+  pub requires_key : Key
+  pub artifact : Key
+
+pub data Availability : Type 0 where
+  available : Availability
+  conditional : Availability
+
+pub record QueryItem : Type 0 where
+  pub entry : Entry
+  pub availability : Availability
+
+abbrev pub Has : {A : Type 0} → A → List A → Type 0
+Has x [] = ⊥
+Has x (y ∷ ys) = (x ≡ y) ⊎ Has x ys
+
+abbrev pub MemberPresent : Key → Store → Type 0
+MemberPresent m store = (e : Entry) × Has e store × (e.member ≡ m)
+
+abbrev pub EvidenceHolds : List Evidence → Key → Key → Key → Type 0
+EvidenceHolds evs m rk art =
+    Has (record { member = m; requires_key = rk; artifact = art }) evs
+
+abbrev pub UniqueMembers : Store → Type 0
+UniqueMembers [] = Unit
+UniqueMembers (e ∷ es) = (MemberPresent e.member es → ⊥) × UniqueMembers es
+
+abbrev pub UniqueQueryMembers : List QueryItem → Type 0
+UniqueQueryMembers [] = Unit
+UniqueQueryMembers (q ∷ qs) =
+    ((r : QueryItem) → Has r qs → r.entry.member ≡ q.entry.member → ⊥) × UniqueQueryMembers qs
+
+abbrev pub eq_key : Key → Key → Bool
+eq_key [] [] = true
+eq_key [] (_ ∷ _) = false
+eq_key (_ ∷ _) [] = false
+eq_key (x ∷ xs) (y ∷ ys) = eqb x y && eq_key xs ys
+
+abbrev pub eq_entry : Entry → Entry → Bool
+eq_entry a b =
+    eq_key a.member b.member
+    && eq_key a.law b.law
+    && eq_key a.proof b.proof
+    && eq_key a.artifact b.artifact
+    && eq_key a.requires_key b.requires_key
+
+abbrev pub eq_evidence : Evidence → Evidence → Bool
+eq_evidence a b =
+    eq_key a.member b.member
+    && eq_key a.requires_key b.requires_key
+    && eq_key a.artifact b.artifact
+
+abbrev pub has_member : Store → Key → Bool
+has_member [] _ = false
+has_member (e ∷ es) m = eq_key e.member m || has_member es m
+
+abbrev pub has_evidence : List Evidence → Key → Key → Key → Bool
+has_evidence [] _ _ _ = false
+has_evidence (ev ∷ evs) m rk art =
+    (eq_key ev.member m && eq_key ev.requires_key rk && eq_key ev.artifact art)
+    || has_evidence evs m rk art
+
+abbrev pub has_entry : Store → Entry → Bool
+has_entry [] _ = false
+has_entry (e ∷ es) target = eq_entry e target || has_entry es target
+
+abbrev pub can_admit : Store → Entry → Option Entry → Bool
+can_admit _ _ none = false
+can_admit old offered (some approved) =
+    eq_entry offered approved && not (has_member old offered.member)
+
+abbrev pub admit_entries : Store → Entry → Option Entry → Store
+admit_entries old offered approved =
+    cond (can_admit old offered approved) (offered ∷ old) old
+
+abbrev pub Admit : Store → Entry → Option Entry → Store → Bool → Type 0
+Admit old offered approved next ok =
+    ((ok ≡ true) ↔ ((approved ≡ some offered) × (MemberPresent offered.member old → ⊥)))
+    × (ok ≡ true → next ≡ offered ∷ old)
+    × (ok ≡ false → next ≡ old)
+
+abbrev pub status_for : List Evidence → Entry → Availability
+status_for ev e =
+    cond (has_evidence ev e.member e.requires_key e.artifact) available conditional
+
+abbrev pub query_entries : Store → Key → List Evidence → List QueryItem
+query_entries [] _ _ = []
+query_entries (e ∷ es) law ev =
+    cond (eq_key e.law law)
+        (record { entry = e; availability = status_for ev e } ∷ query_entries es law ev)
+        (query_entries es law ev)
+
+abbrev pub filter_law : Store → Key → Store
+filter_law [] _ = []
+filter_law (e ∷ es) law =
+    cond (eq_key e.law law) (e ∷ filter_law es law) (filter_law es law)
+
+abbrev pub Query : Store → Key → List Evidence → List QueryItem → Type 0
+Query store law ev items = items ≡ query_entries store law ev
+
+abbrev pub QuerySpec : Store → Key → List Evidence → List QueryItem → Type 0
+QuerySpec store law ev items =
+    (items ≡ query_entries store law ev)
+    × ((qi : QueryItem) → Has qi items →
+        Has qi.entry store × (qi.entry.law ≡ law) ×
+        ((qi.availability ≡ available) ↔ EvidenceHolds ev qi.entry.member qi.entry.requires_key qi.entry.artifact) ×
+        ((qi.availability ≡ conditional) ↔ (EvidenceHolds ev qi.entry.member qi.entry.requires_key qi.entry.artifact → ⊥)))
+    × ((e : Entry) → Has e store → e.law ≡ law →
+        Has (record { entry = e; availability = status_for ev e }) items)
+    × (map (λ qi. qi.entry) items ≡ filter_law store law)
+    × (UniqueMembers store → UniqueQueryMembers items)
+
+abbrev pub bind_entries : Store → Key → Entry → List Evidence → Option Key
+bind_entries [] _ _ _ = none
+bind_entries (e ∷ es) law requested ev =
+    cond (eq_key e.law law && eq_entry e requested &&
+          has_evidence ev e.member e.requires_key e.artifact)
+        (some e.artifact)
+        (bind_entries es law requested ev)
+
+abbrev pub Bind : Store → Key → Entry → List Evidence → Option Key → Type 0
+Bind store law requested ev none =
+    (Has requested store × (requested.law ≡ law) ×
+     EvidenceHolds ev requested.member requested.requires_key requested.artifact) → ⊥
+Bind store law requested ev (some art) =
+    Has requested store × (requested.law ≡ law) ×
+    EvidenceHolds ev requested.member requested.requires_key requested.artifact ×
+    (art ≡ requested.artifact)
+
+pub eq_key-refl : (xs : Key) → eq_key xs xs ≡ true
+eq_key-refl [] = refl
+eq_key-refl (x ∷ xs) = grind only (eq_key-refl xs)
+
+pub eq_key-iff : (xs ys : Key) → (eq_key xs ys ≡ true) ↔ (xs ≡ ys)
+eq_key-iff [] [] = (λ _. refl, λ _. refl)
+eq_key-iff [] (_ ∷ _) = (λ h. absurd (true≢false (sym h)), λ h. absurd (cc only h))
+eq_key-iff (_ ∷ _) [] = (λ h. absurd (true≢false (sym h)), λ h. absurd (cc only h))
+eq_key-iff (x ∷ xs) (y ∷ ys) =
+    let ih = eq_key-iff xs ys in
+    (λ h. let hx : x ≡ y = grind only h in
+          let hxs : xs ≡ ys = ih.0 (grind only h) in
+          λ i. hx i ∷ hxs i,
+     λ eq. subst (λ zs. eq_key (x ∷ xs) zs ≡ true) eq (eq_key-refl (x ∷ xs)))
+
+pub eq_entry-refl : (a : Entry) → eq_entry a a ≡ true
+eq_entry-refl a =
+    grind only (eq_key-refl a.member, eq_key-refl a.law, eq_key-refl a.proof,
+                eq_key-refl a.artifact, eq_key-refl a.requires_key)
+
+pub eq_entry-iff : (a b : Entry) → (eq_entry a b ≡ true) ↔ (a ≡ b)
+eq_entry-iff a b = (fwd, bwd)
+  where
+    fwd : eq_entry a b ≡ true → a ≡ b
+    fwd h =
+        let p1 = (eq_key-iff a.member b.member).0 (grind only h) in
+        let p2 = (eq_key-iff a.law b.law).0 (grind only h) in
+        let p3 = (eq_key-iff a.proof b.proof).0 (grind only h) in
+        let p4 = (eq_key-iff a.artifact b.artifact).0 (grind only h) in
+        let p5 = (eq_key-iff a.requires_key b.requires_key).0 (grind only h) in
+        λ i. record {
+            member = p1 i;
+            law = p2 i;
+            proof = p3 i;
+            artifact = p4 i;
+            requires_key = p5 i;
+        }
+    bwd : a ≡ b → eq_entry a b ≡ true
+    bwd eq = subst (λ c. eq_entry a c ≡ true) eq (eq_entry-refl a)
+
+pub eq_evidence-refl : (a : Evidence) → eq_evidence a a ≡ true
+eq_evidence-refl a =
+    grind only (eq_key-refl a.member, eq_key-refl a.requires_key, eq_key-refl a.artifact)
+
+pub eq_evidence-iff : (a b : Evidence) → (eq_evidence a b ≡ true) ↔ (a ≡ b)
+eq_evidence-iff a b = (fwd, bwd)
+  where
+    fwd : eq_evidence a b ≡ true → a ≡ b
+    fwd h =
+        let p1 = (eq_key-iff a.member b.member).0 (grind only h) in
+        let p2 = (eq_key-iff a.requires_key b.requires_key).0 (grind only h) in
+        let p3 = (eq_key-iff a.artifact b.artifact).0 (grind only h) in
+        λ i. record {
+            member = p1 i;
+            requires_key = p2 i;
+            artifact = p3 i;
+        }
+    bwd : a ≡ b → eq_evidence a b ≡ true
+    bwd eq = subst (λ c. eq_evidence a c ≡ true) eq (eq_evidence-refl a)
+
+pub has_member-iff : (store : Store) (m : Key) → (has_member store m ≡ true) ↔ MemberPresent m store
+has_member-iff [] _ = (λ h. absurd (true≢false (sym h)), λ p. absurd p.1)
+has_member-iff (e ∷ es) m =
+    let ih = has_member-iff es m in
+    (λ h. elim (eq_key e.member m) as (λ b. eq_key e.member m ≡ b → eq_key e.member m || has_member es m ≡ true → MemberPresent m (e ∷ es)) [
+        | true ↦ λ eq _. (e, inl refl, (eq_key-iff e.member m).0 eq)
+        | false ↦ λ eq h2. let r = ih.0 (grind only (eq, h2)) in (r.0, inr r.1, r.2)
+     ] refl h,
+     λ p. elim p.1 [
+        | inl eq ↦
+            let m_eq : e.member ≡ m = ap (λ x. x.member) (sym eq) ∙ p.2 in
+            grind only ((eq_key-iff e.member m).1 m_eq)
+        | inr tl ↦ grind only (ih.1 (p.0, tl, p.2))
+     ])
+
+pub has_evidence-iff : (evs : List Evidence) (m rk art : Key) →
+    (has_evidence evs m rk art ≡ true) ↔ EvidenceHolds evs m rk art
+has_evidence-iff [] _ _ _ = (λ h. absurd (true≢false (sym h)), λ h. absurd h)
+has_evidence-iff (ev ∷ evs) m rk art =
+    let ih = has_evidence-iff evs m rk art in
+    let test = eq_key ev.member m && eq_key ev.requires_key rk && eq_key ev.artifact art in
+    (λ h. elim test as (λ b. test ≡ b → test || has_evidence evs m rk art ≡ true → EvidenceHolds (ev ∷ evs) m rk art) [
+        | true ↦ λ eq _.
+            let p1 = sym ((eq_key-iff ev.member m).0 (grind only eq)) in
+            let p2 = sym ((eq_key-iff ev.requires_key rk).0 (grind only eq)) in
+            let p3 = sym ((eq_key-iff ev.artifact art).0 (grind only eq)) in
+            inl (λ i. record { member = p1 i; requires_key = p2 i; artifact = p3 i })
+        | false ↦ λ eq h2. inr (ih.0 (grind only (eq, h2)))
+     ] refl h,
+     λ h. elim h [
+        | inl eq ↦
+            let p1 = (eq_key-iff ev.member m).1 (ap (λ x. x.member) (sym eq)) in
+            let p2 = (eq_key-iff ev.requires_key rk).1 (ap (λ x. x.requires_key) (sym eq)) in
+            let p3 = (eq_key-iff ev.artifact art).1 (ap (λ x. x.artifact) (sym eq)) in
+            grind only (p1, p2, p3)
+        | inr tl ↦ grind only (ih.1 tl)
+     ])
+
+pub has_entry-iff : (store : Store) (target : Entry) → (has_entry store target ≡ true) ↔ Has target store
+has_entry-iff [] _ = (λ h. absurd (true≢false (sym h)), λ h. absurd h)
+has_entry-iff (e ∷ es) target =
+    let ih = has_entry-iff es target in
+    (λ h. elim (eq_entry e target) as (λ b. eq_entry e target ≡ b → eq_entry e target || has_entry es target ≡ true → Has target (e ∷ es)) [
+        | true ↦ λ eq _. inl (sym ((eq_entry-iff e target).0 eq))
+        | false ↦ λ eq h2. inr (ih.0 (grind only (eq, h2)))
+     ] refl h,
+     λ h. elim h [
+        | inl eq ↦ grind only ((eq_entry-iff e target).1 (sym eq))
+        | inr tl ↦ grind only (ih.1 tl)
+     ])
+
+pub admit_refuse_none : (old : Store) (offered : Entry) →
+    Admit old offered none old false ×
+    (old ≡ admit_entries old offered none) ×
+    (false ≡ can_admit old offered none)
+admit_refuse_none old offered =
+    (((λ bad. absurd (true≢false (sym bad)), λ p. absurd (some-ne-none offered (sym p.0))),
+      (λ bad. absurd (true≢false (sym bad))),
+      (λ _. refl)),
+     refl,
+     refl)
+
+pub admit_refuse_mismatch : (old : Store) (offered app : Entry) →
+    (offered ≡ app → ⊥) →
+    Admit old offered (some app) old false ×
+    (old ≡ admit_entries old offered (some app)) ×
+    (false ≡ can_admit old offered (some app))
+admit_refuse_mismatch old offered app neq =
+    let eq_false : eq_entry offered app ≡ false =
+        elim (eq_entry offered app) as (λ b. eq_entry offered app ≡ b → b ≡ false) [
+          | true ↦ λ h. absurd (neq ((eq_entry-iff offered app).0 h))
+          | false ↦ λ _. refl
+        ] refl in
+    let ca_false : can_admit old offered (some app) ≡ false = grind only eq_false in
+    (((λ bad. absurd (true≢false (sym bad)), λ p. absurd (neq (sym (some_inj.0 p.0)))),
+      (λ bad. absurd (true≢false (sym bad))),
+      (λ _. refl)),
+     sym (grind only ca_false),
+     sym ca_false)
+
+pub admit_refuse_present : (old : Store) (offered app : Entry) →
+    offered ≡ app →
+    MemberPresent offered.member old →
+    Admit old offered (some app) old false ×
+    (old ≡ admit_entries old offered (some app)) ×
+    (false ≡ can_admit old offered (some app))
+admit_refuse_present old offered app _ present =
+    let hm_true : has_member old offered.member ≡ true = (has_member-iff old offered.member).1 present in
+    let ca_false : can_admit old offered (some app) ≡ false = grind only hm_true in
+    (((λ bad. absurd (true≢false (sym bad)), λ p. absurd (p.1 present)),
+      (λ bad. absurd (true≢false (sym bad))),
+      (λ _. refl)),
+     sym (grind only ca_false),
+     sym ca_false)
+
+pub admit_accept : (old : Store) (offered app : Entry) →
+    offered ≡ app →
+    (MemberPresent offered.member old → ⊥) →
+    Admit old offered (some app) (offered ∷ old) true ×
+    (offered ∷ old ≡ admit_entries old offered (some app)) ×
+    (true ≡ can_admit old offered (some app))
+admit_accept old offered app eq fresh =
+    let ee_true : eq_entry offered app ≡ true = (eq_entry-iff offered app).1 eq in
+    let hm_false : has_member old offered.member ≡ false =
+        elim (has_member old offered.member) as (λ b. has_member old offered.member ≡ b → b ≡ false) [
+          | true ↦ λ h. absurd (fresh ((has_member-iff old offered.member).0 h))
+          | false ↦ λ _. refl
+        ] refl in
+    let ca_true : can_admit old offered (some app) ≡ true = grind only (ee_true, hm_false) in
+    (((λ _. (ap some (sym eq), fresh), λ _. refl),
+      (λ _. refl),
+      (λ bad. absurd (true≢false bad))),
+     sym (grind only ca_true),
+     sym ca_true)
+
+pub admit_entries-spec : (old : Store) (offered : Entry) (approved : Option Entry) →
+    Admit old offered approved (admit_entries old offered approved) (can_admit old offered approved)
+admit_entries-spec old offered none = (admit_refuse_none old offered).0
+admit_entries-spec old offered (some app) =
+    elim (eq_entry offered app) as (λ b. eq_entry offered app ≡ b →
+        Admit old offered (some app) (admit_entries old offered (some app)) (can_admit old offered (some app))) [
+      | false ↦ λ h.
+          let neq : offered ≡ app → ⊥ = λ eq. true≢false (sym ((eq_entry-iff offered app).1 eq) ∙ h) in
+          let r = admit_refuse_mismatch old offered app neq in
+          subst (λ next. Admit old offered (some app) next (can_admit old offered (some app))) r.1
+              (subst (λ ok. Admit old offered (some app) old ok) r.2 r.0)
+      | true ↦ λ h.
+          let eq : offered ≡ app = (eq_entry-iff offered app).0 h in
+          elim (has_member old offered.member) as (λ b. has_member old offered.member ≡ b →
+              Admit old offered (some app) (admit_entries old offered (some app)) (can_admit old offered (some app))) [
+            | true ↦ λ hm.
+                let pres = (has_member-iff old offered.member).0 hm in
+                let r = admit_refuse_present old offered app eq pres in
+                subst (λ next. Admit old offered (some app) next (can_admit old offered (some app))) r.1
+                    (subst (λ ok. Admit old offered (some app) old ok) r.2 r.0)
+            | false ↦ λ hm.
+                let fresh : MemberPresent offered.member old → ⊥ = λ pres.
+                    true≢false (sym ((has_member-iff old offered.member).1 pres) ∙ hm) in
+                let r = admit_accept old offered app eq fresh in
+                subst (λ next. Admit old offered (some app) next (can_admit old offered (some app))) r.1
+                    (subst (λ ok. Admit old offered (some app) (offered ∷ old) ok) r.2 r.0)
+          ] refl
+    ] refl
+
+pub admit_preserves_unique : (old : Store) (offered : Entry) (approved : Option Entry) (next : Store) (ok : Bool) →
+    UniqueMembers old → Admit old offered approved next ok → UniqueMembers next
+admit_preserves_unique old offered approved next true uniq adm =
+    subst UniqueMembers (sym (adm.1 refl)) ((adm.0.0 refl).1, uniq)
+admit_preserves_unique old offered approved next false uniq adm =
+    subst UniqueMembers (sym (adm.2 refl)) uniq
+
+pub query_entries-append : (xs ys : Store) (law : Key) (ev : List Evidence) →
+    query_entries (xs ++ ys) law ev ≡ query_entries xs law ev ++ query_entries ys law ev
+query_entries-append [] _ _ _ = refl
+query_entries-append (e ∷ es) ys law ev =
+    let ih = query_entries-append es ys law ev in
+    elim (eq_key e.law law) as (λ b. eq_key e.law law ≡ b →
+        cond b (record { entry = e; availability = status_for ev e } ∷ query_entries (es ++ ys) law ev) (query_entries (es ++ ys) law ev)
+        ≡ cond b (record { entry = e; availability = status_for ev e } ∷ query_entries es law ev) (query_entries es law ev) ++ query_entries ys law ev) [
+      | true ↦ λ _. ap (λ tl. record { entry = e; availability = status_for ev e } ∷ tl) ih
+      | false ↦ λ _. ih
+    ] refl
+
+avail_ne : available ≡ conditional → ⊥
+avail_ne eq = absurd (cc only eq)
+
+pub status_for-available : (ev : List Evidence) (e : Entry) →
+    (status_for ev e ≡ available) ↔ EvidenceHolds ev e.member e.requires_key e.artifact
+status_for-available ev e =
+    elim (has_evidence ev e.member e.requires_key e.artifact) as (λ b.
+        has_evidence ev e.member e.requires_key e.artifact ≡ b →
+        (cond b available conditional ≡ available) ↔ EvidenceHolds ev e.member e.requires_key e.artifact) [
+      | true ↦ λ h. (λ _. (has_evidence-iff ev e.member e.requires_key e.artifact).0 h, λ _. refl)
+      | false ↦ λ h. (λ bad. absurd (avail_ne (sym bad)),
+          λ holds. absurd (true≢false (sym ((has_evidence-iff ev e.member e.requires_key e.artifact).1 holds) ∙ h)))
+    ] refl
+
+pub status_for-conditional : (ev : List Evidence) (e : Entry) →
+    (status_for ev e ≡ conditional) ↔ (EvidenceHolds ev e.member e.requires_key e.artifact → ⊥)
+status_for-conditional ev e =
+    elim (has_evidence ev e.member e.requires_key e.artifact) as (λ b.
+        has_evidence ev e.member e.requires_key e.artifact ≡ b →
+        (cond b available conditional ≡ conditional) ↔ (EvidenceHolds ev e.member e.requires_key e.artifact → ⊥)) [
+      | true ↦ λ h. (λ bad. absurd (avail_ne bad),
+          λ nh. absurd (nh ((has_evidence-iff ev e.member e.requires_key e.artifact).0 h)))
+      | false ↦ λ h. (λ _ holds. true≢false (sym ((has_evidence-iff ev e.member e.requires_key e.artifact).1 holds) ∙ h),
+          λ _. refl)
+    ] refl
+
+pub query_entries-sound : (store : Store) (law : Key) (ev : List Evidence) (qi : QueryItem) →
+    Has qi (query_entries store law ev) →
+    Has qi.entry store × (qi.entry.law ≡ law) ×
+    ((qi.availability ≡ available) ↔ EvidenceHolds ev qi.entry.member qi.entry.requires_key qi.entry.artifact) ×
+    ((qi.availability ≡ conditional) ↔ (EvidenceHolds ev qi.entry.member qi.entry.requires_key qi.entry.artifact → ⊥))
+query_entries-sound [] _ _ _ h = absurd h
+query_entries-sound (e ∷ es) law ev qi h =
+    elim (eq_key e.law law) as (λ b. eq_key e.law law ≡ b →
+        Has qi (cond b (record { entry = e; availability = status_for ev e } ∷ query_entries es law ev) (query_entries es law ev)) →
+        Has qi.entry (e ∷ es) × (qi.entry.law ≡ law) ×
+        ((qi.availability ≡ available) ↔ EvidenceHolds ev qi.entry.member qi.entry.requires_key qi.entry.artifact) ×
+        ((qi.availability ≡ conditional) ↔ (EvidenceHolds ev qi.entry.member qi.entry.requires_key qi.entry.artifact → ⊥))) [
+      | false ↦ λ _ h_tl.
+          let r = query_entries-sound es law ev qi h_tl in
+          (inr r.0, r.1, r.2, r.3)
+      | true ↦ λ eq_l h_cons.
+          elim h_cons [
+            | inl eq_qi ↦
+                let e_eq : qi.entry ≡ e = ap (λ q. q.entry) eq_qi in
+                let a_eq : qi.availability ≡ status_for ev e = ap (λ q. q.availability) eq_qi in
+                let sa = status_for-available ev e in
+                let sc = status_for-conditional ev e in
+                (inl e_eq,
+                 ap (λ x. x.law) e_eq ∙ (eq_key-iff e.law law).0 eq_l,
+                 (λ qa. subst (λ x. EvidenceHolds ev x.member x.requires_key x.artifact) (sym e_eq) (sa.0 (sym a_eq ∙ qa)),
+                  λ eh. a_eq ∙ sa.1 (subst (λ x. EvidenceHolds ev x.member x.requires_key x.artifact) e_eq eh)),
+                 (λ qc eh. sc.0 (sym a_eq ∙ qc) (subst (λ x. EvidenceHolds ev x.member x.requires_key x.artifact) e_eq eh),
+                  λ n_eh. a_eq ∙ sc.1 (λ eh. n_eh (subst (λ x. EvidenceHolds ev x.member x.requires_key x.artifact) (sym e_eq) eh))))
+            | inr h_tl ↦
+                let r = query_entries-sound es law ev qi h_tl in
+                (inr r.0, r.1, r.2, r.3)
+          ]
+    ] refl h
+
+pub query_entries-complete : (store : Store) (law : Key) (ev : List Evidence) (e : Entry) →
+    Has e store → e.law ≡ law →
+    Has (record { entry = e; availability = status_for ev e }) (query_entries store law ev)
+query_entries-complete [] _ _ _ h _ = absurd h
+query_entries-complete (x ∷ xs) law ev e h eq_l =
+    elim (eq_key x.law law) as (λ b. eq_key x.law law ≡ b →
+        Has (record { entry = e; availability = status_for ev e })
+            (cond b (record { entry = x; availability = status_for ev x } ∷ query_entries xs law ev) (query_entries xs law ev))) [
+      | true ↦ λ _. elim h [
+          | inl eq_ex ↦ inl (ap (λ z. record { entry = z; availability = status_for ev z }) eq_ex)
+          | inr tl ↦ inr (query_entries-complete xs law ev e tl eq_l)
+        ]
+      | false ↦ λ neq. elim h [
+          | inl eq_ex ↦
+              let bad : eq_key x.law law ≡ true = (eq_key-iff x.law law).1 (ap (λ z. z.law) (sym eq_ex) ∙ eq_l) in
+              absurd (true≢false (sym bad ∙ neq))
+          | inr tl ↦ query_entries-complete xs law ev e tl eq_l
+        ]
+    ] refl
+
+pub query_entries-order : (store : Store) (law : Key) (ev : List Evidence) →
+    map (λ qi. qi.entry) (query_entries store law ev) ≡ filter_law store law
+query_entries-order [] _ _ = refl
+query_entries-order (e ∷ es) law ev =
+    let ih = query_entries-order es law ev in
+    elim (eq_key e.law law) as (λ b. eq_key e.law law ≡ b →
+        map (λ qi. qi.entry) (cond b (record { entry = e; availability = status_for ev e } ∷ query_entries es law ev) (query_entries es law ev))
+        ≡ cond b (e ∷ filter_law es law) (filter_law es law)) [
+      | true ↦ λ _. ap (λ tl. e ∷ tl) ih
+      | false ↦ λ _. ih
+    ] refl
+
+pub query_entries-unique : (store : Store) (law : Key) (ev : List Evidence) →
+    UniqueMembers store → UniqueQueryMembers (query_entries store law ev)
+query_entries-unique [] _ _ _ = tt
+query_entries-unique (e ∷ es) law ev uniq =
+    let ih = query_entries-unique es law ev uniq.1 in
+    elim (eq_key e.law law) as (λ b. eq_key e.law law ≡ b →
+        UniqueQueryMembers (cond b (record { entry = e; availability = status_for ev e } ∷ query_entries es law ev) (query_entries es law ev))) [
+      | true ↦ λ _.
+          ((λ r hr eq_m.
+              let sr = query_entries-sound es law ev r hr in
+              uniq.0 (r.entry, sr.0, eq_m)),
+           ih)
+      | false ↦ λ _. ih
+    ] refl
+
+pub query_entries-spec : (store : Store) (law : Key) (ev : List Evidence) →
+    QuerySpec store law ev (query_entries store law ev)
+query_entries-spec store law ev =
+    (refl,
+     query_entries-sound store law ev,
+     query_entries-complete store law ev,
+     query_entries-order store law ev,
+     query_entries-unique store law ev)
+
+pub bind_entries-sound-complete : (store : Store) (law : Key) (requested : Entry) (ev : List Evidence) →
+    Bind store law requested ev (bind_entries store law requested ev)
+bind_entries-sound-complete [] _ _ _ = λ p. p.0
+bind_entries-sound-complete (e ∷ es) law requested ev =
+    let test = eq_key e.law law && eq_entry e requested && has_evidence ev e.member e.requires_key e.artifact in
+    elim test as (λ b. test ≡ b →
+        Bind (e ∷ es) law requested ev (cond b (some e.artifact) (bind_entries es law requested ev))) [
+      | true ↦ λ eq.
+          let el : e.law ≡ law = (eq_key-iff e.law law).0 (grind only eq) in
+          let er : e ≡ requested = (eq_entry-iff e requested).0 (grind only eq) in
+          let he : EvidenceHolds ev e.member e.requires_key e.artifact =
+              (has_evidence-iff ev e.member e.requires_key e.artifact).0 (grind only eq) in
+          (inl (sym er),
+           ap (λ x. x.law) (sym er) ∙ el,
+           subst (λ x. EvidenceHolds ev x.member x.requires_key x.artifact) er he,
+           ap (λ x. x.artifact) er)
+      | false ↦ λ eq.
+          let ih = bind_entries-sound-complete es law requested ev in
+          elim (bind_entries es law requested ev) as (λ r. bind_entries es law requested ev ≡ r → Bind (e ∷ es) law requested ev r) [
+            | some art ↦ λ eq_r.
+                let r = subst (Bind es law requested ev) eq_r ih in
+                (inr r.0, r.1, r.2, r.3)
+            | none ↦ λ eq_r p.
+                let r = subst (Bind es law requested ev) eq_r ih in
+                elim p.0 [
+                  | inl eq_re ↦
+                      let p1 = (eq_key-iff e.law law).1 (ap (λ x. x.law) (sym eq_re) ∙ p.1) in
+                      let p2 = (eq_entry-iff e requested).1 (sym eq_re) in
+                      let p3 = (has_evidence-iff ev e.member e.requires_key e.artifact).1
+                          (subst (λ x. EvidenceHolds ev x.member x.requires_key x.artifact) eq_re p.2) in
+                      true≢false (sym (grind only (p1, p2, p3)) ∙ eq)
+                  | inr tl ↦ r (tl, p.1, p.2)
+                ]
+          ] refl
+    ] refl
+
+pub bind_entries-hit : (store : Store) (law : Key) (requested : Entry) (ev : List Evidence) (i : ℕ) (e : Entry) →
+    get_elem? store i ≡ some e →
+    ((j : ℕ) → j < i → (e' : Entry) → get_elem? store j ≡ some e' →
+        ((e'.law ≡ law) × (e' ≡ requested) × EvidenceHolds ev e'.member e'.requires_key e'.artifact) → ⊥) →
+    e.law ≡ law → e ≡ requested → EvidenceHolds ev e.member e.requires_key e.artifact →
+    some e.artifact ≡ bind_entries store law requested ev
+bind_entries-hit [] _ _ _ _ _ h _ _ _ _ = absurd (some-ne-none _ (sym h))
+bind_entries-hit (x ∷ xs) law requested ev zero e h_at _ el er he =
+    let xe : x ≡ e = some_inj.0 h_at in
+    let p1 = (eq_key-iff x.law law).1 (ap (λ z. z.law) xe ∙ el) in
+    let p2 = (eq_entry-iff x requested).1 (xe ∙ er) in
+    let p3 = (has_evidence-iff ev x.member x.requires_key x.artifact).1
+        (subst (λ z. EvidenceHolds ev z.member z.requires_key z.artifact) (sym xe) he) in
+    let test_t : (eq_key x.law law && eq_entry x requested && has_evidence ev x.member x.requires_key x.artifact) ≡ true =
+        grind only (p1, p2, p3) in
+    ap (λ z. some z.artifact) (sym xe) ∙ sym (grind only test_t)
+bind_entries-hit (x ∷ xs) law requested ev (suc i) e h_at miss el er he =
+    let test = eq_key x.law law && eq_entry x requested && has_evidence ev x.member x.requires_key x.artifact in
+    let test_f : test ≡ false =
+        elim test as (λ b. test ≡ b → b ≡ false) [
+          | true ↦ λ eq.
+              let x_el = (eq_key-iff x.law law).0 (grind only eq) in
+              let x_er = (eq_entry-iff x requested).0 (grind only eq) in
+              let x_he = (has_evidence-iff ev x.member x.requires_key x.artifact).0 (grind only eq) in
+              absurd (miss 0 (omega) x refl (x_el, x_er, x_he))
+          | false ↦ λ _. refl
+        ] refl in
+    let ih = bind_entries-hit xs law requested ev i e h_at (λ j hj. miss (suc j) (omega only hj)) el er he in
+    ih ∙ sym (grind only test_f)
+
+pub bind_entries-miss : (store : Store) (law : Key) (requested : Entry) (ev : List Evidence) →
+    ((j : ℕ) → (e : Entry) → get_elem? store j ≡ some e →
+        ((e.law ≡ law) × (e ≡ requested) × EvidenceHolds ev e.member e.requires_key e.artifact) → ⊥) →
+    none ≡ bind_entries store law requested ev
+bind_entries-miss [] _ _ _ _ = refl
+bind_entries-miss (x ∷ xs) law requested ev miss =
+    let test = eq_key x.law law && eq_entry x requested && has_evidence ev x.member x.requires_key x.artifact in
+    let test_f : test ≡ false =
+        elim test as (λ b. test ≡ b → b ≡ false) [
+          | true ↦ λ eq.
+              let x_el = (eq_key-iff x.law law).0 (grind only eq) in
+              let x_er = (eq_entry-iff x requested).0 (grind only eq) in
+              let x_he = (has_evidence-iff ev x.member x.requires_key x.artifact).0 (grind only eq) in
+              absurd (miss 0 x refl (x_el, x_er, x_he))
+          | false ↦ λ _. refl
+        ] refl in
+    let ih = bind_entries-miss xs law requested ev (λ j. miss (suc j)) in
+    ih ∙ sym (grind only test_f)
