@@ -3,23 +3,35 @@ import { dirname, join } from "node:path";
 import { hashFile, identity, temporary, tree } from "./artifacts.mjs";
 import { invoke, requireThat, save } from "./package.mjs";
 
+export function prepareClient(client,entry) {
+    mkdirSync(entry);
+    for(const part of ["src","specs","proofs"]) {
+        const folder=join(client,part);
+        if (!existsSync(folder)) continue;
+        tree(folder);
+        cpSync(folder,join(entry,part),{recursive:true});
+    }
+    if (!existsSync(join(entry,"proofs"))) {
+        mkdirSync(join(entry,"proofs"));
+        cpSync("framework/toolchain/Entry.antt",join(entry,"proofs/Lib.antt"));
+    }
+    return identity(tree(entry));
+}
+
 export function linkClient(engine,record,client,dest) {
     requireThat(!existsSync(dest),"Choose a fresh destination for the linked program");
     const staged=mkdtempSync(join(dirname(dest),".evolve-client-"));
     try {
+        if(record.receipt.key.plan.callerProof) {
+            engine.authorize(record);
+            cpSync(record.path,staged,{recursive:true});
+            engine.authorize(record);
+            renameSync(staged,dest);
+            return {program:join(dest,"program"),image:record.receipt.image,client:record.receipt.key.client};
+        }
         return temporary(dir=>{
             const entry=join(dir,"entry");
-            mkdirSync(entry);
-            for(const part of ["src","specs","proofs"]) {
-                const folder=join(client,part);
-                if (!existsSync(folder)) continue;
-                tree(folder);
-                cpSync(folder,join(entry,part),{recursive:true});
-            }
-            if (!existsSync(join(entry,"proofs"))) {
-                mkdirSync(join(entry,"proofs"));
-                cpSync("framework/toolchain/Entry.antt",join(entry,"proofs/Lib.antt"));
-            }
+            prepareClient(client,entry);
             engine.authorize(record);
             invoke("bash",["framework/toolchain/verdict.sh",dir,record.path],process.cwd());
             const deps=join(dir,"evidence/evolve");

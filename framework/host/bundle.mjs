@@ -60,8 +60,9 @@ export function restore(dir,digest,authority) {
         "The local shared library differs from this snapshot");
     const source=join(dir,"result/evolve/specs/Boundary.antt");
     const engine=open({extra,index:meta.index,authority,boundary:existsSync(source)?source:undefined});
-    const record=engine.build(meta.input,text(join(dir,"restriction.antt")));
-    requireThat(record.receipt.image===expected.image &&
+    const client=expected.key.client?join(dir,"result/entry"):undefined;
+    const record=engine.build(meta.input,text(join(dir,"restriction.antt")),client);
+    requireThat(record.receipt.image===expected.image && record.receipt.entry===expected.entry &&
         identity(pin(meta.input,record.receipt.key.plan))===identity(meta.selected) &&
         identity(record.receipt.key.plan.schedule)===identity(expected.key.plan.schedule),
         "The archived choice was not reproduced");

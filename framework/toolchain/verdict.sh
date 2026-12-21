@@ -11,9 +11,11 @@ mkdir -p "$work/cli"
 cp -r "$EVOLVE_SOURCE"/rattle/examples/zlib/cli/{src,proofs,specs} "$work/cli/"
 (cd "$work/cli" && sha256sum -c --quiet "$root/framework/toolchain/cli.sha256")
 if [ "$#" -eq 1 ]; then
-    mkdir -p "$work/entry"/{src,proofs}
-    cp "$root/framework/toolchain/main.rt" "$work/entry/src/main.rt"
-    cp "$root/framework/toolchain/Entry.antt" "$work/entry/proofs/Lib.antt"
+    if [ ! -d "$work/entry" ]; then
+        mkdir -p "$work/entry"/{src,proofs}
+        cp "$root/framework/toolchain/main.rt" "$work/entry/src/main.rt"
+        cp "$root/framework/toolchain/Entry.antt" "$work/entry/proofs/Lib.antt"
+    fi
     compile_lib cli
     compile_lib evolve
 else

@@ -30,7 +30,7 @@ function main() {
         boundary: graphCommands,
         where: graphCommands,
         index: ["check","list","derive",...graphCommands],
-        client: ["link"], to: ["pack","link","derive","space"], digest: ["restore"]
+        client: ["link","run","build","pack"], to: ["pack","link","derive","space"], digest: ["restore"]
     };
     for (const [name,value] of Object.entries(values)) {
         requireThat(uses[name]?.includes(command), "Unsupported --" + name + " for " + command);
@@ -41,7 +41,7 @@ function main() {
     requireThat(!["space","pack","link"].includes(command) || values.to, "Provide --to DIR");
     requireThat(command !== "link" || values.client, "Provide --client CRATE");
     const dest = values.to && resolve(values.to);
-    const client = command === "link" && resolve(values.client);
+    const client = values.client && resolve(values.client);
     const input = !proposal && !archive && file && JSON.parse(text(file));
     const where = values.where && text(values.where);
     requireThat(!values.where || where.trim(), "Empty restriction");
@@ -60,8 +60,8 @@ function main() {
     if (command === "space") return print(engine.space(input,dest,where));
     if (command === "pin") return print(pin(input,engine.plan(input,where)));
     if (command === "query" || command === "plan") return print(engine[command](input, where));
-    const record = engine.build(input,where);
-    if (client) return print(linkClient(engine,record,client,dest));
+    const record = engine.build(input,where,command==="link" && input.interface!=="component" ? undefined : client);
+    if (command==="link") return print(linkClient(engine,record,client,dest));
     if (dest) return print(pack(engine,record,extra,where ?? "",dest));
     if (command === "build") return print(record);
     const job = spawnSync(engine.authorize(record), [], {stdio:"inherit",env:{}});

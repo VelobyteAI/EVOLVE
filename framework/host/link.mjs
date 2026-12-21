@@ -194,7 +194,7 @@ export function link(work, dest, plan, output) {
     for (const n of executable) save(join(entry, "src/native_" + n + ".rt"), files[n].body);
     for (const n of validators) save(join(entry, "src/test_" + n + ".rt"), files[n].accept);
     save(join(entry, "src/lib.rt"), [text("framework/toolchain/lib.rt"),
-        ...validators.map(decision),boundary(work.domain),
+        ...validators.map(decision),plan.callerProof?"":boundary(work.domain),
         ...executable.map(n=>wrapper(n,guarded.has(n))), ...schedule.map(a=>call(a,guarded.has(a[0]))), assemble(schedule,output,work.observe)].join("\n\n") + "\n");
     const modules = (names, kind, prefix) => {
         const base = join(entry, "proofs", prefix);

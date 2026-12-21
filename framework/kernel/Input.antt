@@ -4,17 +4,17 @@ from Rattle.evolve.specs.Cut use every, wires
 from Rattle.evolve.specs.Logic use Bindings, covers, pull, pull-all, rename, same, weaken
 from Rattle.evolve.specs.Match use Instance
 from Rattle.evolve.specs.Model use All, Atom, Graph, Library, Nums, State, Value, Verified, World
-from Rattle.evolve.specs.Network use inputs, order, runnable, symbol, wellFormed
+from Rattle.evolve.specs.Network use inputs, order, runnable, symbol, wellFormed, word
 from native.Bool use eqb, ltb
 from native.List use get_or, length
-from std.Bool use Bool, true, false, ◌&&◌
+from std.Bool use Bool, true, false, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ◌≡◌
 
-abbrev pub checkable : Library → Scope → Atom → Bool
-checkable lib scope a = same a.ports [ 0 ] && wellFormed lib a &&
-    elim (symbol lib a.key) [ none ↦ false | some op ↦ op.decidable && permits scope op.rights ]
+abbrev pub checkable : Library → Scope → Bool → Atom → Bool
+checkable lib scope caller a = same a.ports [ 0 ] && wellFormed lib a &&
+    elim (symbol lib a.key) [ none ↦ false | some op ↦ (caller || (op.decidable && every word a.args)) && permits scope op.rights ]
 
 abbrev pub arguments : ℕ → Nums → Bindings
 arguments i [] = []

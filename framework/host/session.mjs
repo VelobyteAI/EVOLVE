@@ -66,7 +66,8 @@ answer = deductions world searchFor assumptions intent.goals
 }
 
 export function session(work, input, grants, where = "", table, boundary="") {
-    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires","parameters","restrictSteps"]);
+    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires","parameters","restrictSteps","interface"]);
+    requireThat(input.interface === undefined || ["process","component"].includes(input.interface), "Unknown interface");
     const {rules} = work.library;
     const {nodes,output=1,observe=[],steps=[],ask={},goals=[],hints=[],rounds=16,depth=4} = input;
     const restrictSteps=input.restrictSteps ?? steps.length;
@@ -108,7 +109,7 @@ from Rattle.evolve.specs.Assignments use specialize, prefix
 from Rattle.evolve.specs.Release use Intent
 from Rattle.evolve.specs.Report use Data, catalog, query, choose
 from std.List use [], ◌∷◌
-from std.Bool use true
+from std.Bool use true, false
 ${where ? "from Rattle.evolve.specs.Restriction use allowed" : ""}
 ${boundary ? `use Rattle.evolve.specs.Boundary as Boundary
 from Rattle.evolve.specs.Model use Graph
@@ -124,6 +125,7 @@ searchFor = record {
     root = ${graph(relations(work,nodes))};
     domain = ${graph(domain)};
     permitsRun = ${boundary ? "Boundary.permits" : "λ _. true"};
+    callerProof = ${input.interface==="component"};
     visible = ${nums([0,output,...observe])};
     scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work,hints))}; grants = ${nums(grants)} }
 }
@@ -158,15 +160,18 @@ from Rattle.evolve.specs.Release use family
 from Rattle.evolve.specs.Report use Data, query, choose
 from Rattle.evolve.specs.Select use Plan
 from Rattle.evolve.specs.Session use searchFor, intent
-from std.Bool use Bool, true
+from std.Bool use Bool, true, not, ◌&&◌
 from std.List use map
 from std.Path use ◌≡◌
 
 abbrev pub allowed : Assignment → Bool
 allowed = legal world searchFor intent
 
+abbrev pub linkable : Assignment → Bool
+linkable = runnable world searchFor intent
+
 abbrev pub executable : Assignment → Bool
-executable = runnable world searchFor intent
+executable ps = not searchFor.callerProof && linkable ps
 
 abbrev pub inspect : Assignment → Data
 inspect values = query world searchFor (specialize intent values)

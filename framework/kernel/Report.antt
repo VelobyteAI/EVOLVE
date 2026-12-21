@@ -15,7 +15,7 @@ from Rattle.evolve.specs.Release use Intent, family, present, selected
 from Rattle.evolve.specs.Select use Opportunity, Plan, Search, Step, admissible, complete, discover
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, cond, not
+from std.Bool use Bool, cond, not, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use none, some
 
@@ -81,21 +81,23 @@ structure t = array [ b t.unique, b t.exported, b t.typed, b t.ordered ]
 abbrev pub plan : (w : World) (q : Search w) → Plan w q → Data
 plan w q p =
     let inputs = dependencies w q.lib q.checked q.scope q.domain (schedule p.graph) in
-    array [ array (map step p.steps), graph p.graph, b (complete w q p),
+    array [ array (map step p.steps), graph p.graph, b (complete w q p && not q.callerProof),
     graph (keep (λ a. not (runnable q.lib q.scope a)) p.graph),
     nums (unique (
         concatMap (required q.lib) (p.graph ++ q.domain) ++ concatMap (rights q.lib) inputs
         ++ concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)),
     graph (blocked w q.lib q.checked q.scope q.domain p.graph), b (q.permitsRun (schedule p.graph)),
-    array (map instance inputs), graph (keep (λ a. not (validInputs q.lib a)) p.graph) ]
+    array (map instance inputs), graph (keep (λ a. not (validInputs q.lib a)) p.graph),
+    b q.callerProof, b (complete w q p) ]
 
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
 option w q o =
     let c = o.conditions in
     array [ step o.step, graph o.produced, graph o.need, graph o.absent, b c.guard,
-    b o.connected, b o.granted, b o.saturated, b (present o.selected), b o.runnableNow, b o.permitted,
+    b o.connected, b o.granted, b o.saturated, b (present o.selected), b (o.runnableNow && not q.callerProof), b o.permitted,
     structure o.topology,
-    array [ b c.sufficient, b c.realized, b c.aliases, b c.observable, b c.retained, b c.context ] ]
+    array [ b c.sufficient, b c.realized, b c.aliases, b c.observable, b c.retained, b c.context ],
+    b o.runnableNow ]
 
 abbrev pub reason : Reason → Data
 reason r = array [ instance r.instance, graph r.missing, b r.guarded, b r.granted ]
@@ -133,7 +135,7 @@ query w q i = array [ b (admissible w q),
     array (map (describe w q i) (family w q i)),
     array (cond (admissible w q) (failures w q i i.actions (initial w q)) []),
     structure (analyze q.lib q.visible q.root),
-    graph (keep (λ a. not (checkable q.lib q.scope a)) q.domain) ]
+    graph (keep (λ a. not (checkable q.lib q.scope q.callerProof a)) q.domain) ]
 
 abbrev pub choose : (w : World) (q : Search w) → Intent → Data
 choose w q i = elim (selected w q i) [

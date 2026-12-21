@@ -6,6 +6,7 @@ import { catalog, choose, describe, implications, read } from "./report.mjs";
 import { question, session, space } from "./session.mjs";
 import { saveTheory } from "./theory.mjs";
 import { sourceIdentity } from "./kit.mjs";
+import { prepareClient } from "./client.mjs";
 
 const snapshots = new WeakMap();
 
@@ -106,10 +107,14 @@ export function open({extra=[], index=[], authority, boundary}={}) {
         });
     }
 
-    function build(input, where="") {
+    function build(input, where="", client) {
         return evaluate(input,where,(work,dir,grants) => {
             const plan = choose(work);
+            requireThat(plan.callerProof === Boolean(client),
+                plan.callerProof ? "A component needs --client with a Rattle proof of its input requirements" :
+                    "Use link to integrate a process interface into an application");
             const key = {state, input:structuredClone(input), grants, restriction:digest(where), plan, role:"program"};
+            if (client) key.client=prepareClient(client,join(dir,"entry"));
             const record = immutable(artifact(key,work,dir,plan,input.output ?? 1));
             issued.add(record);
             return record;

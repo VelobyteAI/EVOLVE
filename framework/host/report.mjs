@@ -32,13 +32,14 @@ const use = ([rule, params, links]) => ({rule, params, links});
 const step = ([choice, at, evidence]) => ({...use(choice), at, evidence: evidence.map(use)});
 const topology = ([unique,exported,typed,ordered]) => ({unique,exported,typed,ordered});
 const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted, shape,
-    [sufficient,realized,aliases,observable,retained,context]]) =>
+    [sufficient,realized,aliases,observable,retained,context],linkable]) =>
     ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted,
-        topology:topology(shape),preserves:{sufficient,realized,aliases,observable,retained,context}});
+        topology:topology(shape),preserves:{sufficient,realized,aliases,observable,retained,context},linkable});
 const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
 const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
-const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted, inputEvidence, invalidInputs]) =>
-    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted,inputEvidence:inputEvidence.map(use),invalidInputs});
+const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted, inputEvidence, invalidInputs,callerProof,linkable]) =>
+    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted,inputEvidence:inputEvidence.map(use),
+        invalidInputs,callerProof,linkable});
 
 const knowledge = ([given, known, saturated, evidence, goals]) =>
     ({given, known, saturated, evidence: evidence.map(use), goals: goals.map(goal)});

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { open } from "../framework/host/engine.mjs";
 import { text } from "../framework/host/package.mjs";
 
@@ -39,4 +42,25 @@ test("a conditional caller is checked on every invocation",()=>{
     assert.equal(unrestricted.alternatives.length,0);
     assert.deepEqual(unrestricted.blocked[0].options[0].missing,[["Marked",[],[0]]]);
     assert.equal(engine.query({...input,requires:[["Present",[]]]}).valid,false);
+});
+
+test("a component accepts statically proven conditions only at a checked Rattle call",()=>{
+    const engine=open({extra:["examples/letters/base","examples/letters/library"]});
+    const graph=JSON.parse(text("examples/caller/program.json"));
+    const plan=engine.plan(graph);
+    assert.ok(plan.linkable && plan.callerProof && !plan.runnable);
+    assert.throws(()=>engine.build(graph),/needs --client/);
+    assert.equal(engine.query({...graph,interface:"process"}).valid,false);
+    const record=engine.build(graph,"","examples/caller");
+    const program=engine.authorize(record);
+    for(const input of ["","Hello"]) {
+        const result=spawnSync(program,[],{input});
+        assert.equal(result.status,0);
+        assert.equal(result.stdout.toString(),"AB"+input);
+    }
+    const scratch=mkdtempSync(join(tmpdir(),"client-"));
+    cpSync("examples/caller",scratch,{recursive:true});
+    const caller=join(scratch,"src/main.rt");
+    writeFileSync(caller,text(caller).replace("marked.push(66);","marked.push(67);"));
+    assert.throws(()=>engine.build(graph,"",scratch),/failed/);
 });
