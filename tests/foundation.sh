@@ -10,7 +10,7 @@ theorems=(
   Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive History.lift History.progress Encoding.compose
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual
-  Hierarchy.isolated Hierarchy.extends
+  Hierarchy.isolated Hierarchy.extends Gain.noSpecialization
 )
 show=()
 for name in "${theorems[@]}"; do show+=(--show "Rattle.laws.specs.$name"); done
@@ -22,7 +22,7 @@ else
   cp -r "$1/evolve/specs" "$root/src/evolve/specs"
   printf 'pub mod evolve\n' >> "$root/src/Lib.antt"
   printf 'pub mod specs\n' > "$root/src/evolve/Lib.antt"
-  for name in Checked.checked Run.certify Run.exactSchedule Run.legalOrder Run.original; do
+  for name in Answer.agrees Checked.checked Run.certify Run.exactSchedule Run.legalOrder Run.original; do
     show+=(--show "Rattle.evolve.specs.$name")
   done
 fi

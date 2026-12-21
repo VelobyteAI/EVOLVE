@@ -91,3 +91,27 @@ reuse s facts =
     invoke(process.env.ANTT, ["check", "-j", "4", "src"], project);
   });
 });
+
+test("a wider implementation reuses the law without erasing the caller's necessary input restriction", () => {
+  const original = "examples/tickets/library";
+  const extension = "examples/tickets/wider";
+  const graph = JSON.parse(text("examples/tickets/first.json"));
+  const earlier = open({ extra: [original] });
+  assert.throws(() => earlier.plan(graph), /No runnable/);
+  const guarded = { ...graph, requires: [["Stocked", []]] };
+  assert.deepEqual(earlier.plan(guarded).schedule, graph.nodes);
+  assert.deepEqual(verify(extension, [original]).added, ["AvailableHead"]);
+  const engine = open({ extra: [original, extension] });
+  assert.deepEqual(engine.plan(guarded).schedule, graph.nodes);
+  const now = engine.build(graph);
+  assert.deepEqual(now.receipt.key.plan.schedule, [["AvailableHead", [], [1, 0]]]);
+  const oldCaller = engine.build({ ...guarded, steps: [{ rule: "AvailableHead" }] });
+  for (const input of ["", "T", "Tickets"]) {
+    const total = engine.run(now, { input });
+    const restricted = engine.run(oldCaller, { input });
+    assert.equal(total.status, 0);
+    assert.equal(restricted.status, input ? 0 : 2);
+    assert.equal(total.stdout.toString(), input.slice(0, 1));
+    assert.deepEqual(total.stdout, restricted.stdout);
+  }
+});

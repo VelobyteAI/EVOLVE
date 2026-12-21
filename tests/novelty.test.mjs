@@ -52,3 +52,15 @@ test("the proposed call must inhabit its declared input conditions", () => {
     assert.throws(() => prove([folder], ["Remaining"]), /GainRemaining.antt:.*(?:Refused|Mismatch|omega)/);
   });
 });
+
+test("a guard cannot create a gain on a sample outside its own domain", () => {
+  const library = collect(["library", "examples/tickets/library", "examples/tickets/wider"]);
+  const body = library.files.AvailableHead;
+  body.requires = library.files.HeadTicket.requires;
+  body.gain = body.gain.replace("BodyGain, distinct", "BodyGain, Callable, distinct") + `
+pub callable : Callable world library AvailableHead
+callable = (_, refl, refl, [], refl, [ [ 9, 7 ] ], refl, refl, refl, refl, (omega, tt))
+`;
+  assert.throws(() => temporary((dir) => obligations(workspace(dir, library), ["AvailableHead"])),
+    /GainAvailableHead.antt:.*(?:Mismatch|refl|Path|Pair|Expected)/);
+});
