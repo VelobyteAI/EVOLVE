@@ -5,24 +5,27 @@ import { parseArgs } from "node:util";
 import { open, pin } from "./engine.mjs";
 import { pack, restore } from "./bundle.mjs";
 import { verify } from "./admit.mjs";
+import { linkClient } from "./client.mjs";
 import { text, requireThat } from "./package.mjs";
 
 function main() {
     const {positionals, values} = parseArgs({allowPositionals:true, options:{
         library:{type:"string",multiple:true}, grants:{type:"string"}, index:{type:"string"},
-        where:{type:"string"}, help:{type:"boolean"}, to:{type:"string"}, digest:{type:"string"}
+        where:{type:"string"}, help:{type:"boolean"}, to:{type:"string"}, digest:{type:"string"},client:{type:"string"}
     }});
     const [command, file] = positionals;
     if (values.help || !command) {
         console.log("Usage: evolve check | list | verify PACKAGE_DIR | query|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256");
+        console.log("       evolve link GRAPH.json --client CRATE --to DIR");
         console.log("Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --where FILE.antt");
         return;
     }
-    requireThat(["check","list","verify","query","plan","pin","pack","restore","build","run"].includes(command), "Unknown command");
+    requireThat(["check","list","verify","query","plan","pin","pack","restore","build","run","link"].includes(command), "Unknown command");
     requireThat(positionals.length === (["list","check"].includes(command) ? 1 : 2), "Wrong number of arguments");
     const proposal = command === "verify" && resolve(file);
     const archive = command === "restore" && resolve(file);
-    const dest = command === "pack" && resolve(values.to);
+    const dest = ["pack","link"].includes(command) && resolve(values.to);
+    const client = command === "link" && resolve(values.client);
     const input = !proposal && !archive && file && JSON.parse(text(file));
     const where = values.where && text(values.where);
     const index = values.index && JSON.parse(text(values.index));
@@ -38,6 +41,7 @@ function main() {
     if (command === "pin") return print(pin(input,engine.plan(input,where)));
     if (command === "query" || command === "plan") return print(engine[command](input, where));
     const record = engine.build(input,where);
+    if (client) return print(linkClient(engine,record,client,dest));
     if (dest) return print(pack(engine,record,extra,where ?? "",dest));
     if (command === "build") return print(record);
     const job = spawnSync(engine.authorize(record), [], {stdio:"inherit",env:{}});

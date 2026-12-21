@@ -47,8 +47,8 @@ export function measure(engine, name, profile) {
 }
 
 export function result(work, profile, samples) {
-    work.module("Measured",`from Rattle.entry.specs.Objective use improves, median
-from Rattle.entry.specs.Report use Data, array, b, n
+    work.module("Measured",`from Rattle.evolve.specs.Objective use improves, median
+from Rattle.evolve.specs.Report use Data, array, b, n
 from std.List use [], ◌∷◌
 
 abbrev pub decision : Data

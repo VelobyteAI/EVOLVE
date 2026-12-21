@@ -34,16 +34,16 @@ export function session(work, input, grants, where = "", table) {
     const index = table
         ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
         : "Index.all";
-    work.module("Session", `from Rattle.entry.specs.Model use atom
-use Rattle.entry.specs.Index as Index
+    work.module("Session", `from Rattle.evolve.specs.Model use atom
+use Rattle.evolve.specs.Index as Index
 ${table ? "from std.Path use refl" : ""}
-from Rattle.entry.specs.Catalog use world, library
-from Rattle.entry.specs.Checked use checked
-from Rattle.entry.specs.Select use Search
-from Rattle.entry.specs.Release use Intent
-from Rattle.entry.specs.Report use Data, catalog, query, choose
+from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Checked use checked
+from Rattle.evolve.specs.Select use Search
+from Rattle.evolve.specs.Release use Intent
+from Rattle.evolve.specs.Report use Data, catalog, query, choose
 from std.List use [], ◌∷◌
-${where ? "from Rattle.entry.specs.Restriction use allowed" : "from std.Bool use true"}
+${where ? "from Rattle.evolve.specs.Restriction use allowed" : "from std.Bool use true"}
 
 abbrev pub searchFor : Search world
 searchFor = record {

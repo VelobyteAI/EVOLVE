@@ -19,7 +19,7 @@ function visit(directory) {
         if (name.endsWith(".antt")) requireThat(!/^\s*--/m.test(s), "Source comment " + path);
         if (/\.(?:sh|yml)$/.test(name)) requireThat(!/^\s*#(?!\!)/m.test(s), "Source comment " + path);
         if (directory === "framework/kernel") {
-            requireThat(name.endsWith(".antt") && !/Rattle\.entry\.specs\.(?:Op[A-Z]|Rule[A-Z]|Keys|Session|Catalog)/.test(s),
+            requireThat(name.endsWith(".antt") && !/Rattle\.evolve\.specs\.(?:Op[A-Z]|Rule[A-Z]|Keys|Session|Catalog)/.test(s),
                 "The mathematical kernel must be independent of the installed vocabulary");
         }
         if (directory === "framework/host") {

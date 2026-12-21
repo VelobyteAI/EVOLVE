@@ -73,14 +73,14 @@ export function collect(roots) {
 export function workspace(parent, library) {
     const root = join(parent, "logic");
     const src = join(root, "src");
-    const specs = join(src, "entry/specs");
+    const specs = join(src, "evolve/specs");
     const lib = join(process.env.EVOLVE_SOURCE, "antt/lib");
     mkdirSync(specs, {recursive: true});
     save(join(root, "antt-project.json"), JSON.stringify({
         name: "Rattle", mounts: {std: lib, native: join(lib, "native")}, "native-extensions": ["nat"]
     }));
-    save(join(src, "Lib.antt"), "pub mod entry\n");
-    save(join(src, "entry/Lib.antt"), "pub mod specs\n");
+    save(join(src, "Lib.antt"), "pub mod evolve\n");
+    save(join(src, "evolve/Lib.antt"), "pub mod specs\n");
     cpSync("framework/kernel", specs, {recursive: true});
     const {names, files, operations, rules} = library;
     function module(name, source) {
@@ -103,10 +103,10 @@ export function workspace(parent, library) {
         requires = ${files[n].requires ? "Pre"+n+".needs" : "λ _. []"};
         executable = ${!!files[n].body}; decidable = ${!!files[n].accept}; rights = Op${n}.rights
     }`);
-    const modules = ns => ns.map(n => `use Rattle.entry.specs.${n} as ${n}`).join("\n");
-    module("Catalog", `from Rattle.entry.specs.Model use World, Library, member
-from Rattle.entry.specs.Hierarchy use Definitions, layer, apply
-from Rattle.entry.specs.Network use high
+    const modules = ns => ns.map(n => `use Rattle.evolve.specs.${n} as ${n}`).join("\n");
+    module("Catalog", `from Rattle.evolve.specs.Model use World, Library, member
+from Rattle.evolve.specs.Hierarchy use Definitions, layer, apply
+from Rattle.evolve.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
 from std.Bool use cond, true, false
@@ -131,16 +131,16 @@ world = (layer definitions height).meaning
 abbrev pub library : Library
 library = record { operations = ${list(ops)}; rules = ${list(entries)} }`);
     for (const n of rules) module("Proof" + n, files[n].proof);
-    module("Tasks", `from Rattle.entry.specs.Index use tasks
-from Rattle.entry.specs.Catalog use library
-from Rattle.entry.specs.Report use Data, k, array, nums
+    module("Tasks", `from Rattle.evolve.specs.Index use tasks
+from Rattle.evolve.specs.Catalog use library
+from Rattle.evolve.specs.Report use Data, k, array, nums
 from std.List use [], ◌∷◌, map
 
 abbrev pub jobs : Data
 jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`);
-    module("Checked", `from Rattle.entry.specs.Model use Verified
-from Rattle.entry.specs.Catalog use world, library
-from Rattle.entry.specs.Shape use aligned
+    module("Checked", `from Rattle.evolve.specs.Model use Verified
+from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Shape use aligned
 from std.Path use refl, ◌≡◌
 from std.Bool use true
 ${modules(rules.map(n => "Proof"+n))}
@@ -154,6 +154,6 @@ checked = ${rules.reduceRight((t,n) => "(Proof" + n + ".sound, " + t + ")", "tt"
 }
 
 export function normalize(work, file, name) {
-    return invoke(process.env.ANTT, ["nf", "--whole", "-j", "4", "src/entry/specs/" + file + ".antt", name],
+    return invoke(process.env.ANTT, ["nf", "--whole", "-j", "4", "src/evolve/specs/" + file + ".antt", name],
         work.root, {ANTT_CACHE_DIR: join(work.root,"cache")});
 }

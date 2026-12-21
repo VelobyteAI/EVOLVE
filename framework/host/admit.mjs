@@ -17,11 +17,11 @@ fresh${n} = Gain${n}.fresh`);
         if (files.rule) checks.push(`useful${n} : Useful world library checked ${id(n)}
 useful${n} = Gain${n}.useful`);
     }
-    module("Admission", `from Rattle.entry.specs.Catalog use world, library
-from Rattle.entry.specs.Checked use checked
-from Rattle.entry.specs.Gain use NewMeaning, Useful
-from Rattle.entry.specs.Objective use Equivalent
-${names.map(n => "use Rattle.entry.specs.Gain"+n+" as Gain"+n).join("\n")}
+    module("Admission", `from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Checked use checked
+from Rattle.evolve.specs.Gain use NewMeaning, Useful
+from Rattle.evolve.specs.Objective use Equivalent
+${names.map(n => "use Rattle.evolve.specs.Gain"+n+" as Gain"+n).join("\n")}
 
 ${checks.join("\n\n")}`);
     return invoke(process.env.ANTT, ["check","--no-cache","-j","4","src"], work.root);
