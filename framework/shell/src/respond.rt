@@ -58,32 +58,47 @@ fn admit(request: &Request, package: &Package) -> Vec<u8> {
             later.push(other.name.clone());
         }
     }
-    let mut known = library_of(&request.packages, &later);
-    let mut marks: Vec<u8> = Vec::new();
+    let mut base = library_of(&request.packages, &later);
     for decl in &package.decls {
-        match decl {
-            Decl::Mean(mean) => {
-                known.means.push(mean.clone());
-                marks.push(0);
+        if let Decl::Mean(mean) = decl {
+            base.means.push(mean.clone());
+        }
+    }
+    let mut marks: Vec<u8> = Vec::new();
+    let mut index = 0;
+    for decl in &package.decls {
+        let mut known = Library { means: base.means.clone(), knows: base.knows.clone(), impls: base.impls.clone() };
+        let mut position = 0;
+        for other in &package.decls {
+            if position != index {
+                match other {
+                    Decl::Know(know) => known.knows.push(know.clone()),
+                    Decl::Impl(choice) => {
+                        if let Decl::Impl(_) = decl {
+                            known.impls.push(choice.clone());
+                        }
+                    }
+                    Decl::Mean(_) => {}
+                }
             }
+            position += 1;
+        }
+        match decl {
+            Decl::Mean(_) => marks.push(0),
             Decl::Know(know) => {
                 if redundant(&known, know, request.depth, request.forms) {
                     marks.push(1);
                 } else {
                     marks.push(0);
                 }
-                known.knows.push(know.clone());
             }
-            Decl::Impl(_) => marks.push(0),
-        }
-    }
-    let mut index = 0;
-    for decl in &package.decls {
-        if let Decl::Impl(choice) = decl {
-            if covered(&known, choice, request.depth, request.forms) {
-                marks[index] = 2;
+            Decl::Impl(choice) => {
+                if covered(&known, choice, request.depth, request.forms) {
+                    marks.push(2);
+                } else {
+                    marks.push(0);
+                }
             }
-            known.impls.push(choice.clone());
         }
         index += 1;
     }
