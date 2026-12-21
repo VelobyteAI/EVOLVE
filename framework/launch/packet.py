@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import hashlib, os
-from typing import NamedTuple, Sequence
+from typing import Iterator, NamedTuple, Sequence
 
 KEY_LEN, ENTRY_LEN, EVIDENCE_LEN = 32, 160, 96
 MAX_DEADLINE_S, MAX_IMAGE_BYTES, MAX_STDIN_BYTES, MAX_OUTPUT_BYTES = 600.0, 32 * 1024 * 1024, 16 * 1024 * 1024, 4 * 1024 * 1024
@@ -98,14 +98,22 @@ QueryItem = NamedTuple("QueryItem", [("entry", Entry), ("available", bool)])
 AdmitResult = NamedTuple("AdmitResult", [("accepted", bool), ("entries", tuple[Entry, ...])])
 InvokeResult = NamedTuple("InvokeResult", [("bound", bool), ("artifact", bytes | None), ("measured_digest", bytes | None), ("returncode", int | None), ("stdout", bytes), ("stderr", bytes)])
 
-def snapshot_identity(entries: Sequence[Entry]) -> bytes:
-    h = hashlib.sha256(b"EVOLVE_SNAPSHOT_V1")
-    h.update(len(entries).to_bytes(8, "little"))
-    for e in entries:
+_SNAPSHOT_GENESIS = hashlib.sha256(b"EVOLVE_SNAPSHOT_GENESIS_V2").digest()
+
+def snapshot_chain(entries: Sequence[Entry]) -> Iterator[bytes]:
+    cur = _SNAPSHOT_GENESIS
+    yield cur
+    for e in reversed(entries):
         if not isinstance(e, Entry):
             raise LauncherError("invalid snapshot entry")
-        h.update(e.to_bytes())
-    return h.digest()
+        cur = hashlib.sha256(b"EVOLVE_SNAPSHOT_STEP_V2" + cur + e.to_bytes()).digest()
+        yield cur
+
+def snapshot_identity(entries: Sequence[Entry]) -> bytes:
+    cur = b""
+    for cur in snapshot_chain(entries):
+        pass
+    return cur
 
 def _recs(entries: Sequence[Entry], ev: Sequence[Evidence]) -> bytes:
     return b"".join(b"\x01" + e.to_bytes() for e in entries) + b"".join(b"\x02" + g.to_bytes() for g in ev)

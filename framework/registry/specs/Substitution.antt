@@ -1,0 +1,70 @@
+from Rattle.registry.specs use
+    Entry, Store, Key, ℕ, [], length, ◌≤◌, ◌≡◌, refl, sym, subst, ◌↔◌, Option, some, none
+from Rattle.registry.specs.Realization use
+    World, Current, History, Exact, Legal, Choose, Universal, Call, Report, Request,
+    Observation, Usable, Bytes, invoked, refused
+from Rattle.registry.specs.Wire use
+    Processed, processed-output-unique, Request as Packet, ValidRequest, encode_request, Response
+from Rattle.registry.specs.Continuity use decoded
+
+pub record Registry (w : World) (operation : Key) (capacity : ℕ) : Type 0 where
+  pub enabled : w.caller.callable operation
+  pub covers : (site payload : Key) → Bytes site → Bytes payload → length payload ≤ capacity →
+      w.caller.input operation site payload
+  pub law : (site payload : Key) (o : Observation) →
+      w.caller.law operation site payload o → Processed payload o.output o.exit × (o.effects ≡ [])
+
+abbrev pub argument : (w : World) (operation : Key) (capacity : ℕ) → Registry w operation capacity →
+    (now : Current) → Bytes now.context →
+    (payload : Key) → Bytes payload → length payload ≤ capacity → Request w now operation
+argument w operation capacity contract now usable payload valid fits =
+    record { capability = contract.enabled; input = payload;
+        accepted = contract.covers now.context payload usable valid fits }
+
+mod _ (w : World) (store : Store) (now : Current) (operation : Key)
+    (capacity : ℕ) (contract : Registry w operation capacity) (choose : Choose) (correct : Universal choose)
+    (past : History w store) (facts : Exact w store now) (e : Entry)
+    (req : Request w now operation) (schedule : Key) where
+  abbrev chosen : Option Report
+  chosen = Call choose correct w store now operation e past facts req schedule
+
+  pub substitute : Legal w store now operation e →
+      (r : Report) × (chosen ≡ some r) × (r.image ≡ e.artifact) ×
+      Usable w e now.context req.input r.observation ×
+      Processed req.input r.observation.output r.observation.exit ×
+      (r.observation.effects ≡ []) ×
+      ((output : Key) (status : ℕ) → Processed req.input output status →
+          (r.observation.output ≡ output) × ((r.observation.exit ≡ 0) ↔ (status ≡ 0)))
+  substitute legal =
+      let selected = invoked choose correct w store now operation e past facts req schedule legal in
+      let checked = contract.law now.context req.input selected.0.observation selected.4 in
+      (selected.0, selected.1, selected.3, selected.5, checked.0, checked.1,
+       λ out status reference. processed-output-unique req.input _ out _ status checked.0 reference)
+
+  pub answers : (packet : Packet) → ValidRequest packet → req.input ≡ encode_request packet →
+      Legal w store now operation e →
+      (r : Report) × (chosen ≡ some r) × (r.image ≡ e.artifact) ×
+      (r.observation.exit ≡ 0) × Response packet r.observation.output
+  answers packet valid supplied legal =
+      let same = substitute legal in
+      let o = same.0.observation in
+      let checked = subst (λ bytes. Processed bytes o.output o.exit) supplied same.4 in
+      let ok = decoded packet o.output o.exit valid checked in
+      (same.0, same.1, same.2, ok.0, ok.1)
+
+  pub withheld : (Legal w store now operation e → ⊥) → chosen ≡ none
+  withheld blocked = (refused choose correct w store now operation e past facts req schedule blocked).1
+
+pub covers-all : (w : World) (operation : Key) (capacity : ℕ) (contract : Registry w operation capacity)
+    (store : Store) (now : Current) (e : Entry) (choose : Choose) (correct : Universal choose)
+    (past : History w store) (facts : Exact w store now) (granted : Legal w store now operation e)
+    (here : Bytes now.context) (payload : Key) (bytes : Bytes payload)
+    (fits : length payload ≤ capacity) (schedule : Key) →
+    let req = argument w operation capacity contract now here payload bytes fits in
+    (r : Report) × (Call choose correct w store now operation e past facts req schedule ≡ some r) ×
+    (r.image ≡ e.artifact) × Processed payload r.observation.output r.observation.exit ×
+    (r.observation.effects ≡ [])
+covers-all w operation capacity contract store now e choose correct past facts granted here payload bytes fits schedule =
+    let req = argument w operation capacity contract now here payload bytes fits in
+    let selected = substitute w store now operation capacity contract choose correct past facts e req schedule granted in
+    (selected.0, selected.1, selected.2, selected.4, selected.5)

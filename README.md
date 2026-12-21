@@ -56,8 +56,9 @@ or commit for the proposed implementation.
 Query lists the alternatives for that law. An installed member appears
 as conditional until you authorize it. As the local operator, inspect
 the qualification and the proposed use. For the two built-in byte callers,
-grant one invocation on an exact store snapshot as follows. The grant
-identifies your selection. Keep access to the local store private.
+pass an explicit grant for a member of the current snapshot. You can use
+the grant again while the snapshot and generation are unchanged. Keep
+access to the local store private.
 
 ```sh
 LAW=$(jq -r .law "$STORE/admission.json")
@@ -70,8 +71,9 @@ GRANT=$(jq -r '[.snapshot,.generation,.member] | join(":")' "$STORE/admission.js
 ```
 
 Each invocation checks current evidence and the exact executable bytes.
-Requery after a store change and review the new generation before
-issuing another grant. The local launcher accepts up to 16 MiB of input
+After a store change, query again. Review the new snapshot and generation
+before issuing another grant. Store contents include local qualification
+records, so keep them outside your checkout. The local launcher accepts up to 16 MiB of input
 and 4 MiB of output per invocation.
 
 See [Contributing](CONTRIBUTING.md) for the package layout and the

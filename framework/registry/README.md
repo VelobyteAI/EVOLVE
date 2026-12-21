@@ -42,3 +42,19 @@ A conditional result can establish a joint implication for future use before
 its premise holds at any particular site. Using its conclusions requires
 the exact premise. A typed request also requires the caller's execution
 capability. A proof by itself never supplies that capability.
+
+## Replace a registry read
+
+A replacement must accept every supported input up to the caller's byte
+limit, including malformed packets. Its observable result is the output
+bytes and whether the exit status indicates success. Malformed input must
+produce empty output and a nonzero status. The exact error number can vary.
+The program must have no additional externally visible effects.
+
+[Continuity](specs/Continuity.antt) ties the ordered snapshot to the bytes
+returned by admission, query and bind. It rules out reusing a successful
+reply after losing the required evidence. [Substitution](specs/Substitution.antt)
+shows how the selected implementation answers that same registry contract.
+A host must obtain a fresh binding for each invocation and keep its image
+and permissions pinned through execution. A computed admission response
+carries no authority to update the protected library.
