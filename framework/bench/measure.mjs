@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   accessSync,
@@ -19,6 +18,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ensureSandboxAvailable, runSandboxedBinary } from '../ci/sandbox_exec.mjs';
 
 const MAX_TIMEOUT_S = 10;
 const MAX_INPUT_BYTES = 16 * 1024 * 1024;
@@ -267,7 +267,7 @@ function readWorkloadMeta(metaPath, inputInfo) {
   return meta;
 }
 
-function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refStdout) {
+function runChecked(binInfo, label, roInput, timeoutS, deadlineNs, refStdout) {
   verifyPinnedBinary(binInfo, label);
   const remNs = deadlineNs - process.hrtime.bigint();
   if (remNs <= 0n) {
@@ -277,51 +277,22 @@ function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refS
   if (stepTimeoutMs < 1) {
     fail(`harness deadline exceeded before ${label}`);
   }
-  const cwd = mkdtempSync(path.join(scratch, 'run-'));
-  const inFd = openSync(roInput, 'r');
   let res;
-  let startedMs;
-  let finishedMs;
-  let t0;
-  let t1;
   try {
-    startedMs = Date.now();
-    t0 = process.hrtime.bigint();
-    res = spawnSync(binInfo.resolved, [], {
-      cwd,
-      env: {},
-      stdio: [inFd, 'pipe', 'pipe'],
-      timeout: stepTimeoutMs,
-      killSignal: 'SIGKILL',
+    res = runSandboxedBinary({
+      binPath: binInfo.resolved,
+      pin: binInfo,
+      inputPath: roInput,
+      timeoutMs: stepTimeoutMs,
       maxBuffer: MAX_OUTPUT_BYTES,
+      label,
     });
-    t1 = process.hrtime.bigint();
-    finishedMs = Date.now();
-  } finally {
-    closeSync(inFd);
-    rmSync(cwd, { recursive: true, force: true });
+  } catch (err) {
+    fail(err?.message || String(err));
   }
-  if (res.error) {
-    if (res.error.code === 'ETIMEDOUT') {
-      fail(`${label} timed out`);
-    }
-    if (res.error.code === 'ENOBUFS') {
-      fail(`${label} output exceeded limit (${MAX_OUTPUT_BYTES} bytes)`);
-    }
-    fail(`${label} failed: ${res.error.message}`);
-  }
-  if (res.signal !== null) {
-    fail(`${label} terminated by signal ${res.signal}`);
-  }
-  if (res.status !== 0) {
-    fail(`${label} exited with non-zero status ${res.status} (stderr_bytes=${res.stderr.length})`);
-  }
+  const t1 = process.hrtime.bigint();
   if (t1 > deadlineNs) {
     fail(`harness deadline exceeded during ${label}`);
-  }
-  const elapsedNs = Number(t1 - t0);
-  if (!Number.isSafeInteger(elapsedNs) || elapsedNs <= 0) {
-    fail(`${label} produced invalid elapsed time`);
   }
   if (res.stdout.length > MAX_OUTPUT_BYTES) {
     fail(`${label} output exceeded limit (${MAX_OUTPUT_BYTES} bytes)`);
@@ -329,7 +300,17 @@ function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refS
   if (refStdout !== null && !res.stdout.equals(refStdout)) {
     fail(`${label} output mismatch (${res.stdout.length} vs ${refStdout.length} bytes)`);
   }
-  return { elapsedNs, stdout: res.stdout, stderrBytes: res.stderr.length, startedMs, finishedMs, outputSha256: createHash('sha256').update(res.stdout).digest('hex'), outputBytes: res.stdout.length, exitCode: res.status, signal: res.signal };
+  return {
+    elapsedNs: res.elapsedNs,
+    stdout: res.stdout,
+    stderrBytes: res.stderr.length,
+    startedMs: res.startedMs,
+    finishedMs: res.finishedMs,
+    outputSha256: createHash('sha256').update(res.stdout).digest('hex'),
+    outputBytes: res.stdout.length,
+    exitCode: res.exitCode,
+    signal: res.signal,
+  };
 }
 
 function writeJsonSafe(filePath, content, label) {
@@ -347,6 +328,11 @@ const spanOfRuns = (list) => (list.length ? { started_ms: list[0].started_ms, fi
 function main() {
   const benchStartedMs = Date.now();
   const opts = parseArgs(process.argv.slice(2));
+  try {
+    ensureSandboxAvailable();
+  } catch (err) {
+    fail(err?.message || String(err));
+  }
   const base = checkBinary(opts.baseline, 'baseline');
   const cand = checkBinary(opts.candidate, 'candidate');
   const deadlineS = opts.deadline > 0
@@ -364,7 +350,7 @@ function main() {
   const trials = [];
   const runs = [];
   const execRun = (phase, pair, orderInPair, trialOrder, role, binInfo, label) => {
-    const r = runChecked(binInfo, label, inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
+    const r = runChecked(binInfo, label, inputInfo.roPath, opts.timeout, deadlineNs, refStdout);
     if (role === 'baseline') baseErrBytes += r.stderrBytes;
     else candErrBytes += r.stderrBytes;
     if (refStdout === null) refStdout = r.stdout;

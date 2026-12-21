@@ -162,9 +162,11 @@ repo_root="${EVOLVE_REPO_ROOT:-$default_repo_root}"
 git_io_sh="$ci_dir/git_io.sh"
 helper_js="$ci_dir/receipt_io.mjs"
 obs_js="$ci_dir/observation_io.mjs"
+sandbox_js="$ci_dir/sandbox_exec.mjs"
 
 not_symlink "$git_io_sh" && [ -f "$git_io_sh" ] || die "missing git_io.sh"
 not_symlink "$helper_js" && [ -f "$helper_js" ] || die "missing receipt_io.mjs"
+not_symlink "$sandbox_js" && [ -f "$sandbox_js" ] || die "missing sandbox_exec.mjs"
 source "$git_io_sh"
 
 PIN_RELEASE_SHA="1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec"
@@ -186,6 +188,7 @@ remaining_seconds() {
 }
 
 remaining_seconds >/dev/null
+node "$sandbox_js" check
 
 sdk_env="${EVOLVE_SDK_DIR:-}"
 [ -n "$sdk_env" ] && not_symlink "$sdk_env" && [ -d "$sdk_env" ] || die "invalid EVOLVE_SDK_DIR"
@@ -394,6 +397,7 @@ check_rel_no_symlinks "$src_before" "$generator_rel"
 generator_sha="$(sha256sum -- "$generator_path" | awk '{print $1}')"
 
 remaining_seconds >/dev/null
+node "$sandbox_js" check
 workload_bin="$auth_work/workload.bin"
 workload_meta="$auth_work/workload-meta.json"
 t0="$(date +%s%3N)"
@@ -403,19 +407,25 @@ eq_input_sha="$(sha256sum -- "$workload_bin" | awk '{print $1}')"
 eq_input_bytes="$(wc -c < "$workload_bin" | tr -d '[:space:]')"
 
 run_isolated_binary() {
-  local bin_path="$1" in_path="$2" out_path="$3" err_path="$4" run_dir="$5"
+  local bin_path="$1" expected_sha="$2" in_path="$3" out_path="$4" err_path="$5" label="$6"
   local rem step_to
   rem="$(remaining_seconds)"
   step_to=$((rem < 10 ? rem : 10))
-  mkdir -p "$run_dir"
-  (cd -- "$run_dir" && env -i timeout --kill-after=1s "$step_to" "$bin_path" < "$in_path" > "$out_path" 2> "$err_path")
+  timeout --signal=TERM --kill-after=1s "$((step_to + 2))" node "$sandbox_js" run \
+    --binary "$bin_path" \
+    --expected-sha256 "$expected_sha" \
+    --input "$in_path" \
+    --stdout "$out_path" \
+    --stderr "$err_path" \
+    --timeout "$step_to" \
+    --label "$label"
 }
 
 t0="$(date +%s%3N)"
-run_isolated_binary "$before_dir/evolve" "$workload_bin" "$auth_work/before.out" "$auth_work/before.err" "$auth_work/run-before"
+run_isolated_binary "$before_dir/evolve" "$before_evolve_sha" "$workload_bin" "$auth_work/before.out" "$auth_work/before.err" "equivalence-baseline"
 printf 'equivalence_baseline_run\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
 t0="$(date +%s%3N)"
-run_isolated_binary "$after_dir/evolve" "$workload_bin" "$auth_work/after.out" "$auth_work/after.err" "$auth_work/run-after"
+run_isolated_binary "$after_dir/evolve" "$after_evolve_sha" "$workload_bin" "$auth_work/after.out" "$auth_work/after.err" "equivalence-candidate"
 printf 'equivalence_candidate_run\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
 [ -s "$auth_work/before.out" ] || die "empty baseline output on protected workload"
 cmp -s -- "$auth_work/before.out" "$auth_work/after.out" || die "baseline and candidate outputs differ on protected workload"
@@ -475,7 +485,7 @@ obj_build_json="$(node "$helper_js" verify-build-log --file "$obj_out/build-comm
 obj_wire_sha="$(sha256sum -- "$wire_input" | awk '{print $1}')"
 obj_wire_bytes="$(wc -c < "$wire_input" | tr -d '[:space:]')"
 t0="$(date +%s%3N)"
-run_isolated_binary "$obj_out/evolve" "$wire_input" "$auth_work/objective.out" "$auth_work/objective.err" "$auth_work/run-obj"
+run_isolated_binary "$obj_out/evolve" "$obj_evolve_sha" "$wire_input" "$auth_work/objective.out" "$auth_work/objective.err" "objective"
 node "$helper_js" check-objective-byte --file "$auth_work/objective.out"
 printf 'objective_check\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
 
@@ -606,4 +616,5 @@ if [ -n "${EVOLVE_OBSERVATION_OUT:-}" ]; then
       --auth-stages "$auth_stages" --auth-meta "$auth_work/auth-meta.json" --receipt "$receipt_abs" --measurement "$meas_file"
   not_symlink "$obs_abs" && [ -f "$obs_abs" ] && [ -s "$obs_abs" ] || die "failed to write observation sidecar"
   remaining_seconds >/dev/null
+node "$sandbox_js" check
 fi

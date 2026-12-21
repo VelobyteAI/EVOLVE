@@ -30,6 +30,11 @@ import {
   validateAdmitTransition,
   validatePreAdmitQuery,
 } from "./verify-transition.mjs";
+import {
+  captureVerifiedEvidenceBundle,
+  resolveExportDestination,
+  writeVerifiedEvidenceBundle,
+} from "./verify-evidence-export.mjs";
 
 const PROTECTED_BASE_FILES = [
   "framework/ci/verify-common.mjs",
@@ -57,6 +62,7 @@ const ISOLATED_ENV_DELETE = [
   "EVOLVE_CHECK_DIR",
   "EVOLVE_CHECK_OUT",
   "EVOLVE_ADMIT_GATE_OUT",
+  "EVOLVE_EVIDENCE_EXPORT_DIR",
   "EVOLVE_SDK_ARCHIVE",
   "EVOLVE_TOOLCHAIN_REPO",
 ];
@@ -105,6 +111,7 @@ function runIsolatedAdmission({
   baseTree,
   preflight,
   policySha256,
+  exportDest = null,
 }) {
   const workRoot = fs.mkdtempSync(path.join(env.RUNNER_TEMP || "/tmp", "evolve-report-"));
   try {
@@ -115,16 +122,24 @@ function runIsolatedAdmission({
       realWork !== realRepo && !realWork.startsWith(`${realRepo}${path.sep}`),
       "Temporary work area must be outside repository",
     );
+    if (exportDest !== null) {
+      resolveExportDestination(exportDest, { repoDir, workRoot: realWork });
+    }
     const sdkDest = path.join(realWork, "sdk-bundle");
     const storeDir = path.join(realWork, "store");
     const outDir = path.join(realWork, "out");
     const workTmp = path.join(realWork, "tmp");
     fs.mkdirSync(workTmp, { mode: 0o700 });
 
+    const sdkEnv = { ...sanitizedEnv(env, { allowToken: true }), TMPDIR: workTmp };
+    for (const k of ISOLATED_ENV_DELETE) {
+      delete sdkEnv[k];
+    }
+
     checkRemainingSeconds(deadline, { nowEpoch: nowFn(), stage: "sdk.sh" });
     runCmd("bash", ["framework/ci/sdk.sh", sdkDest], {
       cwd: repoDir,
-      env: { ...sanitizedEnv(env, { allowToken: true }), TMPDIR: workTmp },
+      env: sdkEnv,
       deadline,
       nowFn,
     });
@@ -199,7 +214,7 @@ function runIsolatedAdmission({
       oid(runGit(repoDir, ["rev-parse", "HEAD"], runCmd, { deadline, timeoutMs: 15000, nowFn }).trim(), "HEAD") === base,
       "Checked out workspace mutated during admission",
     );
-    return deriveReportEvidence({
+    const evidenceOutputs = deriveReportEvidence({
       base,
       head: verifyHead,
       baseTree,
@@ -209,6 +224,21 @@ function runIsolatedAdmission({
       evidence,
       policySha256,
     });
+    const capturedExport =
+      exportDest !== null
+        ? captureVerifiedEvidenceBundle(outDir, {
+            base,
+            head: verifyHead,
+            baseTree,
+            headTree: treeSha,
+            preflight,
+            policySha256,
+            deadline,
+            evidenceOutputs,
+            receipt: evidence.receipt,
+          })
+        : null;
+    return { evidenceOutputs, capturedExport };
   } finally {
     fs.rmSync(workRoot, { recursive: true, force: true });
   }
@@ -219,6 +249,7 @@ export async function cmdVerifyReport({
   api = null,
   runCmd = defaultRunCommand,
   nowFn = () => Math.floor(Date.now() / 1000),
+  evidenceExportDir = null,
 } = {}) {
   const repoDir = path.resolve(env.GITHUB_WORKSPACE || ".");
   const base = oid(env.BASE, "BASE");
@@ -290,6 +321,12 @@ export async function cmdVerifyReport({
 
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "gate classify" });
   const gateNoTokenEnv = sanitizedEnv(env, { allowToken: false });
+  delete gateNoTokenEnv.EVOLVE_EVIDENCE_EXPORT_DIR;
+  const exportDest =
+    evidenceExportDir ??
+    (env.EVOLVE_EVIDENCE_EXPORT_DIR !== undefined && env.EVOLVE_EVIDENCE_EXPORT_DIR !== ""
+      ? env.EVOLVE_EVIDENCE_EXPORT_DIR
+      : null);
   const lane = runCmd("bash", ["framework/ci/gate.sh", "classify", base, verified.verifyHead], {
     cwd: repoDir,
     env: gateNoTokenEnv,
@@ -344,7 +381,7 @@ export async function cmdVerifyReport({
   );
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "post base history verification" });
 
-  const evidenceOutputs = runIsolatedAdmission({
+  const { evidenceOutputs, capturedExport } = runIsolatedAdmission({
     repoDir,
     env,
     gateNoTokenEnv,
@@ -357,16 +394,25 @@ export async function cmdVerifyReport({
     baseTree,
     preflight,
     policySha256,
+    exportDest,
   });
 
   await verifyCurrentPullRequest(prCheck);
   checkRemainingSeconds(budget.deadline, { nowEpoch: nowFn(), stage: "implementation lane completion" });
+  const exportResult = capturedExport
+    ? writeVerifiedEvidenceBundle(exportDest, capturedExport, { repoDir })
+    : null;
   appendOutput(env.GITHUB_OUTPUT, "lane", "implementation");
   appendOutput(env.GITHUB_OUTPUT, "deadline", String(budget.deadline));
   for (const [k, v] of Object.entries(evidenceOutputs)) {
     appendOutput(env.GITHUB_OUTPUT, k, v);
   }
-  return { lane: "implementation", deadline: budget.deadline, evidence: evidenceOutputs };
+  return {
+    lane: "implementation",
+    deadline: budget.deadline,
+    evidence: evidenceOutputs,
+    ...(exportResult ? { export: exportResult } : {}),
+  };
 }
 
 export async function main() {

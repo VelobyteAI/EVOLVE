@@ -50,7 +50,7 @@ tar_file="$(cd -- "$(dirname -- "$tar_arg")" && pwd)/$(basename -- "$tar_arg")"
 verify_pinned_sdk
 printf '%s  %s\n' "$PIN_SRC_SHA" "$tar_file" | sha256sum -c --quiet
 
-for req_file in framework/ci/verify-syntax.sh framework/entry/build.sh framework/ci/receipt_io.mjs framework/ci/policy.json; do
+for req_file in framework/ci/verify-syntax.sh framework/entry/build.sh framework/ci/receipt_io.mjs framework/ci/policy.json framework/ci/sandbox_exec.mjs framework/ci/verify-sandbox.mjs; do
   [ ! -L "$repo_root/$req_file" ] && [ -f "$repo_root/$req_file" ] || die "missing $req_file"
 done
 for req_dir in library framework/contracts/cell framework/objective framework/registry framework/authority; do
@@ -201,6 +201,16 @@ verify_caller_output() {
 for spec in "${caller_specs[@]}"; do
   verify_caller_output "${spec%%:*}" "${spec#*:}"
 done
+
+if [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${CI:-}" = "true" ] || [ "${EVOLVE_VERIFY_SANDBOX:-}" = "1" ]; then
+  mkdir -m 0700 -- "$work/sandbox"
+  run_with_deadline node "$repo_root/framework/ci/verify-sandbox.mjs" \
+    --sandbox-exec "$repo_root/framework/ci/sandbox_exec.mjs" \
+    --out-dir "$out_dir" \
+    --auth-pin "$auth_pin" \
+    --work-dir "$work/sandbox" \
+    --deadline "$effective_deadline" >/dev/null
+fi
 
 remaining_budget >/dev/null
 check_completed=1
