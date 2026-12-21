@@ -10,6 +10,7 @@ from Rattle.laws.specs.Model use
     denial, guided, lit, openFrom, var
 from Rattle.laws.specs.Network use Topology, analyze, required, runnable
 from Rattle.laws.specs.Release use Intent, family, present, selected
+use Rattle.laws.specs.Outline as O
 from Rattle.laws.specs.Select use
     Opportunity, Plan, Request, Search, Step, admissible, advance, any, complete, discover, initial
 from native.Bool use eqb
@@ -138,6 +139,25 @@ patterns w q i p =
 
 abbrev pub browse : (w : World) (q : Search w) → Intent → Data
 browse w q i = array [ b (admissible w q), array (map (patterns w q i) (family w q i)) ]
+
+abbrev pub action : O.Action → Data
+action a =
+    let r = a.shape.entry.rule in
+    let render : List Pattern → Data = λ ps.
+      array (map (λ p. template (O.localize a.shape.matched a.offset p)) ps) in
+    array [ schema a.shape, n a.offset,
+      array (map (λ eq. array [ arg eq.0, arg eq.1 ]) a.equations),
+      render r.after, render r.needs ]
+
+abbrev pub branch : O.Branch → Data
+branch path = array [ array (map template path.graph), array (map action path.changes), n path.parameter ]
+
+abbrev pub outline : (w : World) (q : Search w) → Intent → Data
+outline w q i = array [
+    b (admissible w q),
+    array (map (λ path. array [ branch path, array (map branch (O.next w q path i.ask)) ])
+        (O.outlines w q i))
+  ]
 
 abbrev pub describe : (w : World) (q : Search w) → Intent → Plan w q → Data
 describe w q i p =

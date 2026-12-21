@@ -1,0 +1,118 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Index use all
+from Rattle.laws.specs.Logic use resolve, same
+from Rattle.laws.specs.Match use
+    Match, allocate, concatMap, extendLinks, first, keep, locked, matches
+from Rattle.laws.specs.Model use Arg, Atom, Entry, Pattern, World, at, atom, lit, member, pat, var
+from Rattle.laws.specs.Network use analyze, largest
+from Rattle.laws.specs.Release use Intent
+from Rattle.laws.specs.Select use Request, Search, admissible
+from Rattle.laws.specs.Shape use ports, targets
+from Rattle.laws.specs.Symbolic use Schema, eligible, fill
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use none, some
+
+pub record Action : Type 0 where
+  pub shape : Schema
+  pub offset : ℕ
+  pub equations : List (Arg × Arg)
+
+pub record Branch : Type 0 where
+  pub graph : List Pattern
+  pub changes : List Action
+  pub wire : ℕ
+  pub parameter : ℕ
+
+abbrev original : Atom → Pattern
+original a = pat a.key (map lit a.args) a.ports
+
+abbrev erase : Pattern → Atom
+erase a = atom 0 (map (λ _. 0) a.args) a.ports
+
+abbrev skeleton : Pattern → Pattern
+skeleton a = pat 0 (map (λ _. lit 0) a.args) a.ports
+
+abbrev shift : ℕ → Arg → Arg
+shift offset (lit n) = lit n
+shift offset (var i) = var (offset + i)
+
+abbrev pub localize : Match → ℕ → Pattern → Pattern
+localize m offset p =
+    let value : Arg → Arg = λ a. shift offset (fill m.params a) in
+    record {
+      head = value p.head;
+      args = map value p.args;
+      ports = map (resolve m.links) p.ports;
+    }
+
+abbrev equate : List Arg → List Arg → List (Arg × Arg)
+equate (x ∷ xs) (y ∷ ys) = (x, y) ∷ equate xs ys
+equate _ _ = []
+
+abbrev align : List Pattern → Pattern → List (Arg × Arg)
+align g p =
+    let out = at p.ports 0 in
+    elim (first (λ a. eqb (at a.ports 0) out) g) [
+      | none ↦ []
+      | some origin ↦ equate (p.head ∷ p.args) (origin.head ∷ origin.args)
+    ]
+
+abbrev compatible : Arg → Arg → Bool
+compatible (lit x) (lit y) = eqb x y
+compatible _ _ = true
+
+abbrev step : (w : World) → Search w → Branch → Request → Entry → Match → List Branch
+step w q b req e m =
+    let r = e.rule in
+    let before = map (localize m b.parameter) r.before in
+    let sites = targets before in
+    let eqs = concatMap (align b.graph) before in
+    let subject : Schema = record { entry = e; matched = m; sites = sites } in
+    let change : Action = record { shape = subject; equations = eqs; offset = b.parameter } in
+    let kept = keep (λ p. not (member (at p.ports 0) sites)) b.graph in
+    let after = kept ++ map (localize m b.parameter) r.after in
+    let structure = analyze q.lib q.visible (map erase after) in
+    let possible =
+      eligible req subject && every (λ t. compatible t.0 t.1) eqs
+      && structure.unique && structure.exported && structure.ordered in
+    cond possible [ record {
+      graph = after;
+      changes = b.changes ++ [ change ];
+      wire = b.wire + length r.fresh;
+      parameter = b.parameter + length r.params;
+    } ] []
+
+abbrev placements : (w : World) → Search w → Branch → Request → Entry → Match → List Branch
+placements w q b req e m =
+    let allocated = allocate e.rule.fresh b.wire ++ m.links in
+    let names = ports (e.rule.before ++ e.rule.after ++ e.rule.needs) in
+    let ways = extendLinks (0 ∷ targets b.graph) names allocated in
+    concatMap (λ links. step w q b req e record m { links = links }) ways
+
+abbrev expand : (w : World) → Search w → Branch → Request → Entry → List Branch
+expand w q b req e =
+    cond ((same req.ids [] || member e.id req.ids) && not (eqb (length e.rule.after) 0))
+      (concatMap (placements w q b req e)
+        (matches all (map erase b.graph) (map skeleton e.rule.before) (locked req.locks))) []
+
+abbrev pub next : (w : World) → Search w → Branch → Request → List Branch
+next w q b req = concatMap (expand w q b req) q.lib.rules
+
+abbrev follow : (w : World) → Search w → List Request → Branch → List Branch
+follow w q [] b = [ b ]
+follow w q (r ∷ rs) b = concatMap (follow w q rs) (next w q b r)
+
+abbrev pub outlines : (w : World) → Search w → Intent → List Branch
+outlines w q i =
+    cond (admissible w q)
+      (follow w q i.actions record {
+        graph = map original q.root;
+        changes = [];
+        wire = largest q.root;
+        parameter = 0;
+      })
+      []

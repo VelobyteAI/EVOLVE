@@ -27,6 +27,7 @@ export function explore(engine, input, where = "") {
       input: () => structuredClone(data),
       query,
       patterns: () => engine.patterns(data, where),
+      outline: () => engine.outline(data, where),
       diagnose: () => engine.diagnose(data, where),
       plan: () => engine.plan(data, where),
       pin: () => pin(data, engine.plan(data, where)),

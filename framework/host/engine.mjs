@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { execute } from "./invoke.mjs";
 import { collect, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
-import { catalog, choose, describe, diagnose, implications, patterns, read } from "./report.mjs";
+import { catalog, choose, describe, diagnose, implications, outline, patterns, read } from "./report.mjs";
 import { question, session, space } from "./session.mjs";
 import { saveTheory } from "./theory.mjs";
 import { sourceIdentity } from "./kit.mjs";
@@ -220,6 +220,7 @@ export function open({ base = "library", extra = [], index = [], authority, boun
       }),
     query: (input, where = "") => evaluate(input, where, (work) => describe(work)),
     patterns: (input, where = "") => evaluate(input, where, patterns),
+    outline: (input, where = "") => evaluate(input, where, outline),
     possible: (input, where = "") => evaluate(input, where, (work) => describe(work, "possible")),
     diagnose: (input, where = "") => evaluate(input, where, diagnose),
     plan: (input, where = "") => evaluate(input, where, (work) => choose(work)),

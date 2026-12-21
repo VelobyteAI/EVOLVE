@@ -25,7 +25,7 @@ function main() {
   const [command, file] = positionals;
   if (values.help || !command) {
     console.log(
-      "Usage: evolve check | list | verify PACKAGE_DIR | patterns|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256",
+      "Usage: evolve check | list | verify PACKAGE_DIR | outline|patterns|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256",
     );
     console.log("       evolve link GRAPH.json --client CRATE --to DIR");
     console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
@@ -34,7 +34,7 @@ function main() {
     );
     return;
   }
-  const questions = ["patterns", "query", "possible", "diagnose", "plan"];
+  const questions = ["outline", "patterns", "query", "possible", "diagnose", "plan"];
   const graphCommands = ["space", ...questions, "pin", "pack", "build", "run", "link"];
   requireThat(
     ["check", "list", "verify", "derive", "restore", ...graphCommands].includes(command),

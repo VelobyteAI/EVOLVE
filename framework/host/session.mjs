@@ -177,7 +177,7 @@ from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Select use Search, automatic
 from Rattle.laws.specs.Assignments use specialize, prefix
 from Rattle.laws.specs.Release use Intent
-from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose
+from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline
 from std.List use [], ◌∷◌
 from std.Bool use true, false, ◌&&◌
 ${constraints.length ? `from Rattle.laws.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
@@ -226,6 +226,9 @@ page = query world searchFor intent
 
 abbrev pub patterns : Data
 patterns = browse world searchFor intent
+
+abbrev pub branches : Data
+branches = outline world searchFor intent
 
 abbrev pub possible : Data
 possible = analysis world searchFor intent

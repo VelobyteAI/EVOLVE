@@ -11,6 +11,19 @@ test("two independent parameter families overlap without erasing the old one", (
   const engine = open({ extra: ["examples/families/library"] });
   const input = JSON.parse(text("examples/families/open.json"));
   const query = engine.query(input);
+  const proposed = { nodes: input.nodes, steps: [{ rule: "Scale" }], ask: { rule: "RecoverScale" } };
+  const outline = engine.outline(proposed);
+  assert.equal(outline.scope, "structural-only");
+  const path = outline.paths[0];
+  assert.equal(path.slots, 3);
+  assert.deepEqual(path.nodes, [["ScaledTag", [[1], [2]], [1, 0]]]);
+  const inverse = path.next[0].steps.at(-1);
+  assert.equal(inverse.offset, 3);
+  assert.deepEqual(inverse.equalities.slice(1), [[[4], [1]], [[5], [2]]]);
+  assert.throws(() => engine.plan(proposed), /No runnable/);
+  const correlated = { nodes: input.nodes, steps: [...proposed.steps, proposed.ask] };
+  assert.deepEqual(engine.plan({ ...correlated, parameters: [[6, 2, 3], [6, 2, 3]] }).nodes, input.nodes);
+  assert.throws(() => engine.plan({ ...correlated, parameters: [[6, 2, 3], [6, 3, 2]] }), /No runnable/);
   assert.equal(query.finite, false);
   const dynamic = engine.plan({
     nodes: [["Tag", ["18446744073709551614"], [1, 0]]],

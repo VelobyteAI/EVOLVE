@@ -122,6 +122,22 @@ export function patterns(work) {
   return { valid, paths: paths.map((xs) => xs.map(schema)) };
 }
 
+function branch([nodes, steps, slots]) {
+  return {
+    nodes, slots, steps: steps.map(([local, offset, equalities, produces, requires]) => ({
+      local: schema(local), offset, equalities, produces, requires,
+    })),
+  };
+}
+
+export function outline(work) {
+  const [valid, paths] = read(work, "Session", "branches");
+  return {
+    valid, scope: "structural-only",
+    paths: paths.map(([path, next]) => ({ ...branch(path), next: next.map(branch) })),
+  };
+}
+
 export function implications(work) {
   return knowledge(read(work, "Question", "answer"));
 }
