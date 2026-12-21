@@ -3,9 +3,9 @@
 use crate::course::{holder, impl_named, rewrite, same_site, setting_of, settle, sides, wire_index};
 use crate::sites::part;
 use crate::solve::judge;
-use crate::terms::{fill, fit, replace, same_name};
+use crate::terms::{fill, replace, same_name};
 use crate::wires::fit_in;
-use crate::{Impl, Know, Library, Line, Refusal, Setting, Site, State, Term, Verdict};
+use crate::{Impl, Library, Line, Refusal, Setting, Site, State, Term, Verdict};
 
 pub struct Lowered {
     pub state: State,
@@ -372,53 +372,4 @@ pub fn lower(library: &Library, state: &State, depth: u64) -> Result<Lowered, Re
             Err(other) => return Err(other),
         }
     }
-}
-
-pub fn redundant(knows: &[Know], rule: &Know, depth: u64) -> bool {
-    let mut rigid = Vec::new();
-    for binder in &rule.binders {
-        rigid.push((binder.name.clone(), Term::Var(binder.name.clone())));
-    }
-    let mut hyps = Vec::new();
-    for premise in &rule.premises {
-        hyps.push(fill(&rigid, premise));
-    }
-    let facts = crate::course::facts_of(&hyps, knows);
-    for conclusion in &rule.conclusions {
-        match judge(depth, knows, &facts, &fill(&rigid, conclusion)) {
-            Verdict::Proved(_) => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
-pub fn covered(knows: &[Know], impls: &[Impl], choice: &Impl, depth: u64) -> bool {
-    let mut rigid = Vec::new();
-    for binder in &choice.binders {
-        rigid.push((binder.name.clone(), Term::Var(binder.name.clone())));
-    }
-    let mut hyps = Vec::new();
-    for premise in &choice.premises {
-        hyps.push(fill(&rigid, premise));
-    }
-    let facts = crate::course::facts_of(&hyps, knows);
-    let subject = fill(&rigid, &choice.pattern);
-    for other in impls {
-        if let Some(bindings) = fit(&other.pattern, &subject, Vec::new()) {
-            let mut holds = true;
-            for premise in &other.premises {
-                match judge(depth, knows, &facts, &fill(&bindings, premise)) {
-                    Verdict::Proved(_) => {}
-                    _ => {
-                        holds = false;
-                    }
-                }
-            }
-            if holds {
-                return true;
-            }
-        }
-    }
-    false
 }

@@ -9,7 +9,8 @@ use crate::print::{
 };
 use crate::syntax::{contains, library_of, open_scope, request_of, site_of, term_of, Decl, Package, Request, Sexp};
 use evolve::course::{domain, holder, impl_named, replay, review, rule_named, setting_of, sides, sufficient};
-use evolve::lower::{covered, lower, redundant, Lowered};
+use evolve::lower::{lower, Lowered};
+use evolve::novelty::{covered, redundant};
 use evolve::sites::{part, walk};
 use evolve::solve::first;
 use evolve::terms::{lookup, replace};
@@ -49,54 +50,102 @@ fn package_named<'a>(packages: &'a [Package], name: &[u8]) -> Option<&'a Package
 }
 
 fn admit(request: &Request, package: &Package) -> Vec<u8> {
-    let mut out = Vec::new();
-    put(&mut out, b"(admit ");
-    put(&mut out, &package.name);
-    put(&mut out, b"\n  (uses");
-    for used in &package.uses {
-        out.push(b' ');
-        put(&mut out, used);
+    let mut later = Vec::new();
+    for other in &request.packages {
+        let mut wanted = Vec::new();
+        wanted.push(other.name.clone());
+        if contains(&ordered(&request.packages, &wanted), &package.name) {
+            later.push(other.name.clone());
+        }
     }
-    put(&mut out, b")");
-    let mut known = library_of(&request.packages, &package.name);
-    let mut eligible = package.decls.len() > 0;
+    let mut known = library_of(&request.packages, &later);
+    let mut marks: Vec<u8> = Vec::new();
     for decl in &package.decls {
         match decl {
             Decl::Mean(mean) => {
-                put(&mut out, b"\n  (mean ");
-                put(&mut out, &local_name(&mean.name));
-                put(&mut out, b" new)");
                 known.means.push(mean.clone());
+                marks.push(0);
             }
             Decl::Know(know) => {
-                put(&mut out, b"\n  (know ");
-                put(&mut out, &local_name(&know.name));
-                if redundant(&known.knows, know, request.depth) {
-                    put(&mut out, b" known)");
-                    eligible = false;
+                if redundant(&known, know, request.depth, request.forms) {
+                    marks.push(1);
                 } else {
-                    put(&mut out, b" new)");
+                    marks.push(0);
                 }
                 known.knows.push(know.clone());
             }
-            Decl::Impl(choice) => {
-                put(&mut out, b"\n  (impl ");
-                put(&mut out, &local_name(&choice.name));
-                if covered(&known.knows, &known.impls, choice, request.depth) {
-                    put(&mut out, b" covered)");
-                    eligible = false;
-                } else {
-                    put(&mut out, b" new)");
-                }
-                known.impls.push(choice.clone());
-            }
+            Decl::Impl(_) => marks.push(0),
         }
     }
-    if eligible {
+    let mut index = 0;
+    for decl in &package.decls {
+        if let Decl::Impl(choice) = decl {
+            if covered(&known, choice, request.depth, request.forms) {
+                marks[index] = 2;
+            }
+            known.impls.push(choice.clone());
+        }
+        index += 1;
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(admit ");
+    put(&mut out, &package.name);
+    let mut adds = false;
+    let mut repeats = false;
+    index = 0;
+    for decl in &package.decls {
+        put(&mut out, b"\n  (");
+        match decl {
+            Decl::Mean(mean) => {
+                put(&mut out, b"mean ");
+                put(&mut out, &local_name(&mean.name));
+            }
+            Decl::Know(know) => {
+                put(&mut out, b"know ");
+                put(&mut out, &local_name(&know.name));
+            }
+            Decl::Impl(choice) => {
+                put(&mut out, b"impl ");
+                put(&mut out, &local_name(&choice.name));
+            }
+        }
+        if marks[index] == 1 {
+            put(&mut out, b" known)");
+            repeats = true;
+        } else if marks[index] == 2 {
+            put(&mut out, b" covered)");
+            repeats = true;
+        } else {
+            put(&mut out, b" new)");
+            if let Decl::Mean(_) = decl {
+            } else {
+                adds = true;
+            }
+        }
+        index += 1;
+    }
+    if adds && !repeats {
         put(&mut out, b"\n  (verdict eligible))\n");
     } else {
         put(&mut out, b"\n  (verdict review))\n");
     }
+    out
+}
+
+fn closure(request: &Request, package: &Package) -> Vec<u8> {
+    let mut wanted = Vec::new();
+    wanted.push(package.name.clone());
+    let placed = ordered(&request.packages, &wanted);
+    if !contains(&placed, &package.name) {
+        return error(b"the uses of this package form a cycle");
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(closure");
+    for name in &placed {
+        out.push(b' ');
+        put(&mut out, name);
+    }
+    put(&mut out, b")\n");
     out
 }
 
@@ -301,7 +350,7 @@ fn show_offer(out: &mut Vec<u8>, library: &Library, state: &State, offer: &Offer
 
 fn show_offers(library: &Library, state: &State, scope: &Option<Site>, depth: u64) -> Vec<u8> {
     let setting = setting_of(library, state, depth);
-    let found = chosen::find(&setting, &state.out);
+    let found = chosen::chosen(&setting, &state.out);
     let mut out = Vec::new();
     put(&mut out, b"(offers");
     for offer in &found {
@@ -473,7 +522,7 @@ fn show_realize(request: &Request, state: &State, cited: &[Vec<u8>], name: &[u8]
 }
 
 fn with_problem(request: &Request, problem: &Problem, word: &[u8]) -> Vec<u8> {
-    let library = library_of(&request.packages, b"");
+    let library = library_of(&request.packages, &[]);
     let state = match replay(&library, problem, &request.log, request.depth) {
         Ok(reached) => reached,
         Err(stopped) => return refused(stopped.0, &stopped.1),
@@ -584,7 +633,11 @@ fn answer(request: &Request) -> Vec<u8> {
         Some(found) => found,
         None => return error(b"an ask starts with a word"),
     };
-    if word.as_slice() == b"canon" || word.as_slice() == b"admit" || word.as_slice() == b"bound" {
+    if word.as_slice() == b"canon"
+        || word.as_slice() == b"admit"
+        || word.as_slice() == b"bound"
+        || word.as_slice() == b"closure"
+    {
         let name = match atom_at(&request.ask, 1) {
             Some(found) => found,
             None => return error(b"this ask takes the name of a package"),
@@ -600,6 +653,9 @@ fn answer(request: &Request) -> Vec<u8> {
         }
         if word.as_slice() == b"admit" {
             return admit(request, package);
+        }
+        if word.as_slice() == b"closure" {
+            return closure(request, package);
         }
         let file = match atom_at(&request.ask, 2) {
             Some(found) => found,

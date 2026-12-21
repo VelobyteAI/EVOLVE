@@ -25,6 +25,7 @@ pub struct Request {
     pub log: Vec<Step>,
     pub depth: u64,
     pub budget: u64,
+    pub forms: u64,
     pub ask: Vec<Sexp>,
 }
 
@@ -638,7 +639,7 @@ fn step_of(sexp: &Sexp, problem: &Problem) -> Result<Step, Vec<u8>> {
 pub fn request_of(input: &[u8]) -> Result<Request, Vec<u8>> {
     let forms = read(input)?;
     let mut request =
-        Request { packages: Vec::new(), problem: None, log: Vec::new(), depth: 6, budget: 64, ask: Vec::new() };
+        Request { packages: Vec::new(), problem: None, log: Vec::new(), depth: 6, budget: 64, forms: 64, ask: Vec::new() };
     for form in &forms {
         if head_is(form, b"package") {
             let items = list_of(form, b"package")?;
@@ -681,6 +682,11 @@ pub fn request_of(input: &[u8]) -> Result<Request, Vec<u8>> {
             if let Some(found) = field(items, b"budget") {
                 if found.len() == 2 {
                     request.budget = number_of(atom_of(&found[1], b"a budget is a number")?)?;
+                }
+            }
+            if let Some(found) = field(items, b"forms") {
+                if found.len() == 2 {
+                    request.forms = number_of(atom_of(&found[1], b"a count of forms is a number")?)?;
                 }
             }
         } else if head_is(form, b"ask") {
@@ -784,10 +790,10 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
     Ok(())
 }
 
-pub fn library_of(packages: &[Package], without: &[u8]) -> Library {
+pub fn library_of(packages: &[Package], without: &[Vec<u8>]) -> Library {
     let mut library = Library { means: Vec::new(), knows: Vec::new(), impls: Vec::new() };
     for package in packages {
-        if package.name.as_slice() != without {
+        if !contains(without, &package.name) {
             for decl in &package.decls {
                 match decl {
                     Decl::Mean(mean) => library.means.push(mean.clone()),

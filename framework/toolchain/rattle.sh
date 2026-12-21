@@ -46,23 +46,32 @@ toolchain_open() {
   toolchain_threads="${EVOLVE_THREADS:-$(nproc)}"
 }
 
+toolchain_reserved() {
+  case ",$toolchain_library_crates,sdk," in
+    *",$1,"*) return 0 ;;
+  esac
+  return 1
+}
+
 toolchain_step() {
   (cd "$toolchain_work" && "$toolchain_sdk/rattle" "$@") || toolchain_fail "rattle $1 refused crate $3"
 }
 
 toolchain_antt() {
-  local base="$1" prefix="$2" file
+  local option="$1" base="$2" prefix="$3" only="${4:-}" file
   [ -d "$toolchain_work/$base" ] || return 0
   while IFS= read -r file; do
-    printf -- '--antt\n%s%s=%s/%s\n' "$prefix" "$file" "$base" "$file"
-  done < <(cd "$toolchain_work/$base" && find . -type f -name '*.antt' | sed 's|^\./||' | LC_ALL=C sort)
+    [ -z "$only" ] || [[ "$file" == $only.antt || "$file" == $only/* ]] || continue
+    printf -- '%s\n%s%s=%s/%s\n' "$option" "$prefix" "$file" "$base" "$file"
+  done < <(cd "$toolchain_work/$base" && find -L . -type f -name '*.antt' | sed 's|^\./||' | LC_ALL=C sort)
 }
 
 toolchain_crate() {
-  local kind="$1" name="$2" source="$3" dep
+  local kind="$1" name="$2" source="$3" dep spec=--antt
   shift 3
   local out="$toolchain_out/$name/$name" root="$name/src/lib.rt"
-  [ "$kind" = lib ] || root="$name/src/main.rt"
+  [ "$kind" = lib ] || { root="$name/src/main.rt"; spec=--spec; }
+  rm -rf "$toolchain_work/$toolchain_out/$name"
   mkdir -p "$toolchain_work/$toolchain_out/$name"
   ln -sfn "$(cd "$source" && pwd)" "$toolchain_work/$name"
   local -a interfaces=() layouts=() contracts=() specs=() proofs=()
@@ -71,8 +80,12 @@ toolchain_crate() {
     layouts+=(--codegen-interface "$toolchain_out/$dep/$dep.rtc")
     contracts+=(--contracts "$toolchain_out/$dep/$dep.contracts")
   done
-  mapfile -t specs < <(toolchain_antt "$name/specs" ""; toolchain_antt "$name/lemmas" "Lemmas/")
-  mapfile -t proofs < <(toolchain_antt "$name/proofs" "")
+  mapfile -t specs < <(
+    toolchain_antt "$spec" "$name/specs" ""
+    toolchain_antt "$spec" "$name/lemmas" "Lemmas/"
+    toolchain_antt "$spec" "$name/proofs" "../proofs/" Impls
+  )
+  mapfile -t proofs < <(toolchain_antt --antt "$name/proofs" "")
   if [ "$kind" = lib ]; then
     toolchain_step interface --crate-name "$name" --threads 1 --output "$out.rti" \
       "${toolchain_std_interfaces[@]}" "${interfaces[@]}" "$root"
@@ -117,6 +130,7 @@ toolchain_link() {
       else . + [$i] end
     ) | map(sub("^(?<p>([^=]*=)?)(?<q>bazel-out/k8-fastbuild/bin/external/|external/)"; "\(.p)sdk/\(.q)"))[]
   ' "$toolchain_sdk/release.json")
+  rm -rf "$toolchain_work/$toolchain_out/$main/$main.verdict" "$toolchain_work/$toolchain_out/$main/$main.verdict.cache"
   (cd "$toolchain_work" && "$toolchain_sdk/rattle" "${args[@]}") || toolchain_fail "rattle verdict refused $main"
   printf '%s\n' "$toolchain_work/$toolchain_out/$main/$main.verdict"
 }

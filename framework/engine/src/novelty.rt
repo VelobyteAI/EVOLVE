@@ -1,0 +1,181 @@
+#![dialect(Rust)]
+
+use crate::course::{facts_of, rewrite, rule_named, setting_of, sides};
+use crate::offers::offers;
+use crate::solve::judge;
+use crate::terms::{fill, fit, lookup, same_term};
+use crate::{Binder, Impl, Know, Library, Setting, Site, State, Term, Verdict};
+
+fn case_of(binders: &[Binder], premises: &[Term], subject: &Term, sort: &Term) -> State {
+    let mut rigid = Vec::new();
+    for binder in binders {
+        rigid.push((binder.name.clone(), Term::Var(binder.name.clone())));
+    }
+    let mut inputs = Vec::new();
+    for binder in binders {
+        inputs.push(Binder { name: binder.name.clone(), sort: fill(&rigid, &binder.sort) });
+    }
+    let mut hyps = Vec::new();
+    for premise in premises {
+        hyps.push(fill(&rigid, premise));
+    }
+    let term = fill(&rigid, subject);
+    State {
+        inputs,
+        params: Vec::new(),
+        hyps,
+        duties: Vec::new(),
+        wires: Vec::new(),
+        out: term.clone(),
+        goal: term,
+        sort: fill(&rigid, sort),
+        ensure: Vec::new(),
+        moves: Vec::new(),
+        picks: Vec::new(),
+    }
+}
+
+fn at(case: &State, term: &Term) -> State {
+    let mut state = case.clone();
+    state.out = term.clone();
+    state.goal = term.clone();
+    state
+}
+
+fn has_term(terms: &[Term], term: &Term) -> bool {
+    for known in terms {
+        if same_term(known, term) {
+            return true;
+        }
+    }
+    false
+}
+
+fn steps(library: &Library, state: &State, depth: u64) -> Vec<Term> {
+    let setting = setting_of(library, state, depth);
+    let mut found = Vec::new();
+    for offer in &offers(&setting, &state.out) {
+        if offer.kind != 0 {
+            continue;
+        }
+        let rule = match rule_named(&library.knows, &offer.rule) {
+            Some(known) => known,
+            None => continue,
+        };
+        if offer.conclusion >= rule.conclusions.len() as u64 {
+            continue;
+        }
+        if sides(&rule.conclusions[offer.conclusion as usize]).is_none() {
+            continue;
+        }
+        let site = Site { wire: offer.wire, path: offer.path.clone() };
+        if let Ok(next) = rewrite(library, state, &site, &offer.rule, offer.conclusion, offer.anchor == 0, &[], depth) {
+            if next.params.len() == state.params.len() {
+                found.push(next.out);
+            }
+        }
+    }
+    found
+}
+
+fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms: u64) -> Vec<Term> {
+    let mut seen: Vec<Term> = Vec::new();
+    seen.push(start.clone());
+    let mut next = 0;
+    while next < seen.len() && (seen.len() as u64) < forms {
+        for term in steps(library, &at(case, &seen[next]), depth) {
+            if (seen.len() as u64) < forms && !has_term(&seen, &term) {
+                seen.push(term);
+            }
+        }
+        next += 1;
+    }
+    seen
+}
+
+fn joined(library: &Library, case: &State, left: &Term, right: &Term, depth: u64, forms: u64) -> bool {
+    let from_left = forms_of(library, case, left, depth, forms);
+    if has_term(&from_left, right) {
+        return true;
+    }
+    for term in &forms_of(library, case, right, depth, forms) {
+        if has_term(&from_left, term) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn redundant(library: &Library, rule: &Know, depth: u64, forms: u64) -> bool {
+    let truth = Term::Op(crate::PROP);
+    for conclusion in &rule.conclusions {
+        let case = case_of(&rule.binders, &rule.premises, conclusion, &truth);
+        let facts = facts_of(&case.hyps, &library.knows);
+        if let Verdict::Proved(_) = judge(depth, &library.knows, &facts, &case.out) {
+            continue;
+        }
+        match sides(&case.out) {
+            Some((left, right)) => {
+                if !joined(library, &case, &left, &right, depth, forms) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+fn holds(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> bool {
+    for premise in premises {
+        match judge(setting.depth, &setting.knows, &setting.facts, &fill(bindings, premise)) {
+            Verdict::Proved(_) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) -> bool {
+    match term {
+        Term::Var(_) => true,
+        Term::Num(_) => true,
+        _ => {
+            if fuel == 0 {
+                return false;
+            }
+            for other in &library.impls {
+                if let Some(bindings) = fit(&other.pattern, term, Vec::new()) {
+                    if holds(setting, &other.premises, &bindings) {
+                        let mut all = true;
+                        for binder in &other.binders {
+                            match lookup(&bindings, &binder.name) {
+                                Some(value) => {
+                                    if !computed(library, setting, &value, fuel - 1) {
+                                        all = false;
+                                    }
+                                }
+                                None => all = false,
+                            }
+                        }
+                        if all {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+    }
+}
+
+pub fn covered(library: &Library, choice: &Impl, depth: u64, forms: u64) -> bool {
+    let case = case_of(&choice.binders, &choice.premises, &choice.pattern, &choice.sort);
+    let setting = setting_of(library, &case, depth);
+    for term in &forms_of(library, &case, &case.out, depth, forms) {
+        if computed(library, &setting, term, 64) {
+            return true;
+        }
+    }
+    false
+}
