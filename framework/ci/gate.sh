@@ -356,10 +356,13 @@ cmd_verify() {
   local key="" wl_json="" cand_mode="" manifest_copy=""
   local scratch_base="${TMPDIR:-/tmp}" work=""
   local sdk_dest="" sdk_dir="" source_tar=""
-  local build_before="" build_after="" measurement_json="" receipt_path=""
-  local src_before="" src_after="" bench_tmp=""
+  local build_before="" build_after="" measurement_json="" receipt_path="" subject_path="" observation_path=""
+  local src_before="" src_after="" bench_tmp="" obs_js="$script_dir/observation_io.mjs"
+  local bench_obs_json="" gate_stages="" t0="" b_side="" b_src="" b_out=""
+  local -a build_args=()
   local workload_id="" caller_root="" policy_json=""
 
+  not_symlink "$obs_js" && [ -f "$obs_js" ] || die "missing observation_io.mjs"
   [[ "$deadline_arg" =~ ^[0-9]+$ ]] && [ "$deadline_arg" -gt 0 ] || die "invalid deadlineEpoch: $deadline_arg"
   not_symlink "$scratch_base" && [ -d "$scratch_base" ] || die "invalid TMPDIR"
 
@@ -374,10 +377,18 @@ cmd_verify() {
   build_after="$out_dir/after"
   measurement_json="$out_dir/measurement.json"
   receipt_path="$out_dir/receipt.json"
+  subject_path="$out_dir/subject.json"
+  observation_path="$out_dir/observation.json"
+  [ ! -e "$subject_path" ] && [ ! -L "$subject_path" ] || die "OUT/subject.json already exists"
+  [ ! -e "$observation_path" ] && [ ! -L "$observation_path" ] || die "OUT/observation.json already exists"
 
   work="$(mktemp -d "$scratch_base/evolve-gate.XXXXXX")"
   GATE_WORK_DIR="$work"
+  bench_obs_json="$work/bench-observation.json"
+  gate_stages="$work/gate-stages.tsv"
+  printf 'gate\t%s\t0\n' "$(date +%s%3N)" > "$gate_stages"
 
+  t0="$(date +%s%3N)"
   policy_json="$(load_base_policy "$base_oid" "$work")"
   max_budget_secs="$(jq -r '.limits.max_budget_secs' <<< "$policy_json")"
   now="$(date +%s)"
@@ -390,8 +401,10 @@ cmd_verify() {
   check_candidate_envelope "$base_oid" "$head_oid" "$work" "$work/policy.json" key wl_json cand_mode manifest_copy
   workload_id="$(jq -r '.workload' <<< "$wl_json")"
   caller_root="$(jq -r '.caller // empty' <<< "$wl_json")"
+  printf 'policy_and_envelope\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$gate_stages"
 
   rem="$(remaining_budget "$effective_deadline")"
+  t0="$(date +%s%3N)"
   if [ -n "${EVOLVE_SDK_DIR:-}" ]; then
     sanitize_credentials
     not_symlink "$EVOLVE_SDK_DIR" && [ -d "$EVOLVE_SDK_DIR" ] || die "invalid EVOLVE_SDK_DIR"
@@ -412,56 +425,57 @@ cmd_verify() {
     source_tar="$sdk_dest/source.tar.gz"
     verify_sdk_pins "$sdk_dir" "$source_tar"
   fi
+  printf 'sdk_verified\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$gate_stages"
 
+  t0="$(date +%s%3N)"
   src_before="$work/src-before"
   src_after="$work/src-after"
   mkdir -m 0700 -- "$src_before" "$src_after"
   git_io_export_tree "$repo_root" "$base_oid" "$src_before"
   cp -a -- "$src_before/." "$src_after/"
   git_io_export_tree "$repo_root" "$head_oid" "$src_after" "library/implementations/$key"
+  check_tree "$src_before" "$src_after"
+  printf 'export_trees\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$gate_stages"
+
+  t0="$(date +%s%3N)"
+  printf '%s\n' "$wl_json" > "$work/wl.json"
+  run_with_deadline "$effective_deadline" node "$obs_js" emit-subject \
+    --base "$base_oid" --head "$head_oid" --base-tree "$base_tree" --head-tree "$head_tree" --key "$key" --mode "$cand_mode" \
+    --deadline "$effective_deadline" --policy-file "$work/policy.json" --wl-file "$work/wl.json" --src-before "$src_before" \
+    --cand-dir "$src_after/library/implementations/$key" --sdk-release-sha "$PIN_RELEASE_SHA" --rattle-compiler-sha "$PIN_RATTLE_SHA" \
+    --rattle-source-sha "$PIN_SRC_SHA" --out "$subject_path" >/dev/null
+  printf 'subject_emitted\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$gate_stages"
+  not_symlink "$subject_path" && [ -f "$subject_path" ] && [ -s "$subject_path" ] || die "missing subject.json"
+
   if [ -e "$src_after/library/implementations/$key/manifest.json" ]; then
     rm -f -- "$src_after/library/implementations/$key/manifest.json"
   fi
-  check_tree "$src_before" "$src_after"
 
-  rem="$(remaining_budget "$effective_deadline")"
-  not_symlink "$src_before/framework/entry/build.sh" && [ -f "$src_before/framework/entry/build.sh" ] || die "missing baseline build.sh"
-  if [ -n "$caller_root" ]; then
-    (
-      cd -- "$src_before"
-      TMPDIR="$work" run_with_deadline "$effective_deadline" \
-        bash "$src_before/framework/entry/build.sh" --caller "$caller_root" "$sdk_dir" "$source_tar" "$build_before"
-    )
-  else
-    (
-      cd -- "$src_before"
-      TMPDIR="$work" run_with_deadline "$effective_deadline" \
-        bash "$src_before/framework/entry/build.sh" "$sdk_dir" "$source_tar" "$build_before"
-    )
-  fi
-  not_symlink "$build_before/evolve" && [ -f "$build_before/evolve" ] && [ -s "$build_before/evolve" ] && [ -x "$build_before/evolve" ] || die "missing baseline executable"
-
-  rem="$(remaining_budget "$effective_deadline")"
-  not_symlink "$src_after/framework/entry/build.sh" && [ -f "$src_after/framework/entry/build.sh" ] || die "missing candidate build.sh"
-  if [ -n "$caller_root" ]; then
-    (
-      cd -- "$src_after"
-      TMPDIR="$work" run_with_deadline "$effective_deadline" \
-        bash "$src_after/framework/entry/build.sh" --caller "$caller_root" --candidate "library/implementations/$key" "$sdk_dir" "$source_tar" "$build_after"
-    )
-  else
-    (
-      cd -- "$src_after"
-      TMPDIR="$work" run_with_deadline "$effective_deadline" \
-        bash "$src_after/framework/entry/build.sh" "$sdk_dir" "$source_tar" "$build_after" "$key"
-    )
-  fi
-  not_symlink "$build_after/evolve" && [ -f "$build_after/evolve" ] && [ -s "$build_after/evolve" ] && [ -x "$build_after/evolve" ] || die "missing candidate executable"
+  for b_side in baseline candidate; do
+    rem="$(remaining_budget "$effective_deadline")"
+    if [ "$b_side" = "baseline" ]; then
+      b_src="$src_before"; b_out="$build_before"; build_args=("$sdk_dir" "$source_tar" "$b_out")
+      [ -z "$caller_root" ] || build_args=(--caller "$caller_root" "${build_args[@]}")
+    else
+      b_src="$src_after"; b_out="$build_after"
+      if [ -n "$caller_root" ]; then
+        build_args=(--caller "$caller_root" --candidate "library/implementations/$key" "$sdk_dir" "$source_tar" "$b_out")
+      else
+        build_args=("$sdk_dir" "$source_tar" "$b_out" "$key")
+      fi
+    fi
+    not_symlink "$b_src/framework/entry/build.sh" && [ -f "$b_src/framework/entry/build.sh" ] || die "missing $b_side build.sh"
+    t0="$(date +%s%3N)"
+    (cd -- "$b_src" && TMPDIR="$work" run_with_deadline "$effective_deadline" bash "$b_src/framework/entry/build.sh" "${build_args[@]}")
+    printf '%s_build\t%s\t%s\n' "$b_side" "$t0" "$(date +%s%3N)" >> "$gate_stages"
+    not_symlink "$b_out/evolve" && [ -f "$b_out/evolve" ] && [ -s "$b_out/evolve" ] && [ -x "$b_out/evolve" ] || die "missing $b_side executable"
+  done
 
   rem="$(remaining_budget "$effective_deadline")"
   not_symlink "$src_before/framework/bench/run_paired.sh" && [ -f "$src_before/framework/bench/run_paired.sh" ] || die "missing framework/bench/run_paired.sh"
   bench_tmp="$work/bench-tmp"
   mkdir -m 0700 -- "$bench_tmp"
+  t0="$(date +%s%3N)"
   (
     cd -- "$src_before"
     BENCH_TMP="$bench_tmp" \
@@ -471,9 +485,12 @@ cmd_verify() {
     BASELINE="$build_before/evolve" \
     CANDIDATE="$build_after/evolve" \
     OUT="$measurement_json" \
+    BENCH_OBS_OUT="$bench_obs_json" \
     run_with_deadline "$effective_deadline" bash "$src_before/framework/bench/run_paired.sh" "$build_before/evolve" "$build_after/evolve"
   )
+  printf 'benchmark\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$gate_stages"
   not_symlink "$measurement_json" && [ -f "$measurement_json" ] && [ -s "$measurement_json" ] || die "missing measurement.json"
+  not_symlink "$bench_obs_json" && [ -f "$bench_obs_json" ] && [ -s "$bench_obs_json" ] || die "missing bench-observation.json"
 
   rem="$(remaining_budget "$effective_deadline")"
   not_symlink "$src_before/framework/ci/authorize.sh" && [ -f "$src_before/framework/ci/authorize.sh" ] || die "missing framework/ci/authorize.sh"
@@ -485,10 +502,16 @@ cmd_verify() {
     EVOLVE_SDK_DIR="$sdk_dir" \
     EVOLVE_RATTLE_SOURCE="$source_tar" \
     EVOLVE_MANIFEST_FILE="$manifest_copy" \
+    EVOLVE_SUBJECT_FILE="$subject_path" \
+    EVOLVE_GATE_STAGES_FILE="$gate_stages" \
+    EVOLVE_BENCH_OBS_FILE="$bench_obs_json" \
+    EVOLVE_OBSERVATION_OUT="$observation_path" \
     run_with_deadline "$effective_deadline" bash "$src_before/framework/ci/authorize.sh" \
       "$base_oid" "$head_oid" "$key" "$build_before" "$build_after" "$measurement_json" "$receipt_path" "$effective_deadline"
   )
   not_symlink "$receipt_path" && [ -f "$receipt_path" ] && [ -s "$receipt_path" ] || die "missing receipt.json"
+  not_symlink "$observation_path" && [ -f "$observation_path" ] && [ -s "$observation_path" ] || die "missing observation.json"
+  remaining_budget "$effective_deadline" >/dev/null
 }
 
 [ "$#" -ge 1 ] || usage

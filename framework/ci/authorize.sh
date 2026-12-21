@@ -14,6 +14,32 @@ not_symlink() {
   [ ! -L "$p" ]
 }
 
+resolve_out_file() {
+  local raw="$1" label="$2"
+  local -n _rof_parent="$3" _rof_abs="$4"
+  local clean="$raw" parent
+  while [ "${#clean}" -gt 1 ] && [ "${clean%/}" != "$clean" ]; do clean="${clean%/}"; done
+  [ -n "$clean" ] && not_symlink "$clean" && [ ! -d "$clean" ] || die "invalid $label"
+  if [ -e "$clean" ]; then
+    [ -f "$clean" ] && [ ! -s "$clean" ] || die "$label already exists and is non-empty"
+  fi
+  parent="$(dirname -- "$clean")"
+  not_symlink "$parent" && [ -d "$parent" ] || die "invalid $label parent directory"
+  _rof_parent="$(cd -- "$parent" && pwd)"
+  _rof_abs="$_rof_parent/$(basename -- "$clean")"
+}
+
+atomic_install() {
+  local parent="$1" prefix="$2" dst="$3" label="$4"
+  shift 4
+  local tmp
+  tmp="$(mktemp "$parent/.$prefix.XXXXXX")"
+  if ! "$@" --out "$tmp" || ! chmod 0644 "$tmp" || ! mv -f -- "$tmp" "$dst"; then
+    rm -f -- "$tmp"
+    die "failed to write $label"
+  fi
+}
+
 check_tree() {
   local bad
   bad="$(find "$@" -not -type f -not -type d -print -quit)"
@@ -135,6 +161,7 @@ default_repo_root="$(cd -- "$ci_dir/../.." && pwd)"
 repo_root="${EVOLVE_REPO_ROOT:-$default_repo_root}"
 git_io_sh="$ci_dir/git_io.sh"
 helper_js="$ci_dir/receipt_io.mjs"
+obs_js="$ci_dir/observation_io.mjs"
 
 not_symlink "$git_io_sh" && [ -f "$git_io_sh" ] || die "missing git_io.sh"
 not_symlink "$helper_js" && [ -f "$helper_js" ] || die "missing receipt_io.mjs"
@@ -189,16 +216,7 @@ printf '%s  %s\n' "$PIN_SRC_SHA" "$tar_file" | sha256sum -c --quiet
 [ -n "$after_arg" ] && not_symlink "$after_arg" && [ -d "$after_arg" ] || die "invalid BUILD_AFTER directory"
 [ -n "$meas_arg" ] && not_symlink "$meas_arg" && [ -f "$meas_arg" ] || die "invalid MEASUREMENT_JSON file"
 
-receipt_clean="$receipt_arg"
-while [ "${#receipt_clean}" -gt 1 ] && [ "${receipt_clean%/}" != "$receipt_clean" ]; do receipt_clean="${receipt_clean%/}"; done
-[ -n "$receipt_clean" ] && not_symlink "$receipt_clean" && [ ! -d "$receipt_clean" ] || die "invalid RECEIPT_PATH"
-if [ -e "$receipt_clean" ]; then
-  [ -f "$receipt_clean" ] && [ ! -s "$receipt_clean" ] || die "RECEIPT_PATH already exists and is non-empty"
-fi
-receipt_parent="$(dirname -- "$receipt_clean")"
-not_symlink "$receipt_parent" && [ -d "$receipt_parent" ] || die "invalid RECEIPT_PATH parent directory"
-receipt_parent_abs="$(cd -- "$receipt_parent" && pwd)"
-receipt_abs="$receipt_parent_abs/$(basename -- "$receipt_clean")"
+resolve_out_file "$receipt_arg" "RECEIPT_PATH" receipt_parent_abs receipt_abs
 
 scratch_base="${TMPDIR:-/tmp}"
 not_symlink "$scratch_base" && [ -d "$scratch_base" ] || die "invalid TMPDIR"
@@ -209,6 +227,8 @@ after_dir="$(cd -- "$after_arg" && pwd)"
 meas_file="$(cd -- "$(dirname -- "$meas_arg")" && pwd)/$(basename -- "$meas_arg")"
 
 auth_work="$(mktemp -d "$scratch_base/evolve-auth.XXXXXX")"
+auth_stages="$auth_work/auth-stages.tsv"
+printf 'authorize\t%s\t0\n' "$(date +%s%3N)" > "$auth_stages"
 cleanup() {
   rm -rf -- "$auth_work"
 }
@@ -376,7 +396,11 @@ generator_sha="$(sha256sum -- "$generator_path" | awk '{print $1}')"
 remaining_seconds >/dev/null
 workload_bin="$auth_work/workload.bin"
 workload_meta="$auth_work/workload-meta.json"
+t0="$(date +%s%3N)"
 node "$generator_path" --out "$workload_bin" --meta-out "$workload_meta" >/dev/null
+printf 'equivalence_workload_generation\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
+eq_input_sha="$(sha256sum -- "$workload_bin" | awk '{print $1}')"
+eq_input_bytes="$(wc -c < "$workload_bin" | tr -d '[:space:]')"
 
 run_isolated_binary() {
   local bin_path="$1" in_path="$2" out_path="$3" err_path="$4" run_dir="$5"
@@ -387,13 +411,19 @@ run_isolated_binary() {
   (cd -- "$run_dir" && env -i timeout --kill-after=1s "$step_to" "$bin_path" < "$in_path" > "$out_path" 2> "$err_path")
 }
 
+t0="$(date +%s%3N)"
 run_isolated_binary "$before_dir/evolve" "$workload_bin" "$auth_work/before.out" "$auth_work/before.err" "$auth_work/run-before"
+printf 'equivalence_baseline_run\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
+t0="$(date +%s%3N)"
 run_isolated_binary "$after_dir/evolve" "$workload_bin" "$auth_work/after.out" "$auth_work/after.err" "$auth_work/run-after"
+printf 'equivalence_candidate_run\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
 [ -s "$auth_work/before.out" ] || die "empty baseline output on protected workload"
 cmp -s -- "$auth_work/before.out" "$auth_work/after.out" || die "baseline and candidate outputs differ on protected workload"
 
 recalc_result_sha="$(sha256sum -- "$auth_work/before.out" | awk '{print $1}')"
 recalc_result_bytes="$(wc -c < "$auth_work/before.out" | tr -d '[:space:]')"
+eq_base_err_bytes="$(wc -c < "$auth_work/before.err" | tr -d '[:space:]')"
+eq_cand_err_bytes="$(wc -c < "$auth_work/after.err" | tr -d '[:space:]')"
 
 expected_out_sha="$(jq -r '.expected_output_sha256 // empty' "$workload_meta")"
 expected_out_bytes="$(jq -r '.expected_output_bytes // empty' "$workload_meta")"
@@ -418,11 +448,13 @@ measurement_json="$(node "$helper_js" verify-measurement \
 
 rem="$(remaining_seconds)"
 obj_out="$auth_work/objective-out"
+t0="$(date +%s%3N)"
 (
   cd -- "$src_before"
   TMPDIR="$auth_work" timeout --signal=TERM --kill-after=5s "$rem" \
     bash "$src_before/framework/entry/build.sh" --caller "$objective_caller" "$sdk_dir" "$tar_file" "$obj_out"
 )
+printf 'objective_build\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
 
 not_symlink "$obj_out" && [ -d "$obj_out" ] || die "missing objective build output"
 check_tree "$obj_out"
@@ -440,8 +472,12 @@ obj_src_json="$(node "$helper_js" verify-objective-sources --file "$obj_out/sour
 obj_proof_json="$(node "$helper_js" verify-proofs --file "$obj_out/proof-hashes.txt" --evolve-sha "$obj_evolve_sha" --mode objective --base-crate objective)"
 obj_build_json="$(node "$helper_js" verify-build-log --file "$obj_out/build-commands.txt" --sdk-dir "$sdk_dir" --mode objective --base-crate objective)"
 
+obj_wire_sha="$(sha256sum -- "$wire_input" | awk '{print $1}')"
+obj_wire_bytes="$(wc -c < "$wire_input" | tr -d '[:space:]')"
+t0="$(date +%s%3N)"
 run_isolated_binary "$obj_out/evolve" "$wire_input" "$auth_work/objective.out" "$auth_work/objective.err" "$auth_work/run-obj"
 node "$helper_js" check-objective-byte --file "$auth_work/objective.out"
+printf 'objective_check\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
 
 remaining_seconds >/dev/null
 
@@ -549,8 +585,25 @@ jq -n \
     measurement: $measurement
   }' > "$auth_work/receipt-input.json"
 
-receipt_tmp="$(mktemp "$receipt_parent_abs/.receipt.XXXXXX")"
-if ! node "$helper_js" write-receipt --input "$auth_work/receipt-input.json" --out "$receipt_tmp" || ! chmod 0644 "$receipt_tmp" || ! mv -f -- "$receipt_tmp" "$receipt_abs"; then
-  rm -f -- "$receipt_tmp"
-  die "failed to write receipt"
+t0="$(date +%s%3N)"
+atomic_install "$receipt_parent_abs" receipt "$receipt_abs" "receipt" node "$helper_js" write-receipt --input "$auth_work/receipt-input.json"
+printf 'receipt_written\t%s\t%s\n' "$t0" "$(date +%s%3N)" >> "$auth_stages"
+
+if [ -n "${EVOLVE_OBSERVATION_OUT:-}" ]; then
+  for p in "$obs_js" "${EVOLVE_SUBJECT_FILE:-}" "${EVOLVE_GATE_STAGES_FILE:-}" "${EVOLVE_BENCH_OBS_FILE:-}"; do
+    [ -n "$p" ] && not_symlink "$p" && [ -f "$p" ] || die "missing observation input: $p"
+  done
+  resolve_out_file "$EVOLVE_OBSERVATION_OUT" "EVOLVE_OBSERVATION_OUT" obs_parent_abs obs_abs
+  jq -nc \
+    --arg eis "$eq_input_sha" --argjson eib "$eq_input_bytes" --arg eos "$recalc_result_sha" --argjson eob "$recalc_result_bytes" \
+    --argjson ebb "$eq_base_err_bytes" --argjson ecb "$eq_cand_err_bytes" --arg exs "$expected_out_sha" --arg exb "$expected_out_bytes" \
+    --arg oart "$obj_evolve_sha" --arg ows "$obj_wire_sha" --argjson owb "$obj_wire_bytes" \
+    '{equivalence:{input_sha256:$eis,input_bytes:$eib,outputs_identical:true,output_sha256:$eos,output_bytes:$eob,baseline_stderr_bytes:$ebb,candidate_stderr_bytes:$ecb,expected_output_sha256:(if $exs=="" then null else $exs end),expected_output_bytes:(if $exb=="" then null else ($exb|tonumber) end)},objective:{artifact_sha256:$oart,wire_sha256:$ows,wire_bytes:$owb,output_byte:"01"}}' > "$auth_work/auth-meta.json"
+  rem="$(remaining_seconds)"
+  atomic_install "$obs_parent_abs" observation "$obs_abs" "observation sidecar" \
+    timeout --signal=TERM --kill-after=5s "$rem" node "$obs_js" write-observation \
+      --subject "$EVOLVE_SUBJECT_FILE" --gate-stages "$EVOLVE_GATE_STAGES_FILE" --bench-obs "$EVOLVE_BENCH_OBS_FILE" \
+      --auth-stages "$auth_stages" --auth-meta "$auth_work/auth-meta.json" --receipt "$receipt_abs" --measurement "$meas_file"
+  not_symlink "$obs_abs" && [ -f "$obs_abs" ] && [ -s "$obs_abs" ] || die "failed to write observation sidecar"
+  remaining_seconds >/dev/null
 fi

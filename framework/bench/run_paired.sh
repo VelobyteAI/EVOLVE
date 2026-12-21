@@ -9,6 +9,7 @@ bench_tmp="${BENCH_TMP:-${TMPDIR:-/tmp}}"
 policy_file="${POLICY_FILE:-$repo_root/framework/ci/policy.json}"
 workload_id="${WORKLOAD_ID:-}"
 deadline_secs="${DEADLINE_SECS:-}"
+bench_obs_out="${BENCH_OBS_OUT:-}"
 
 pos=()
 while [ "$#" -gt 0 ]; do
@@ -26,6 +27,11 @@ while [ "$#" -gt 0 ]; do
     --deadline)
       [ "$#" -ge 2 ] || { echo "--deadline requires a value" >&2; exit 2; }
       deadline_secs="$2"
+      shift 2
+      ;;
+    --observation-out)
+      [ "$#" -ge 2 ] || { echo "--observation-out requires a value" >&2; exit 2; }
+      bench_obs_out="$2"
       shift 2
       ;;
     --)
@@ -67,7 +73,9 @@ trap cleanup EXIT
 
 input_bin="$work/workload.bin"
 meta_json="$work/workload-meta.json"
+wl_gen_started_ms="$(date +%s%3N)"
 node "$generator_path" --out "$input_bin" --meta-out "$meta_json" >/dev/null
+wl_gen_finished_ms="$(date +%s%3N)"
 
 extra_args=()
 if [ -n "${OUT:-}" ]; then
@@ -75,6 +83,9 @@ if [ -n "${OUT:-}" ]; then
 fi
 if [ -n "$deadline_secs" ]; then
   extra_args+=(--deadline "$deadline_secs")
+fi
+if [ -n "$bench_obs_out" ]; then
+  extra_args+=(--observation-out "$bench_obs_out" --workload-gen-started-ms "$wl_gen_started_ms" --workload-gen-finished-ms "$wl_gen_finished_ms")
 fi
 
 [ ! -L "$script_dir/measure.mjs" ] && [ -f "$script_dir/measure.mjs" ] || { echo "missing measure.mjs" >&2; exit 1; }

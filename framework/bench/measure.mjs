@@ -45,6 +45,9 @@ function parseArgs(argv) {
     maxInputBytes: MAX_INPUT_BYTES,
     tmpDir: process.env.BENCH_TMP || process.env.TMPDIR || '/tmp',
     out: null,
+    observationOut: null,
+    workloadGenStartedMs: null,
+    workloadGenFinishedMs: null,
   };
   const take = (i, flag) => {
     if (i + 1 >= argv.length) {
@@ -66,6 +69,9 @@ function parseArgs(argv) {
     else if (k === '--max-input-bytes') { opts.maxInputBytes = Number(take(i, k)); i += 1; }
     else if (k === '--tmp-dir') { opts.tmpDir = take(i, k); i += 1; }
     else if (k === '--out') { opts.out = take(i, k); i += 1; }
+    else if (k === '--observation-out') { opts.observationOut = take(i, k); i += 1; }
+    else if (k === '--workload-gen-started-ms') { opts.workloadGenStartedMs = Number(take(i, k)); i += 1; }
+    else if (k === '--workload-gen-finished-ms') { opts.workloadGenFinishedMs = Number(take(i, k)); i += 1; }
     else { fail(`unknown argument: ${k}`); }
   }
   if (!opts.baseline || !opts.candidate || !opts.input) {
@@ -85,6 +91,10 @@ function parseArgs(argv) {
   }
   if (!Number.isInteger(opts.maxInputBytes) || opts.maxInputBytes <= 0 || opts.maxInputBytes > MAX_INPUT_BYTES) {
     fail('invalid max-input-bytes');
+  }
+  const wgS = opts.workloadGenStartedMs, wgF = opts.workloadGenFinishedMs;
+  if ((wgS !== null || wgF !== null) && (!Number.isSafeInteger(wgS) || wgS <= 0 || !Number.isSafeInteger(wgF) || wgF < wgS)) {
+    fail('invalid workload generation timestamps');
   }
   let tmpStat;
   try {
@@ -264,9 +274,12 @@ function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refS
   const cwd = mkdtempSync(path.join(scratch, 'run-'));
   const inFd = openSync(roInput, 'r');
   let res;
+  let startedMs;
+  let finishedMs;
   let t0;
   let t1;
   try {
+    startedMs = Date.now();
     t0 = process.hrtime.bigint();
     res = spawnSync(binInfo.resolved, [], {
       cwd,
@@ -277,6 +290,7 @@ function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refS
       maxBuffer: MAX_OUTPUT_BYTES,
     });
     t1 = process.hrtime.bigint();
+    finishedMs = Date.now();
   } finally {
     closeSync(inFd);
     rmSync(cwd, { recursive: true, force: true });
@@ -306,10 +320,23 @@ function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refS
   if (refStdout !== null && !res.stdout.equals(refStdout)) {
     fail(`${label} output mismatch (${res.stdout.length} vs ${refStdout.length} bytes)`);
   }
-  return { elapsedNs, stdout: res.stdout, stderrBytes: res.stderr.length };
+  return { elapsedNs, stdout: res.stdout, stderrBytes: res.stderr.length, startedMs, finishedMs, outputSha256: createHash('sha256').update(res.stdout).digest('hex'), outputBytes: res.stdout.length, exitCode: res.status, signal: res.signal };
 }
 
+function writeJsonSafe(filePath, content, label) {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) fail(`invalid ${label} path: ${filePath}`);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  writeFileSync(filePath, content, 'utf8');
+}
+
+const spanOfRuns = (list) => (list.length ? { started_ms: list[0].started_ms, finished_ms: list[list.length - 1].finished_ms } : null);
+
 function main() {
+  const benchStartedMs = Date.now();
   const opts = parseArgs(process.argv.slice(2));
   const base = checkBinary(opts.baseline, 'baseline');
   const cand = checkBinary(opts.candidate, 'candidate');
@@ -323,44 +350,41 @@ function main() {
   let refStdout = null;
   let baseErrBytes = 0;
   let candErrBytes = 0;
+  let stageStartedMs;
+  let stageFinishedMs;
   const trials = [];
+  const runs = [];
+  const execRun = (phase, pair, orderInPair, trialOrder, role, binInfo, label) => {
+    const r = runChecked(binInfo, label, inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
+    if (role === 'baseline') baseErrBytes += r.stderrBytes;
+    else candErrBytes += r.stderrBytes;
+    if (refStdout === null) refStdout = r.stdout;
+    runs.push({ sequence: runs.length + 1, phase, pair, order_in_pair: orderInPair, trial_order: trialOrder, role, binary_sha256: binInfo.sha256, started_ms: r.startedMs, finished_ms: r.finishedMs, elapsed_ns: r.elapsedNs, exit_code: r.exitCode, signal: r.signal, output_sha256: r.outputSha256, output_bytes: r.outputBytes, stderr_bytes: r.stderrBytes });
+    return r;
+  };
 
   const scratch = mkdtempSync(path.join(opts.tmpDir, 'evolve-bench-'));
   try {
+    stageStartedMs = Date.now();
     inputInfo = stageReadonlyInput(opts.input, scratch, opts.maxInputBytes);
     wmeta = readWorkloadMeta(opts.workloadMeta, inputInfo);
+    stageFinishedMs = Date.now();
 
-    for (let w = 0; w < opts.warmup; w += 1) {
-      const bRes = runChecked(base, 'baseline-warmup', inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
-      baseErrBytes += bRes.stderrBytes;
-      if (refStdout === null) refStdout = bRes.stdout;
-      const cRes = runChecked(cand, 'candidate-warmup', inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
-      candErrBytes += cRes.stderrBytes;
+    for (let w = 1; w <= opts.warmup; w += 1) {
+      for (const [i, role] of ['baseline', 'candidate'].entries()) {
+        execRun('warmup', w, i + 1, 'baseline_then_candidate', role, role === 'baseline' ? base : cand, `${role}-warmup`);
+      }
     }
 
     for (let pair = 1; pair <= opts.trials; pair += 1) {
-      let bRes;
-      let cRes;
-      if (pair % 2 === 1) {
-        bRes = runChecked(base, `baseline-trial-${pair}`, inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
-        baseErrBytes += bRes.stderrBytes;
-        if (refStdout === null) refStdout = bRes.stdout;
-        cRes = runChecked(cand, `candidate-trial-${pair}`, inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
-        candErrBytes += cRes.stderrBytes;
-      } else {
-        cRes = runChecked(cand, `candidate-trial-${pair}`, inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
-        candErrBytes += cRes.stderrBytes;
-        if (refStdout === null) refStdout = cRes.stdout;
-        bRes = runChecked(base, `baseline-trial-${pair}`, inputInfo.roPath, scratch, opts.timeout, deadlineNs, refStdout);
-        baseErrBytes += bRes.stderrBytes;
+      const pairRoles = pair % 2 === 1 ? ['baseline', 'candidate'] : ['candidate', 'baseline'];
+      const trialOrder = `${pairRoles[0]}_then_${pairRoles[1]}`;
+      const resByRole = {};
+      for (let i = 0; i < 2; i += 1) {
+        const role = pairRoles[i];
+        resByRole[role] = execRun('trial', pair, i + 1, trialOrder, role, role === 'baseline' ? base : cand, `${role}-trial-${pair}`);
       }
-      trials.push({
-        pair,
-        baseline_ns: bRes.elapsedNs,
-        candidate_ns: cRes.elapsedNs,
-        baseline_exit: 0,
-        candidate_exit: 0,
-      });
+      trials.push({ pair, baseline_ns: resByRole.baseline.elapsedNs, candidate_ns: resByRole.candidate.elapsedNs, baseline_exit: 0, candidate_exit: 0 });
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -409,17 +433,21 @@ function main() {
 
   const payload = `${JSON.stringify(report, null, 2)}\n`;
   if (opts.out) {
-    try {
-      const ost = lstatSync(opts.out);
-      if (ost.isSymbolicLink() || !ost.isFile()) {
-        fail(`invalid output path: ${opts.out}`);
-      }
-    } catch (err) {
-      if (err?.code !== 'ENOENT') {
-        throw err;
-      }
-    }
-    writeFileSync(opts.out, payload, 'utf8');
+    writeJsonSafe(opts.out, payload, 'output');
+  }
+  if (opts.observationOut) {
+    const benchObs = {
+      schema: 'evolve.bench.observation.v1',
+      stages: {
+        bench_workload_generation: opts.workloadGenStartedMs !== null ? { started_ms: opts.workloadGenStartedMs, finished_ms: opts.workloadGenFinishedMs } : null,
+        bench_staging: { started_ms: stageStartedMs, finished_ms: stageFinishedMs },
+        bench_warmup: spanOfRuns(runs.filter((r) => r.phase === 'warmup')),
+        bench_trials: spanOfRuns(runs.filter((r) => r.phase === 'trial')),
+        bench_total: { started_ms: benchStartedMs, finished_ms: Date.now() },
+      },
+      runs,
+    };
+    writeJsonSafe(opts.observationOut, `${JSON.stringify(benchObs, null, 2)}\n`, 'observation output');
   }
   process.stdout.write(payload);
 }
