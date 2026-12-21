@@ -1,0 +1,101 @@
+# Operate admission
+
+A pull request that only adds new packages is verified and merged by a machine.
+Every other pull request waits for a person. This page says how to turn that on,
+what the machine does, and how another project can use the same workflow.
+
+## Turn it on
+
+1. [Create a Graphide account and connect GitHub](https://graphide.com/signin?next=/dashboard/),
+   then switch this repository to Graphide in its dashboard. The workflows ask for
+   the runner label `graphide`. The runner needs Bubblewrap and unprivileged user
+   namespaces.
+2. Protect `main`: require a pull request, require review from code owners, and
+   allow squash merges. [`CODEOWNERS`](../.github/CODEOWNERS) gives everything
+   an owner except `library/`, so only the machine lane merges without one.
+3. Give the workflow token permission to write contents and pull requests.
+4. Optionally set the repository variable `EVOLVE_SDK_DIR` to a directory on the
+   runner that holds the pinned toolchain. Without it each run downloads the
+   toolchain from this repository's release, about 500 MB.
+
+To stop publication, set the repository variable `EVOLVE_ADMISSION_PAUSED` to
+`true`. Pull requests are still verified and nothing is merged.
+
+## What happens to a pull request
+
+`admit` runs on every pull request that is opened, updated, reopened or marked
+ready. It runs the workflow and the framework of `main`, never those of the pull
+request, and has ten minutes for everything below.
+
+1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
+   lane only if every file is added, is a plain file of at most 256 KiB, and is a
+   `package.evolve`, a `src/**.rt` or a `specs`, `proofs` or `lemmas` `**.antt` of a
+   package that `main` does not have. Anything else is left for review, with the
+   reason in a comment.
+2. **Screen and judge.** The engine checks that each entry is in canonical form
+   and says what it adds. A package with nothing new, or with an implementation
+   of a term that the library can already compute, is left for review before any
+   proof runs.
+3. **Prove.** Rattle builds each package on the packages it uses, proves the
+   generated binding crate, and reaches a verdict on a program linked with all of
+   them. This runs in a sandbox with no network, no credentials and a read-only
+   view of the checkout.
+4. **Publish.** The job merges the pull request by squash at the head commit
+   that it verified, only if `main` has not moved since step 1. Afterwards it
+   checks that the merge's parent is the `main` it verified against and that the
+   merge's tree is the tree it verified.
+
+If `main` moves during a run, the job starts again from step 1 against the new
+`main`, up to six times. Crates that did not change are not rebuilt. If the
+framework itself changed, the job stops, and running it again uses the new one.
+
+A refused pull request stays refused: a failed proof never moves a change to an
+easier lane. A new push starts a new run, and an earlier result decides nothing.
+
+`verify` runs on every push to `main` and on pull requests that touch anything
+outside `library/`. It rebuilds the engine, verifies every package and runs the
+scenarios, from the tree it is given. It has read access only.
+
+## Use it in another project
+
+`.github/workflows/admission.yml` is a reusable workflow. A project that carries
+`evolve`, `framework/` and its own `library/` calls it from a workflow of its own,
+which decides the repository, the permissions and the variables:
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions: {}
+jobs:
+  library:
+    if: github.repository == 'OWNER/PROJECT'
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: VelobyteAI/EVOLVE/.github/workflows/admission.yml@COMMIT
+    with:
+      runner: graphide
+      toolchain_repository: OWNER/PROJECT
+```
+
+Name the repository in `if`, so that a fork does not inherit the lane. Pin the
+workflow to a commit. `runner` takes any label whose runners meet step 1 above.
+
+## Know its limits
+
+- **One base at a time.** A run verifies against one `main`. When many pull
+  requests arrive together, each merge makes the others verify again, which costs
+  seconds each and bounds the lane at roughly one admission per run. A merge
+  queue would lift this, and the workflow does not use one.
+- **GitHub's merge is not conditional on the base.** The job checks `main` just
+  before merging and checks the result just after. If another merge lands in
+  between, the job fails with `MERGED A TREE THAT WAS NOT VERIFIED`, and `verify`
+  on `main` then checks the tree that landed. Packages never change one another,
+  so such a merge is still a set of packages that were each proved.
+- **Two concurrent pull requests can add the same knowledge.** Each is new
+  against the `main` it was judged on.
+- **The verdict is the prover's.** [What EVOLVE proves](trust.md) says what that
+  rests on.
+- **A merge changes the library and nothing else.** No program that is already
+  realized or running is rebuilt, replaced or restarted.

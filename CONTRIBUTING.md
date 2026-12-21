@@ -8,9 +8,10 @@ offers the new work wherever it applies.
 ```
 library/<name>/
   package.evolve      what the package declares
-  specs/Lib.antt      the AnTT definitions and proofs the entry names
-  src/lib.rt          the Rattle implementations the entry names (omit if there are none)
+  specs/Lib.antt      the AnTT definitions and proofs that the entry names
+  src/lib.rt          the Rattle implementations that the entry names (leave it out if there are none)
   proofs/             the proofs of those implementations
+  lemmas/             proofs that other packages may import (optional)
 ```
 
 ## Declare
@@ -33,12 +34,20 @@ A term is a name, a number or an application `(f a b)`. Names of other packages
 are written `package.name` and need the package in `(use ...)`. The built-in
 names are `Type`, `Prop`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `add`, `mul`,
 `sub`, `div` and `mod`. `(fn A B)` is the sort of functions, `(same a b)` is
-equality, and a conclusion `(same L R)` makes the fact a rewrite that can be
+equality, and a conclusion `(same L R)` makes the statement a rewrite that can be
 applied in either direction at any site that `L` or `R` fits.
 
-A binder that no site determines is a parameter. Whoever applies the fact
+A binder that no site determines is a parameter. Whoever applies the statement
 chooses it later, alone or jointly with other parameters, within what the
-premises allow.
+premises allow. A binder's name appears in generated Rattle and AnTT, so it cannot
+be a keyword of either.
+
+The proof of a `know` has the type that the entry spells: each binder becomes
+`(x : SORT) →`, each premise `P →`, and the conclusions are joined by `×`.
+
+```antt
+pub fuse : (x : List ℕ) → fold (squeeze x) ≡ squeeze_fold x
+```
 
 An implementation takes each binder by shared reference, in order, and returns an
 owned value. `Nat` is `u64`, `Bytes` is `Vec<u8>`, and a sort `package.Name`
@@ -50,8 +59,11 @@ pub fn squeeze_fold_pass(x: &Vec<u8>) -> Vec<u8>
     ensures { result ≡ specs.squeeze_fold x.now }
 ```
 
+Premises go in one `requires` clause, joined by `×`. An implementation does no
+input or output, and declares no function that it does not define.
+
 Print the canonical form of an entry with `./evolve format <name>`. Admission
-compares the file with it byte for byte, so a declaration the engine reads
+compares the file with it byte for byte, so a declaration that the engine reads
 differently from what you wrote cannot be admitted.
 
 ## Verify
@@ -60,42 +72,50 @@ differently from what you wrote cannot be admitted.
 ./evolve admit <name>
 ```
 
-This builds your package and the packages it uses, generates the binding crate
-that states each declaration in AnTT and wraps each implementation, and has
-Rattle prove both. It then reports what the package adds.
+This checks the entry's form, says what the package adds, builds your package on
+the packages it uses, generates the binding crate that states each declaration
+in AnTT and wraps each implementation, has Rattle prove both, and has Rattle
+reach a verdict on a program linked with all of them.
 
 ```
+(admit text_parts
+  (know clean_splits new)
+  (verdict eligible))
 (admit text_fused
-  (uses text)
   (mean squeeze_fold new)
   (know fuse new)
-  (impl squeeze_fold_pass new)
-  (verdict eligible))
+  (impl squeeze_fold_pass covered)
+  (verdict review))
 ```
 
-- `known` marks a `know` that already follows from the library within the
-  derivation depth. Restating, renaming or specializing a known fact adds nothing.
-- `covered` marks an `impl` whose term an existing implementation already
-  computes under premises that yours imply. A second implementation is a claim
-  of improvement, and that claim is the repository owner's to judge.
-- `eligible` means every declaration is new. Any `known` or `covered` gives
-  `review`.
+- `known` marks a `know` that the library already gives: the engine derives it
+  from what is there, or it is an equation whose two sides the library's rewrites
+  already join. Restating, flipping, specializing or chaining known statements
+  adds nothing.
+- `covered` marks an `impl` of something the library can already compute: its
+  term, or a form of it that the library's rewrites reach. A second way to compute
+  a term is a claim of improvement, and nothing in the machine lane measures
+  that. `squeeze_fold_pass` is covered because `fuse` says that its term is
+  `text.fold (text.squeeze x)`, which `text` already computes.
+- `eligible` means that every `know` and `impl` is new and that there is at least
+  one. Anything else is `review`.
+
+A package is judged against the packages that do not use it.
 
 ## What a pull request may contain
 
 A pull request that only adds new packages, with only `package.evolve`,
 `src/**.rt`, `specs/**.antt`, `proofs/**.antt` and `lemmas/**.antt` as plain
-files, is checked and merged by machine when admission says `eligible` for each
-package within ten minutes. `./evolve lane BASE HEAD` tells you which way a
-change goes before you open it.
+files, is verified and merged by machine when each package is `eligible`, within
+ten minutes. `./evolve lane BASE HEAD` tells you which way a change goes before
+you open it.
 
 Everything else waits for a maintainer: a change to an existing package, to
 `framework/`, to the workflows or to this file, a package that is `known` or
 `covered`, and a pull request that mixes the two kinds. A failed check blocks the
 machine path and never widens it.
 
-Source files carry no comments. Rattle proofs use no axioms, no foreign code and
-no IO, and the build refuses a package that needs any of them.
+Source files carry no comments.
 
 Contributions are under the [Apache License 2.0](LICENSE.md). There is no
 contributor agreement and nothing is uploaded.
