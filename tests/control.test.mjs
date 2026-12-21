@@ -4,17 +4,37 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { temporary } from "../framework/host/artifacts.mjs";
+import { temporary, identity } from "../framework/host/artifacts.mjs";
+import { confirm } from "../framework/ci/sandbox.mjs";
 import { route, stage } from "../framework/ci/transition.mjs";
 import { approved, needsReview } from "../framework/ci/review.mjs";
 import { effective, enabled, identify, verifySource } from "../framework/ci/publication.mjs";
-import { text } from "../framework/host/package.mjs";
+import { collect, text } from "../framework/host/package.mjs";
 
 const policy = JSON.parse(text("framework/ci/policy.json"));
 const start = Date.parse("2026-01-01T00:00:00Z");
 const base = "a".repeat(40);
 const head = "b".repeat(40);
 const final = "d".repeat(40);
+
+test("the isolated result must cover the exact additions and every performance claim", () => {
+  const extra = "tests/fixtures/measured";
+  const image = "e".repeat(64);
+  const result = {
+    added: ["PassThrough"], base: identity(collect(["library"]).files),
+    candidate: identity(collect(["library", extra]).files),
+    receipt: { image, key: { role: "index", version: "fixture" } },
+    state: { engine: image, version: "fixture" },
+    measurements: [{ implementation: "PassThrough", passed: true }],
+  };
+  assert.equal(confirm(".", extra, result), result);
+  for (const patch of [
+    { added: [] }, { base: image }, { candidate: image }, { measurements: [] },
+    { state: { engine: image, version: "changed" } },
+    { measurements: [{ implementation: "PassThrough", passed: false }] },
+    { measurements: [{ implementation: "Other", passed: true }] },
+  ]) assert.throws(() => confirm(".", extra, { ...result, ...patch }));
+});
 
 test("changes confined to existing library paths require a current owner review", () => {
   const approval = { commit_id: head, state: "APPROVED", user: { id: policy.reviewerId } };

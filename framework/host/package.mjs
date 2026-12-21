@@ -1,6 +1,10 @@
 import { mkdirSync, lstatSync, readFileSync, writeFileSync, readdirSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const home = fileURLToPath(new URL("../..", import.meta.url));
+export const installed = (...parts) => join(home, ...parts);
 
 export function requireThat(value, message) {
   if (!value) throw new Error(message);
@@ -112,7 +116,7 @@ export function workspace(parent, library, declarationsOnly = false) {
   save(join(src, "Lib.antt"), "pub mod laws\npub mod evolve\n");
   save(join(src, "evolve/Lib.antt"), "pub mod specs\n");
   save(join(specs, "Lib.antt"), "");
-  cpSync("framework/kernel", laws, { recursive: true });
+  cpSync(installed("framework/kernel"), laws, { recursive: true });
   save(join(src, "laws/Lib.antt"), "pub mod specs\n");
   const { names, files, operations, rules } = library;
   function module(name, source, directory = specs) {

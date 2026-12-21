@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compile, link } from "./link.mjs";
-import { requireThat, save, text, workspace } from "./package.mjs";
+import { installed, requireThat, save, text, workspace } from "./package.mjs";
 
 export const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const identity = (object) => digest(JSON.stringify(object));
@@ -62,6 +62,8 @@ export function checkRecord(record) {
   requireThat(
     lstatSync(program).isFile() &&
       hashFile(program) === receipt.image &&
+      identity(JSON.parse(text(join(path, "receipt.json")))) === identity(receipt) &&
+      hashFile(join(path, "build-commands.txt")) === receipt.commands &&
       hashFile(join(path, "proofs.sha256")) === receipt.proofs &&
       identity(tree(join(path, "entry"))) === receipt.entry &&
       (!receipt.key.client || receipt.key.client === receipt.entry) &&
@@ -86,7 +88,7 @@ function reuse(dir, dest, name) {
   const folder = join(dir, "crates");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const parts = tree(join(dest, "parts"));
-  const recipe = tree("framework/toolchain");
+  const recipe = tree(installed("framework/toolchain"));
   const keys = new Map();
   const dependencies = ["cli", ...Object.keys(parts)];
   for (const dep of dependencies) {
@@ -150,6 +152,7 @@ export function artifact(key, work, dest, plan, output) {
         key,
         crates: units.crates,
         image: hashFile(join(stage, "program")),
+        commands: hashFile(join(stage, "build-commands.txt")),
         proofs: hashFile(join(stage, "proofs.sha256")),
         entry: identity(tree(join(stage, "entry"))),
         source: identity(tree(join(stage, "evolve"))),

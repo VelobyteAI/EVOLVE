@@ -40,6 +40,32 @@ function relations(work, rows) {
   return rows.map(([name, args, ports]) => [name, parameters(work, args), ports]);
 }
 
+function configuration(work, axes, fixed) {
+  requireThat(Array.isArray(axes), "Expected caller settings");
+  const domains = axes.map((axis) => {
+    fields(axis, ["choices", "default"]);
+    requireThat(Object.keys(axis).length === 1, "A setting needs choices or an open default");
+    if (Object.hasOwn(axis, "choices")) return "choices " + nums(parameters(work, axis.choices));
+    return "openFrom " + parameters(work, [axis.default])[0];
+  });
+  const locks = bindings(work, fixed, true);
+  function term(v, head = false) {
+    if (!Array.isArray(v)) return "lit " + parameters(work, [head ? { key: v } : v])[0];
+    requireThat(v.length === 2 && v[0] === "setting" && Number(nat(v[1])) < axes.length,
+      "Unknown caller setting");
+    return "var " + nat(v[1]);
+  }
+  function rows(atoms) {
+    if (!axes.length) return graph(relations(work, atoms));
+    return "map (instantiate values) " + list(atoms.map((row) => {
+      requireThat(Array.isArray(row) && row.length === 3 && Array.isArray(row[1]), "Expected an atom");
+      const [key, args, ports] = row;
+      return `record { head = ${term(key, true)}; args = ${list(args.map((a) => term(a)))}; ports = ${nums(ports)} }`;
+    }));
+  }
+  return { domains: list(domains), locks, rows };
+}
+
 function bindings(work, obj = {}, isParameter = false) {
   requireThat(obj && Object.getPrototypeOf(obj) === Object.prototype, "Expected binding map");
   return list(Object.entries(obj).map(
@@ -73,8 +99,9 @@ function formula(data, numeric = false) {
   requireThat(Array.isArray(data), "Expected a parameter constraint");
   const [op, x, y] = data;
   if (!numeric && op === "not" && data.length === 2) return "(negate " + formula(x) + ")";
+  if (numeric && op === "setting" && data.length === 2) return `(position 0 ${nat(x)})`;
   requireThat(data.length === 3 && typeof op === "string", "Bad constraint arity");
-  if (numeric && op === "arg") return `(position ${nat(x)} ${nat(y)})`;
+  if (numeric && op === "arg") return `(position ${BigInt(nat(x)) + 1n} ${nat(y)})`;
   if (!numeric && ["and", "or"].includes(op))
     return `(${op === "and" ? "both" : "either"} ${formula(x)} ${formula(y)})`;
   const ops = numeric ? { "+": "+", "*": "*", "-": "-", "/": "/", "%": "%" }
@@ -144,6 +171,8 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     "goals",
     "match",
     "order",
+    "settings",
+    "fixed",
     "hints",
     "rounds",
     "depth",
@@ -168,7 +197,11 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     hints = [],
     rounds = 16,
     depth,
+    settings = [],
+    fixed = {},
   } = input;
+  const project = configuration(work, settings, fixed);
+  work.configured = !!settings.length;
   const restrictSteps = input.restrictSteps ?? steps.length;
   const order = input.order === undefined ? null : nums(input.order);
   const policy = boundary ? "Boundary.permits" : "λ _. true";
@@ -178,9 +211,9 @@ export function session(work, input, grants, where = "", table, boundary = "") {
   const constraints = input.constraints ?? [];
   requireThat(Array.isArray(constraints), "Expected a list of constraints");
   const joint = constraints.length
-    ? "restrict " + list(constraints.map((p) => formula(p))) + " ps"
+    ? "restrict " + list(constraints.map((p) => formula(p))) + " (values ∷ ps)"
     : "true";
-  const accepts = where ? `(${joint}) && allowed (prefix ${restrictSteps} ps)` : joint;
+  const accepts = where ? `(${joint}) && allowed (${work.configured ? "values ∷ " : ""}prefix ${restrictSteps} ps)` : joint;
   requireThat(
     Number.isSafeInteger(restrictSteps) && restrictSteps >= 0 && restrictSteps <= steps.length,
     "Invalid restriction prefix",
@@ -194,7 +227,7 @@ export function session(work, input, grants, where = "", table, boundary = "") {
       Array.isArray(row) && row.length === 2,
       "An input requirement needs a name and arguments",
     );
-    return [row[0], parameters(work, row[1]), [0]];
+    return [row[0], row[1], [0]];
   });
   checkAtoms(work, domain);
   function request(r) {
@@ -214,7 +247,8 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     : "Index.all";
   work.module(
     "Session",
-    `from Rattle.laws.specs.Model use atom${input.match ? ", lit, var" : ""}
+    `from Rattle.laws.specs.Model use atom, Nums${input.match || work.configured ? ", lit, var" : ""}${work.configured ? ", instantiate, choices, openFrom" : ""}
+use Rattle.laws.specs.Project as P
 use Rattle.laws.specs.Index as Index
 ${table ? "from std.Path use refl" : ""}
 from Rattle.evolve.specs.Catalog use world, library
@@ -222,9 +256,9 @@ from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Select use Search, automatic
 from Rattle.laws.specs.Assignments use specialize, prefix
 from Rattle.laws.specs.Release use Intent
-from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline, sequences
+from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline, sequences, configurations, unresolved
 ${order ? "from Rattle.laws.specs.Logic use same\nfrom Rattle.laws.specs.Network use outputs" : ""}
-from std.List use [], ◌∷◌
+from std.List use [], ◌∷◌${work.configured ? ", map, ◌++◌" : ""}
 from std.Bool use true, false, ◌&&◌
 ${goals.length ? `from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Gain use validFact
@@ -246,28 +280,44 @@ reflects = Boundary.exact`
     : ""
 }
 
-abbrev pub searchFor : Search world
-searchFor = record {
+abbrev pub subject : Nums → Search world
+subject values = record {
     lib = library; checked = checked;
-    root = ${graph(relations(work, nodes))};
-    domain = ${graph(domain)};
+    settings = values;
+    root = ${project.rows(nodes)};
+    domain = ${project.rows(domain)};
     permitsRun = ${permits};
     callerProof = ${input.interface === "component"};
     visible = ${nums([0, output, ...observe])};
-    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = [] }
+    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${work.configured ? "values ++ " : ""}${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = [] }
 }
 
-abbrev pub request : Intent
-request = record {
+abbrev pub request : Nums → Intent
+request values = record {
     actions = ${list(steps.map(request))};
     accepts = λ ps. ${accepts};
-    ask = ${request(ask)}; goals = ${graph(relations(work, goals))};
+    ask = ${request(ask)}; goals = ${project.rows(goals)};
     ${patterns(work, input.match)};
-    outputWire = ${nat(output)}; depth = ${depth === undefined ? "automatic searchFor" : nat(depth)}
+    outputWire = ${nat(output)}; depth = ${depth === undefined ? "automatic (subject values)" : nat(depth)}
 }
 
+abbrev pub project : P.Project world
+project = record {
+    axes = ${project.domains};
+    fixed = ${project.locks};
+    hints = ${nums(parameters(work, hints))};
+    subject = subject;
+    intent = ${assigned === null ? "request" : "λ values. specialize (request values) " + assigned}
+}
+
+abbrev pub active : Nums
+active = ${work.configured ? "P.preferred world project" : "[]"}
+
+abbrev pub searchFor : Search world
+searchFor = subject active
+
 abbrev pub intent : Intent
-intent = ${assigned === null ? "request" : "specialize request " + assigned}
+intent = P.request project active
 ${goals.length ? `
 pub wellScoped : every (validFact library) intent.goals ≡ true
 wellScoped = refl
@@ -275,6 +325,12 @@ wellScoped = refl
 
 abbrev pub inventory : Data
 inventory = catalog library
+
+abbrev pub variants : Data
+variants = configurations world project
+
+abbrev pub gaps : Data
+gaps = unresolved world project
 
 abbrev pub page : Data
 page = query world searchFor intent
@@ -309,10 +365,12 @@ from Rattle.laws.specs.Coverage use In
 from Rattle.laws.specs.Release use family
 from Rattle.laws.specs.Report use Data, query, choose
 from Rattle.laws.specs.Select use Plan
-from Rattle.evolve.specs.Session use searchFor, intent
-from std.Bool use Bool, true, not, ◌&&◌
-from std.List use map
-from std.Path use ◌≡◌
+from Rattle.evolve.specs.Session use searchFor, intent, project, subject
+from Rattle.laws.specs.Model use Nums
+from Rattle.laws.specs.Project use request
+from std.Bool use Bool, true, false, not, ◌&&◌
+from std.List use map, [], ◌∷◌
+from std.Path use ◌≡◌, refl
 
 abbrev pub allowed : Assignment → Bool
 allowed = legal world searchFor intent
@@ -322,6 +380,15 @@ linkable = runnable world searchFor intent
 
 abbrev pub executable : Assignment → Bool
 executable ps = not searchFor.callerProof && linkable ps
+
+abbrev pub allowedAt : Nums → Assignment → Bool
+allowedAt xs = legal world (subject xs) (request project xs)
+
+abbrev pub linkableAt : Nums → Assignment → Bool
+linkableAt xs = runnable world (subject xs) (request project xs)
+
+abbrev pub resolveAt : Nums → Assignment → Data
+resolveAt xs choices = choose world (subject xs) (specialize (request project xs) choices)
 
 abbrev pub inspect : Assignment → Data
 inspect values = query world searchFor (specialize intent values)

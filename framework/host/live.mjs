@@ -13,6 +13,7 @@ export function summary(deployment, engine) {
 
 export function deployment(engine, root, { observe, collect = false } = {}) {
   const caller = structuredClone(root);
+  if (caller.settings?.length) caller.fixed = Object.fromEntries(engine.plan(caller).settings.entries());
   const prepared = new WeakMap();
   let active;
   let epoch = 0;

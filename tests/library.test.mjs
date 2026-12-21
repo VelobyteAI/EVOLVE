@@ -255,6 +255,7 @@ test("reject a false body, a changed witness, a false proof and a stale cache", 
   changed.image = "0".repeat(64);
   writeFileSync(path, JSON.stringify(changed));
   try {
+    assert.throws(() => shop.authorize(program), /changed/);
     assert.throws(() => shop.build(fixture("default")), /changed/);
   } finally {
     writeFileSync(path, previous);

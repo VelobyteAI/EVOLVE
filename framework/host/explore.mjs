@@ -26,6 +26,13 @@ export function explore(engine, input, where = "") {
     const api = Object.freeze({
       input: () => structuredClone(data),
       query,
+      configurations: () => engine.configurations(data, where),
+      set(slot, value) {
+        requireThat(Number.isSafeInteger(slot) && data.settings?.[slot], "Missing caller setting");
+        const fixed = data.fixed ?? {};
+        requireThat(!Object.hasOwn(fixed, slot) || fixed[slot] === value, "Conflicting caller setting");
+        return update({ fixed: { ...fixed, [slot]: value } });
+      },
       patterns: () => engine.patterns(data, where),
       outline: () => engine.outline(data, where),
       orders: () => engine.orders(data, where),

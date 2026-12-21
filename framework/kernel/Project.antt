@@ -1,0 +1,74 @@
+from Prim.Native.Nat use ℕ, suc
+from Rattle.laws.specs.Coverage use In, passing, succeeds
+from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Logic use Bindings, read
+from Rattle.laws.specs.Match use first, fits, product
+from Rattle.laws.specs.Model use Domain, Nums, World, choices, inferred, openFrom, guided
+from Rattle.laws.specs.Release use Intent, head, present, selected
+from Rattle.laws.specs.Select use Search
+from Rattle.laws.specs.Shape use goodDomain
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub record Project (w : World) : Type 0 where
+  pub axes : List Domain
+  pub fixed : Bindings
+  pub hints : Nums
+  pub subject : Nums → Search w
+  pub intent : Nums → Intent
+
+abbrev pub allowed : List Domain → Bindings → ℕ → Nums → Bool
+allowed [] fixed i [] = true
+allowed [] fixed i (_ ∷ _) = false
+allowed (_ ∷ _) fixed i [] = false
+allowed (d ∷ ds) fixed i (x ∷ xs) = fits d x
+    && (elim (read fixed i) [ none ↦ true | some v ↦ eqb x v ])
+    && allowed ds fixed (suc i) xs
+
+abbrev pub valid : {w : World} → Project w → Nums → Bool
+valid p values =
+    every goodDomain p.axes
+    && every (λ kv. ltb kv.0 (length p.axes)) p.fixed
+    && allowed p.axes p.fixed 0 values
+
+abbrev pub points : {w : World} → Project w → List Nums
+points p = product p.axes p.fixed p.hints [] 0
+
+abbrev pub closed : List Domain → Bindings → ℕ → Bool
+closed [] fixed i = true
+closed (d ∷ ds) fixed i =
+    (elim (read fixed i) [
+      | some _ ↦ true
+      | none ↦ elim d [ choices _ ↦ true | openFrom _ ↦ false | inferred ↦ false | guided _ ↦ false ]
+    ]) && closed ds fixed (suc i)
+
+abbrev pub request : {w : World} → Project w → Nums → Intent
+request p values =
+    let original = p.intent values in
+    record original { accepts = λ ps. valid p values && original.accepts ps }
+
+abbrev pub works : (w : World) → Project w → Nums → Bool
+works w p values = present (selected w (p.subject values) (request p values))
+
+abbrev pub choose : (w : World) → Project w → Option Nums
+choose w p = first (works w p) (points p)
+
+abbrev pub preferred : (w : World) → Project w → Nums
+preferred w p = elim (choose w p) [
+  | some point ↦ point
+  | none ↦ elim (head (points p)) [ some point ↦ point | none ↦ [] ]
+]
+
+pub complete : (w : World) (p : Project w)
+    → (present (choose w p) ≡ true)
+      ↔ ((values : Nums) × In values (points p) × (works w p values ≡ true))
+complete w p =
+    (λ ok. let found : choose w p ≡ some (preferred w p) = grind_qf in
+      let result = passing (works w p) (points p) (preferred w p) found in
+      (preferred w p, result.0, result.1),
+      λ h. succeeds (works w p) (points p) h.0 h.1 h.2)

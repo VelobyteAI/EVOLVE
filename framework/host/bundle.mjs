@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { checkRecord, identity, tree } from "./artifacts.mjs";
 import { sources, open, pin } from "./engine.mjs";
-import { collect, requireThat, save, text } from "./package.mjs";
+import { collect, installed, requireThat, save, text } from "./package.mjs";
 
 function provenance(dir) {
   const git = (args) => {
@@ -36,15 +36,15 @@ export function pack(engine, record, dest) {
       input,
       selected: pin(input, plan),
       index: engine.index.receipt.key.input.steps,
-      framework: manifest("framework"),
+      framework: manifest(installed("framework")),
       library: identity(packages.files),
       program: identity(record.receipt),
       worker: identity(engine.index.receipt),
       sources: packages.roots.map(provenance),
     };
     save(join(stage, "manifest.json"), JSON.stringify(meta, null, 2) + "\n");
-    cpSync("framework", join(stage, "framework"), { recursive: true });
-    for (const file of ["evolve", "NOTICE.md", "LICENSE.md"]) cpSync(file, join(stage, file));
+    cpSync(installed("framework"), join(stage, "framework"), { recursive: true });
+    for (const file of ["evolve", "NOTICE.md", "LICENSE.md"]) cpSync(installed(file), join(stage, file));
     for (const [name, files] of Object.entries(packages.files)) {
       const out = join(stage, "library", name);
       mkdirSync(out, { recursive: true });
@@ -79,7 +79,7 @@ export function recover(dir, digest, authority) {
   );
   const meta = JSON.parse(text(join(dir, "manifest.json")));
   requireThat(
-    meta.schema === 2 && meta.framework === manifest("framework"),
+    meta.schema === 2 && meta.framework === manifest(installed("framework")),
     "Use the corresponding reviewed framework",
   );
   const expected = JSON.parse(text(join(dir, "result/receipt.json")));

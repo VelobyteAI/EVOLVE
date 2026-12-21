@@ -10,8 +10,8 @@ done < <(find framework library examples tests -type f -print0)
 node framework/ci/lint.mjs
 if command -v ruby >/dev/null; then
     ruby -ryaml -e 'ARGV.each { |f| YAML.safe_load_file(f) }' .github/workflows/*.yml
+elif command -v bun >/dev/null; then
+    bun -e 'for (const f of process.argv.slice(1)) Bun.YAML.parse(await Bun.file(f).text())' .github/workflows/*.yml
 else
-    python3 -B -c 'import sys,yaml
-for path in sys.argv[1:]:
-    yaml.safe_load(open(path, encoding="utf-8"))' .github/workflows/*.yml
+    yamllint -d relaxed .github/workflows/*.yml
 fi

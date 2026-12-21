@@ -1,8 +1,8 @@
 import { join, resolve } from "node:path";
 import { execute } from "./invoke.mjs";
-import { collect, workspace, text, requireThat } from "./package.mjs";
+import { collect, installed, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
-import { catalog, choose, describe, diagnose, implications, orders, outline, patterns, read } from "./report.mjs";
+import { catalog, choose, configurations, describe, diagnose, implications, orders, outline, patterns, read } from "./report.mjs";
 import { nat, question, session, space } from "./session.mjs";
 import { saveTheory } from "./theory.mjs";
 import { sourceIdentity } from "./kit.mjs";
@@ -47,6 +47,7 @@ export function pin(input, plan) {
     bind: Object.fromEntries(links),
   }));
   const result = { ...structuredClone(input), steps, order: [...plan.order], depth: 0 };
+  if (plan.settings.length) result.fixed = Object.fromEntries(plan.settings.entries());
   delete result.parameters;
   if ((input.steps?.length ?? 0) < steps.length)
     result.restrictSteps = input.restrictSteps ?? input.steps?.length ?? 0;
@@ -71,7 +72,7 @@ function snapshot(library) {
   );
   return identity({
     library: library.files,
-    framework: tree("framework"),
+    framework: tree(installed("framework")),
     manifest,
     source,
     antt: hashFile(ANTT),
@@ -100,7 +101,7 @@ function worker(library, version, config) {
   });
 }
 
-export function open({ base = "library", extra = [], index = [], authority, boundary } = {}) {
+export function open({ base = installed("library"), extra = [], index = [], authority, boundary } = {}) {
   authority = authority && resolve(authority);
   boundary = boundary && resolve(boundary);
   const contract = boundary ? text(boundary) : "";
@@ -249,6 +250,7 @@ export function open({ base = "library", extra = [], index = [], authority, boun
         return saveTheory(work, dest, state, input, "Space");
       }),
     query: (input, where = "") => evaluate(input, where, (work) => describe(work)),
+    configurations: (input, where = "") => evaluate(input, where, configurations),
     patterns: (input, where = "") => evaluate(input, where, patterns),
     outline: (input, where = "") => evaluate(input, where, outline),
     orders: (input, where = "") => evaluate(input, where, orders),
@@ -263,7 +265,7 @@ export function open({ base = "library", extra = [], index = [], authority, boun
       files: library.files,
       roots,
       authority,
-      framework: identity(tree("framework")),
+      framework: identity(tree(installed("framework"))),
       boundary: state.boundary,
     }),
   );

@@ -30,6 +30,7 @@ function main() {
     );
     console.log("       evolve link GRAPH.json --client CRATE --to DIR");
     console.log("       evolve history");
+    console.log("       evolve configurations GRAPH.json");
     console.log("       evolve show PACKAGE_NAME [--library DIR]");
     console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
     console.log(
@@ -37,7 +38,7 @@ function main() {
     );
     return;
   }
-  const questions = ["outline", "patterns", "orders", "query", "possible", "diagnose", "plan"];
+  const questions = ["configurations", "outline", "patterns", "orders", "query", "possible", "diagnose", "plan"];
   const graphCommands = ["space", ...questions, "pin", "pack", "build", "run", "link"];
   requireThat(
     ["check", "list", "show", "history", "verify", "derive", "restore", "resume", ...graphCommands].includes(command),

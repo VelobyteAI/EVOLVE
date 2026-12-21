@@ -80,6 +80,7 @@ async function submit(branch, root) {
     },
   });
   Object.assign(trial.receipt, {
+    benchmarks: [],
     evidence: identity(evidence), started, ended: Date.now(), files: sources, changes: change.changes,
   });
   verifySource(repo, trial.ticket, trial.receipt);

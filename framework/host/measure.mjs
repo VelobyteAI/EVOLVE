@@ -1,10 +1,10 @@
 import { digest, identity } from "./artifacts.mjs";
-import { text, requireThat } from "./package.mjs";
+import { installed, text, requireThat } from "./package.mjs";
 import { nums, nat } from "./session.mjs";
 import { read } from "./report.mjs";
 import { arch, cpus, platform, release } from "node:os";
 
-export const objectives = () => JSON.parse(text("framework/ci/objectives.json"));
+export const objectives = () => JSON.parse(text(installed("framework/ci/objectives.json")));
 
 export function objective(proposal) {
   const request = JSON.parse(proposal.speed);

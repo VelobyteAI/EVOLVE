@@ -1,4 +1,4 @@
-import { collect, id, invoke, requireThat, workspace } from "./package.mjs";
+import { collect, id, installed, invoke, requireThat, workspace } from "./package.mjs";
 import { identity, temporary } from "./artifacts.mjs";
 import { open } from "./engine.mjs";
 import { measure, objective, result } from "./measure.mjs";
@@ -45,9 +45,10 @@ ${checks.join("\n\n")}`,
 }
 
 export function verify(folder, base = []) {
-  const existing = collect(["library", ...base]);
+  const roots = [installed("library"), ...base];
+  const existing = collect(roots);
   const added = collect([folder]);
-  const merged = collect(["library", ...base, folder]);
+  const merged = collect([...roots, folder]);
   requireThat(
     added.names.length && merged.names.length === existing.names.length + added.names.length,
     "Only new packages are eligible",
@@ -68,7 +69,7 @@ export function verify(folder, base = []) {
     requireThat(report.passed, "No gain on the protected workload: " + JSON.stringify(report));
     measurements.push(report);
   }
-  const current = collect(["library", ...base, folder]);
+  const current = collect([...roots, folder]);
   requireThat(identity(merged.files) === identity(current.files), "Submission changed");
   const approved = {
     base: identity(existing.files),

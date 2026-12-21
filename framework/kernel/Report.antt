@@ -13,10 +13,12 @@ from Rattle.laws.specs.Model use
 from Rattle.laws.specs.Network use Topology, analyze, outputs, required, runnable, schedules
 from Rattle.laws.specs.Release use Intent, family, present, selected
 use Rattle.laws.specs.Outline as O
+use Rattle.laws.specs.Project as P
 from Rattle.laws.specs.Select use
     Opportunity, Plan, Request, Search, Step, admissible, advance, any, arrange, complete, discover,
     initial, permitted
 from native.Bool use eqb
+from native.List use length
 from std.Bool use false, true
 from std.Bool use Bool, cond, not, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -106,7 +108,7 @@ plan w q p =
       graph (blocked w q.lib q.checked q.scope q.domain sorted),
       b (q.permitsRun sorted), array (map instance inputs),
       graph (keep (λ a. not (validInputs q.lib a)) p.graph), b q.callerProof, b (complete w q p),
-      nums (outputs sorted) ]
+      nums (outputs sorted), nums q.settings, graph q.domain ]
 
 abbrev pub sequence : (w : World) (q : Search w) → Graph → Data
 sequence w q sorted = array [ nums (outputs sorted), b (q.permitsRun sorted),
@@ -207,7 +209,7 @@ query w q i = array [ b (admissible w q), b (every finite q.lib.rules),
     array (cond (admissible w q) (failures w q i i.actions (initial w q)) []),
     structure (analyze q.lib q.visible q.root),
     graph (keep (λ a. not (checkable q.lib q.scope q.callerProof a)) q.domain),
-    n i.depth, n q.scope.rounds, nums q.scope.hints ]
+    n i.depth, n q.scope.rounds, nums q.scope.hints, nums q.settings ]
 
 abbrev pub choose : (w : World) (q : Search w) → Intent → Data
 choose w q i = elim (selected w q i) [
@@ -220,6 +222,16 @@ analysis w q i =
     let rights = concatMap (λ op. op.rights) q.lib.operations ++ concatMap (λ e. e.rule.rights) q.lib.rules in
     let view : Search w = record q { scope = record q.scope { grants = rights } } in
     query w view i
+
+abbrev pub configurations : (w : World) → P.Project w → Data
+configurations w p = array [
+    array (map domain p.axes), bindings p.fixed, b (P.closed p.axes p.fixed 0),
+    array (map (λ values.
+      let root = p.subject values in
+      let intent = P.request p values in
+      array [ nums values, b (P.valid p values), graph root.root, query w root intent,
+          choose w root intent ]) (P.points p))
+  ]
 
 abbrev pub frontier : (w : World) (q : Search w) → ℕ → Plan w q → List Data
 frontier w q zero p = [ array [ plan w q p, b (not (bounded w q 0 p)),
@@ -235,3 +247,21 @@ diagnose w q i = elim (selected w q i) [
   | none ↦ array [ array [], array (concatMap (frontier w q i.depth) (family w q i)),
       b (completeDepth w q i), b (completeProofs w q i), b (exhausted w q i) ]
 ]
+
+abbrev pub unresolved : (w : World) → P.Project w → Data
+unresolved w p =
+    let points = P.points p in
+    let ok : Nums → Bool = λ xs. P.valid p xs && admissible w (p.subject xs) in
+    let eligible = keep ok points in
+    let empty = eqb (length points) 0 in
+    let permitted = not (eqb (length eligible) 0) in
+    let fixed = P.closed p.axes p.fixed 0 in
+    let finished = every (λ xs. exhausted w (p.subject xs) (P.request p xs)) eligible in
+    array [
+      b empty, b permitted,
+      b (every (λ xs. completeDepth w (p.subject xs) (P.request p xs)) eligible),
+      b (every (λ xs. completeProofs w (p.subject xs) (P.request p xs)) eligible),
+      b (fixed && finished && (cond empty true permitted)),
+      array (map (λ xs. let root = p.subject xs in let i = P.request p xs in
+        array [ nums xs, b (ok xs), query w root i, diagnose w root i ]) points)
+    ]

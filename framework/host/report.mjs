@@ -94,9 +94,13 @@ const plan = ([
   callerProof,
   linkable,
   order,
+  settings,
+  domain,
 ]) => ({
   steps: steps.map(step),
   order,
+  settings,
+  domain,
   nodes,
   runnable,
   pending,
@@ -157,8 +161,8 @@ export function implications(work) {
   return knowledge(read(work, "Question", "answer"));
 }
 
-export function describe(work, scope = "page") {
-  const [valid, finite, alternatives, failed, shape, rejectedInputs, depth, rounds, hints] = read(work, "Session", scope);
+function page(data, scope) {
+  const [valid, finite, alternatives, failed, shape, rejectedInputs, depth, rounds, hints, settings] = data;
   const blocked = failed.map(([prefix, restriction, options]) => ({
     prefix: plan(prefix),
     restriction,
@@ -166,6 +170,7 @@ export function describe(work, scope = "page") {
   }));
   return {
     scope: scope === "page" ? "current-grants" : "hypothetical-all-grants",
+    settings,
     limits: { depth, rounds, hints },
     valid,
     finite,
@@ -181,17 +186,49 @@ export function describe(work, scope = "page") {
   };
 }
 
+export function describe(work, scope = "page") {
+  return page(read(work, "Session", scope), scope);
+}
+
+export function configurations(work) {
+  const [axes, fixed, closed, points] = read(work, "Session", "variants");
+  return {
+    settings: domains(axes), fixed, closed,
+    points: points.map(([values, valid, nodes, query, [path, schedule]]) => ({
+      values, valid, nodes, query: page(query, "page"), choice: path ? { ...plan(path), schedule } : null,
+    })),
+  };
+}
+
+function frontier(stopped) {
+  return stopped.map(([partial, limit, options]) => ({
+    partial: plan(partial), limit, options: options.map(option),
+  }));
+}
+
+function status(valid, depth, proofs) {
+  return !valid ? "invalid" : !depth ? "depth-limit" : !proofs ? "proof-limit" : "unresolved";
+}
+
 export function diagnose(work) {
   const [[path, schedule], stopped, completeDepth, completeProofs, exhausted] = read(work, "Session", "diagnosis");
   if (path) return { status: "complete", result: { ...plan(path), schedule } };
+  if (work.configured) {
+    const [empty, valid, depth, proofs, finished, cases] = read(work, "Session", "gaps");
+    return {
+      status: empty ? "settings-conflict" : status(valid, depth, proofs),
+      completeDepth: depth, completeProofs: proofs, exhausted: finished,
+      cases: cases.map(([settings, ok, data, [, leaves, d, p, closed]]) => ({
+        settings, status: status(ok, d, p), exhausted: closed,
+        query: page(data, "page"), frontier: frontier(leaves),
+      })),
+    };
+  }
   const query = describe(work);
-  const frontier = stopped.map(([partial, limit, options]) => ({
-    partial: plan(partial), limit, options: options.map(option),
-  }));
   return {
-    status: !query.valid ? "invalid" : !completeDepth ? "depth-limit" : !completeProofs ? "proof-limit" : "unresolved",
+    status: status(query.valid, completeDepth, completeProofs),
     exhausted, completeDepth, completeProofs,
-    query, frontier,
+    query, frontier: frontier(stopped),
   };
 }
 

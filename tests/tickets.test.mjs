@@ -1,14 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { open } from "../framework/host/engine.mjs";
-import { verify } from "../framework/host/admit.mjs";
+import { cpSync } from "node:fs";
+import { open, verify, linkClient } from "../framework/api.mjs";
 import { temporary } from "../framework/host/artifacts.mjs";
-import { linkClient } from "../framework/host/client.mjs";
 import { text } from "../framework/host/package.mjs";
 
-test("the caller proves exact ticket conservation, unique issuance and refusal on exhaustion", () => {
-  const source = "examples/tickets";
+test("an external caller proves ticket conservation, unique issuance and refusal on exhaustion", () => {
+  temporary((folder) => {
+    const previous = process.cwd();
+    cpSync("examples/tickets", folder, { recursive: true });
+    try {
+      process.chdir(folder);
+      exercise(join(previous, "examples/history"));
+      assert.equal(process.cwd(), folder);
+    } finally {
+      process.chdir(previous);
+    }
+  });
+});
+
+function exercise(different) {
+  const source = ".";
   const contribution = join(source, "library");
   const accepted = verify(contribution);
   const engine = open({ extra: [contribution] });
@@ -18,7 +31,7 @@ test("the caller proves exact ticket conservation, unique issuance and refusal o
     [["Stocked", [], [0]], ["Stocked", [], [0]]]);
   const record = engine.build(request, "", source);
   temporary((dir) => {
-    assert.throws(() => linkClient(engine, record, "examples/history", join(dir, "wrong")), /different caller/);
+    assert.throws(() => linkClient(engine, record, different, join(dir, "wrong")), /different caller/);
     const linked = linkClient(engine, record, source, join(dir, "installed"));
     assert.equal(linked.image, record.receipt.image);
     for (const values of [[], [9], [9, 7], [9, 7, 1], [9, 9, 7, 7], [0, 255, 11, 13, 27, 0]]) {
@@ -30,4 +43,4 @@ test("the caller proves exact ticket conservation, unique issuance and refusal o
   const changed = { ...request, observe: [1] };
   assert.equal(engine.query(changed).alternatives[0].runnable, true);
   assert.throws(() => engine.build(changed, "", source), /Ledger.antt/);
-});
+}

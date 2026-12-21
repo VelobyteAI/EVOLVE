@@ -1,7 +1,25 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { requireThat } from "../host/package.mjs";
+import { collect, requireThat } from "../host/package.mjs";
+import { identity } from "../host/artifacts.mjs";
+
+export function confirm(base, proposal, report) {
+  const root = join(base, "library");
+  const prior = collect([root]);
+  const added = collect([proposal]);
+  const merged = collect([root, proposal]);
+  const expected = added.names.filter((name) => added.files[name].speed);
+  requireThat(added.names.length > 0 && merged.names.length === prior.names.length + added.names.length &&
+    report.base === identity(prior.files) && report.candidate === identity(merged.files) &&
+    identity(report.added) === identity(added.names), "Verification did not cover this submission");
+  requireThat(report.receipt.key.role === "index" && report.receipt.key.version === report.state.version &&
+    report.state.engine === report.receipt.image && /^[0-9a-f]{64}$/.test(report.state.engine),
+    "Missing verified program");
+  requireThat(identity(report.measurements.map((m) => m.implementation)) === identity(expected) &&
+    report.measurements.every((m) => m.passed === true), "Missing protected measurements");
+  return report;
+}
 
 export function sandbox(proposal, work, deadline, base = ".") {
   const timeout = deadline - Date.now();
@@ -85,10 +103,5 @@ export function sandbox(proposal, work, deadline, base = ".") {
     const reason = result.stderr.slice(-4096).replaceAll("::", "∷");
     throw new Error("Isolated verification declined\n" + reason);
   }
-  const report = JSON.parse(result.stdout);
-  requireThat(
-    report.state.engine === report.receipt.image && /^[0-9a-f]{64}$/.test(report.state.engine),
-    "Missing verified program",
-  );
-  return report;
+  return confirm(base, proposal, JSON.parse(result.stdout));
 }

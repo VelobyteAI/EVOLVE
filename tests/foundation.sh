@@ -7,7 +7,7 @@ printf 'pub mod specs\n' > "$root/src/laws/Lib.antt"
 theorems=(
   Relation.answers Match.sameInstances Match.sameOffers Cut.cut Release.observe
   Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
-  Orders.enumerated Orders.delivered History.lift History.progress Encoding.compose
+  Orders.enumerated Orders.delivered Project.complete History.lift History.progress Encoding.compose
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual
 )
 show=()

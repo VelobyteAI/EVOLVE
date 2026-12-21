@@ -1,7 +1,9 @@
 import { cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { id, list, text, save, invoke } from "./package.mjs";
+import { id, installed, list, text, save, invoke } from "./package.mjs";
 import { nums, graph, atom } from "./session.mjs";
+
+const template = (name) => text(installed("framework/toolchain", name));
 
 function hypothesis([name, args, ports]) {
   return `world ${id(name)} ${nums(args)} ${list(ports.map((w) => "v" + w))}`;
@@ -38,7 +40,9 @@ from Rattle.laws.specs.Orders use Feasible, delivered
 from Rattle.laws.specs.Coverage use realized
 from Rattle.laws.specs.Execution use Log, Recorded
 ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join("\n")}
-from Rattle.evolve.specs.Session use searchFor, intent
+from Rattle.evolve.specs.Session use searchFor, intent, project, active
+from Rattle.laws.specs.Project use valid
+from std.Bool use true
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
 from Rattle.laws.specs.Release use Delivers, Joint, observe, start, write, selected, extract
 ${previous === undefined ? "" : `use Rattle.evolve.specs.Earlier as Earlier
@@ -53,6 +57,9 @@ from std.Logic use ◌⊎◌
 
 abbrev pub Accepts : Value → Type 0
 Accepts input = All world (start input) searchFor.domain
+
+pub configuration : valid project active ≡ true
+configuration = refl
 
 ${schedule.map((a, i) => (guarded.has(a[0]) ? applyEvidence(a, schedule.slice(0, i)) : "")).join("\n")}
 
@@ -211,7 +218,7 @@ fn allowed(input: &Vec<u8>) -> bool
 ${checks.join("\n")}
     true
 }
-${text("framework/toolchain/drive.rt")}`;
+${template("drive.rt")}`;
 }
 
 function assemble(schedule, output, exports) {
@@ -310,7 +317,7 @@ function unit(parts, name, files) {
   );
   if (files.body) {
     save(join(dir, "src/native_" + name + ".rt"), files.body);
-    source.push(text("framework/toolchain/digits.rt"), wrapper(name, files.requires));
+    source.push(template("digits.rt"), wrapper(name, files.requires));
   }
   if (files.accept) {
     save(join(dir, "src/test_" + name + ".rt"), files.accept);
@@ -324,13 +331,14 @@ function unit(parts, name, files) {
     return `pub mod Native${name}\npub from Native${name} use *\n`;
   }
   const imports = files.proofs ? declarations("", files.proofs) : "";
-  save(join(dir, "proofs/Lib.antt"), imports + text("framework/toolchain/Default.antt"));
+  save(join(dir, "proofs/Lib.antt"), imports + template("Default.antt"));
   if (files.invariants)
     save(join(dir, "proofs/Invariants.antt"), declarations("Invariants", files.invariants));
 }
 
 export function link(work, dest, plan, output, verifyAll) {
   const { schedule } = plan;
+  work.domain = plan.domain;
   const { files, executable, validators } = work.library;
   const guarded = new Set(executable.filter((n) => files[n].requires));
   work.module("Run", certificate(schedule, output, guarded, work.boundary, work.observe, work.previous));
@@ -338,13 +346,13 @@ export function link(work, dest, plan, output, verifyAll) {
   mkdirSync(join(entry, "src"), { recursive: true });
   mkdirSync(join(entry, "proofs"));
   if (!plan.callerProof)
-    save(join(entry, "proofs/Invariants.antt"), text("framework/toolchain/Drive.antt"));
+    save(join(entry, "proofs/Invariants.antt"), template("Drive.antt"));
   cpSync(work.specs, join(entry, "specs"), { recursive: true });
   const parts = join(dest, "parts");
   mkdirSync(join(parts, "laws/src"), { recursive: true });
   mkdirSync(join(parts, "laws/proofs"));
   save(join(parts, "laws/src/lib.rt"), "#![never_panics]\n");
-  save(join(parts, "laws/proofs/Lib.antt"), text("framework/toolchain/Default.antt"));
+  save(join(parts, "laws/proofs/Lib.antt"), template("Default.antt"));
   cpSync(work.laws, join(parts, "laws/specs"), { recursive: true });
   const used = new Set(schedule.map(([name]) => name));
   if (!plan.callerProof) for (const [name] of work.domain) used.add(name);
@@ -354,8 +362,8 @@ export function link(work, dest, plan, output, verifyAll) {
   save(
     join(entry, "src/lib.rt"),
     [
-      text("framework/toolchain/lib.rt"),
-      text("framework/toolchain/digits.rt"),
+      template("lib.rt"),
+      template("digits.rt"),
       ...[...guarded].filter((n) => used.has(n)).map(
         (n) => `ghost { from Rattle.laws.specs.Pre${n} use needs as needs_${n} };`,
       ),
@@ -366,11 +374,11 @@ export function link(work, dest, plan, output, verifyAll) {
   );
   save(
     join(entry, "proofs/Lib.antt"),
-    text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded, output, work.observe) +
-      (plan.callerProof ? "" : "\n" + text("framework/toolchain/Walk.antt")) + "\n",
+    template("Lib.antt") + "\n" + proofs(schedule, guarded, output, work.observe) +
+      (plan.callerProof ? "" : "\n" + template("Walk.antt")) + "\n",
   );
 }
 
 export function compile(dest) {
-  invoke("bash", ["framework/toolchain/verdict.sh", dest], process.cwd());
+  invoke("bash", ["framework/toolchain/verdict.sh", dest], installed());
 }
