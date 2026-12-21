@@ -16,6 +16,10 @@ export function linkClient(engine,record,client,dest) {
                 tree(folder);
                 cpSync(folder,join(entry,part),{recursive:true});
             }
+            if (!existsSync(join(entry,"proofs"))) {
+                mkdirSync(join(entry,"proofs"));
+                cpSync("framework/toolchain/Entry.antt",join(entry,"proofs/Lib.antt"));
+            }
             engine.authorize(record);
             invoke("bash",["framework/toolchain/verdict.sh",dir,record.path],process.cwd());
             const deps=join(dir,"evidence/evolve");

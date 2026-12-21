@@ -68,6 +68,17 @@ test("an independent Rattle application calls the selected theorem twice",()=>{
     assert.deepEqual(result.stdout,Buffer.concat(Array(9).fill(input)));
 });
 
+test("a Rattle consumer proves the order and identity of repeated intermediate observations",()=>{
+    const caller=open({extra:["examples/letters/base"]});
+    const program=caller.build(JSON.parse(text("examples/export/program.json")));
+    const linked=linkClient(caller,program,"examples/export",join(scratch,"exports"));
+    for(const bytes of ["","HELLO"]) {
+        const result=spawnSync(linked.program,[],{input:bytes});
+        assert.equal(result.status,0);
+        assert.equal(result.stdout.toString(),"B"+bytes+"AB"+bytes+"B"+bytes);
+    }
+});
+
 test("pin the actual bindings and reopen with fresh authority",()=>{
     const config={...root,steps};
     const selected=pin(config,extended.plan(config));

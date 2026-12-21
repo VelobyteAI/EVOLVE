@@ -94,6 +94,7 @@ export function session(work, input, grants, where = "", table, boundary="") {
     if (boundary) work.module("Boundary",boundary);
     work.boundary=boundary;
     work.domain=domain;
+    work.observe=observe;
     const index = table
         ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
         : "Index.all";

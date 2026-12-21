@@ -23,7 +23,7 @@ provide${wire} ${values.join(" ")} accepted ${proofs.join(" ")} =
         (${atom(row)}) refl (${stateOf(prefix)}) ${conjunction(proofs.toReversed())}`;
 }
 
-function certificate(schedule, output, guarded, caller) {
+function certificate(schedule, output, guarded, caller, exports) {
     const names = ["v0", ...schedule.map(([,,[wire]]) => "v" + wire)];
     const clauses = schedule.map(hypothesis);
     const state = stateOf(schedule);
@@ -36,10 +36,10 @@ from Rattle.evolve.specs.Input use local, justify, schedule
 ${[...guarded].map(n => "use Rattle.evolve.specs.Pre"+n+" as Pre"+n).join("\n")}
 from Rattle.evolve.specs.Session use searchFor, intent
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
-from Rattle.evolve.specs.Release use Delivers, deliver, start, write, selected, extract
+from Rattle.evolve.specs.Release use Delivers, Joint, observe, start, write, selected, extract
 from Rattle.evolve.specs.Logic use weaken
 from std.Path use refl, ◌≡◌
-from std.List use [], ◌∷◌, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 
 abbrev pub Accepts : Value → Type 0
@@ -49,6 +49,9 @@ ${schedule.map((a,i)=>guarded.has(a[0])?applyEvidence(a,schedule.slice(0,i)):"")
 
 abbrev pub Delivered : Value → Value → Type 0
 Delivered = Delivers world searchFor intent
+
+abbrev pub Observed : Value → Value → List Value → Type 0
+Observed = Joint world searchFor intent
 
 abbrev pub Processed : Value → Value → ℕ → Type 0
 Processed input result code = ((code ≡ 0) × Delivers world searchFor intent input result)
@@ -67,13 +70,14 @@ permission = (reflects scheduled).0 refl
 pub certify : (${names.join(" ")} : Value) →
     Accepts v0 →
     ${clauses.map(clause => clause + " →").join("\n    ")}
-    Delivers world searchFor intent v0 v${output}
+    Observed v0 v${output} ${list(exports.map(i=>"v"+i))}
 certify ${names.join(" ")} accepted ${proofs.join(" ")} =
     let s : State = ${state} in
     let actual = weaken world (scheduled ++ searchFor.domain)
         ((extract (selected world searchFor intent) refl).graph ++ searchFor.domain)
         refl s ${conjunction(proofs)} in
-    deliver world searchFor intent refl refl refl refl v0 v${output} (s, actual, refl, refl)`;
+    observe world searchFor intent refl refl refl refl v0 v${output} ${list(exports.map(i=>"v"+i))}
+        (s, actual, refl, refl) refl`;
 }
 
 function wrapper(name, guarded) {
@@ -130,16 +134,36 @@ ${checks.join("\n")}
 }`;
 }
 
-function assemble(schedule, output) {
+function assemble(schedule, output, exports) {
     const steps = schedule.map(([,,[out,...ins]]) =>
         `    let v${out} = wire_${out}(${ins.map(i => "&v"+i).join(", ")});`);
+    const refs=exports.map((_,i)=>"x"+i);
     return `#[total]
+fn project(${refs.map(x=>x+": &Vec<u8>").join(", ")}) -> Vec<Vec<u8>>
+    ensures { result ≡ ${list(refs.map(x=>x+".now"))} }
+{
+    let mut exported: Vec<Vec<u8>> = Vec::new();
+${refs.map(x=>"    exported.push("+x+".clone());").join("\n")}
+    exported
+}
+
+#[total]
+pub fn observe(v0: Vec<u8>) -> (Vec<u8>, Vec<Vec<u8>>)
+    requires { Accepts v0 }
+    ensures { Observed v0 result.0 result.1 }
+{
+${steps.join("\n")}
+    let exported = project(${exports.map(i=>"&v"+i).join(", ")});
+    (v${output}, exported)
+}
+
+#[total]
 pub fn assemble(v0: Vec<u8>) -> Vec<u8>
     requires { Accepts v0 }
     ensures { Delivered v0 result }
 {
-${steps.join("\n")}
-    v${output}
+    let (result, _) = observe(v0);
+    result
 }`;
 }
 
@@ -148,21 +172,21 @@ function proofs(schedule, guarded) {
     const laws = schedule.map(([,,[i]]) => `known.wire_${i}-v${i}.ensures.value`);
     const requirements = schedule.map(([name,,[wire]], i) => {
         if (!guarded.has(name)) return "";
-        const goal = `assemble-wire_${wire}-v${wire}-requires`;
+        const goal = `observe-wire_${wire}-v${wire}-requires`;
         const args = [...values.slice(0,i+1),"known.requires",...laws.slice(0,i)].join(" ");
         return `pub ${goal} : needs.${goal}-goal
 ${goal} known = Run.provide${wire} ${args}`;
     });
     return `${requirements.join("\n")}
-pub assemble-returns : needs.assemble-returns-goal
-assemble-returns known = Run.certify ${[...values,"known.requires", ...laws].join(" ")}`;
+pub observe-returns : needs.observe-returns-goal
+observe-returns known = rw known.project-exported.ensures.value (Run.certify ${[...values,"known.requires", ...laws].join(" ")})`;
 }
 
 export function link(work, dest, plan, output) {
     const {schedule} = plan;
     const {files, executable, validators} = work.library;
     const guarded = new Set(executable.filter(n=>files[n].requires));
-    work.module("Run", certificate(schedule, output, guarded, work.boundary));
+    work.module("Run", certificate(schedule, output, guarded, work.boundary, work.observe));
     const entry = join(dest, "evolve");
     mkdirSync(join(entry, "src"), {recursive:true});
     mkdirSync(join(entry, "proofs"));
@@ -171,7 +195,7 @@ export function link(work, dest, plan, output) {
     for (const n of validators) save(join(entry, "src/test_" + n + ".rt"), files[n].accept);
     save(join(entry, "src/lib.rt"), [text("framework/toolchain/lib.rt"),
         ...validators.map(decision),boundary(work.domain),
-        ...executable.map(n=>wrapper(n,guarded.has(n))), ...schedule.map(a=>call(a,guarded.has(a[0]))), assemble(schedule,output)].join("\n\n") + "\n");
+        ...executable.map(n=>wrapper(n,guarded.has(n))), ...schedule.map(a=>call(a,guarded.has(a[0]))), assemble(schedule,output,work.observe)].join("\n\n") + "\n");
     const modules = (names, kind, prefix) => {
         const base = join(entry, "proofs", prefix);
         mkdirSync(base, {recursive:true});
