@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Cut use same-values
-from Rattle.laws.specs.Match use concatMap, keep
+from Rattle.laws.specs.Match use keep
 from Rattle.laws.specs.Model use All, Graph, Nums, State, Value, World, member
 from Rattle.laws.specs.Select use Plan, Request, Search, combinations, complete, realize
 from native.Bool use eqb
@@ -22,9 +22,6 @@ family w q intent =
     keep (λ plan. intent.accepts (map (λ s. s.choice.p) plan.steps))
       (combinations w q intent.actions)
 
-abbrev pub builds : (w : World) (q : Search w) → Intent → List (Plan w q)
-builds w q intent = concatMap (realize w q intent.depth) (family w q intent)
-
 abbrev pub head {ℓ} : {A : Type ℓ} → List A → Option A
 head [] = none
 head (x ∷ _) = some x
@@ -38,7 +35,7 @@ extract none h = absurd (false≢true h)
 extract (some a) _ = a
 
 abbrev pub selected : (w : World) (q : Search w) → Intent → Option (Plan w q)
-selected w q intent = head (builds w q intent)
+selected w q intent = realize w q intent.depth (family w q intent)
 
 abbrev pub Observes : World → Graph → ℕ → Value → Value → Type 0
 Observes w g out input result = (s : State) × All w s g × (s 0 ≡ input) × (s out ≡ result)

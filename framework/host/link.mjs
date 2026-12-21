@@ -33,6 +33,7 @@ from Rattle.evolve.specs.Catalog use world, library
 from Rattle.laws.specs.Model use Value, State, Graph, atom, All
 from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Input use local, justify, schedule
+from Rattle.laws.specs.Coverage use realized
 ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join("\n")}
 from Rattle.evolve.specs.Session use searchFor, intent
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
@@ -91,7 +92,7 @@ certify ${names.join(" ")} accepted ${proofs.join(" ")} =
     let actual = weaken world (scheduled ++ searchFor.domain)
         ((extract (selected world searchFor intent) refl).graph ++ searchFor.domain)
         refl s ${conjunction(proofs)} in
-    observe world searchFor intent refl refl refl refl v0 v${output} ${list(exports.map((i) => "v" + i))}
+    observe world searchFor intent refl (realized world searchFor intent refl) refl refl v0 v${output} ${list(exports.map((i) => "v" + i))}
         (s, actual, refl, refl) refl`;
 }
 

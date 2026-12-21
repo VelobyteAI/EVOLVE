@@ -2,15 +2,15 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.laws.specs.Index use Filter
 from Rattle.laws.specs.Logic use Bindings, read
 from Rattle.laws.specs.Match use
-    Instance, Match, candidates, concatMap, exact, fit, indexed, keep, matches, product, singleton
+    Instance, Match, candidates, concatMap, exact, first, fit, indexed, keep, matches, product, singleton
 from Rattle.laws.specs.Model use Atom, Domain, Entry, Graph, Nums, Pattern, Sound, Verified, World
-from Rattle.laws.specs.Release use Intent, builds, family, head, present, selected
+from Rattle.laws.specs.Release use Intent, extract, family, head, present, selected
 from Rattle.laws.specs.Select use
     Opportunity, Plan, Request, Search, admissible, advance, any, combinations, complete, discover,
-    initial, inspect, propose, realize, replay, scan
+    initial, inspect, layer, propose, realize, replay, scan
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -188,24 +188,24 @@ Reaches w q (suc n) src =
         × (o.selected ≡ some step)
         × Reaches w q n step)
 
-pub lowered : (w : World) (q : Search w) (n : ℕ) (src : Plan w q)
-    → Reaches w q n src
-    → (dst : Plan w q) × In dst (realize w q n src)
-lowered w q zero src ok = (src, rw ok (inl refl))
-lowered w q (suc n) src ok =
-    let split : (complete w q src ≡ true) ⊎ (complete w q src ≡ false) = grind_qf in
-    elim split [
-      | inl done ↦ (src, rw done (inl refl))
-      | inr need ↦ elim ok [
-        | inl done ↦ absurd grind_qf
-        | inr path ↦
-            let result = lowered w q n path.1 path.4 in
-            (result.0,
-              rw need (
-                enter (realize w q n) (advance w q src any) path.1 result.0
-                  (selectable w q src any path.0 path.1 path.2 path.3) result.1))
-      ]
-    ]
+pub succeeds : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
+    → In x xs → test x ≡ true → present (first test xs) ≡ true
+succeeds test [] x found ok = absurd found
+succeeds test (a ∷ xs) x found ok = elim found [
+  | inl here ↦ rw (sym (ap test here) ∙ ok) refl
+  | inr later ↦ grind_qf (succeeds test xs x later ok)
+]
+
+pub lowered : (w : World) (q : Search w) (n : ℕ) (xs : List (Plan w q)) (src : Plan w q)
+    → In src xs → Reaches w q n src → present (realize w q n xs) ≡ true
+lowered w q zero xs src here ok = succeeds (complete w q) xs src here ok
+lowered w q (suc n) xs src here ok = elim ok [
+  | inl done ↦ grind_qf (succeeds (complete w q) xs src here done)
+  | inr path ↦
+      let next = enter (λ p. advance w q p any) xs src path.1 here
+        (selectable w q src any path.0 path.1 path.2 path.3) in
+      grind_qf (lowered w q n (layer w q xs) path.1 next path.4)
+]
 
 pub defaultExists : (w : World) (q : Search w) (i : Intent) (p : Plan w q)
     → admissible w q ≡ true
@@ -219,6 +219,60 @@ defaultExists w q i p validGraph path allowed reaches =
     let choice =
       kept (λ t. i.accepts (map (λ s. s.choice.p) t.steps)) (combinations w q i.actions) p member
         allowed in
-    let result = lowered w q i.depth p reaches in
-    found (builds w q i) result.0
-      (enter (realize w q i.depth) (family w q i) p result.0 choice result.1)
+    lowered w q i.depth (family w q i) p choice reaches
+
+pub passing : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
+    → first test xs ≡ some x → In x xs × (test x ≡ true)
+passing test [] x h = absurd grind_qf
+passing test (a ∷ xs) x h =
+    let cases : (test a ≡ true) ⊎ (test a ≡ false) = grind_qf in
+    elim cases [
+      | inl hit ↦ (inl grind_qf, grind_qf)
+      | inr miss ↦ let t = passing test xs x grind_qf in (inr t.0, t.1)
+    ]
+
+fromStep : {A : Type 0} (x : A) (o : Option A) → In x (singleton o) → o ≡ some x
+fromStep x none impossible = absurd impossible
+fromStep x (some y) found = elim found [ inl eq ↦ grind_qf | inr bot ↦ absurd bot ]
+
+predecessor : (w : World) (q : Search w) (src next : Plan w q) → In next (advance w q src any)
+    → (o : Opportunity w q) × In o (discover w q src any) × (o.selected ≡ some next)
+predecessor w q src next here =
+    let prior = exit (λ o. singleton o.selected) (discover w q src any) next here in
+    (prior.0, prior.1, fromStep next prior.0.selected prior.2)
+
+pub origin : (w : World) (q : Search w) (n : ℕ) (xs : List (Plan w q)) (dest : Plan w q)
+    → realize w q n xs ≡ some dest
+    → (complete w q dest ≡ true) × ((src : Plan w q) × In src xs × Reaches w q n src)
+origin w q zero xs dest chosen =
+    let found = passing (complete w q) xs dest chosen in
+    (found.1, (dest, found.0, found.1))
+origin w q (suc n) xs dest chosen =
+    let cases : (first (complete w q) xs ≡ some dest)
+        ⊎ (realize w q n (layer w q xs) ≡ some dest) = grind_qf in
+    elim cases [
+      | inl hit ↦ let found = passing (complete w q) xs dest hit in
+          (found.1, (dest, found.0, inl found.1))
+      | inr later ↦
+          let result = origin w q n (layer w q xs) dest later in
+          let middle = result.1 in
+          let parent = exit (λ p. advance w q p any) xs middle.0 middle.1 in
+          let edge = predecessor w q parent.0 middle.0 parent.2 in
+          (result.0, (parent.0, parent.1, inr (edge.0, middle.0, edge.1, edge.2, middle.2)))
+    ]
+
+picked : {A : Type 0} (o : Option A) (ok : present o ≡ true) → o ≡ some (extract o ok)
+picked none h = absurd grind_qf
+picked (some x) h = refl
+
+pub realized : (w : World) (q : Search w) (i : Intent) (ok : present (selected w q i) ≡ true)
+    → complete w q (extract (selected w q i) ok) ≡ true
+realized w q i ok =
+    (origin w q i.depth (family w q i) (extract (selected w q i) ok) (picked (selected w q i) ok)).0
+
+pub supported : (w : World) (q : Search w) (i : Intent) →
+    (present (selected w q i) ≡ true) ↔
+      ((src : Plan w q) × In src (family w q i) × Reaches w q i.depth src)
+supported w q i =
+    (λ ok. (origin w q i.depth (family w q i) (extract (selected w q i) ok) (picked (selected w q i) ok)).1,
+      λ h. lowered w q i.depth (family w q i) h.0 h.1 h.2)

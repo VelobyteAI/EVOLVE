@@ -119,7 +119,7 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     goals = [],
     hints = [],
     rounds = 16,
-    depth = 4,
+    depth,
   } = input;
   const restrictSteps = input.restrictSteps ?? steps.length;
   const constraints = input.constraints ?? [];
@@ -174,7 +174,7 @@ use Rattle.laws.specs.Index as Index
 ${table ? "from std.Path use refl" : ""}
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Select use Search
+from Rattle.laws.specs.Select use Search, automatic
 from Rattle.laws.specs.Assignments use specialize, prefix
 from Rattle.laws.specs.Release use Intent
 from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose
@@ -212,7 +212,7 @@ request = record {
     actions = ${list(steps.map(request))};
     accepts = λ ps. ${accepts};
     ask = ${request(ask)}; goals = ${graph(relations(work, goals))};
-    outputWire = ${nat(output)}; depth = ${nat(depth)}
+    outputWire = ${nat(output)}; depth = ${depth === undefined ? "automatic searchFor" : nat(depth)}
 }
 
 abbrev pub intent : Intent

@@ -51,7 +51,7 @@ output defaults to wire one. Logical goals can also have no wires.
 | `goals` | Ask for the status and possible sufficient premises of each relation. |
 | `hints` | Additional candidates for open or inferred parameters. |
 | `parameters` | Optional exact vector for each requested step, including empty vectors. |
-| `rounds`, `depth` | Maximum closure sweeps and additional default realization steps. Defaults are 16 and 4. |
+| `rounds`, `depth` | Maximum closure sweeps and additional default realization steps. Defaults are 16 sweeps and (root size + 1) times (rule count + 1) steps. The response includes both bounds. |
 | `restrictSteps` | Length of the step prefix seen by the local joint restriction. A pin uses this to keep automatic completions outside the original restriction. |
 
 Numbers are nonnegative integers. Use decimal strings for values above
@@ -79,8 +79,9 @@ including when a sample for an open slot is missing.
 `possible` runs the same query with all declared grants hypothetically
 available. The result is marked as hypothetical. It issues no executable.
 `diagnose` asks for a complete default or reports the unresolved frontier,
-including an explicit depth limit. Exhaustion of a finite set of tried
-values says nothing about other domains or future proofs.
+including an explicit depth limit. `exhausted` refers to the current
+grants, supplied candidate values and evidence rounds. Exhaustion of that
+finite search says nothing about other domains, limits or future proofs.
 
 ```sh
 for variant in before after

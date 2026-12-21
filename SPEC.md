@@ -146,7 +146,7 @@ replay and release. There is no score or performance strategy in selection.
 | `Enumeration.closed` | At a reported fixed point, enabled and authorized grounded conclusions in scope are already covered. |
 | `Coverage.selectable` and `replayed` | Selected opportunities and paths through them occur in advancement and replay. |
 | [Assignments.respects](framework/kernel/Assignments.antt) | A plan in a specialized family has exactly the supplied vectors and satisfies the original joint predicate. |
-| `Coverage.defaultExists` | Given an admissible root, a path meeting the requested actions and joint restriction, and a `Reaches` witness within the depth bound, selection succeeds. |
+| `Coverage.supported` and `Coverage.realized` | Selection succeeds exactly when an allowed starting plan can be completed through discovered changes within the depth bound. The resulting plan is complete. |
 
 [Relation.answers](framework/kernel/Relation.antt) checks the unifier in both
 directions. Fix any two total assignments to the numerical and wire variables.
@@ -196,9 +196,10 @@ proposition. The generated `Run.permission` proves that proposition for the
 concrete schedule. A schedule obligation about physical resources still
 needs a faithful model of those resources.
 
-[Release](framework/kernel/Release.antt) picks the first complete result in
-the order of replay and bounded realization. When the current plan is
-complete it stops extending that branch. `Delivers` connects an accepted
+[Release](framework/kernel/Release.antt) checks the whole frontier of
+allowed replays for a complete result before exploring one more layer.
+An earlier cyclic branch cannot preempt a shallower complete result.
+The generated certificate uses `Coverage.realized`. `Delivers` connects an accepted
 input and result to both the selected and original graphs. `Joint` additionally
 relates the ordered exports in the same two witnessing states, including
 repeated observations. The [linker](framework/host/link.mjs) emits a

@@ -127,7 +127,7 @@ export function implications(work) {
 }
 
 export function describe(work, scope = "page") {
-  const [valid, finite, alternatives, failed, shape, rejectedInputs] = read(work, "Session", scope);
+  const [valid, finite, alternatives, failed, shape, rejectedInputs, depth, rounds, hints] = read(work, "Session", scope);
   const blocked = failed.map(([prefix, restriction, options]) => ({
     prefix: plan(prefix),
     restriction,
@@ -135,6 +135,7 @@ export function describe(work, scope = "page") {
   }));
   return {
     scope: scope === "page" ? "current-grants" : "hypothetical-all-grants",
+    limits: { depth, rounds, hints },
     valid,
     finite,
     blocked,
@@ -158,6 +159,7 @@ export function diagnose(work) {
   }));
   return {
     status: !query.valid ? "invalid" : frontier.some((p) => p.limit) ? "depth-limit" : "unresolved",
+    exhausted: query.valid && query.finite && frontier.every((p) => !p.limit),
     query, frontier,
   };
 }
