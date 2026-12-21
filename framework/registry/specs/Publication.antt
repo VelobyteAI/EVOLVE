@@ -1,0 +1,252 @@
+from Rattle.registry.specs use
+    Key, Store, Entry, Evidence, List, [], ◌∷◌, Has, Option, some, none, ℕ, ◌<◌, ◌≤◌, ◌+◌,
+    Bool, true, false, ◌≡◌, sym, subst, refl, ap, ◌∙◌, some_inj, some-ne-none, inl, inr,
+    QuerySpec, QueryItem, status_for, length, ◌++◌
+from Rattle.registry.specs.Wire use
+    Record, rec_entry, records_store, encode_entries, encode_request, encode_query_items,
+    ValidRequest, req_admit, req_query, req_bind, Processed, length-append, encode_record,
+    encode_entry, encode_entry-length, encode_records, encode_records-append,
+    ValidRecords, ValidEntry, rec_evidence, ValidEvidence, encode_evidence-length
+from Rattle.registry.specs.Realization use
+    History, World, Reviewed, Supported, immediate, genesis
+from Rattle.registry.specs.Continuity use published, decoded
+from Rattle.registry.specs.Capacity use Readable, accessible
+from native.Nat use lt_of_lt_of_le
+
+pub record Subject : Type 0 where
+  pub repository : Key
+  pub audience : Key
+  pub request : Key
+  pub base : Key
+  pub head : Key
+  pub tree : Key
+  pub submission : Key
+  pub policy : Key
+  pub recipe : Key
+  pub run : Key
+  pub attempt : Key
+  pub origin : ℕ
+
+pub record Ticket : Type 0 where
+  pub nonce : Key
+  pub subject : Subject
+  pub issued : ℕ
+  pub expiry : ℕ
+
+pub record Result : Type 0 where
+  pub ticket : Ticket
+  pub receipt : Key
+  pub observations : Key
+  pub member : Entry
+  pub goal : Key
+  pub began : ℕ
+  pub ended : ℕ
+
+pub record Delivery : Type 0 where
+  pub result : Result
+  pub verification : Key
+  pub inspection : Key
+
+pub data Role : Type 0 where
+  check : Role
+  scan : Role
+
+pub record Passing : Type 0 where
+  pub result : Result
+  pub role : Role
+  pub coverage : Key
+  pub signer : Key
+  pub started : ℕ
+  pub completed : ℕ
+
+pub record Event : Type 0 where
+  pub delivery : Delivery
+  pub revision : Key
+  pub time : ℕ
+
+abbrev pub Log : Type 0
+Log = List Event
+
+abbrev pub event : Delivery → Key → ℕ → Event
+event d hash t = record { delivery = d; revision = hash; time = t }
+
+abbrev pub nonce : Event → Key
+nonce e = e.delivery.result.ticket.nonce
+
+abbrev pub rows : Log → List Record
+rows [] = []
+rows (d ∷ ds) = rec_entry d.delivery.result.member ∷ rows ds
+
+abbrev pub view : Log → Store
+view ds = records_store (rows ds)
+
+abbrev pub Spent : Key → Log → Type 0
+Spent n ds = (x : Event) × Has x ds × (nonce x ≡ n)
+
+pub record Installation : Type 1 where
+  pub issue : Key → Option Ticket
+  pub current : Key → Key → Log → ℕ → Option Ticket
+  pub first : Key → Key → Key → ℕ
+  pub signer : Key → Key
+  pub extend : Key → Key → Option Key
+  pub assess : Key → Key → Option (Store × Result)
+  pub committed : Key → Option (Key × Key × ℕ)
+  pub author : Subject → Key
+  pub verified : Key → Option Passing
+  pub requires : Role → Result → Key
+  pub active : Role → Subject → Key → ℕ → Type 0
+  pub complete : Result → Type 0
+  pub cap : ℕ
+  pub input : ℕ
+
+abbrev pub origin : Installation → Subject → ℕ
+origin p s = p.first s.repository s.request s.head
+
+abbrev pub live : Installation → Subject → Log → ℕ → Option Ticket
+live p s = p.current s.repository s.request
+
+pub record Endorsed (p : Installation) (r : Result) (role : Role) (raw : Key) (now : ℕ) : Type 0 where
+  pub key : Key
+  pub began : ℕ
+  pub finished : ℕ
+  pub signature : p.verified raw ≡ some (record {
+      result = r; role = role; coverage = p.requires role r; signer = key; started = began; completed = finished })
+  pub independent : p.signer key ≡ p.author r.ticket.subject → ⊥
+  pub trusted : p.active role r.ticket.subject key finished
+  pub live : p.active role r.ticket.subject key now
+  pub timely : r.ticket.issued ≤ began × began ≤ finished × finished ≤ now
+
+pub record Publish (w : World) (p : Installation) (ds : Log) (d : Delivery) (hash : Key) (now : ℕ) : Type 0 where
+  pub issued : p.issue d.result.ticket.nonce ≡ some d.result.ticket
+  pub fresh : Spent d.result.ticket.nonce ds → ⊥
+  pub current : live p d.result.ticket.subject ds now ≡ some d.result.ticket
+  pub anchored : d.result.ticket.subject.origin ≡ origin p d.result.ticket.subject
+  pub additive : p.extend d.result.ticket.subject.base d.result.ticket.subject.submission ≡
+      some d.result.ticket.subject.tree
+  pub revision : p.committed hash ≡ some (d.result.ticket.subject.base, d.result.ticket.subject.tree, now)
+  pub started : d.result.ticket.subject.origin ≤ d.result.ticket.issued
+  pub expires : now < d.result.ticket.expiry
+  pub budget : d.result.ticket.expiry ≤ d.result.ticket.subject.origin + 600
+  pub proof : Endorsed p d.result check d.verification now
+  pub inspection : Endorsed p d.result scan d.inspection now
+  pub separate : p.signer proof.key ≡ p.signer inspection.key → ⊥
+  pub assessed : p.assess d.result.receipt d.result.observations ≡ some (view ds, d.result)
+  pub duration : proof.began ≤ d.result.began × d.result.began ≤ d.result.ended ×
+      d.result.ended ≤ proof.finished × d.result.ended ≤ inspection.finished
+  pub recovery : p.complete d.result
+  pub reviewed : Reviewed w (view ds) d.result.member (some d.result.member)
+  pub gain : (reviewed.0 refl).1.0 ≡ d.result.goal
+  pub wellformed : ValidRequest (req_admit d.result.member (some d.result.member) (rows ds))
+  pub committed : (status : ℕ) × Processed
+      (encode_request (req_admit d.result.member (some d.result.member) (rows ds)))
+      (1 ∷ encode_entries (view (event d hash now ∷ ds))) status
+  pub request_fit : length (encode_request (req_admit d.result.member (some d.result.member) (rows ds))) ≤ p.input
+  pub response_fit : length (1 ∷ encode_entries (view (event d hash now ∷ ds))) ≤ p.cap
+  pub query_fit : length (encode_request (req_query d.result.member.law (rows (event d hash now ∷ ds)))) ≤ p.input
+  pub requested : ValidRequest (req_query d.result.member.law (rows (event d hash now ∷ ds)))
+  pub readable : (out : Key) × (code : ℕ) ×
+      Processed (encode_request (req_query d.result.member.law (rows (event d hash now ∷ ds)))) out code ×
+      (length out ≤ p.cap)
+
+pub data Ledger (w : World) (p : Installation) : Log → Type 0 where
+  start : Ledger w p []
+  append : {ds : Log} (d : Delivery) (hash : Key) (now : ℕ) → Ledger w p ds →
+      Publish w p ds d hash now → Ledger w p (event d hash now ∷ ds)
+
+pub safe : (w : World) (p : Installation) (ds : Log) →
+    Ledger w p ds → History w (view ds) × Readable p.cap (view ds)
+safe _ _ _ start = (genesis, λ _. omega)
+safe w p _ (append {ds} d hash now prior h) =
+    let old = safe w p ds prior in
+    let e = d.result.member in
+    let r = published w e (some e) (rows ds) (rows (event d hash now ∷ ds)) h.committed.0 old.0 h.reviewed
+        h.wellformed h.requested.1 h.committed.1 in
+    let q = decoded (req_query e.law (rows (event d hash now ∷ ds))) h.readable.0 h.readable.1
+        h.requested h.readable.2 in
+    let fit = subst (λ bs. length bs ≤ p.cap) q.1.2 h.readable.3 in
+    (r.2, (accessible p.cap (view ds) e (view (event d hash now ∷ ds)) (some e) _ q.1.0
+       old.1 r.1 q.1.1 fit).0)
+
+pub data Decision (w : World) (p : Installation) (ds : Log) (d : Delivery) (now : ℕ) :
+    Log → Event → Bool → Type 0 where
+  write : {hash : Key} → Publish w p ds d hash now →
+      Decision w p ds d now (event d hash now ∷ ds) (event d hash now) true
+  prior : {x : Event} → Has x ds → x.delivery ≡ d → Decision w p ds d now ds x false
+
+mod _ (w : World) (p : Installation) (ds : Log) (d : Delivery) (now : ℕ) where
+  pub one-use : (next : Log) (x : Event) → Spent d.result.ticket.nonce ds → Decision w p ds d now next x true → ⊥
+  one-use _ _ used (write h) = h.fresh used
+
+  pub retry : (next : Log) (x : Event) → Decision w p ds d now next x false → (next ≡ ds) × Has x ds × (x.delivery ≡ d)
+  retry _ _ (prior found eq) = (refl, found, eq)
+
+  pub step : (next : Log) (x : Event) (changed : Bool) → Ledger w p ds →
+      Decision w p ds d now next x changed → Ledger w p next × Spent d.result.ticket.nonce next
+  step _ x _ old (prior found eq) = (old, (x, found, ap (λ b. b.result.ticket.nonce) eq))
+  step _ _ _ old (write {hash} h) = (append d hash now old h, (event d hash now, inl refl, refl))
+
+  pub authorized : (next : Log) (x : Event) → Decision w p ds d now next x true →
+      (live p d.result.ticket.subject ds now ≡ some d.result.ticket) ×
+      (now < origin p d.result.ticket.subject + 600) ×
+      (d.verification ≡ d.inspection → ⊥) ×
+      (p.verified d.verification ≡ none → ⊥) × (p.verified d.inspection ≡ none → ⊥)
+  authorized _ _ (write h) =
+      (h.current, subst (λ a. now < a + 600) h.anchored (lt_of_lt_of_le h.expires h.budget),
+       λ eq. h.separate (ap (λ x. p.signer x.signer) (some_inj.0
+         (sym h.proof.signature ∙ ap p.verified eq ∙ h.inspection.signature))),
+       λ none. some-ne-none _ (sym h.proof.signature ∙ none),
+       λ none. some-ne-none _ (sym h.inspection.signature ∙ none))
+
+  pub added : (next : Log) (x : Event) → Ledger w p ds → Decision w p ds d now next x true →
+      (Supported w (view next) d.result.goal × (Supported w (view ds) d.result.goal → ⊥)) ×
+      ((facts : List Evidence) (page : List QueryItem) → QuerySpec (view next) d.result.member.law facts page →
+       Has (record { entry = d.result.member; availability = status_for facts d.result.member }) page)
+  added _ _ old (write {hash} h) =
+      let e = d.result.member in
+      let r = published w e (some e) (rows ds) (rows (event d hash now ∷ ds)) h.committed.0
+          (safe w p ds old).0 h.reviewed h.wellformed h.requested.1 h.committed.1 in
+      let q = h.reviewed.0 refl in
+      let gained = subst (λ g. Supported w (view (event d hash now ∷ ds)) g × (Supported w (view ds) g → ⊥)) h.gain
+          ((e, inl refl, q.0, q.1.1, q.1.2 q.0), q.1.3) in
+      (gained, λ facts page. immediate (view ds) e (some e) (view (event d hash now ∷ ds)) facts page r.1)
+
+pub retained-use : (w : World) (p : Installation) (ds : Log) (d : Delivery)
+    (now : ℕ) (next : Log) (x : Event) (changed : Bool) (n : Key) →
+    Decision w p ds d now next x changed → Spent n ds → Spent n next
+retained-use _ _ _ _ _ _ _ _ _ (prior _ _) used = used
+retained-use _ _ _ _ _ _ _ _ _ (write _) used = (used.0, inr used.1, used.2)
+
+record-cost : (ds : Log) → ValidRecords (rows ds) →
+    length (encode_records (rows ds)) ≤ length (encode_entries (view ds)) + length (encode_entries (view ds))
+record-cost [] _ = omega
+record-cost (d ∷ ds) ok =
+    let e = d.delivery.result.member in
+    let n = encode_entry-length e ok.0 in
+    let old = record-cost ds ok.1 in
+    let left = length-append (encode_record (rec_entry e)) (encode_records (rows ds)) in
+    let right = length-append (encode_entry e) (encode_entries (view ds)) in
+    omega only (n, old, left, right)
+
+pub bind-capacity : (ds : Log) (cap input : ℕ) (e : Entry) (extra : List Record) →
+    ValidRecords (rows ds) → ValidEntry e → length (encode_entries (view ds)) ≤ cap →
+    cap + cap + 193 + length (encode_records extra) ≤ input →
+    (length (encode_request (req_query e.law (rows ds ++ extra))) ≤ input) ×
+    (length (encode_request (req_bind e.law e (rows ds ++ extra))) ≤ input)
+bind-capacity ds cap input e extra legal valid upper space =
+    let count = record-cost ds legal in
+    let rs = encode_records (rows ds ++ extra) in
+    let ext = ap length (encode_records-append (rows ds) extra) ∙
+        length-append (encode_records (rows ds)) (encode_records extra) in
+    let size = encode_entry-length e valid in
+    let q = length-append e.law rs in
+    let b = length-append e.law (encode_entry e ++ rs) in
+    let t = length-append (encode_entry e) rs in
+    (omega only (valid.1, count, upper, space, q, ext),
+     omega only (valid.1, count, upper, space, size, t, b, ext))
+
+pub operator-space : (ev : Evidence) → ValidEvidence ev →
+    4194304 + 4194304 + 193 + length (encode_records [ rec_evidence ev ]) ≤ 16777216
+operator-space ev valid =
+    let n = encode_evidence-length ev valid in
+    let unit = length-append (encode_record (rec_evidence ev)) [] in
+    omega only (n, unit)

@@ -59,3 +59,24 @@ The host owns process creation, the actual descriptor identity, the current
 permission lease and the I/O deadline. The operator must supply a valid
 snapshot and current facts. An untrusted table of entries alone is
 insufficient to authorize execution.
+
+## Check a publication against the registry
+
+The [registry publication theorem](framework/registry/specs/Publication.antt)
+connects a release decision to the ordinary register and query operations.
+The protected installation resolves the signed receipt and raw observations
+to one ticket, prior snapshot, entry and gain. It reconstructs the candidate
+tree by applying only the submitted package to the approved base. The
+current ticket must still match when the update commits. The clock starts
+at the first verification of the PR revision and survives retries.
+
+Treat the verifier and scanner as independent issuers. Verify each statement
+against the installation's current trust configuration and the configuration
+at signing. Confirm that the evidence is complete and recoverable. Run the
+prospective query with the proposed snapshot, enforcing the input and output
+limits before the update. Retain the original result on duplicate delivery.
+
+These theorems assume trustworthy clocks, signature verification, truthful
+observations and a serialized durable update of the protected revision and
+its receipt. The comparator alone cannot supply those guarantees. Keep
+publication disabled unless the host enforces all of them.
