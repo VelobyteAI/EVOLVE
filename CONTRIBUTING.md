@@ -39,7 +39,8 @@ under `library/`. No edits to a registration list are needed.
 ## Define the package
 
 Use a name matching `[A-Z][A-Za-z0-9]{0,47}`. Keys are stable across sorted
-inventories. Use named imports from `Rattle.evolve.specs.Keys`. The generator
+inventories. Use named imports from `Rattle.evolve.specs.Keys` in rules. Operation
+definitions and call preconditions use `Rattle.laws.specs.Symbols`. The generator
 maps a package named `Example` to the following modules and entry points.
 
 | File | Contract |
@@ -60,6 +61,15 @@ The exact declarations live in [Model](framework/kernel/Model.antt) and
 operation sees `[result, input0, input1, …]`. A property of another law
 can have an empty wire list. Specify how the law handles every input shape.
 Do not assume the parameter enumerator enforces a guard inside a proof.
+
+The kernel, operation definitions and preconditions are in
+`Rattle.laws.specs`. The world is exported by `Meanings`. Each executable
+package has its own crate `unit_Example`, with `laws` as its only project
+dependency. For example, see the [index invariant](library/Postings/invariants.antt).
+Build cross-package computations as graphs. Only the assembly has access
+to the selected units. The rule, proof and admission modules are in
+`Rattle.evolve.specs`, which re-exports the world through `Catalog`.
+The independent AnTT project uses exactly these module names.
 
 A simple rule can use `implies` or `replace`. A template has a literal or
 variable head, argument expressions and local wire numbers. `var 0` in

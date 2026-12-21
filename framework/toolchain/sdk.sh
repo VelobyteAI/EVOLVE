@@ -132,7 +132,7 @@ compile_lib() {
   run_step bodies --crate-name "$crate" --threads 1 --output "$out.rtb" "${std_imports[@]}" "${dep_ifaces[@]}" "${std_codegen[@]}" "${dep_codegen[@]}" --export-output "$out.rtg" "$src"
   run_step codegen-interface --crate-name "$crate" --threads 1 --output "$out.rtc" "${std_imports[@]}" "${dep_ifaces[@]}" "${std_codegen[@]}" "${dep_codegen[@]}" "$src"
   run_step contracts --crate-name "$crate" --threads 1 --library-crates "$lib_crates" --output "$out.contracts" "${theorem_common[@]}" "${dep_ifaces[@]}" "${std_codegen[@]}" "${dep_codegen[@]}" "${dep_contracts[@]}" "${specs[@]}" "$src"
-  run_step theorem --crate-name "$crate" --threads 12 --library-crates "$lib_crates" --output "$out.theorem" "${theorem_common[@]}" "${dep_ifaces[@]}" "${std_codegen[@]}" "${dep_codegen[@]}" "${dep_contracts[@]}" --contracts "$out.contracts" "${proofs[@]}" "$src"
+  run_step theorem --crate-name "$crate" --threads 6 --library-crates "$lib_crates" --output "$out.theorem" "${theorem_common[@]}" "${dep_ifaces[@]}" "${std_codegen[@]}" "${dep_codegen[@]}" "${dep_contracts[@]}" --contracts "$out.contracts" "${proofs[@]}" "$src"
 }
 
 run_verdict() {

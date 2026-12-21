@@ -28,6 +28,10 @@ test("an independent theorem unlocks existing calls, with forward and backward e
   const input = fixture("at-site");
   const blocked = open({ extra: base }).query(input);
   const known = shop.query(input);
+  const withProof = shop.index;
+  const prior = open({ extra: base }).index;
+  assert.deepEqual(withProof.receipt.crates, prior.receipt.crates);
+  assert.deepEqual(withProof.receipt.parts, prior.receipt.parts);
   for (const state of blocked.alternatives) {
     const changes = state.options.filter((x) => x.rule === "Pack");
     assert.equal(changes.length, 3);
@@ -98,6 +102,7 @@ test("joint selection, branching, locks, undo, restriction and Rattle execution"
   narrow.steps[2].lock = { 0: 2 };
   assert.deepEqual(pairs(narrow), [[16, 2]]);
   const image = shop.build(narrow, limit);
+  assert.deepEqual(Object.keys(image.receipt.crates), ["cli", "laws", "unit_Block", "unit_Compact"]);
   assert.deepEqual(image.receipt.key.plan.schedule, [
     ["Block", [16], [2, 0]],
     ["Compact", [2], [1, 2]],

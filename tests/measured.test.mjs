@@ -17,6 +17,6 @@ test("enforce paired observations, declared count, positive deltas and minimum g
   assert.equal(wins([100, 200, 300], [40]), false);
 });
 
-test("a forwarding wrapper cannot claim a speed gain for the identical native program", () => {
-  assert.throws(() => verify("tests/fixtures/measured"), /Identical executable|No gain/);
+test("a wrapper cannot reach into another implementation's private crate", () => {
+  assert.throws(() => verify("tests/fixtures/measured"), /native_Postings/);
 });

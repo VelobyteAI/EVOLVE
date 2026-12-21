@@ -23,7 +23,7 @@ function visit(directory) {
     if (directory === "framework/kernel") {
       requireThat(
         name.endsWith(".antt") &&
-          !/Rattle\.evolve\.specs\.(?:Op[A-Z]|Rule[A-Z]|Keys|Session|Catalog)/.test(s),
+          !/Rattle\.(?:evolve|laws)\.specs\.(?:Op[A-Z]|Rule[A-Z]|Symbols|Keys|Session|Catalog|Meanings)/.test(s),
         "The mathematical kernel must be independent of the installed vocabulary",
       );
     }

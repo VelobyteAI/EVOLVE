@@ -98,6 +98,7 @@ export function workspace(parent, library) {
   const root = join(parent, "logic");
   const src = join(root, "src");
   const specs = join(src, "evolve/specs");
+  const laws = join(src, "laws/specs");
   const lib = join(process.env.EVOLVE_SOURCE, "antt/lib");
   mkdirSync(specs, { recursive: true });
   save(
@@ -108,22 +109,24 @@ export function workspace(parent, library) {
       "native-extensions": ["nat"],
     }),
   );
-  save(join(src, "Lib.antt"), "pub mod evolve\n");
+  save(join(src, "Lib.antt"), "pub mod laws\npub mod evolve\n");
   save(join(src, "evolve/Lib.antt"), "pub mod specs\n");
-  cpSync("framework/kernel", specs, { recursive: true });
+  save(join(specs, "Lib.antt"), "");
+  cpSync("framework/kernel", laws, { recursive: true });
+  save(join(src, "laws/Lib.antt"), "pub mod specs\n");
   const { names, files, operations, rules } = library;
-  function module(name, source) {
-    save(join(specs, name + ".antt"), source);
-    writeFileSync(join(specs, "Lib.antt"), "pub mod " + name + "\n", { flag: "a" });
+  function module(name, source, directory = specs) {
+    save(join(directory, name + ".antt"), source);
+    writeFileSync(join(directory, "Lib.antt"), "pub mod " + name + "\n", { flag: "a" });
   }
-  module(
-    "Keys",
+  const keys = (items) =>
     "from Prim.Native.Nat use ℕ\n" +
-      names.map((name) => `abbrev pub ${name} : ℕ\n${name} = ${id(name)}\n`).join("\n"),
-  );
-  for (const n of operations) module("Op" + n, files[n].operation || files[n].property);
+    items.map((name) => `abbrev pub ${name} : ℕ\n${name} = ${id(name)}\n`).join("\n");
+  module("Keys", keys(names));
+  module("Symbols", keys(operations), laws);
+  for (const n of operations) module("Op" + n, files[n].operation || files[n].property, laws);
   const guarded = operations.filter((n) => files[n].requires);
-  for (const n of guarded) module("Pre" + n, files[n].requires);
+  for (const n of guarded) module("Pre" + n, files[n].requires, laws);
   for (const n of rules) module("Rule" + n, files[n].rule);
   const dispatch = (field, fallback) =>
     operations.reduceRight(
@@ -140,19 +143,18 @@ export function workspace(parent, library) {
         executable = ${!!files[n].body}; decidable = ${!!files[n].accept}; rights = Op${n}.rights
     }`,
   );
-  const modules = (ns) => ns.map((n) => `use Rattle.evolve.specs.${n} as ${n}`).join("\n");
+  const modules = (ns, crate = "evolve") => ns.map((n) => `use Rattle.${crate}.specs.${n} as ${n}`).join("\n");
+  const meanings = modules(operations.map((n) => "Op" + n), "laws");
   module(
-    "Catalog",
-    `from Rattle.evolve.specs.Model use World, Library, member
-from Rattle.evolve.specs.Hierarchy use Definitions, layer, apply
-from Rattle.evolve.specs.Network use high
+    "Meanings",
+    `from Rattle.laws.specs.Model use World, member
+from Rattle.laws.specs.Hierarchy use Definitions, layer, apply
+from Rattle.laws.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
 from std.Bool use cond, true, false
 from std.List use [], ◌∷◌
-${modules(operations.map((n) => "Op" + n))}
-${modules(guarded.map((n) => "Pre" + n))}
-${modules(rules.map((n) => "Rule" + n))}
+${meanings}
 
 abbrev pub definitions : Definitions
 definitions = record {
@@ -165,7 +167,17 @@ abbrev pub height : ℕ
 height = suc (high ${list(operations.map(rank))})
 
 abbrev pub world : World
-world = (layer definitions height).meaning
+world = (layer definitions height).meaning`, laws,
+  );
+  module(
+    "Catalog",
+    `pub from Rattle.laws.specs.Meanings use world, height, definitions
+from Rattle.laws.specs.Model use Library
+from std.Bool use true, false
+from std.List use [], ◌∷◌
+${meanings}
+${modules(guarded.map((n) => "Pre" + n), "laws")}
+${modules(rules.map((n) => "Rule" + n))}
 
 abbrev pub library : Library
 library = record { operations = ${list(ops)}; rules = ${list(entries)} }`,
@@ -173,9 +185,9 @@ library = record { operations = ${list(ops)}; rules = ${list(entries)} }`,
   for (const n of rules) module("Proof" + n, files[n].proof);
   module(
     "Tasks",
-    `from Rattle.evolve.specs.Index use tasks
+    `from Rattle.laws.specs.Index use tasks
 from Rattle.evolve.specs.Catalog use library
-from Rattle.evolve.specs.Report use Data, k, array, nums
+from Rattle.laws.specs.Report use Data, k, array, nums
 from std.List use [], ◌∷◌, map
 
 abbrev pub jobs : Data
@@ -183,9 +195,9 @@ jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`,
   );
   module(
     "Checked",
-    `from Rattle.evolve.specs.Model use Verified
+    `from Rattle.laws.specs.Model use Verified
 from Rattle.evolve.specs.Catalog use world, library
-from Rattle.evolve.specs.Shape use aligned
+from Rattle.laws.specs.Shape use aligned
 from std.Path use refl, ◌≡◌
 from std.Bool use true
 ${modules(rules.map((n) => "Proof" + n))}
@@ -196,7 +208,7 @@ wellFormed = refl
 pub checked : Verified world library.rules
 checked = ${rules.reduceRight((t, n) => "(Proof" + n + ".sound, " + t + ")", "tt")}`,
   );
-  return { root, specs, module, library };
+  return { root, specs, laws, module, library };
 }
 
 export function normalize(work, file, name) {

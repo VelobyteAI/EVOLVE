@@ -4,7 +4,7 @@ export function read(work, file, name) {
   const keys = new Map(work.library.names.map((n) => [id(n), n]));
   const nf = normalize(work, file, name);
   const tokens = nf
-    .replaceAll("Rattle.evolve.specs.Report.", "")
+    .replaceAll("Rattle.laws.specs.Report.", "")
     .replaceAll("std.Bool.", "")
     .match(/[()]|[^\s()]+/gu);
   let at = 0;

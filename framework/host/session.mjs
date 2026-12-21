@@ -65,10 +65,10 @@ export function question(work, input, grants, table) {
     "Question",
     `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.evolve.specs.Closure use close
-from Rattle.evolve.specs.Logic use Consequence
-from Rattle.evolve.specs.Model use atom, Graph
-from Rattle.evolve.specs.Report use Data, deductions
+from Rattle.laws.specs.Closure use close
+from Rattle.laws.specs.Logic use Consequence
+from Rattle.laws.specs.Model use atom, Graph
+from Rattle.laws.specs.Report use Data, deductions
 from Rattle.evolve.specs.Session use searchFor, intent
 from std.List use [], ◌∷◌
 
@@ -169,25 +169,25 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     : "Index.all";
   work.module(
     "Session",
-    `from Rattle.evolve.specs.Model use atom
-use Rattle.evolve.specs.Index as Index
+    `from Rattle.laws.specs.Model use atom
+use Rattle.laws.specs.Index as Index
 ${table ? "from std.Path use refl" : ""}
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.evolve.specs.Select use Search
-from Rattle.evolve.specs.Assignments use specialize, prefix
-from Rattle.evolve.specs.Release use Intent
-from Rattle.evolve.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose
+from Rattle.laws.specs.Select use Search
+from Rattle.laws.specs.Assignments use specialize, prefix
+from Rattle.laws.specs.Release use Intent
+from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose
 from std.List use [], ◌∷◌
 from std.Bool use true, false, ◌&&◌
-${constraints.length ? `from Rattle.evolve.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
+${constraints.length ? `from Rattle.laws.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, leb, ltb` : ""}
 ${where ? "from Rattle.evolve.specs.Restriction use allowed" : ""}
 ${
   boundary
     ? `use Rattle.evolve.specs.Boundary as Boundary
-from Rattle.evolve.specs.Model use Graph
+from Rattle.laws.specs.Model use Graph
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
 
@@ -242,12 +242,12 @@ program = choose world searchFor intent`,
 export function space(work) {
   work.module(
     "Space",
-    `from Rattle.evolve.specs.Assignments use Assignment, specialize, legal, runnable, respects
+    `from Rattle.laws.specs.Assignments use Assignment, specialize, legal, runnable, respects
 from Rattle.evolve.specs.Catalog use world
-from Rattle.evolve.specs.Coverage use In
-from Rattle.evolve.specs.Release use family
-from Rattle.evolve.specs.Report use Data, query, choose
-from Rattle.evolve.specs.Select use Plan
+from Rattle.laws.specs.Coverage use In
+from Rattle.laws.specs.Release use family
+from Rattle.laws.specs.Report use Data, query, choose
+from Rattle.laws.specs.Select use Plan
 from Rattle.evolve.specs.Session use searchFor, intent
 from std.Bool use Bool, true, not, ◌&&◌
 from std.List use map

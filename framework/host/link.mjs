@@ -30,14 +30,14 @@ function certificate(schedule, output, guarded, caller, exports) {
   const proofs = schedule.map((_, i) => "p" + i);
   return `from Prim.Native.Nat use ℕ
 from Rattle.evolve.specs.Catalog use world, library
-from Rattle.evolve.specs.Model use Value, State, Graph, atom, All
+from Rattle.laws.specs.Model use Value, State, Graph, atom, All
 from Rattle.evolve.specs.Checked use checked
-from Rattle.evolve.specs.Input use local, justify, schedule
-${[...guarded].map((n) => "use Rattle.evolve.specs.Pre" + n + " as Pre" + n).join("\n")}
+from Rattle.laws.specs.Input use local, justify, schedule
+${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join("\n")}
 from Rattle.evolve.specs.Session use searchFor, intent
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
-from Rattle.evolve.specs.Release use Delivers, Joint, observe, start, write, selected, extract
-from Rattle.evolve.specs.Logic use weaken
+from Rattle.laws.specs.Release use Delivers, Joint, observe, start, write, selected, extract
+from Rattle.laws.specs.Logic use weaken
 from std.Path use refl, ◌≡◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
@@ -86,11 +86,11 @@ certify ${names.join(" ")} accepted ${proofs.join(" ")} =
 
 function wrapper(name, guarded) {
   return `mod native_${name};
-ghost { from Rattle.evolve.specs.Op${name} use accepts as accepts_${name}, arity as arity_${name}, law as law_${name} };
-${guarded ? `ghost { from Rattle.evolve.specs.Pre${name} use needs as needs_${name} };` : ""}
+ghost { from Rattle.laws.specs.Op${name} use accepts as accepts_${name}, arity as arity_${name}, law as law_${name} };
+${guarded ? `ghost { from Rattle.laws.specs.Pre${name} use needs as needs_${name} };` : ""}
 
 #[total]
-fn verified_${name}(args: &[u64], inputs: &[Vec<u8>]) -> Vec<u8>
+pub fn verified_${name}(args: &[u64], inputs: &[Vec<u8>]) -> Vec<u8>
     requires { accepts_${name} args.now ≡ true }
     requires { length inputs.now ≡ arity_${name} }
     ${guarded ? `requires { All world (local inputs.now) (needs_${name} args.now) }` : ""}
@@ -108,16 +108,16 @@ fn wire_${out}(${sig}) -> Vec<u8>
     ${guarded ? `requires { All world (local ${list(inputs.map((_, i) => "x" + i + ".now"))}) (needs_${name} ${nums(args)}) }` : ""}
     ensures { world ${id(name)} ${nums(args)} ${list(["result", ...inputs.map((_, i) => "x" + i + ".now")])} }
 {
-    verified_${name}(&[${args.join(", ")}], &[${copied}])
+    unit_${name}::verified_${name}(&[${args.join(", ")}], &[${copied}])
 }`;
 }
 
 function decision(name) {
   return `mod test_${name};
-ghost { from Rattle.evolve.specs.Op${name} use accepts as valid_${name}, law as property_${name} };
+ghost { from Rattle.laws.specs.Op${name} use accepts as valid_${name}, law as property_${name} };
 
 #[total]
-fn decide_${name}(args: &[u64], input: &Vec<u8>) -> bool
+pub fn decide_${name}(args: &[u64], input: &Vec<u8>) -> bool
     requires { valid_${name} args.now ≡ true }
     ensures { (result ≡ true) ↔ property_${name} args.now [ input.now ] }
 {
@@ -127,7 +127,7 @@ fn decide_${name}(args: &[u64], input: &Vec<u8>) -> bool
 
 function boundary(domain) {
   const checks = domain.map(
-    ([name, args]) => `    if !decide_${name}(&[${args.join(", ")}], &input) {
+    ([name, args]) => `    if !unit_${name}::decide_${name}(&[${args.join(", ")}], &input) {
         return (Vec::new(), 2);
     }`,
   );
@@ -189,7 +189,38 @@ pub observe-returns : needs.observe-returns-goal
 observe-returns known = rw known.project-exported.ensures.value (Run.certify ${[...values, "known.requires", ...laws].join(" ")})`;
 }
 
-export function link(work, dest, plan, output) {
+function unit(parts, name, files) {
+  const dir = join(parts, "unit_" + name);
+  mkdirSync(join(dir, "src"), { recursive: true });
+  mkdirSync(join(dir, "proofs"));
+  const source = ["#![never_panics]"];
+  if (files.requires) source.push(
+    "ghost { from Rattle.laws.specs.Meanings use world };",
+    "ghost { from Rattle.laws.specs.Model use All };",
+    "ghost { from Rattle.laws.specs.Input use local };",
+  );
+  if (files.body) {
+    save(join(dir, "src/native_" + name + ".rt"), files.body);
+    source.push(wrapper(name, files.requires));
+  }
+  if (files.accept) {
+    save(join(dir, "src/test_" + name + ".rt"), files.accept);
+    source.push(decision(name));
+  }
+  save(join(dir, "src/lib.rt"), source.join("\n") + "\n");
+  function declarations(prefix, data) {
+    const out = join(dir, "proofs", prefix);
+    mkdirSync(out, { recursive: true });
+    save(join(out, "Native" + name + ".antt"), data);
+    return `pub mod Native${name}\npub from Native${name} use *\n`;
+  }
+  const imports = files.proofs ? declarations("", files.proofs) : "";
+  save(join(dir, "proofs/Lib.antt"), imports + text("framework/toolchain/Default.antt"));
+  if (files.invariants)
+    save(join(dir, "proofs/Invariants.antt"), declarations("Invariants", files.invariants));
+}
+
+export function link(work, dest, plan, output, verifyAll) {
   const { schedule } = plan;
   const { files, executable, validators } = work.library;
   const guarded = new Set(executable.filter((n) => files[n].requires));
@@ -198,43 +229,33 @@ export function link(work, dest, plan, output) {
   mkdirSync(join(entry, "src"), { recursive: true });
   mkdirSync(join(entry, "proofs"));
   cpSync(work.specs, join(entry, "specs"), { recursive: true });
-  for (const n of executable) save(join(entry, "src/native_" + n + ".rt"), files[n].body);
-  for (const n of validators) save(join(entry, "src/test_" + n + ".rt"), files[n].accept);
+  const parts = join(dest, "parts");
+  mkdirSync(join(parts, "laws/src"), { recursive: true });
+  mkdirSync(join(parts, "laws/proofs"));
+  save(join(parts, "laws/src/lib.rt"), "#![never_panics]\n");
+  save(join(parts, "laws/proofs/Lib.antt"), text("framework/toolchain/Default.antt"));
+  cpSync(work.laws, join(parts, "laws/specs"), { recursive: true });
+  const used = new Set(schedule.map(([name]) => name));
+  if (!plan.callerProof) for (const [name] of work.domain) used.add(name);
+  for (const n of new Set([...executable, ...validators])) {
+    if (verifyAll || used.has(n)) unit(parts, n, files[n]);
+  }
   save(
     join(entry, "src/lib.rt"),
     [
       text("framework/toolchain/lib.rt"),
-      ...validators.map(decision),
+      ...[...guarded].filter((n) => used.has(n)).map(
+        (n) => `ghost { from Rattle.laws.specs.Pre${n} use needs as needs_${n} };`,
+      ),
       plan.callerProof ? "" : boundary(work.domain),
-      ...executable.map((n) => wrapper(n, guarded.has(n))),
       ...schedule.map((a) => call(a, guarded.has(a[0]))),
       assemble(schedule, output, work.observe),
     ].join("\n\n") + "\n",
   );
-  const modules = (names, kind, prefix) => {
-    const base = join(entry, "proofs", prefix);
-    mkdirSync(base, { recursive: true });
-    for (const n of names) save(join(base, "Native" + n + ".antt"), files[n][kind]);
-    return (
-      names.map((n) => "pub mod Native" + n + "\n").join("") +
-      names.map((n) => "pub from Native" + n + " use *\n").join("")
-    );
-  };
-  const imports = modules(
-    work.library.names.filter((n) => files[n].proofs),
-    "proofs",
-    "",
-  );
   save(
     join(entry, "proofs/Lib.antt"),
-    imports + text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded) + "\n",
+    text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded) + "\n",
   );
-  const invariants = modules(
-    work.library.names.filter((n) => files[n].invariants),
-    "invariants",
-    "Invariants",
-  );
-  if (invariants) save(join(entry, "proofs/Invariants.antt"), invariants);
 }
 
 export function compile(dest) {

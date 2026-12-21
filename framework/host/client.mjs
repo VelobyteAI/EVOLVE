@@ -38,12 +38,13 @@ export function linkClient(engine, record, client, dest) {
       prepareClient(client, entry);
       engine.authorize(record);
       invoke("bash", ["framework/toolchain/verdict.sh", dir, record.path], process.cwd());
-      const deps = join(dir, "evidence/evolve");
-      requireThat(
-        identity(tree(deps)) === identity(tree(join(record.path, "evidence/evolve"))),
-        "The linked theorem differs from the selected program",
-      );
-      for (const path of ["entry", "program", "proofs.sha256", "evidence", "build-commands.txt"]) {
+      for (const dep of [...Object.keys(record.receipt.crates), "evolve"]) {
+        requireThat(
+          identity(tree(join(dir, "evidence", dep))) === identity(tree(join(record.path, "evidence", dep))),
+          "The linked theorem differs from the selected program",
+        );
+      }
+      for (const path of ["entry", "program", "evolve", "parts", "proofs.sha256", "evidence", "build-commands.txt"]) {
         cpSync(join(dir, path), join(staged, path), { recursive: true });
       }
       const receipt = {
