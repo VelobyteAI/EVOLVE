@@ -80,6 +80,22 @@ See [Contributing](CONTRIBUTING.md) for the package layout and the
 [registry contract](framework/registry/README.md) for the proof obligations.
 A merge or local admission never changes an active deployment.
 
+## Use a verified alternative for registry reads
+
+Once a registry implementation has been admitted, inspect its receipt and
+choose the member explicitly. Form `READER` from the current snapshot,
+generation and that member's identifier, in the same way as `GRANT`.
+
+```sh
+./evolve query --reader "$READER" "$STORE" "$LAW"
+./evolve bind --reader "$READER" --grant "$GRANT" "$STORE" "$LAW" "$MEMBER"
+```
+
+The installed registry binds the reader and checks its identity before each
+read. The separate grant controls the program being selected. A stale
+selection stops the operation. Omitting `--reader` uses the installed
+registry. Admission always uses the original protected verifier.
+
 ## Enable CI
 
 [Set up Graphide](https://graphide.com/signin/?intent=start&next=/dashboard/)

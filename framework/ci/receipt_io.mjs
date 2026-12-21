@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 function fail(msg) {
   process.stderr.write(`${msg}\n`);
@@ -862,6 +862,125 @@ function validateSubmittedFilesMap(files, expectedSha) {
   }
 }
 
+function computeRequiresKeyV3(lawSha256, target) {
+  const sortedSurface = [...target.contract_surface].sort(cmpAscii);
+  return sha256Tuple('evolve.requires.v3', [
+    lawSha256,
+    target.law_module,
+    target.law_symbol,
+    target.caller ?? '',
+    target.base_crate,
+    target.entry_signature,
+    String(sortedSurface.length),
+    ...sortedSurface,
+    target.declared_target,
+    target.assumptions.input,
+    target.assumptions.resource,
+    target.assumptions.premises,
+  ]);
+}
+
+function computeMemberV3(lawSha256, requiresKey, artifactSha256) {
+  return sha256Tuple('evolve.member.v3', [
+    lawSha256,
+    requiresKey,
+    artifactSha256,
+  ]);
+}
+
+function computeLawSha256(repoRoot, lawPaths) {
+  let rootSt;
+  try {
+    rootSt = lstatSync(repoRoot);
+  } catch {
+    fail(`missing repo root: ${repoRoot}`);
+  }
+  if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
+    fail(`invalid repo root: ${repoRoot}`);
+  }
+  const files = new Map();
+  function walk(fullPath, relPath) {
+    let st;
+    try {
+      st = lstatSync(fullPath);
+    } catch {
+      fail(`missing law path: ${relPath}`);
+    }
+    if (st.isSymbolicLink()) {
+      fail(`disallowed symlink in law path: ${relPath}`);
+    }
+    if (st.isFile()) {
+      if (relPath.endsWith('.antt') || relPath.endsWith('.rt')) {
+        files.set(relPath, sha256Buf(readFileSync(fullPath)));
+      }
+      return;
+    }
+    if (!st.isDirectory()) {
+      fail(`disallowed file type in law path: ${relPath}`);
+    }
+    for (const name of readdirSync(fullPath).sort(cmpAscii)) {
+      walk(`${fullPath}/${name}`, `${relPath}/${name}`);
+    }
+  }
+  for (const lp of lawPaths) {
+    const parts = lp.split('/');
+    let cur = repoRoot;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      cur = `${cur}/${parts[i]}`;
+      let st;
+      try {
+        st = lstatSync(cur);
+      } catch {
+        fail(`missing law path parent: ${lp}`);
+      }
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        fail(`invalid law path parent: ${lp}`);
+      }
+    }
+    walk(`${repoRoot}/${lp}`, lp);
+  }
+  if (files.size === 0) {
+    fail('empty law files');
+  }
+  return canonicalManifestSha256(files);
+}
+
+function cmdWriteIdentity(opts) {
+  if (!opts.policy || !opts.caller || !opts['repo-root'] || !opts.out) {
+    fail('invalid write-identity args');
+  }
+  if (!isSafeRelPath(opts.caller)) {
+    fail('invalid caller path');
+  }
+  const { policy, sha256: policySha256 } = loadAndValidatePolicy(opts.policy);
+  const matches = Object.entries(policy.workloads).filter(([, wl]) => wl.caller === opts.caller);
+  if (matches.length !== 1) {
+    fail(`expected unique workload for caller ${opts.caller}, found ${matches.length}`);
+  }
+  const [workloadId, wl] = matches[0];
+  const sortedSurface = [...wl.contract_surface].sort(cmpAscii);
+  const sortedLawPaths = [...wl.law_paths].sort(cmpAscii);
+  const lawSha256 = computeLawSha256(opts['repo-root'], sortedLawPaths);
+  const requiresKey = computeRequiresKeyV3(lawSha256, wl);
+  const identity = {
+    schema: 'evolve.caller.identity.v1',
+    workload: workloadId,
+    caller: wl.caller,
+    base_crate: wl.base_crate,
+    declared_target: wl.declared_target,
+    assumptions: wl.assumptions,
+    law_module: wl.law_module,
+    law_symbol: wl.law_symbol,
+    entry_signature: wl.entry_signature,
+    contract_surface: sortedSurface,
+    law_paths: sortedLawPaths,
+    policy_sha256: policySha256,
+    law: lawSha256,
+    requires_key: requiresKey,
+  };
+  writeFileSync(opts.out, `${JSON.stringify(identity, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+}
+
 function cmdWriteReceipt(opts) {
   if (!opts.input || !opts.out) fail('invalid write-receipt args');
   const d = JSON.parse(readFileSync(opts.input, 'utf8'));
@@ -1085,26 +1204,9 @@ function cmdWriteReceipt(opts) {
   const sortedLawPaths = [...d.law_paths].sort(cmpAscii);
   const libraryCrates = ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std'];
 
-  const requiresKey = sha256Tuple('evolve.requires.v3', [
-    d.law_sha256,
-    d.target.law_module,
-    d.target.law_symbol,
-    d.target.caller ?? '',
-    d.target.base_crate,
-    d.target.entry_signature,
-    String(sortedSurface.length),
-    ...sortedSurface,
-    d.target.declared_target,
-    d.target.assumptions.input,
-    d.target.assumptions.resource,
-    d.target.assumptions.premises,
-  ]);
+  const requiresKey = computeRequiresKeyV3(d.law_sha256, d.target);
 
-  const memberDigest = sha256Tuple('evolve.member.v3', [
-    d.law_sha256,
-    requiresKey,
-    d.build.after_artifact_sha256,
-  ]);
+  const memberDigest = computeMemberV3(d.law_sha256, requiresKey, d.build.after_artifact_sha256);
 
   const targetDigest = sha256Tuple('evolve.target.v1', [
     d.target.workload,
@@ -1284,5 +1386,6 @@ else if (cmd === 'verify-proofs') cmdVerifyProofs(opts);
 else if (cmd === 'verify-build-log') cmdVerifyBuildLog(opts);
 else if (cmd === 'verify-measurement') cmdVerifyMeasurement(opts);
 else if (cmd === 'check-objective-byte') cmdCheckObjectiveByte(opts);
+else if (cmd === 'write-identity') cmdWriteIdentity(opts);
 else if (cmd === 'write-receipt') cmdWriteReceipt(opts);
 else fail(`unknown command: ${cmd ?? ''}`);

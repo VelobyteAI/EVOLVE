@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 import fcntl, hashlib, hmac, json, os, re, select, shutil, signal, stat, subprocess, sys, tempfile, time
-from . import Approval, DeadlineError, Entry, Evidence, LaunchContext, LauncherError, MAX_DEADLINE_S, PinnedImage, Snapshot, admit, bind, invoke, query, snapshot_identity
+from . import Approval, DeadlineError, Entry, Evidence, LaunchContext, LauncherError, MAX_DEADLINE_S, PinnedImage, Snapshot, admit, invoke, query, snapshot_identity
+from .launcher import _bind, _query
 from .packet import MAX_IMAGE_BYTES, MAX_STDIN_BYTES, as_key, snapshot_chain
 
 _FAMILIES = ("lookup", "registry", "authority", "objective")
@@ -47,21 +48,23 @@ def _read_stdin(dl_mono: float) -> bytes:
         if total > MAX_STDIN_BYTES: raise LauncherError("stdin exceeds size limit")
 def _is_hex64(val: object) -> bool:
     return isinstance(val, str) and bool(_HEX64.fullmatch(val))
-def _parse_proof_hashes_bytes(raw_bytes: bytes, label: str) -> tuple[bytes, bytes]:
+def _read_manifest(path: str, strip_bin: bool, dl_mono: float | None = None) -> tuple[bytes, bytes, bytes, dict[str, str]]:
+    raw_bytes, raw_sha = _read_nofollow(path, 1048576, dl_mono)
     raw = raw_bytes.decode("utf-8")
-    if not raw.endswith("\n"): raise LauncherError(f"malformed proof-hashes: {label}")
+    if not raw or not raw.endswith("\n"): raise LauncherError(f"malformed manifest: {path}")
     by_norm: dict[str, str] = {}
     for line in raw.splitlines():
         parts = line.split("  ", 1)
-        if len(parts) != 2 or not _HEX64.fullmatch(parts[0]) or not parts[1] or parts[1].startswith("/") or ".." in parts[1].split("/"): raise LauncherError(f"malformed proof-hashes: {label}")
-        norm = parts[1][len(_BIN_PREFIX):] if parts[1].startswith(_BIN_PREFIX) else parts[1]
-        if norm in by_norm: raise LauncherError(f"duplicate proof-hashes entry: {label}")
+        if len(parts) != 2 or not _HEX64.fullmatch(parts[0]) or not parts[1] or parts[1].startswith("/") or any(p in ("", ".", "..") for p in parts[1].split("/")): raise LauncherError(f"malformed manifest: {path}")
+        norm = parts[1][len(_BIN_PREFIX):] if strip_bin and parts[1].startswith(_BIN_PREFIX) else parts[1]
+        if norm in by_norm: raise LauncherError(f"duplicate manifest entry: {path}")
         by_norm[norm] = parts[0]
-    if (verdict := by_norm.get("entry/entry.verdict")) is None: raise LauncherError(f"missing verdict in {label}")
-    return as_key(verdict), hashlib.sha256("".join(f"{v}  {k}\n" for k, v in sorted(by_norm.items())).encode("utf-8")).digest()
-def _read_proof_hashes(path: str, dl_mono: float | None = None) -> tuple[bytes, bytes, bytes, bytes]:
-    raw_bytes, raw_sha = _read_nofollow(path, 1048576, dl_mono)
-    return raw_bytes, raw_sha, *_parse_proof_hashes_bytes(raw_bytes, path)
+    if not by_norm: raise LauncherError(f"empty manifest: {path}")
+    return raw_bytes, raw_sha, hashlib.sha256("".join(f"{v}  {k}\n" for k, v in sorted(by_norm.items())).encode("utf-8")).digest(), by_norm
+def _read_proof_hashes(path: str, dl_mono: float | None = None) -> tuple[bytes, bytes, bytes, bytes, dict[str, str]]:
+    raw_bytes, raw_sha, canon_sha, by_norm = _read_manifest(path, True, dl_mono)
+    if (verdict := by_norm.get("entry/entry.verdict")) is None: raise LauncherError(f"missing verdict in {path}")
+    return raw_bytes, raw_sha, as_key(verdict), canon_sha, by_norm
 def _verify_pkg(root: str, name: str, dl_mono: float | None = None) -> tuple[str, bytes]:
     fdir = os.path.join(root, name)
     ph, exe = os.path.join(fdir, "proof-hashes.txt"), os.path.join(fdir, "evolve")
@@ -105,6 +108,8 @@ def _ensure_store(store_arg: str, dl_mono: float) -> tuple[str, str, bytes, bool
             if not os.path.exists(fdir): os.mkdir(fdir, 0o700)
             _lstat_check(fdir, True, 0o077)
             for fn, mode in (("proof-hashes.txt", 0o600), ("evolve", 0o500)): _atomic_write(os.path.join(fdir, fn), _read_nofollow(os.path.join(check_src, fam, fn), MAX_IMAGE_BYTES, dl_mono)[0], mode)
+            for fn in (("source-hashes.txt", "identity.json") if fam == "registry" else ("source-hashes.txt",)):
+                if os.path.lexists(sh := os.path.join(check_src, fam, fn)): _lstat_check(sh, False, 0o022); _atomic_write(os.path.join(fdir, fn), _read_nofollow(sh, 1048576, dl_mono)[0], 0o600)
     _lstat_check(clean, True, 0o022)
     return clean, *_verify_family(clean, dl_mono)
 def _close(fd: int | None) -> None:
@@ -125,11 +130,11 @@ def _lock_fd(lock_path: str, dl_mono: float, write: bool) -> int:
             except BlockingIOError: time.sleep(min(0.05, _rem(dl_mono)))
         return lfd
     except BaseException: os.close(lfd); raise
-def _verify_records(entries: tuple[Entry, ...], recs: dict, rcp_dir: str, prf_dir: str, dl_mono: float) -> None:
+def _verify_records(entries: tuple[Entry, ...], recs: dict, rcp_dir: str, prf_dir: str, dl_mono: float) -> dict[bytes, tuple[dict, dict, dict[str, str]]]:
     _rem(dl_mono)
     if len({e.member for e in entries}) != len(entries) or set(recs.keys()) != {e.member.hex() for e in entries}: raise LauncherError("corrupt store state")
-    if not entries: return
-    _lstat_check(rcp_dir, True, 0o077); _lstat_check(prf_dir, True, 0o077)
+    if not entries: return {}
+    _lstat_check(rcp_dir, True, 0o077); _lstat_check(prf_dir, True, 0o077); meta: dict[bytes, tuple[dict, dict, dict[str, str]]] = {}
     for e, prior in zip(reversed(entries), snapshot_chain(entries)):
         _rem(dl_mono)
         rec = recs[e.member.hex()]
@@ -139,10 +144,13 @@ def _verify_records(entries: tuple[Entry, ...], recs: dict, rcp_dir: str, prf_di
         _lstat_check(rp, False, 0o077); _lstat_check(pp, False, 0o077)
         rcp_bytes, rcp_sha = _read_nofollow(rp, 4 * 1024 * 1024, dl_mono)
         if not hmac.compare_digest(rcp_sha, as_key(rec["receipt_sha256"])): raise LauncherError("corrupt stored receipt")
-        _check_receipt(json.loads(rcp_bytes.decode("utf-8")), expected=e)
-        _, p_raw_sha, v_sha, p_canon_sha = _read_proof_hashes(pp, dl_mono)
+        rcp = json.loads(rcp_bytes.decode("utf-8"))
+        _, pred = _check_receipt(rcp, expected=e)
+        _, p_raw_sha, v_sha, p_canon_sha, pm = _read_proof_hashes(pp, dl_mono)
         if not (hmac.compare_digest(p_raw_sha, as_key(rec["proof_manifest_sha256"])) and hmac.compare_digest(v_sha, e.artifact) and hmac.compare_digest(p_canon_sha, e.proof)): raise LauncherError("corrupt stored proof manifest")
-def _open_state(store_dir: str, dl_mono: float, write: bool = False) -> tuple[int | None, int, tuple[Entry, ...], dict, str, str, str]:
+        meta[e.member] = (rcp, pred, pm)
+    return meta
+def _open_state(store_dir: str, dl_mono: float, write: bool = False) -> tuple[int | None, int, tuple[Entry, ...], dict, str, str, str, dict[bytes, tuple[dict, dict, dict[str, str]]]]:
     _rem(dl_mono)
     meta = os.path.join(store_dir, ".evolve")
     img_dir, rcp_dir, prf_dir = os.path.join(meta, "images"), os.path.join(meta, "receipts"), os.path.join(meta, "proofs")
@@ -152,23 +160,22 @@ def _open_state(store_dir: str, dl_mono: float, write: bool = False) -> tuple[in
             if not os.path.lexists(d): os.mkdir(d, 0o700)
             _lstat_check(d, True, 0o077)
     else:
-        if not os.path.lexists(meta): return None, 0, (), {}, img_dir, rcp_dir, prf_dir
+        if not os.path.lexists(meta): return None, 0, (), {}, img_dir, rcp_dir, prf_dir, {}
         _lstat_check(meta, True, 0o077)
         for d in (img_dir, rcp_dir, prf_dir):
             if os.path.lexists(d): _lstat_check(d, True, 0o077)
         if not os.path.lexists(lock_path):
             if os.path.lexists(sp): raise LauncherError("missing store lock")
-            return None, 0, (), {}, img_dir, rcp_dir, prf_dir
+            return None, 0, (), {}, img_dir, rcp_dir, prf_dir, {}
     lfd = _lock_fd(lock_path, dl_mono, write)
     try:
-        if not os.path.lexists(sp): return lfd, 0, (), {}, img_dir, rcp_dir, prf_dir
+        if not os.path.lexists(sp): return lfd, 0, (), {}, img_dir, rcp_dir, prf_dir, {}
         _lstat_check(sp, False, 0o077)
         obj = json.loads(_read_nofollow(sp, None, dl_mono)[0].decode("utf-8"))
         gen, raw, recs = (obj.get("generation"), obj.get("entries"), obj.get("records")) if isinstance(obj, dict) else (None, None, None)
         if isinstance(gen, bool) or not isinstance(gen, int) or gen < 0 or not isinstance(raw, list) or gen != len(raw) or any(not isinstance(r, list) or len(r) != 5 for r in raw) or not isinstance(recs, dict): raise LauncherError("corrupt store state")
         entries = tuple(Entry(*r) for r in raw)
-        _verify_records(entries, recs, rcp_dir, prf_dir, dl_mono)
-        return lfd, gen, entries, recs, img_dir, rcp_dir, prf_dir
+        return lfd, gen, entries, recs, img_dir, rcp_dir, prf_dir, _verify_records(entries, recs, rcp_dir, prf_dir, dl_mono)
     except BaseException: os.close(lfd); raise
 def _make_ctx(reg_exe: str, reg_sha: bytes, law: bytes, entries: tuple[Entry, ...], gen: int, img_dir: str, fam_ok: bool, timeout_s: float, approval: Approval | None = None, grant: tuple[bytes, int, bytes] | None = None, ro_lock: str | None = None, dl_mono: float | None = None) -> LaunchContext:
     @contextmanager
@@ -246,9 +253,9 @@ def _validate_receipt(fresh_dir: str, base_oid: str, head_oid: str, base_tree: s
     rcp = json.loads(rcp_bytes.decode("utf-8"))
     if not isinstance(rcp, dict) or (rcp.get("base"), rcp.get("head"), rcp.get("base_tree"), rcp.get("tree")) != (base_oid, head_oid, base_tree, head_tree): raise LauncherError("receipt git identity mismatch")
     offered, pred_o = _check_receipt(rcp)
-    ph_after_bytes, ph_after_sha, v_sha, p_sha = _read_proof_hashes(ph_after, dl_mono)
+    ph_after_bytes, ph_after_sha, v_sha, p_sha, _ = _read_proof_hashes(ph_after, dl_mono)
     cand_bytes, c_sha = _read_nofollow(cand_p, MAX_IMAGE_BYTES, dl_mono)
-    _, _, bv_sha, bp_sha = _read_proof_hashes(ph_before, dl_mono)
+    _, _, bv_sha, bp_sha, _ = _read_proof_hashes(ph_before, dl_mono)
     _, bc_sha = _read_nofollow(before_exe, MAX_IMAGE_BYTES, dl_mono)
     if not (hmac.compare_digest(v_sha, offered.artifact) and hmac.compare_digest(p_sha, offered.proof) and hmac.compare_digest(c_sha, offered.artifact)): raise LauncherError("protected checked output mismatch")
     if not (hmac.compare_digest(bv_sha, as_key(pred_o["verdict_sha256"])) and hmac.compare_digest(bp_sha, as_key(pred_o["proof_sha256"])) and hmac.compare_digest(bc_sha, as_key(pred_o["artifact_sha256"]))): raise LauncherError("protected predecessor output mismatch")
@@ -265,7 +272,7 @@ def cmd_admit(store_arg: str, base_ref: str, head_ref: str) -> int:
     base_oid, head_oid, base_tree, head_tree = _resolve_trusted_pair(base_ref, head_ref, dl_mono, env)
     store_dir, reg_exe, reg_sha, fam_ok = _ensure_store(store_arg, dl_mono)
     if not fam_ok: raise LauncherError("incomplete checked package family in STORE")
-    lfd, pred_gen, pred_entries, _, _, _, _ = _open_state(store_dir, dl_mono, False); _close(lfd)
+    lfd, pred_gen, pred_entries, _, _, _, _, _ = _open_state(store_dir, dl_mono, False); _close(lfd)
     pred_snap, gate = snapshot_identity(pred_entries), os.path.join(_ROOT, "framework", "ci", "gate.sh"); _lstat_check(gate, False, 0o022)
     fresh_root = tempfile.mkdtemp(prefix="evolve-admit-")
     try:
@@ -274,13 +281,15 @@ def cmd_admit(store_arg: str, base_ref: str, head_ref: str) -> int:
         if rc != 0: return rc
         offered, cand_bytes, rcp_bytes, rcp_sha, ph_bytes, ph_sha = _validate_receipt(fresh_dir, base_oid, head_oid, base_tree, head_tree, dl_mono)
     finally: shutil.rmtree(fresh_root, ignore_errors=True)
-    lfd, gen, entries, recs, img_dir, rcp_dir, prf_dir = _open_state(store_dir, dl_mono, True)
+    lfd, gen, entries, recs, img_dir, rcp_dir, prf_dir, _ = _open_state(store_dir, dl_mono, True)
     try:
         reg_exe2, reg_sha2, fam_ok2 = _verify_family(store_dir, dl_mono)
         if not fam_ok2 or not hmac.compare_digest(reg_sha2, reg_sha): raise LauncherError("store family changed during verification")
         if gen != pred_gen or entries != pred_entries or not hmac.compare_digest(snapshot_identity(entries), pred_snap): raise LauncherError("store snapshot changed during verification")
         res = admit(_make_ctx(reg_exe2, reg_sha2, offered.law, entries, gen, img_dir, fam_ok2, min(MAX_DEADLINE_S, _rem(dl_mono)), Approval(pred_snap, offered)), offered, deadline=dl_mono)
         if not res.accepted: raise LauncherError("registry refused admission")
+        items = query(_make_ctx(reg_exe2, reg_sha2, offered.law, res.entries, gen + 1, img_dir, fam_ok2, min(MAX_DEADLINE_S, _rem(dl_mono))), deadline=dl_mono)
+        if sum(it.entry == offered for it in items) != 1: raise LauncherError("registry query did not return offered entry once")
         _atomic_write(os.path.join(rcp_dir, rcp_sha.hex()), rcp_bytes, 0o600)
         _atomic_write(os.path.join(prf_dir, ph_sha.hex()), ph_bytes, 0o600)
         _atomic_write(os.path.join(img_dir, offered.artifact.hex()), cand_bytes, 0o500)
@@ -289,40 +298,70 @@ def cmd_admit(store_arg: str, base_ref: str, head_ref: str) -> int:
         print(json.dumps({**_entry_dict(offered), "accepted": True, "generation": gen + 1, "snapshot": snapshot_identity(res.entries).hex(), "base": base_oid, "head": head_oid, "receipt_sha256": rcp_sha.hex()}, indent=2), flush=True); return 0
     finally: _close(lfd)
 
+def _theorems(pm: dict[str, str]) -> dict[str, str]:
+    thms = {k.split("/", 1)[0]: v for k, v in pm.items() if k.endswith(".theorem")}
+    if any(f"{c}/{c}.theorem" not in pm for c in thms) or sum(k.endswith(".theorem") for k in pm) != len(thms): raise LauncherError("malformed theorem manifest")
+    return thms
+def _proof_keys(crates: set[str]) -> set[str]:
+    return {f"{c}/{c}.{x}" for c in crates - {"entry"} for x in ("rti", "rtb", "rtc", "contracts", "theorem")} | {"entry/entry.rtb", "entry/entry.theorem", "entry/entry.verdict"}
+def _same_map(a: object, b: dict[str, str]) -> bool:
+    return isinstance(a, dict) and set(a.keys()) == set(b.keys()) and all(_is_hex64(a[k]) and _is_hex64(b[k]) and hmac.compare_digest(as_key(a[k]), as_key(b[k])) for k in b)
+def _verify_reader(store_dir: str, reg_sha: bytes, cand: Entry, meta: dict[bytes, tuple[dict, dict, dict[str, str]]], dl_mono: float) -> None:
+    reg_dir = os.path.join(store_dir, "registry"); reg_sh = os.path.join(reg_dir, "source-hashes.txt"); _lstat_check(reg_sh, False, 0o022)
+    _, _, reg_src_sha, _ = _read_manifest(reg_sh, False, dl_mono)
+    _, _, reg_verdict, reg_prf_sha, reg_pm = _read_proof_hashes(os.path.join(reg_dir, "proof-hashes.txt"), dl_mono)
+    reg_thms = _theorems(reg_pm); bases = set(reg_thms) - {"cli", "connector", "entry"}
+    if not hmac.compare_digest(reg_verdict, reg_sha) or not ({"cli", "connector", "entry"} <= set(reg_thms)) or len(bases) != 1 or set(reg_pm) != _proof_keys(set(reg_thms)): raise LauncherError("invalid installed registry proof")
+    base = next(iter(bases)); rcp, pred, cand_pm = meta[cand.member]; cand_thms = _theorems(cand_pm); is_crate = "candidate" in cand_thms; exp_crates = set(reg_thms) | ({"candidate"} if is_crate else set())
+    if not (_same_map(rcp["proof"].get("after_theorems"), cand_thms) and _same_map(pred["theorems"], reg_thms) and set(cand_thms) == exp_crates and set(cand_pm) == _proof_keys(exp_crates)): raise LauncherError("reader proof mismatch")
+    if not (hmac.compare_digest(as_key(pred["artifact_sha256"]), reg_sha) and hmac.compare_digest(as_key(pred["verdict_sha256"]), reg_sha) and hmac.compare_digest(as_key(pred["proof_sha256"]), reg_prf_sha) and hmac.compare_digest(as_key(pred["source_sha256"]), reg_src_sha)): raise LauncherError("reader baseline mismatch")
+    req_same = ("entry/entry.rtb", "cli/cli.contracts", "cli/cli.rtb", "cli/cli.rtc", "cli/cli.rti", "cli/cli.theorem", "connector/connector.rti", "connector/connector.rtc", f"{base}/{base}.rti", f"{base}/{base}.rtc") + ((f"{base}/{base}.contracts", f"{base}/{base}.theorem", f"{base}/{base}.rtb") if is_crate else ("connector/connector.contracts", "connector/connector.theorem", "entry/entry.theorem"))
+    if any(not hmac.compare_digest(as_key(cand_pm[k]), as_key(reg_pm[k])) for k in req_same): raise LauncherError("reader contract mismatch")
+    reg_id_p = os.path.join(reg_dir, "identity.json"); _lstat_check(reg_id_p, False, 0o022)
+    try: reg_id = json.loads(_read_nofollow(reg_id_p, 65536, dl_mono)[0].decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc: raise LauncherError("invalid registry identity") from exc
+    if not isinstance(reg_id, dict) or reg_id.get("schema") != "evolve.caller.identity.v1" or reg_id.get("base_crate") != base: raise LauncherError("invalid registry identity")
+    if not (hmac.compare_digest(cand.law, as_key(reg_id.get("law"))) and hmac.compare_digest(cand.requires_key, as_key(reg_id.get("requires_key")))): raise LauncherError("reader law or requirements mismatch")
+
 def _parse_grant(spec: str) -> tuple[bytes, int, bytes]:
     parts = spec.split(":")
-    if len(parts) != 3 or not parts[1].isascii() or not parts[1].isdigit() or str(int(parts[1])) != parts[1]:
-        raise LauncherError("invalid --grant (expected SNAPSHOT:GENERATION:MEMBER)")
+    if len(parts) != 3 or not parts[1].isascii() or not parts[1].isdigit() or str(int(parts[1])) != parts[1]: raise LauncherError("invalid grant (expected SNAPSHOT:GENERATION:MEMBER)")
     return as_key(parts[0]), int(parts[1]), as_key(parts[2])
 
-def _parse_store_args(args: list[str], need: int) -> tuple[list[str], tuple[bytes, int, bytes] | None]:
-    pos, grant, i, opts = [], None, 0, True
+def _parse_store_args(args: list[str], need: int, allow_reader: bool = False) -> tuple[list[str], tuple[bytes, int, bytes] | None, tuple[bytes, int, bytes] | None]:
+    pos, vals, i, opts = [], {"--grant": None, "--reader": None}, 0, True
+    allowed = ("--grant", "--reader") if allow_reader else ("--grant",)
     while i < len(args):
         a = args[i]
         if opts and a == "--": opts = False; i += 1
-        elif opts and (a == "--grant" or a.startswith("--grant=")):
-            if grant is not None: raise LauncherError("duplicate --grant")
-            if a == "--grant" and i + 1 >= len(args): raise LauncherError("missing --grant value")
-            spec = args[i + 1] if a == "--grant" else a[8:]
-            grant, i = _parse_grant(spec), i + (2 if a == "--grant" else 1)
+        elif opts and (hit := next((k for k in allowed if a == k or a.startswith(f"{k}=")), None)):
+            if vals[hit] is not None: raise LauncherError(f"duplicate {hit}")
+            if a == hit and i + 1 >= len(args): raise LauncherError(f"missing {hit} value")
+            vals[hit], i = _parse_grant(args[i + 1] if a == hit else a[len(hit) + 1:]), i + (2 if a == hit else 1)
         elif opts and a.startswith("-"): raise LauncherError(f"unknown option: {a}")
         else: pos.append(a); i += 1
     if len(pos) != need: raise LauncherError("invalid arguments")
-    return pos, grant
+    return pos, vals["--grant"], vals["--reader"]
 
-def cmd_store_op(op: str, store_arg: str, law_hex: str, member_hex: str | None = None, grant: tuple[bytes, int, bytes] | None = None) -> int:
+def cmd_store_op(op: str, store_arg: str, law_hex: str, member_hex: str | None = None, grant: tuple[bytes, int, bytes] | None = None, reader: tuple[bytes, int, bytes] | None = None) -> int:
     _, dl_mono = _budget()
     law, member = as_key(law_hex), (None if member_hex is None else as_key(member_hex))
     stdin_bytes = _read_stdin(dl_mono) if op == "run" else b""
     store_dir, reg_exe, reg_sha, fam_ok = _ensure_store(store_arg, dl_mono)
-    lfd, gen, entries, _, img_dir, _, _ = _open_state(store_dir, dl_mono, False)
+    lfd, gen, entries, _, img_dir, _, _, meta = _open_state(store_dir, dl_mono, False)
     ro_lock = os.path.join(store_dir, ".evolve", "lock") if lfd is not None else None
     try:
+        reader_sel = None
+        if reader is not None:
+            if not fam_ok: raise LauncherError("incomplete checked package family in STORE")
+            if (cand := next((e for e in entries if hmac.compare_digest(e.member, reader[2])), None)) is None: raise LauncherError("reader member not found")
+            _verify_reader(store_dir, reg_sha, cand, meta, dl_mono)
+            reader_sel = (_make_ctx(reg_exe, reg_sha, cand.law, entries, gen, img_dir, fam_ok, min(MAX_DEADLINE_S, _rem(dl_mono)), grant=reader, ro_lock=ro_lock, dl_mono=dl_mono), cand)
         ctx = _make_ctx(reg_exe, reg_sha, law, entries, gen, img_dir, fam_ok, min(MAX_DEADLINE_S, _rem(dl_mono)), grant=grant, ro_lock=ro_lock, dl_mono=dl_mono)
-        if op == "query": print(json.dumps({"law": law.hex(), "generation": gen, "snapshot": snapshot_identity(entries).hex(), "items": [_entry_dict(it.entry, it.available) for it in query(ctx, deadline=dl_mono)]}, indent=2), flush=True); return 0
-        if (req := next((it.entry for it in query(ctx, deadline=dl_mono) if hmac.compare_digest(it.entry.member, member)), None)) is None: raise LauncherError("member not found for law")
+        if op == "query": print(json.dumps({"law": law.hex(), "generation": gen, "snapshot": snapshot_identity(entries).hex(), "items": [_entry_dict(it.entry, it.available) for it in _query(ctx, deadline=dl_mono, reader=reader_sel)]}, indent=2), flush=True); return 0
+        if (req := next((it.entry for it in _query(ctx, deadline=dl_mono, reader=reader_sel) if hmac.compare_digest(it.entry.member, member)), None)) is None: raise LauncherError("member not found for law")
         if op == "bind":
-            if (art := bind(ctx, req, deadline=dl_mono)) is None: raise LauncherError("registry refused bind")
+            if (art := _bind(ctx, req, deadline=dl_mono, reader=reader_sel)) is None: raise LauncherError("registry refused bind")
             print(json.dumps({"bound": True, "law": law.hex(), "member": member.hex(), "artifact": art.hex()}, indent=2), flush=True); return 0
         if not (res := invoke(ctx, req, stdin_bytes, deadline=dl_mono)).bound: raise LauncherError("registry refused run")
         sys.stdout.buffer.write(res.stdout); sys.stdout.buffer.flush(); sys.stderr.buffer.write(res.stderr); sys.stderr.buffer.flush()
@@ -335,8 +374,8 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "admit" and len(rest) == 3: return cmd_admit(rest[0], rest[1], rest[2])
         if cmd in ("query", "bind", "run"):
-            pos, grant = _parse_store_args(rest, 2 if cmd == "query" else 3)
-            return cmd_store_op(cmd, pos[0], pos[1], pos[2] if len(pos) == 3 else None, grant)
+            pos, grant, reader = _parse_store_args(rest, 2 if cmd == "query" else 3, cmd in ("query", "bind"))
+            return cmd_store_op(cmd, pos[0], pos[1], pos[2] if len(pos) == 3 else None, grant, reader)
         raise LauncherError("invalid arguments")
     except (LauncherError, OSError, ValueError) as exc: print(f"error: {exc}", file=sys.stderr); return 1
 

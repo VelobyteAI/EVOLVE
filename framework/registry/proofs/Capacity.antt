@@ -1,0 +1,48 @@
+from Rattle.registry.specs use
+    Entry, Evidence, Store, Key, List, [], ◌∷◌, Option, Bool, true, false, eq_key, eq_key-iff,
+    ◌≡◌, sym, subst, ap, refl, ◌∙◌, map, length, ℕ, ◌+◌, ◌≤◌, QueryItem, QuerySpec,
+    query_entries, query_entries-spec, filter_law, Admit, Has, status_for
+from Rattle.registry.specs.Wire use
+    encode_query_items, encode_query_item, encode_entry, length-append, avail_byte
+from Rattle.registry.specs.Realization use immediate
+
+abbrev width : Store → ℕ
+width [] = 0
+width (e ∷ es) = (length (encode_entry e) + 1) + width es
+
+page-width : (p : List QueryItem) →
+    length (encode_query_items p) ≡ width (map (λ q. q.entry) p)
+page-width [] = refl
+page-width (q ∷ qs) =
+    let single = length-append (encode_entry q.entry) [ avail_byte q.availability ] in
+    let tail = page-width qs in
+    length-append (encode_query_item q) (encode_query_items qs) ∙ (λ i. single i + tail i)
+
+fixed-width : (s : Store) (law : Key) (facts : List Evidence) (p : List QueryItem) →
+    QuerySpec s law facts p → length (encode_query_items p) ≡ width (filter_law s law)
+fixed-width s law facts p q = page-width p ∙ ap width q.3
+
+abbrev pub Readable : ℕ → Store → Type 0
+Readable cap s = (law : Key) → width (filter_law s law) ≤ cap
+
+pub bounded : (cap : ℕ) (s : Store) (law : Key) (facts : List Evidence) (p : List QueryItem) →
+    Readable cap s → QuerySpec s law facts p → length (encode_query_items p) ≤ cap
+bounded cap s law facts p ok q = subst (λ n. n ≤ cap) (sym (fixed-width s law facts p q)) (ok law)
+
+pub accessible : (cap : ℕ) (s : Store) (e : Entry) (n : Store) (approval : Option Entry)
+    (facts : List Evidence) (page : List QueryItem) →
+    Readable cap s → Admit s e approval n true → QuerySpec n e.law facts page →
+    length (encode_query_items page) ≤ cap →
+    Readable cap n × Has (record { entry = e; availability = status_for facts e }) page
+accessible cap s e n approval facts page prior step query fits =
+    let here = subst (λ k. k ≤ cap) (fixed-width n e.law facts page query) fits in
+    let all : Readable cap n =
+        λ law.
+          let check : (b : Bool) → eq_key e.law law ≡ b → width (filter_law n law) ≤ cap =
+              λ b. elim b as (λ x. eq_key e.law law ≡ x → width (filter_law n law) ≤ cap) [
+                | true ↦ λ yes. subst (λ k. width (filter_law n k) ≤ cap)
+                    ((eq_key-iff e.law law).0 yes) here
+                | false ↦ λ no. rw (step.1 refl) (rw no (prior law))
+              ] in
+          check (eq_key e.law law) refl in
+    (all, immediate s e approval n facts page step query)

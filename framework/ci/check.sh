@@ -50,7 +50,7 @@ tar_file="$(cd -- "$(dirname -- "$tar_arg")" && pwd)/$(basename -- "$tar_arg")"
 verify_pinned_sdk
 printf '%s  %s\n' "$PIN_SRC_SHA" "$tar_file" | sha256sum -c --quiet
 
-for req_file in framework/ci/verify-syntax.sh framework/entry/build.sh; do
+for req_file in framework/ci/verify-syntax.sh framework/entry/build.sh framework/ci/receipt_io.mjs framework/ci/policy.json; do
   [ ! -L "$repo_root/$req_file" ] && [ -f "$repo_root/$req_file" ] || die "missing $req_file"
 done
 for req_dir in library framework/contracts/cell framework/objective framework/registry framework/authority; do
@@ -188,6 +188,14 @@ verify_caller_output() {
   exe_sha="$(sha256sum -- "$exe_path" | awk '{ print $1 }')"
   [ "$exe_sha" = "$verdict_sha" ] || die "installed executable digest mismatch for $name ($exe_sha != $verdict_sha)"
   [ "$name" != "authority" ] || [ "$exe_sha" = "$auth_pin" ] || die "authority executable digest mismatch ($exe_sha != $auth_pin)"
+  if [ "$name" = "registry" ]; then
+    node "$repo_root/framework/ci/receipt_io.mjs" write-identity \
+      --policy "$repo_root/framework/ci/policy.json" \
+      --caller "$caller_rel" \
+      --repo-root "$repo_root" \
+      --out "$caller_out/identity.json"
+    [ ! -L "$caller_out/identity.json" ] && [ -f "$caller_out/identity.json" ] && [ -s "$caller_out/identity.json" ] || die "missing or empty $name/identity.json"
+  fi
 }
 
 for spec in "${caller_specs[@]}"; do
