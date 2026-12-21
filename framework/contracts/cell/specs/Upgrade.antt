@@ -1,0 +1,56 @@
+from Rattle.cell.specs.Model use Law, Library, Key, Use, Seal, Has, Same, Run, Correct,
+    ◌≡◌, ◌∷◌, refl, sym, subst, true
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Rules use Valid, Gain, Closed
+from Rattle.cell.specs.Extension use Offer, Transition, preserves, retains, accepted
+from Rattle.cell.specs.Search use Query, Page, Response, exhaustive
+from Rattle.cell.specs.Search.Question use selected
+from Rattle.cell.specs.Binding use Selection, Bound, Permission, unchanged_pin, rebase, can_bind,
+    execution, Option, none, some
+from Rattle.cell.specs.Timing use Policy, Enforces, Improved, authorized, subject
+
+mod _ (p : Law) (cfg : Policy) (enforces : Enforces p cfg) (l : Library) (v : Valid p l)
+    (d : Offer p) (n : Library) (step : Transition p l d n true)
+    (required : cfg.required l d.member) where
+  abbrev pub improvement : Gain p l d.member
+  improvement = (accepted p l d n step).gain
+
+  abbrev pub certificate : Improved p.caller cfg l d.member improvement.occurrence
+      improvement.context improvement.goal
+  certificate = (authorized p cfg enforces l d n step).1 required
+
+  pub prior : (s : Selection) (e : Key) → Permission p l s e → Permission p n (rebase n s) e
+  prior s e h = unchanged_pin p l n s e h (retains p l d n true step)
+
+  pub visible : (q : Query) (page : Page) → Response p n q page true →
+      q.context ≡ improvement.context → q.scope improvement.occurrence → page improvement.occurrence selected
+  visible q page answer ctx wanted = exhaustive p n q page _ answer wanted
+      (subst (λ e. Closed p n e improvement.occurrence) (sym ctx)
+        (subst (λ s. Closed p s improvement.context improvement.occurrence) (sym step.1)
+          improvement.available))
+
+  abbrev pub requested : Selection
+  requested = record { snapshot = n; root = improvement.occurrence; artifact = certificate.candidate }
+
+  pub permission : (q : Query) (page : Page) → Response p n q page true →
+      q.context ≡ improvement.context → q.scope improvement.occurrence →
+      Has certificate.candidate (p.caller.available q.context) → Permission p n requested q.context
+  permission q page answer ctx wanted mounted =
+      can_bind p n q page true _ _ (preserves p l d n true v step) answer
+          (visible q page answer ctx wanted)
+          (subst (λ e. p.conclusion e improvement.occurrence ≡ executable certificate.candidate)
+            (sym ctx) (subject p cfg enforces l d n step required)) mounted
+
+  pub exact : (e : Key) (actual : Option Seal) → Permission p n requested e →
+      Bound p n requested e actual → actual ≡ some certificate.candidate
+  exact e none ready denied = absurd (denied ready)
+  exact e (some a) ready bound = (λ i. some (bound.1 i))
+
+  pub execution_checked : (a : Seal) → Bound p n requested improvement.context (some a) →
+      Same p.caller improvement.context certificate.base.choice a.choice ×
+      ((r : Run) → p.caller.executes improvement.context a r →
+        Correct p.caller improvement.context improvement.occurrence r)
+  execution_checked a h =
+      (subst (λ actual. Same p.caller improvement.context certificate.base.choice actual.choice)
+        (sym h.1) certificate.samples.correct,
+       execution p n requested improvement.context a (preserves p l d n true v step) h)

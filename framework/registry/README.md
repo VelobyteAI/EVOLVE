@@ -22,10 +22,23 @@ A naked key, decoded table or packet is data. Only the protected caller can
 establish the history and the current facts. Never treat a field supplied in
 a request as an approval or authorize a later invocation from an earlier pin.
 
-[Realization](proofs/Realization.antt) gives the obligations for any host.
+[Realization](specs/Realization.antt) gives the obligations for any host.
 `History` starts empty and records accepted transitions against their exact
 predecessors. `Exact` connects evidence to the current context, rights and
 immutable image. `Universal` requires one choice function to handle every
 caller and checked history. A denied choice yields no launch request.
 A legal choice identifies the precise image, including when two implementations
 have the same observable behavior. Activation is a separate operator action.
+
+## Useful contributions
+
+`Gain` requires a protected goal with checked support in the new snapshot
+and no support in the old one. Support depends on the law, requirements,
+artifact and goal. Changing an identifier or proof label alone cannot add
+support. Keep goal identities stable across equivalent claims. Bind a speed
+claim to its exact workload, target, measurements and comparison rule.
+
+A conditional result can establish a joint implication for future use before
+its premise holds at any particular site. Using its conclusions requires
+the exact premise. A typed request also requires the caller's execution
+capability. A proof by itself never supplies that capability.

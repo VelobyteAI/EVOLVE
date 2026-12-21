@@ -1,5 +1,7 @@
 #![targets("x86_64-linux")]
 
+pub mod wire;
+
 use std::vec::Vec;
 
 ghost { from Prim.Native.Nat use ℕ };
@@ -9,6 +11,7 @@ ghost { from std.Logic use ◌↔◌ };
 ghost { from std.Option use Option, none, some };
 ghost { from std.Path use ◌≡◌ };
 ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { use Rattle.registry.specs.Wire as Wire };
 
 #[derive(Clone)]
 pub struct Entry {
@@ -469,4 +472,11 @@ pub fn bind(store: &Store, law: &[u8], requested: &Entry, evidence: &[Evidence])
         i += 1;
     }
     None
+}
+
+pub fn process_stream(input: &[u8]) -> (Vec<u8>, u8)
+    ensures processed { Wire.Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    wire::process_stream(input)
 }

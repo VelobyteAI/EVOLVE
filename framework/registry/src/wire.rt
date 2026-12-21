@@ -1,0 +1,424 @@
+use std::vec::Vec;
+use crate::{Availability, Entry, Evidence, QueryEntry, Store, admit, bind, query};
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use drop, get_elem?, length };
+ghost { from std.Bool use Bool };
+ghost { from std.List use List, ◌∷◌, ◌++◌, map };
+ghost { from std.Logic use ◌≢◌ };
+ghost { from std.Option use Option, none, some };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { use Rattle.registry.specs.Wire as Wire };
+
+pub const KEY_LEN: usize = 32;
+pub const ENTRY_LEN: usize = 160;
+pub const EVIDENCE_LEN: usize = 96;
+
+pub const OP_ADMIT: u8 = 1;
+pub const OP_QUERY: u8 = 2;
+pub const OP_BIND: u8 = 3;
+
+pub const TAG_ENTRY: u8 = 1;
+pub const TAG_EVIDENCE: u8 = 2;
+
+pub const ERR_TRUNCATED: u8 = 1;
+pub const ERR_UNSUPPORTED_OP: u8 = 2;
+pub const ERR_BAD_APPROVAL: u8 = 3;
+pub const ERR_BAD_TAG: u8 = 4;
+
+fn read_key_exact(input: &[u8], pos: &mut usize) -> Vec<u8>
+    requires fits { pos.old + 32 ≤ length input.now }
+    ensures advance { pos.new ≡ pos.old + 32 }
+    ensures len { length result ≡ 32 }
+    ensures split { drop pos.old input.now ≡ result ++ drop pos.new input.now }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let start = *pos;
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < KEY_LEN {
+        out.push(input[start + i]);
+        i += 1;
+    }
+    *pos = start + KEY_LEN;
+    out
+}
+
+fn read_key(input: &[u8], pos: &mut usize) -> Option<Vec<u8>>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures some_post {
+        (k : specs.Key) → result ≡ Some k →
+        Wire.ValidKey k
+        × (pos.new ≡ pos.old + 32)
+        × (drop pos.old input.now ≡ k ++ drop pos.new input.now)
+    }
+    ensures none_post {
+        result ≡ None →
+        (length (drop pos.old input.now) < 32)
+        × (pos.new ≡ pos.old)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() - *pos < KEY_LEN {
+        return None;
+    }
+    Some(read_key_exact(input, pos))
+}
+
+fn read_entry(input: &[u8], pos: &mut usize) -> Option<Entry>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures some_post {
+        (e : types.Entry) → result ≡ Some e →
+        let se : specs.Entry = record {
+            member = e.member;
+            law = e.law;
+            proof = e.proof;
+            artifact = e.artifact;
+            requires_key = e.requires_key;
+        } in
+        Wire.ValidEntry se
+        × (pos.new ≡ pos.old + 160)
+        × (drop pos.old input.now ≡ Wire.encode_entry se ++ drop pos.new input.now)
+    }
+    ensures none_post {
+        result ≡ None →
+        (length (drop pos.old input.now) < 160)
+        × (pos.new ≡ pos.old)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() - *pos < ENTRY_LEN {
+        return None;
+    }
+    let member = read_key_exact(input, pos);
+    let law = read_key_exact(input, pos);
+    let proof = read_key_exact(input, pos);
+    let artifact = read_key_exact(input, pos);
+    let requires_key = read_key_exact(input, pos);
+    Some(Entry {
+        member,
+        law,
+        proof,
+        artifact,
+        requires_key,
+    })
+}
+
+fn read_evidence(input: &[u8], pos: &mut usize) -> Option<Evidence>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures some_post {
+        (ev : types.Evidence) → result ≡ Some ev →
+        let sev : specs.Evidence = record {
+            member = ev.member;
+            requires_key = ev.requires_key;
+            artifact = ev.artifact;
+        } in
+        Wire.ValidEvidence sev
+        × (pos.new ≡ pos.old + 96)
+        × (drop pos.old input.now ≡ Wire.encode_evidence sev ++ drop pos.new input.now)
+    }
+    ensures none_post {
+        result ≡ None →
+        (length (drop pos.old input.now) < 96)
+        × (pos.new ≡ pos.old)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() - *pos < EVIDENCE_LEN {
+        return None;
+    }
+    let member = read_key_exact(input, pos);
+    let requires_key = read_key_exact(input, pos);
+    let artifact = read_key_exact(input, pos);
+    Some(Evidence {
+        member,
+        requires_key,
+        artifact,
+    })
+}
+
+fn read_records(input: &[u8], start: usize) -> Result<(Store, Vec<Evidence>), u8>
+    requires valid_cursor { start ≤ length input.now }
+    ensures ok_records {
+        (st : types.Store) (evs : List types.Evidence) →
+        result ≡ Ok (st, evs) →
+        (recs : List Wire.Record)
+        × Wire.ValidRecords recs
+        × (drop start input.now ≡ Wire.encode_records recs)
+        × (map (λ e. record {
+            member = e.member;
+            law = e.law;
+            proof = e.proof;
+            artifact = e.artifact;
+            requires_key = e.requires_key;
+          }) st.entries ≡ Wire.records_store recs)
+        × (map (λ ev. record {
+            member = ev.member;
+            requires_key = ev.requires_key;
+            artifact = ev.artifact;
+          }) evs ≡ Wire.records_evidence recs)
+    }
+    ensures err_records {
+        (code : ℕ) →
+        result ≡ Err code →
+        (code ≢ 0)
+        × (((recs : List Wire.Record)
+            × Wire.ValidRecords recs
+            × (Wire.encode_records recs ≡ drop start input.now)) → ⊥)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut pos = start;
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut evidence: Vec<Evidence> = Vec::new();
+    while pos < input.len() {
+        let tag = input[pos];
+        pos += 1;
+        if tag == TAG_ENTRY {
+            let Some(e) = read_entry(input, &mut pos) else {
+                return Err(ERR_TRUNCATED);
+            };
+            entries.push(e);
+        } else if tag == TAG_EVIDENCE {
+            let Some(ev) = read_evidence(input, &mut pos) else {
+                return Err(ERR_TRUNCATED);
+            };
+            evidence.push(ev);
+        } else {
+            return Err(ERR_BAD_TAG);
+        }
+    }
+    Ok((Store::from_entries(entries), evidence))
+}
+
+fn write_bytes(src: &[u8], out: &mut Vec<u8>)
+    ensures value { out.new ≡ out.old ++ src.now }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i: usize = 0;
+    while i < src.len() {
+        out.push(src[i]);
+        i += 1;
+    }
+}
+
+fn write_entry(e: &Entry, out: &mut Vec<u8>)
+    ensures value {
+        out.new ≡ out.old ++ Wire.encode_entry (record {
+            member = e.now.member;
+            law = e.now.law;
+            proof = e.now.proof;
+            artifact = e.now.artifact;
+            requires_key = e.now.requires_key;
+        })
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    write_bytes(e.member.as_slice(), out);
+    write_bytes(e.law.as_slice(), out);
+    write_bytes(e.proof.as_slice(), out);
+    write_bytes(e.artifact.as_slice(), out);
+    write_bytes(e.requires_key.as_slice(), out);
+}
+
+fn write_entries(entries: &[Entry], out: &mut Vec<u8>)
+    ensures value {
+        out.new ≡ out.old ++ Wire.encode_entries (map (λ e. record {
+            member = e.member;
+            law = e.law;
+            proof = e.proof;
+            artifact = e.artifact;
+            requires_key = e.requires_key;
+        }) entries.now)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i: usize = 0;
+    while i < entries.len() {
+        write_entry(&entries[i], out);
+        i += 1;
+    }
+}
+
+fn write_query_items(items: &[QueryEntry], out: &mut Vec<u8>)
+    ensures value {
+        out.new ≡ out.old ++ Wire.encode_query_items (map (λ q. record {
+            entry = record {
+                member = q.entry.member;
+                law = q.entry.law;
+                proof = q.entry.proof;
+                artifact = q.entry.artifact;
+                requires_key = q.entry.requires_key;
+            };
+            availability = elim q.availability [
+                | types.Availability.Available ↦ specs.available
+                | types.Availability.Conditional ↦ specs.conditional
+            ];
+        }) items.now)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i: usize = 0;
+    while i < items.len() {
+        write_entry(&items[i].entry, out);
+        match items[i].availability {
+            Availability::Available => out.push(1),
+            Availability::Conditional => out.push(0),
+        }
+        i += 1;
+    }
+}
+
+fn run_admit(store: Store, offered: Entry, approved: Option<Entry>) -> Vec<u8>
+    ensures admitted_out {
+        (next : specs.Store) × (ok : Bool)
+        × specs.Admit
+            (map (λ e. record {
+                member = e.member;
+                law = e.law;
+                proof = e.proof;
+                artifact = e.artifact;
+                requires_key = e.requires_key;
+            }) store.entries)
+            (record {
+                member = offered.member;
+                law = offered.law;
+                proof = offered.proof;
+                artifact = offered.artifact;
+                requires_key = offered.requires_key;
+            })
+            (elim approved [
+                | None ↦ none
+                | Some a ↦ some (record {
+                    member = a.member;
+                    law = a.law;
+                    proof = a.proof;
+                    artifact = a.artifact;
+                    requires_key = a.requires_key;
+                })
+            ])
+            next ok
+        × (result ≡ Wire.bool_byte ok ∷ Wire.encode_entries next)
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let (next_store, accepted) = admit(store, offered, approved);
+    let mut out = Vec::new();
+    if accepted {
+        out.push(1);
+    } else {
+        out.push(0);
+    }
+    write_entries(next_store.entries(), &mut out);
+    out
+}
+
+fn handle_admit(input: &[u8]) -> (Vec<u8>, u8)
+    requires op_is_admit { get_elem? input.now 0 ≡ some 1 }
+    ensures processed { Wire.Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut pos: usize = 1;
+    let Some(offered) = read_entry(input, &mut pos) else {
+        return (Vec::new(), ERR_TRUNCATED);
+    };
+    if pos >= input.len() {
+        return (Vec::new(), ERR_TRUNCATED);
+    }
+    let has_approved = input[pos];
+    pos += 1;
+    if has_approved == 0 {
+        let (store, _evidence) = match read_records(input, pos) {
+            Ok(pair) => pair,
+            Err(code) => return (Vec::new(), code),
+        };
+        (run_admit(store, offered, None), 0)
+    } else if has_approved == 1 {
+        let Some(app) = read_entry(input, &mut pos) else {
+            return (Vec::new(), ERR_TRUNCATED);
+        };
+        let (store, _evidence) = match read_records(input, pos) {
+            Ok(pair) => pair,
+            Err(code) => return (Vec::new(), code),
+        };
+        (run_admit(store, offered, Some(app)), 0)
+    } else {
+        (Vec::new(), ERR_BAD_APPROVAL)
+    }
+}
+
+fn handle_query(input: &[u8]) -> (Vec<u8>, u8)
+    requires op_is_query { get_elem? input.now 0 ≡ some 2 }
+    ensures processed { Wire.Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut pos: usize = 1;
+    let Some(law) = read_key(input, &mut pos) else {
+        return (Vec::new(), ERR_TRUNCATED);
+    };
+    let (store, evidence) = match read_records(input, pos) {
+        Ok(pair) => pair,
+        Err(code) => return (Vec::new(), code),
+    };
+    let items = query(&store, law.as_slice(), evidence.as_slice());
+    let mut out = Vec::new();
+    write_query_items(items.as_slice(), &mut out);
+    (out, 0)
+}
+
+fn handle_bind(input: &[u8]) -> (Vec<u8>, u8)
+    requires op_is_bind { get_elem? input.now 0 ≡ some 3 }
+    ensures processed { Wire.Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut pos: usize = 1;
+    let Some(law) = read_key(input, &mut pos) else {
+        return (Vec::new(), ERR_TRUNCATED);
+    };
+    let Some(requested) = read_entry(input, &mut pos) else {
+        return (Vec::new(), ERR_TRUNCATED);
+    };
+    let (store, evidence) = match read_records(input, pos) {
+        Ok(pair) => pair,
+        Err(code) => return (Vec::new(), code),
+    };
+    let res = bind(&store, law.as_slice(), &requested, evidence.as_slice());
+    let mut out = Vec::new();
+    match res {
+        Some(artifact) => {
+            out.push(1);
+            write_bytes(artifact.as_slice(), &mut out);
+        }
+        None => {
+            out.push(0);
+        }
+    }
+    (out, 0)
+}
+
+pub fn process_stream(input: &[u8]) -> (Vec<u8>, u8)
+    ensures processed { Wire.Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 {
+        return (Vec::new(), ERR_TRUNCATED);
+    }
+    let op = input[0];
+    if op == OP_ADMIT {
+        return handle_admit(input);
+    }
+    if op == OP_QUERY {
+        return handle_query(input);
+    }
+    if op == OP_BIND {
+        return handle_bind(input);
+    }
+    (Vec::new(), ERR_UNSUPPORTED_OP)
+}

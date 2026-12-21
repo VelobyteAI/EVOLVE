@@ -1,0 +1,111 @@
+#![targets("x86_64-linux")]
+
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost {
+    from Rattle.objective.specs.Wire use
+        BPS_SCALE, MIN_IMPROVEMENT_BPS, MAX_ELAPSED_NS,
+        decode_u64_at, ObjectiveOk, Processed
+};
+
+const BPS_SCALE_VAL: u64 = 10000;
+const MIN_IMPROVEMENT_BPS_VAL: u64 = 500;
+const MAX_ELAPSED_NS_VAL: u64 = 600_000_000_000;
+const STREAM_BYTES_LEN: usize = 48;
+
+fn decode_u64_le(input: &[u8], offset: usize) -> u64
+    requires valid_range { offset + 8 ≤ length input.now }
+    ensures value { result ≡ decode_u64_at input.now offset }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut acc: u64 = 0;
+    let mut k: usize = 8;
+    while k > 0 {
+        k -= 1;
+        acc = acc * 256 + (input[offset + k] as u64);
+    }
+    acc
+}
+
+fn min_u64(a: u64, b: u64) -> u64
+    ensures value { result ≡ min a b }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+fn max_u64(a: u64, b: u64) -> u64
+    ensures value { result ≡ max a b }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+fn median3(a: u64, b: u64, c: u64) -> u64
+    ensures value { result ≡ max (min a b) (min (max a b) c) }
+    spec { λ run. total (λ _ _ _ _. no_effects) requires run ensures }
+{
+    max_u64(min_u64(a, b), min_u64(max_u64(a, b), c))
+}
+
+fn valid_time(t: u64) -> bool
+    ensures exact { (result ≡ true) ↔ ((0 < t) × (t ≤ MAX_ELAPSED_NS)) }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    t > 0 && t <= MAX_ELAPSED_NS_VAL
+}
+
+fn check_objective(b1: u64, c1: u64, b2: u64, c2: u64, b3: u64, c3: u64) -> bool
+    ensures exact { (result ≡ true) ↔ ObjectiveOk b1 c1 b2 c2 b3 c3 }
+    spec { λ run. total (λ _ _ _ _ _ _ _. no_effects) requires run ensures }
+{
+    if !valid_time(b1) || !valid_time(c1) || !valid_time(b2)
+        || !valid_time(c2) || !valid_time(b3) || !valid_time(c3)
+    {
+        return false;
+    }
+    let min_b = min_u64(min_u64(b1, b2), b3);
+    let max_c = max_u64(max_u64(c1, c2), c3);
+    if max_c >= min_b {
+        return false;
+    }
+    let med_b = median3(b1, b2, b3);
+    let med_c = median3(c1, c2, c3);
+    BPS_SCALE_VAL * med_c <= (BPS_SCALE_VAL - MIN_IMPROVEMENT_BPS_VAL) * med_b
+}
+
+pub fn process_stream(input: &[u8]) -> (Vec<u8>, u8)
+    ensures processed { Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    if input.len() != STREAM_BYTES_LEN {
+        out.push(0);
+        return (out, 0);
+    }
+    let b1 = decode_u64_le(input, 0);
+    let c1 = decode_u64_le(input, 8);
+    let b2 = decode_u64_le(input, 16);
+    let c2 = decode_u64_le(input, 24);
+    let b3 = decode_u64_le(input, 32);
+    let c3 = decode_u64_le(input, 40);
+    if check_objective(b1, c1, b2, c2, b3, c3) {
+        out.push(1);
+    } else {
+        out.push(0);
+    }
+    (out, 0)
+}

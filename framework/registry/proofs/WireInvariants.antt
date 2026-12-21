@@ -1,0 +1,89 @@
+from RattleGenerated.Prelude use ThisTarget
+mod WireInvariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.registry.crate.given use
+    wire-read_key_exact-given,
+    wire-read_records-given,
+    wire-write_bytes-given,
+    wire-write_entries-given,
+    wire-write_query_items-given
+from Rattle.registry.specs use
+    Entry, Evidence, QueryItem, available, conditional
+from Rattle.registry.specs.Wire use
+    Record, ValidRecords, encode_records, records_store, records_evidence,
+    encode_entries, encode_query_items
+from Rattle.registry.types use
+    Entry as RtEntry, Evidence as RtEvidence, QueryEntry as RtQueryEntry, Availability as RtAvailability
+from native.List use drop, length, take
+from std.List use List, ◌++◌, map
+from std.Path use ◌≡◌
+
+abbrev to_entry : RtEntry → Entry
+to_entry e = record {
+    member = e.member;
+    law = e.law;
+    proof = e.proof;
+    artifact = e.artifact;
+    requires_key = e.requires_key;
+}
+
+abbrev to_evidence : RtEvidence → Evidence
+to_evidence ev = record {
+    member = ev.member;
+    requires_key = ev.requires_key;
+    artifact = ev.artifact;
+}
+
+abbrev to_query_item : RtQueryEntry → QueryItem
+to_query_item q = record {
+    entry = to_entry q.entry;
+    availability = elim q.availability [
+        | RtAvailability.Available ↦ available
+        | RtAvailability.Conditional ↦ conditional
+    ];
+}
+
+abbrev pub inv-wire-read_key_exact {𝓁} : wire-read_key_exact-given {𝓁, _}
+inv-wire-read_key_exact = record {
+  loop-i = λ now.
+    (now.i ≤ 32)
+    × (now.out ≡ take now.i (drop now.start now.args.input.now));
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub inv-wire-read_records {𝓁} : wire-read_records-given {𝓁, _}
+inv-wire-read_records = record {
+  loop-pos = λ now.
+    (now.pos ≤ length now.args.input.now)
+    × (recs : List Record)
+    × ValidRecords recs
+    × (drop now.args.start now.args.input.now ≡ encode_records recs ++ drop now.pos now.args.input.now)
+    × (map to_entry now.entries ≡ records_store recs)
+    × (map to_evidence now.evidence ≡ records_evidence recs);
+  loop-pos-measure = λ now. length now.input - now.pos;
+}
+
+abbrev pub inv-wire-write_bytes {𝓁} : wire-write_bytes-given {𝓁, _}
+inv-wire-write_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.src.now)
+    × (now.out.old ≡ now.args.out.old ++ take now.i now.src.now);
+  loop-i-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub inv-wire-write_entries {𝓁} : wire-write_entries-given {𝓁, _}
+inv-wire-write_entries = record {
+  loop-i = λ now.
+    (now.i ≤ length now.entries.now)
+    × (now.out.old ≡ now.args.out.old ++ encode_entries (map to_entry (take now.i now.entries.now)));
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub inv-wire-write_query_items {𝓁} : wire-write_query_items-given {𝓁, _}
+inv-wire-write_query_items = record {
+  loop-i = λ now.
+    (now.i ≤ length now.items.now)
+    × (now.out.old ≡ now.args.out.old ++ encode_query_items (map to_query_item (take now.i now.items.now)));
+  loop-i-measure = λ now. length now.items - now.i;
+}

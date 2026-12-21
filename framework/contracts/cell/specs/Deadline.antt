@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌, ◌+◌
+from native.Nat use not-le_of_lt, le_trans
+from Rattle.cell.specs.Model use Key, Library, Law, Has, Seal, ◌≡◌, true, refl, sym
+from Rattle.cell.specs.Rules use Valid, Admission
+from Rattle.cell.specs.Extension use Offer, Transition, preserves, accepted
+from Rattle.cell.specs.Interface use Codec, Admit, issued
+from std.Path use ◌∙◌
+
+pub record Subject : Type 0 where
+  pub repository : Key
+  pub request : Key
+  pub base : Key
+  pub head : Key
+  pub tree : Key
+  pub contract : Key
+  pub verifier : Key
+  pub policy : Key
+  pub run : Key
+  pub attempt : Key
+  pub artifact : Key
+  pub origin : ℕ
+  pub snapshot : Library
+  pub packet : Key
+
+pub data Elapsed (s : Subject) : ℕ → Type 0 where
+  initial : Elapsed s s.origin
+  advance : {a b : ℕ} → Elapsed s a → a ≤ b → b < s.origin + 600 → Elapsed s b
+
+pub window : (s : Subject) (t : ℕ) → Elapsed s t → (s.origin ≤ t) × (t < s.origin + 600)
+window s _ initial = (omega, omega)
+window s t (advance {a} prev ordered before) = (le_trans (window s a prev).0 ordered, before)
+
+pub record Authority : Type 1 where
+  pub issued_by_base : Subject → Type 0
+  pub additive : Subject → Type 0
+  pub publication : Subject → ℕ → Type 0
+  pub protected : Subject → ℕ → Type 0
+
+pub record Permit (p : Law) (c : Codec p) (a : Authority) (s : Subject)
+    (current : Subject) (t : ℕ) (after : Library) : Type 0 where
+  pub same : s ≡ current
+  pub source : a.issued_by_base s
+  pub scope : a.additive s
+  pub clock : Elapsed s t
+  pub granted : a.publication current t
+  pub enforced : a.protected current t
+  pub valid : Valid p s.snapshot
+  pub proof : Admit p s.snapshot (c.offer s.packet) after true
+
+mod _ (p : Law) (c : Codec p) (a : Authority) (s current : Subject) (t : ℕ)
+    (after : Library) (r : Permit p c a s current t after) where
+  pub stale : (s ≡ current → ⊥) → ⊥
+  stale changed = changed r.same
+
+  pub late : s.origin + 600 ≤ t → ⊥
+  late = not-le_of_lt (window s t r.clock).1
+
+  pub revoked : (a.publication current t → ⊥) → ⊥
+  revoked stop = stop r.granted
+
+  pub new_entry : (k : Key) × p.packet s.packet s.snapshot k × Admission p s.snapshot k
+  new_entry = let decision = issued p c s.snapshot r.valid s.packet after r.proof in
+      (decision.0, decision.1, decision.2)

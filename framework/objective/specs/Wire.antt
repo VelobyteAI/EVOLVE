@@ -1,0 +1,90 @@
+pub from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+pub from native.List use length, take, drop
+pub from std.List use List, [], ◌∷◌
+pub from std.Logic use ◌⊎◌, ◌↔◌
+pub from std.Path use ◌≡◌
+pub from Rattle.objective.specs.Timing use Trial, first, second, third, Times, median, lower, upper, median_le, median_pos, median_faster
+
+abbrev pub BPS_SCALE : ℕ
+BPS_SCALE = 10000
+
+abbrev pub MIN_IMPROVEMENT_BPS : ℕ
+MIN_IMPROVEMENT_BPS = 500
+
+abbrev pub MAX_ELAPSED_NS : ℕ
+MAX_ELAPSED_NS = 600000000000
+
+abbrev pub STREAM_BYTES : ℕ
+STREAM_BYTES = 48
+
+abbrev pub decode_le : List ℕ → ℕ
+decode_le [] = 0
+decode_le (b ∷ bs) = b + 256 * decode_le bs
+
+abbrev pub decode_u64_at : List ℕ → ℕ → ℕ
+decode_u64_at xs off = decode_le (take 8 (drop off xs))
+
+abbrev pub before_of : List ℕ → Times
+before_of xs first = decode_u64_at xs 0
+before_of xs second = decode_u64_at xs 16
+before_of xs third = decode_u64_at xs 32
+
+abbrev pub after_of : List ℕ → Times
+after_of xs first = decode_u64_at xs 8
+after_of xs second = decode_u64_at xs 24
+after_of xs third = decode_u64_at xs 40
+
+abbrev pub ValidTime : ℕ → Type 0
+ValidTime t = (0 < t) × (t ≤ MAX_ELAPSED_NS)
+
+abbrev pub ValidTimes : Times → Times → Type 0
+ValidTimes before after =
+    (((i : Trial) → ValidTime (before i)) × ((i : Trial) → ValidTime (after i)))
+
+abbrev pub Separated : Times → Times → Type 0
+Separated before after = ((i j : Trial) → after i < before j)
+
+abbrev pub Improves : Times → Times → Type 0
+Improves before after =
+    (BPS_SCALE * median after ≤ (BPS_SCALE - MIN_IMPROVEMENT_BPS) * median before)
+
+pub record ObjectiveOk (b1 c1 b2 c2 b3 c3 : ℕ) : Type 0 where
+  pub valid_b1 : ValidTime b1
+  pub valid_b2 : ValidTime b2
+  pub valid_b3 : ValidTime b3
+  pub valid_c1 : ValidTime c1
+  pub valid_c2 : ValidTime c2
+  pub valid_c3 : ValidTime c3
+  pub sep : max (max c1 c2) c3 < min (min b1 b2) b3
+  pub imp : BPS_SCALE * max (min c1 c2) (min (max c1 c2) c3) ≤
+      (BPS_SCALE - MIN_IMPROVEMENT_BPS) * max (min b1 b2) (min (max b1 b2) b3)
+
+pub record Accepts (input : List ℕ) : Type 0 where
+  pub len : length input ≡ STREAM_BYTES
+  pub valid_before : (i : Trial) → ValidTime (before_of input i)
+  pub valid_after : (i : Trial) → ValidTime (after_of input i)
+  pub separated : Separated (before_of input) (after_of input)
+  pub improves : Improves (before_of input) (after_of input)
+
+abbrev pub Processed : List ℕ → List ℕ → ℕ → Type 0
+Processed input output status =
+    (status ≡ 0) ×
+    ((output ≡ [ 1 ]) ⊎ (output ≡ [ 0 ])) ×
+    ((output ≡ [ 1 ]) ↔ Accepts input) ×
+    ((output ≡ [ 0 ]) ↔ (Accepts input → ⊥))
+
+pub accepts_faster : (input : List ℕ) → Accepts input →
+    median (after_of input) < median (before_of input)
+accepts_faster input ok = median_faster (before_of input) (after_of input) ok.separated
+
+pub accepts_positive : (input : List ℕ) → Accepts input →
+    (0 < median (after_of input)) × (0 < median (before_of input))
+accepts_positive input ok =
+    (median_pos (after_of input) (λ i. (ok.valid_after i).0),
+     median_pos (before_of input) (λ i. (ok.valid_before i).0))
+
+pub accepts_bounded : (input : List ℕ) → Accepts input →
+    (median (after_of input) ≤ MAX_ELAPSED_NS) × (median (before_of input) ≤ MAX_ELAPSED_NS)
+accepts_bounded input ok =
+    (median_le (after_of input) MAX_ELAPSED_NS (λ i. (ok.valid_after i).1),
+     median_le (before_of input) MAX_ELAPSED_NS (λ i. (ok.valid_before i).1))

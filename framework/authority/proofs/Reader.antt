@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reader ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.authority.crate.needs use reader-decode_u64_le-loop-k-preserved-goal
+from Rattle.authority.specs.Reader use decode_le
+from native.List use drop, take
+from native.Nat use pow-add
+from std.List use [] , ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pow-suc-256 : (m : ℕ) → 256 ^ suc m ≡ 256 * 256 ^ m
+pow-suc-256 m = ap (λ e. 256 ^ e) omega ∙ pow-add 256 m 1 ∙ omega
+
+pub reader-decode_u64_le-loop-k-preserved {𝓁} : reader-decode_u64_le-loop-k-preserved-goal {𝓁}
+reader-decode_u64_le-loop-k-preserved known =
+    let xs = known.args.input.now in
+    let off = known.args.offset in
+    let k0 = known.loop-k.k in
+    let k1 = known.k.result in
+    let b = known.element-input.value in
+    let m = 8 - k0 in
+    let k1_le : k1 ≤ 8 = omega only (known.k.is, known.loop-k.invariant.0) in
+    let next_off : (off + k1) + 1 ≡ off + k0 = omega only (known.k.is, known.loop-k-test.is) in
+    let drop_step : drop (off + k1) xs ≡ b ∷ drop (off + k0) xs =
+        drop_next xs (off + k1) known.element-input.is
+        ∙ ap (λ i. b ∷ drop i xs) next_off in
+    let rem_step : 8 - k1 ≡ suc m = omega only (known.k.is, known.loop-k.invariant.0, known.loop-k-test.is) in
+    let take_step : take (8 - k1) (drop (off + k1) xs) ≡ b ∷ take m (drop (off + k0) xs) =
+        ap (λ n. take n (drop (off + k1) xs)) rem_step
+        ∙ ap (take (suc m)) drop_step in
+    let acc_step : known.acc.result ≡ decode_le (take (8 - k1) (drop (off + k1) xs)) =
+        omega only known.acc.is
+        ∙ ap (λ a. b + 256 * a) known.loop-k.invariant.1
+        ∙ sym (ap decode_le take_step) in
+    let pow_step : 256 ^ (8 - k1) ≡ 256 * 256 ^ m =
+        ap (λ n. 256 ^ n) rem_step ∙ pow-suc-256 m in
+    let acc_bound : known.acc.result < 256 ^ (8 - k1) =
+        omega only (known.acc.is, known.ranges-input.value, known.loop-k.invariant.2, pow_step) in
+    (k1_le, acc_step, acc_bound)

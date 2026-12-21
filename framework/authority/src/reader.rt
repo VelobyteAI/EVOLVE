@@ -1,0 +1,18 @@
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+ghost { from Rattle.authority.specs.Reader use decode_u64_at };
+
+pub fn decode_u64_le(input: &[u8], offset: usize) -> u64
+    requires valid_range { offset + 8 ≤ length input.now }
+    ensures value { result ≡ decode_u64_at input.now offset }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut acc: u64 = 0;
+    let mut k: usize = 8;
+    while k > 0 {
+        k -= 1;
+        acc = acc * 256 + (input[offset + k] as u64);
+    }
+    acc
+}

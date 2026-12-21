@@ -1,4 +1,4 @@
-# Run the EVOLVE lookup
+# Run the archive lookup example
 
 Build from the repository root on x86-64 Linux. Supply the offline Rattle SDK
 containing `release.json`, the source archive for Rattle revision
@@ -8,8 +8,8 @@ GNU core utilities. It installs the executable after Rattle checks the linked
 program, including the standard input and output calls.
 
 ```sh
-bash framework/entry/build.sh "$RATTLE_SDK" "$RATTLE_SOURCE" "$OUT"
-bash framework/entry/build.sh "$RATTLE_SDK" "$RATTLE_SOURCE" "$OUT" "$KEY"
+bash framework/entry/build.sh "$EVOLVE_SDK_DIR" "$EVOLVE_RATTLE_SOURCE" "$OUT"
+bash framework/entry/build.sh "$EVOLVE_SDK_DIR" "$EVOLVE_RATTLE_SOURCE" "$OUT-candidate" "$KEY"
 "$OUT/evolve" < commands.bin > replies.bin
 ```
 

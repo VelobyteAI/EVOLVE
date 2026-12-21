@@ -1,0 +1,737 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length
+from std.Bool use Bool, true, false, true≢false
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌, ◌↔◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.registry.specs use
+    Key, Entry, Store, Evidence, Availability, available, conditional, QueryItem,
+    Admit, QuerySpec, Bind
+
+abbrev pub KEY_LEN : ℕ
+KEY_LEN = 32
+
+abbrev pub ENTRY_LEN : ℕ
+ENTRY_LEN = 160
+
+abbrev pub EVIDENCE_LEN : ℕ
+EVIDENCE_LEN = 96
+
+abbrev pub OP_ADMIT : ℕ
+OP_ADMIT = 1
+
+abbrev pub OP_QUERY : ℕ
+OP_QUERY = 2
+
+abbrev pub OP_BIND : ℕ
+OP_BIND = 3
+
+abbrev pub TAG_ENTRY : ℕ
+TAG_ENTRY = 1
+
+abbrev pub TAG_EVIDENCE : ℕ
+TAG_EVIDENCE = 2
+
+abbrev pub ERR_TRUNCATED : ℕ
+ERR_TRUNCATED = 1
+
+abbrev pub ERR_UNSUPPORTED_OP : ℕ
+ERR_UNSUPPORTED_OP = 2
+
+abbrev pub ERR_BAD_APPROVAL : ℕ
+ERR_BAD_APPROVAL = 3
+
+abbrev pub ERR_BAD_TAG : ℕ
+ERR_BAD_TAG = 4
+
+abbrev pub bool_byte : Bool → ℕ
+bool_byte true = 1
+bool_byte false = 0
+
+abbrev pub avail_byte : Availability → ℕ
+avail_byte available = 1
+avail_byte conditional = 0
+
+abbrev pub ValidKey : Key → Type 0
+ValidKey k = length k ≡ KEY_LEN
+
+abbrev pub ValidEntry : Entry → Type 0
+ValidEntry e =
+    (ValidKey e.member
+    × ValidKey e.law
+    × ValidKey e.proof
+    × ValidKey e.artifact
+    × ValidKey e.requires_key)
+
+abbrev pub ValidEvidence : Evidence → Type 0
+ValidEvidence ev =
+    (ValidKey ev.member
+    × ValidKey ev.requires_key
+    × ValidKey ev.artifact)
+
+pub data Record : Type 0 where
+  rec_entry : Entry → Record
+  rec_evidence : Evidence → Record
+
+abbrev pub ValidRecord : Record → Type 0
+ValidRecord (rec_entry e) = ValidEntry e
+ValidRecord (rec_evidence ev) = ValidEvidence ev
+
+abbrev pub ValidRecords : List Record → Type 0
+ValidRecords [] = Unit
+ValidRecords (r ∷ rs) = ValidRecord r × ValidRecords rs
+
+abbrev pub records_store : List Record → Store
+records_store [] = []
+records_store (rec_entry e ∷ rs) = e ∷ records_store rs
+records_store (rec_evidence _ ∷ rs) = records_store rs
+
+abbrev pub records_evidence : List Record → List Evidence
+records_evidence [] = []
+records_evidence (rec_entry _ ∷ rs) = records_evidence rs
+records_evidence (rec_evidence ev ∷ rs) = ev ∷ records_evidence rs
+
+pub data Request : Type 0 where
+  req_admit : Entry → Option Entry → List Record → Request
+  req_query : Key → List Record → Request
+  req_bind : Key → Entry → List Record → Request
+
+abbrev pub ValidRequest : Request → Type 0
+ValidRequest (req_admit off none recs) = (ValidEntry off) × (ValidRecords recs)
+ValidRequest (req_admit off (some app) recs) = (ValidEntry off) × ((ValidEntry app) × (ValidRecords recs))
+ValidRequest (req_query law recs) = (ValidKey law) × (ValidRecords recs)
+ValidRequest (req_bind law req recs) = (ValidKey law) × ((ValidEntry req) × (ValidRecords recs))
+
+abbrev pub encode_entry : Entry → Key
+encode_entry e = e.member ++ (e.law ++ (e.proof ++ (e.artifact ++ e.requires_key)))
+
+abbrev pub encode_evidence : Evidence → Key
+encode_evidence ev = ev.member ++ (ev.requires_key ++ ev.artifact)
+
+abbrev pub encode_record : Record → Key
+encode_record (rec_entry e) = TAG_ENTRY ∷ encode_entry e
+encode_record (rec_evidence ev) = TAG_EVIDENCE ∷ encode_evidence ev
+
+abbrev pub encode_records : List Record → Key
+encode_records [] = []
+encode_records (r ∷ rs) = encode_record r ++ encode_records rs
+
+abbrev pub encode_request : Request → Key
+encode_request (req_admit off app recs) =
+    OP_ADMIT ∷ (encode_entry off ++ elim app [
+      | none ↦ 0 ∷ encode_records recs
+      | some a ↦ 1 ∷ (encode_entry a ++ encode_records recs)
+    ])
+encode_request (req_query law recs) =
+    OP_QUERY ∷ (law ++ encode_records recs)
+encode_request (req_bind law req recs) =
+    OP_BIND ∷ (law ++ (encode_entry req ++ encode_records recs))
+
+abbrev pub encode_entries : Store → Key
+encode_entries [] = []
+encode_entries (e ∷ es) = encode_entry e ++ encode_entries es
+
+abbrev pub encode_query_item : QueryItem → Key
+encode_query_item q = encode_entry q.entry ++ [ avail_byte q.availability ]
+
+abbrev pub encode_query_items : List QueryItem → Key
+encode_query_items [] = []
+encode_query_items (q ∷ qs) = encode_query_item q ++ encode_query_items qs
+
+abbrev pub encode_bind_result : Option Key → Key
+encode_bind_result none = [ 0 ]
+encode_bind_result (some art) = 1 ∷ art
+
+abbrev pub Response : Request → Key → Type 0
+Response (req_admit off app recs) output =
+    (next : Store) × (ok : Bool)
+    × Admit (records_store recs) off app next ok
+    × (output ≡ bool_byte ok ∷ encode_entries next)
+Response (req_query law recs) output =
+    (items : List QueryItem)
+    × QuerySpec (records_store recs) law (records_evidence recs) items
+    × (output ≡ encode_query_items items)
+Response (req_bind law req recs) output =
+    (res : Option Key)
+    × Bind (records_store recs) law req (records_evidence recs) res
+    × (output ≡ encode_bind_result res)
+
+abbrev pub InvalidPacket : Key → Type 0
+InvalidPacket input =
+    ((req : Request) × ValidRequest req × (encode_request req ≡ input)) → ⊥
+
+pub data Processed : Key → Key → ℕ → Type 0 where
+  processed_ok :
+    (input : Key) (req : Request) (output : Key) →
+    ValidRequest req →
+    (input ≡ encode_request req) →
+    Response req output →
+    Processed input output 0
+  processed_err :
+    (input : Key) (code : ℕ) →
+    InvalidPacket input →
+    (code ≢ 0) →
+    Processed input [] code
+
+pub cons-ne-nil : {A : Type 0} (x : A) (xs : List A) → x ∷ xs ≡ [] → ⊥
+cons-ne-nil _ _ h = subst (λ zs. elim zs [ | [] ↦ ⊥ | _ ∷ _ ↦ Unit ]) h tt
+
+pub nil-ne-cons : {A : Type 0} (x : A) (xs : List A) → [] ≡ x ∷ xs → ⊥
+nil-ne-cons x xs h = cons-ne-nil x xs (sym h)
+
+pub length-append : {A : Type 0} (xs ys : List A) →
+    length (xs ++ ys) ≡ length xs + length ys
+length-append [] _ = omega
+length-append (_ ∷ xs) ys = omega only (length-append xs ys)
+
+pub cons-inj : {A : Type 0} (x y : A) (xs ys : List A) →
+    x ∷ xs ≡ y ∷ ys → (x ≡ y) × (xs ≡ ys)
+cons-inj x y xs ys eq =
+    (ap (λ zs. elim zs [ | [] ↦ x | z ∷ _ ↦ z ]) eq,
+     ap (λ zs. elim zs [ | [] ↦ xs | _ ∷ tl ↦ tl ]) eq)
+
+pub append-prefix-inj : {A : Type 0} (xs1 xs2 ys1 ys2 : List A) →
+    length xs1 ≡ length xs2 →
+    xs1 ++ ys1 ≡ xs2 ++ ys2 →
+    (xs1 ≡ xs2) × (ys1 ≡ ys2)
+append-prefix-inj [] [] _ _ _ eq = (refl, eq)
+append-prefix-inj [] (_ ∷ _) _ _ hlen _ = absurd (omega only hlen)
+append-prefix-inj (_ ∷ _) [] _ _ hlen _ = absurd (omega only hlen)
+append-prefix-inj (x ∷ xs1) (y ∷ xs2) ys1 ys2 hlen eq =
+    let c = cons-inj x y (xs1 ++ ys1) (xs2 ++ ys2) eq in
+    let ih = append-prefix-inj xs1 xs2 ys1 ys2 (omega only hlen) c.1 in
+    ((λ i. c.0 i ∷ ih.0 i), ih.1)
+
+pub encode_entry-length : (e : Entry) → ValidEntry e → length (encode_entry e) ≡ ENTRY_LEN
+encode_entry-length e ve =
+    let l4 = length-append e.artifact e.requires_key in
+    let l3 = length-append e.proof (e.artifact ++ e.requires_key) in
+    let l2 = length-append e.law (e.proof ++ (e.artifact ++ e.requires_key)) in
+    let l1 = length-append e.member (e.law ++ (e.proof ++ (e.artifact ++ e.requires_key))) in
+    omega only (l1, l2, l3, l4, ve.0, ve.1, ve.2, ve.3, ve.4)
+
+pub encode_evidence-length : (ev : Evidence) → ValidEvidence ev → length (encode_evidence ev) ≡ EVIDENCE_LEN
+encode_evidence-length ev ve =
+    let l2 = length-append ev.requires_key ev.artifact in
+    let l1 = length-append ev.member (ev.requires_key ++ ev.artifact) in
+    omega only (l1, l2, ve.0, ve.1, ve.2)
+
+pub valid_records-append : (xs ys : List Record) →
+    ValidRecords xs → ValidRecords ys → ValidRecords (xs ++ ys)
+valid_records-append [] _ _ vy = vy
+valid_records-append (_ ∷ xs) ys vx vy = (vx.0, valid_records-append xs ys vx.1 vy)
+
+pub records_store-append : (xs ys : List Record) →
+    records_store (xs ++ ys) ≡ records_store xs ++ records_store ys
+records_store-append [] _ = refl
+records_store-append (rec_entry e ∷ xs) ys = ap (λ tl. e ∷ tl) (records_store-append xs ys)
+records_store-append (rec_evidence _ ∷ xs) ys = records_store-append xs ys
+
+pub records_evidence-append : (xs ys : List Record) →
+    records_evidence (xs ++ ys) ≡ records_evidence xs ++ records_evidence ys
+records_evidence-append [] _ = refl
+records_evidence-append (rec_entry _ ∷ xs) ys = records_evidence-append xs ys
+records_evidence-append (rec_evidence ev ∷ xs) ys = ap (λ tl. ev ∷ tl) (records_evidence-append xs ys)
+
+pub encode_records-append : (xs ys : List Record) →
+    encode_records (xs ++ ys) ≡ encode_records xs ++ encode_records ys
+encode_records-append [] _ = refl
+encode_records-append (r ∷ xs) ys =
+    ap (λ tl. encode_record r ++ tl) (encode_records-append xs ys)
+    ∙ sym (append_assoc (encode_record r) (encode_records xs) (encode_records ys))
+
+pub encode_entries-append : (xs ys : Store) →
+    encode_entries (xs ++ ys) ≡ encode_entries xs ++ encode_entries ys
+encode_entries-append [] _ = refl
+encode_entries-append (e ∷ xs) ys =
+    ap (λ tl. encode_entry e ++ tl) (encode_entries-append xs ys)
+    ∙ sym (append_assoc (encode_entry e) (encode_entries xs) (encode_entries ys))
+
+pub encode_query_items-append : (xs ys : List QueryItem) →
+    encode_query_items (xs ++ ys) ≡ encode_query_items xs ++ encode_query_items ys
+encode_query_items-append [] _ = refl
+encode_query_items-append (q ∷ xs) ys =
+    ap (λ tl. encode_query_item q ++ tl) (encode_query_items-append xs ys)
+    ∙ sym (append_assoc (encode_query_item q) (encode_query_items xs) (encode_query_items ys))
+
+pub encode_entry-prefix-inj : (e1 e2 : Entry) (r1 r2 : Key) →
+    ValidEntry e1 → ValidEntry e2 →
+    encode_entry e1 ++ r1 ≡ encode_entry e2 ++ r2 →
+    (e1 ≡ e2) × (r1 ≡ r2)
+encode_entry-prefix-inj e1 e2 r1 r2 v1 v2 eq =
+    let s1 : e1.member ++ (e1.law ++ (e1.proof ++ (e1.artifact ++ (e1.requires_key ++ r1))))
+           ≡ e2.member ++ (e2.law ++ (e2.proof ++ (e2.artifact ++ (e2.requires_key ++ r2)))) =
+        sym (append_assoc e1.member (e1.law ++ (e1.proof ++ (e1.artifact ++ e1.requires_key))) r1
+            ∙ ap (λ t. e1.member ++ t) (
+                append_assoc e1.law (e1.proof ++ (e1.artifact ++ e1.requires_key)) r1
+                ∙ ap (λ t. e1.law ++ t) (
+                    append_assoc e1.proof (e1.artifact ++ e1.requires_key) r1
+                    ∙ ap (λ t. e1.proof ++ t) (append_assoc e1.artifact e1.requires_key r1))))
+        ∙ eq
+        ∙ append_assoc e2.member (e2.law ++ (e2.proof ++ (e2.artifact ++ e2.requires_key))) r2
+        ∙ ap (λ t. e2.member ++ t) (
+            append_assoc e2.law (e2.proof ++ (e2.artifact ++ e2.requires_key)) r2
+            ∙ ap (λ t. e2.law ++ t) (
+                append_assoc e2.proof (e2.artifact ++ e2.requires_key) r2
+                ∙ ap (λ t. e2.proof ++ t) (append_assoc e2.artifact e2.requires_key r2))) in
+    let p1 = append-prefix-inj e1.member e2.member _ _ (v1.0 ∙ sym v2.0) s1 in
+    let p2 = append-prefix-inj e1.law e2.law _ _ (v1.1 ∙ sym v2.1) p1.1 in
+    let p3 = append-prefix-inj e1.proof e2.proof _ _ (v1.2 ∙ sym v2.2) p2.1 in
+    let p4 = append-prefix-inj e1.artifact e2.artifact _ _ (v1.3 ∙ sym v2.3) p3.1 in
+    let p5 = append-prefix-inj e1.requires_key e2.requires_key r1 r2 (v1.4 ∙ sym v2.4) p4.1 in
+    ((λ i. record {
+        member = p1.0 i;
+        law = p2.0 i;
+        proof = p3.0 i;
+        artifact = p4.0 i;
+        requires_key = p5.0 i;
+     }),
+     p5.1)
+
+pub encode_evidence-prefix-inj : (e1 e2 : Evidence) (r1 r2 : Key) →
+    ValidEvidence e1 → ValidEvidence e2 →
+    encode_evidence e1 ++ r1 ≡ encode_evidence e2 ++ r2 →
+    (e1 ≡ e2) × (r1 ≡ r2)
+encode_evidence-prefix-inj e1 e2 r1 r2 v1 v2 eq =
+    let s1 : e1.member ++ (e1.requires_key ++ (e1.artifact ++ r1))
+           ≡ e2.member ++ (e2.requires_key ++ (e2.artifact ++ r2)) =
+        sym (append_assoc e1.member (e1.requires_key ++ e1.artifact) r1
+            ∙ ap (λ t. e1.member ++ t) (append_assoc e1.requires_key e1.artifact r1))
+        ∙ eq
+        ∙ append_assoc e2.member (e2.requires_key ++ e2.artifact) r2
+        ∙ ap (λ t. e2.member ++ t) (append_assoc e2.requires_key e2.artifact r2) in
+    let p1 = append-prefix-inj e1.member e2.member _ _ (v1.0 ∙ sym v2.0) s1 in
+    let p2 = append-prefix-inj e1.requires_key e2.requires_key _ _ (v1.1 ∙ sym v2.1) p1.1 in
+    let p3 = append-prefix-inj e1.artifact e2.artifact r1 r2 (v1.2 ∙ sym v2.2) p2.1 in
+    ((λ i. record {
+        member = p1.0 i;
+        requires_key = p2.0 i;
+        artifact = p3.0 i;
+     }),
+     p3.1)
+
+pub encode_record-prefix-inj : (r1 r2 : Record) (t1 t2 : Key) →
+    ValidRecord r1 → ValidRecord r2 →
+    encode_record r1 ++ t1 ≡ encode_record r2 ++ t2 →
+    (r1 ≡ r2) × (t1 ≡ t2)
+encode_record-prefix-inj (rec_entry e1) (rec_entry e2) t1 t2 v1 v2 eq =
+    let c = cons-inj 1 1 (encode_entry e1 ++ t1) (encode_entry e2 ++ t2) eq in
+    let p = encode_entry-prefix-inj e1 e2 t1 t2 v1 v2 c.1 in
+    (ap rec_entry p.0, p.1)
+encode_record-prefix-inj (rec_entry _) (rec_evidence _) _ _ _ _ eq =
+    let c = cons-inj 1 2 _ _ eq in
+    absurd (omega only c.0)
+encode_record-prefix-inj (rec_evidence _) (rec_entry _) _ _ _ _ eq =
+    let c = cons-inj 2 1 _ _ eq in
+    absurd (omega only c.0)
+encode_record-prefix-inj (rec_evidence e1) (rec_evidence e2) t1 t2 v1 v2 eq =
+    let c = cons-inj 2 2 (encode_evidence e1 ++ t1) (encode_evidence e2 ++ t2) eq in
+    let p = encode_evidence-prefix-inj e1 e2 t1 t2 v1 v2 c.1 in
+    (ap rec_evidence p.0, p.1)
+
+pub encode_records-prefix-cancel : (xs ys : List Record) (tail : Key) →
+    ValidRecords xs → ValidRecords ys →
+    encode_records xs ++ tail ≡ encode_records ys →
+    (zs : List Record) × ValidRecords zs × (encode_records zs ≡ tail)
+encode_records-prefix-cancel [] ys tail _ vy eq = (ys, vy, sym eq)
+encode_records-prefix-cancel (r ∷ xs) [] tail _ _ eq =
+    elim r as (λ rr. encode_record rr ++ (encode_records xs ++ tail) ≡ [] → (zs : List Record) × ValidRecords zs × (encode_records zs ≡ tail)) [
+      | rec_entry _ ↦ λ h. absurd (cons-ne-nil _ _ h)
+      | rec_evidence _ ↦ λ h. absurd (cons-ne-nil _ _ h)
+    ] (sym (append_assoc (encode_record r) (encode_records xs) tail) ∙ eq)
+encode_records-prefix-cancel (r1 ∷ xs) (r2 ∷ ys) tail vx vy eq =
+    let eq' : encode_record r1 ++ (encode_records xs ++ tail) ≡ encode_record r2 ++ encode_records ys =
+        sym (append_assoc (encode_record r1) (encode_records xs) tail) ∙ eq in
+    let p = encode_record-prefix-inj r1 r2 (encode_records xs ++ tail) (encode_records ys) vx.0 vy.0 eq' in
+    encode_records-prefix-cancel xs ys tail vx.1 vy.1 p.1
+
+pub encode_records-inj : (xs ys : List Record) →
+    ValidRecords xs → ValidRecords ys →
+    encode_records xs ≡ encode_records ys →
+    xs ≡ ys
+encode_records-inj [] [] _ _ _ = refl
+encode_records-inj [] (r ∷ ys) _ _ eq =
+    elim r as (λ rr. [] ≡ encode_record rr ++ encode_records ys → [] ≡ rr ∷ ys) [
+      | rec_entry _ ↦ λ h. absurd (nil-ne-cons _ _ h)
+      | rec_evidence _ ↦ λ h. absurd (nil-ne-cons _ _ h)
+    ] eq
+encode_records-inj (r ∷ xs) [] _ _ eq =
+    elim r as (λ rr. encode_record rr ++ encode_records xs ≡ [] → rr ∷ xs ≡ []) [
+      | rec_entry _ ↦ λ h. absurd (cons-ne-nil _ _ h)
+      | rec_evidence _ ↦ λ h. absurd (cons-ne-nil _ _ h)
+    ] eq
+encode_records-inj (r1 ∷ xs) (r2 ∷ ys) vx vy eq =
+    let p = encode_record-prefix-inj r1 r2 (encode_records xs) (encode_records ys) vx.0 vy.0 eq in
+    let ih = encode_records-inj xs ys vx.1 vy.1 p.1 in
+    λ i. p.0 i ∷ ih i
+
+pub no_valid_records-bad_tag : (tag : ℕ) (tail : Key) →
+    tag ≢ TAG_ENTRY → tag ≢ TAG_EVIDENCE →
+    ((rs : List Record) × ValidRecords rs × (encode_records rs ≡ tag ∷ tail)) → ⊥
+no_valid_records-bad_tag tag tail n1 n2 w =
+    elim w.0 as (λ rs. ValidRecords rs → encode_records rs ≡ tag ∷ tail → ⊥) [
+      | [] ↦ λ _ h. nil-ne-cons _ _ h
+      | r ∷ _ ↦ λ _ h. elim r as (λ rr. encode_record rr ++ _ ≡ tag ∷ tail → ⊥) [
+          | rec_entry _ ↦ λ h2. n1 (sym (cons-inj 1 tag _ _ h2).0)
+          | rec_evidence _ ↦ λ h2. n2 (sym (cons-inj 2 tag _ _ h2).0)
+        ] h
+    ] w.1 w.2
+
+pub no_valid_records-short_entry : (tail : Key) →
+    length tail < ENTRY_LEN →
+    ((rs : List Record) × ValidRecords rs × (encode_records rs ≡ TAG_ENTRY ∷ tail)) → ⊥
+no_valid_records-short_entry tail hlt w =
+    elim w.0 as (λ rs. ValidRecords rs → encode_records rs ≡ 1 ∷ tail → ⊥) [
+      | [] ↦ λ _ h. nil-ne-cons _ _ h
+      | r ∷ tl ↦ λ vr h. elim r as (λ rr. ValidRecord rr → encode_record rr ++ encode_records tl ≡ 1 ∷ tail → ⊥) [
+          | rec_entry e ↦ λ ve h2.
+              let c = cons-inj 1 1 (encode_entry e ++ encode_records tl) tail h2 in
+              let le = encode_entry-length e ve in
+              let la = length-append (encode_entry e) (encode_records tl) in
+              let ltail = ap length c.1 in
+              omega only (hlt, le, la, ltail)
+          | rec_evidence _ ↦ λ _ h2. omega only (cons-inj 2 1 _ _ h2).0
+        ] vr.0 h
+    ] w.1 w.2
+
+pub no_valid_records-short_evidence : (tail : Key) →
+    length tail < EVIDENCE_LEN →
+    ((rs : List Record) × ValidRecords rs × (encode_records rs ≡ TAG_EVIDENCE ∷ tail)) → ⊥
+no_valid_records-short_evidence tail hlt w =
+    elim w.0 as (λ rs. ValidRecords rs → encode_records rs ≡ 2 ∷ tail → ⊥) [
+      | [] ↦ λ _ h. nil-ne-cons _ _ h
+      | r ∷ tl ↦ λ vr h. elim r as (λ rr. ValidRecord rr → encode_record rr ++ encode_records tl ≡ 2 ∷ tail → ⊥) [
+          | rec_entry _ ↦ λ _ h2. omega only (cons-inj 1 2 _ _ h2).0
+          | rec_evidence ev ↦ λ ve h2.
+              let c = cons-inj 2 2 (encode_evidence ev ++ encode_records tl) tail h2 in
+              let le = encode_evidence-length ev ve in
+              let la = length-append (encode_evidence ev) (encode_records tl) in
+              let ltail = ap length c.1 in
+              omega only (hlt, le, la, ltail)
+        ] vr.0 h
+    ] w.1 w.2
+
+pub invalid_packet-empty : InvalidPacket []
+invalid_packet-empty w =
+    elim w.0 as (λ rq. encode_request rq ≡ [] → ⊥) [
+      | req_admit _ _ _ ↦ λ h. cons-ne-nil _ _ h
+      | req_query _ _ ↦ λ h. cons-ne-nil _ _ h
+      | req_bind _ _ _ ↦ λ h. cons-ne-nil _ _ h
+    ] w.2
+
+pub invalid_packet-bad_op : (op : ℕ) (rest : Key) →
+    op ≢ OP_ADMIT → op ≢ OP_QUERY → op ≢ OP_BIND →
+    InvalidPacket (op ∷ rest)
+invalid_packet-bad_op op rest n1 n2 n3 w =
+    elim w.0 as (λ rq. encode_request rq ≡ op ∷ rest → ⊥) [
+      | req_admit _ _ _ ↦ λ h. n1 (sym (cons-inj 1 op _ _ h).0)
+      | req_query _ _ ↦ λ h. n2 (sym (cons-inj 2 op _ _ h).0)
+      | req_bind _ _ _ ↦ λ h. n3 (sym (cons-inj 3 op _ _ h).0)
+    ] w.2
+
+pub invalid_packet-admit_short_offered : (rest : Key) →
+    length rest < ENTRY_LEN →
+    InvalidPacket (OP_ADMIT ∷ rest)
+invalid_packet-admit_short_offered rest hlt w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 1 ∷ rest → ⊥) [
+      | req_admit off app recs ↦ elim app as (λ a. ValidRequest (req_admit off a recs) → encode_request (req_admit off a recs) ≡ 1 ∷ rest → ⊥) [
+          | none ↦ λ vr h.
+              let c = cons-inj 1 1 _ rest h in
+              let le = encode_entry-length off vr.0 in
+              let la = length-append (encode_entry off) (0 ∷ encode_records recs) in
+              let lrest = ap length c.1 in
+              omega only (hlt, le, la, lrest)
+          | some app' ↦ λ vr h.
+              let c = cons-inj 1 1 _ rest h in
+              let le = encode_entry-length off vr.0 in
+              let la = length-append (encode_entry off) (1 ∷ (encode_entry app' ++ encode_records recs)) in
+              let lrest = ap length c.1 in
+              omega only (hlt, le, la, lrest)
+        ]
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 1 _ _ h).0
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 1 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-admit_missing_flag : (off : Entry) →
+    ValidEntry off →
+    InvalidPacket (OP_ADMIT ∷ encode_entry off)
+invalid_packet-admit_missing_flag off voff w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 1 ∷ encode_entry off → ⊥) [
+      | req_admit off' app recs ↦ elim app as (λ a. ValidRequest (req_admit off' a recs) → encode_request (req_admit off' a recs) ≡ 1 ∷ encode_entry off → ⊥) [
+          | none ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (0 ∷ encode_records recs) [] vr.0 voff (c.1 ∙ sym (append-nil (encode_entry off))) in
+              cons-ne-nil _ _ p.1
+          | some app' ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (1 ∷ (encode_entry app' ++ encode_records recs)) [] vr.0 voff (c.1 ∙ sym (append-nil (encode_entry off))) in
+              cons-ne-nil _ _ p.1
+        ]
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 1 _ _ h).0
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 1 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-admit_bad_flag : (off : Entry) (flag : ℕ) (rest : Key) →
+    ValidEntry off → flag ≢ 0 → flag ≢ 1 →
+    InvalidPacket (OP_ADMIT ∷ (encode_entry off ++ (flag ∷ rest)))
+invalid_packet-admit_bad_flag off flag rest voff n0 n1 w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 1 ∷ (encode_entry off ++ (flag ∷ rest)) → ⊥) [
+      | req_admit off' app recs ↦ elim app as (λ a. ValidRequest (req_admit off' a recs) → encode_request (req_admit off' a recs) ≡ 1 ∷ (encode_entry off ++ (flag ∷ rest)) → ⊥) [
+          | none ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (0 ∷ encode_records recs) (flag ∷ rest) vr.0 voff c.1 in
+              n0 (sym (cons-inj 0 flag _ _ p.1).0)
+          | some app' ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (1 ∷ (encode_entry app' ++ encode_records recs)) (flag ∷ rest) vr.0 voff c.1 in
+              n1 (sym (cons-inj 1 flag _ _ p.1).0)
+        ]
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 1 _ _ h).0
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 1 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-admit_short_approved : (off : Entry) (rest : Key) →
+    ValidEntry off → length rest < ENTRY_LEN →
+    InvalidPacket (OP_ADMIT ∷ (encode_entry off ++ (1 ∷ rest)))
+invalid_packet-admit_short_approved off rest voff hlt w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 1 ∷ (encode_entry off ++ (1 ∷ rest)) → ⊥) [
+      | req_admit off' app recs ↦ elim app as (λ a. ValidRequest (req_admit off' a recs) → encode_request (req_admit off' a recs) ≡ 1 ∷ (encode_entry off ++ (1 ∷ rest)) → ⊥) [
+          | none ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (0 ∷ encode_records recs) (1 ∷ rest) vr.0 voff c.1 in
+              omega only (cons-inj 0 1 _ _ p.1).0
+          | some app' ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (1 ∷ (encode_entry app' ++ encode_records recs)) (1 ∷ rest) vr.0 voff c.1 in
+              let c2 = cons-inj 1 1 _ rest p.1 in
+              let le = encode_entry-length app' vr.1.0 in
+              let la = length-append (encode_entry app') (encode_records recs) in
+              let lrest = ap length c2.1 in
+              omega only (hlt, le, la, lrest)
+        ]
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 1 _ _ h).0
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 1 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-admit_bad_records_none : (off : Entry) (rest : Key) →
+    ValidEntry off →
+    (((rs : List Record) × ValidRecords rs × (encode_records rs ≡ rest)) → ⊥) →
+    InvalidPacket (OP_ADMIT ∷ (encode_entry off ++ (0 ∷ rest)))
+invalid_packet-admit_bad_records_none off rest voff bad_recs w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 1 ∷ (encode_entry off ++ (0 ∷ rest)) → ⊥) [
+      | req_admit off' app recs ↦ elim app as (λ a. ValidRequest (req_admit off' a recs) → encode_request (req_admit off' a recs) ≡ 1 ∷ (encode_entry off ++ (0 ∷ rest)) → ⊥) [
+          | none ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (0 ∷ encode_records recs) (0 ∷ rest) vr.0 voff c.1 in
+              let c2 = cons-inj 0 0 (encode_records recs) rest p.1 in
+              bad_recs (recs, vr.1, c2.1)
+          | some app' ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (1 ∷ (encode_entry app' ++ encode_records recs)) (0 ∷ rest) vr.0 voff c.1 in
+              omega only (cons-inj 1 0 _ _ p.1).0
+        ]
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 1 _ _ h).0
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 1 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-admit_bad_records_some : (off app : Entry) (rest : Key) →
+    ValidEntry off → ValidEntry app →
+    (((rs : List Record) × ValidRecords rs × (encode_records rs ≡ rest)) → ⊥) →
+    InvalidPacket (OP_ADMIT ∷ (encode_entry off ++ (1 ∷ (encode_entry app ++ rest))))
+invalid_packet-admit_bad_records_some off app rest voff vapp bad_recs w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 1 ∷ (encode_entry off ++ (1 ∷ (encode_entry app ++ rest))) → ⊥) [
+      | req_admit off' appo recs ↦ elim appo as (λ a. ValidRequest (req_admit off' a recs) → encode_request (req_admit off' a recs) ≡ 1 ∷ (encode_entry off ++ (1 ∷ (encode_entry app ++ rest))) → ⊥) [
+          | none ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (0 ∷ encode_records recs) (1 ∷ (encode_entry app ++ rest)) vr.0 voff c.1 in
+              omega only (cons-inj 0 1 _ _ p.1).0
+          | some app' ↦ λ vr h.
+              let c = cons-inj 1 1 _ _ h in
+              let p = encode_entry-prefix-inj off' off (1 ∷ (encode_entry app' ++ encode_records recs)) (1 ∷ (encode_entry app ++ rest)) vr.0 voff c.1 in
+              let c2 = cons-inj 1 1 (encode_entry app' ++ encode_records recs) (encode_entry app ++ rest) p.1 in
+              let p2 = encode_entry-prefix-inj app' app (encode_records recs) rest vr.1.0 vapp c2.1 in
+              bad_recs (recs, vr.1.1, p2.1)
+        ]
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 1 _ _ h).0
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 1 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-query_short_law : (rest : Key) →
+    length rest < KEY_LEN →
+    InvalidPacket (OP_QUERY ∷ rest)
+invalid_packet-query_short_law rest hlt w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 2 ∷ rest → ⊥) [
+      | req_admit _ _ _ ↦ λ _ h. omega only (cons-inj 1 2 _ _ h).0
+      | req_query law recs ↦ λ vr h.
+          let c = cons-inj 2 2 (law ++ encode_records recs) rest h in
+          let la = length-append law (encode_records recs) in
+          let lrest = ap length c.1 in
+          omega only (hlt, vr.0, la, lrest)
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 2 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-query_bad_records : (law rest : Key) →
+    ValidKey law →
+    (((rs : List Record) × ValidRecords rs × (encode_records rs ≡ rest)) → ⊥) →
+    InvalidPacket (OP_QUERY ∷ (law ++ rest))
+invalid_packet-query_bad_records law rest vlaw bad_recs w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 2 ∷ (law ++ rest) → ⊥) [
+      | req_admit _ _ _ ↦ λ _ h. omega only (cons-inj 1 2 _ _ h).0
+      | req_query law' recs ↦ λ vr h.
+          let c = cons-inj 2 2 (law' ++ encode_records recs) (law ++ rest) h in
+          let p = append-prefix-inj law' law (encode_records recs) rest (vr.0 ∙ sym vlaw) c.1 in
+          bad_recs (recs, vr.1, p.1)
+      | req_bind _ _ _ ↦ λ _ h. omega only (cons-inj 3 2 _ _ h).0
+    ] w.1 w.2
+
+pub invalid_packet-bind_short_law : (rest : Key) →
+    length rest < KEY_LEN →
+    InvalidPacket (OP_BIND ∷ rest)
+invalid_packet-bind_short_law rest hlt w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 3 ∷ rest → ⊥) [
+      | req_admit _ _ _ ↦ λ _ h. omega only (cons-inj 1 3 _ _ h).0
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 3 _ _ h).0
+      | req_bind law req recs ↦ λ vr h.
+          let c = cons-inj 3 3 (law ++ (encode_entry req ++ encode_records recs)) rest h in
+          let la = length-append law (encode_entry req ++ encode_records recs) in
+          let lrest = ap length c.1 in
+          omega only (hlt, vr.0, la, lrest)
+    ] w.1 w.2
+
+pub invalid_packet-bind_short_req : (law rest : Key) →
+    ValidKey law → length rest < ENTRY_LEN →
+    InvalidPacket (OP_BIND ∷ (law ++ rest))
+invalid_packet-bind_short_req law rest vlaw hlt w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 3 ∷ (law ++ rest) → ⊥) [
+      | req_admit _ _ _ ↦ λ _ h. omega only (cons-inj 1 3 _ _ h).0
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 3 _ _ h).0
+      | req_bind law' req recs ↦ λ vr h.
+          let c = cons-inj 3 3 (law' ++ (encode_entry req ++ encode_records recs)) (law ++ rest) h in
+          let p = append-prefix-inj law' law (encode_entry req ++ encode_records recs) rest (vr.0 ∙ sym vlaw) c.1 in
+          let le = encode_entry-length req vr.1.0 in
+          let la = length-append (encode_entry req) (encode_records recs) in
+          let lrest = ap length p.1 in
+          omega only (hlt, le, la, lrest)
+    ] w.1 w.2
+
+pub invalid_packet-bind_bad_records : (law : Key) (req : Entry) (rest : Key) →
+    ValidKey law → ValidEntry req →
+    (((rs : List Record) × ValidRecords rs × (encode_records rs ≡ rest)) → ⊥) →
+    InvalidPacket (OP_BIND ∷ (law ++ (encode_entry req ++ rest)))
+invalid_packet-bind_bad_records law req rest vlaw vreq bad_recs w =
+    elim w.0 as (λ rq. ValidRequest rq → encode_request rq ≡ 3 ∷ (law ++ (encode_entry req ++ rest)) → ⊥) [
+      | req_admit _ _ _ ↦ λ _ h. omega only (cons-inj 1 3 _ _ h).0
+      | req_query _ _ ↦ λ _ h. omega only (cons-inj 2 3 _ _ h).0
+      | req_bind law' req' recs ↦ λ vr h.
+          let c = cons-inj 3 3 (law' ++ (encode_entry req' ++ encode_records recs)) (law ++ (encode_entry req ++ rest)) h in
+          let p1 = append-prefix-inj law' law (encode_entry req' ++ encode_records recs) (encode_entry req ++ rest) (vr.0 ∙ sym vlaw) c.1 in
+          let p2 = encode_entry-prefix-inj req' req (encode_records recs) rest vr.1.0 vreq p1.1 in
+          bad_recs (recs, vr.1.1, p2.1)
+    ] w.1 w.2
+
+pub encode_request-inj : (r1 r2 : Request) →
+    ValidRequest r1 → ValidRequest r2 →
+    encode_request r1 ≡ encode_request r2 →
+    r1 ≡ r2
+encode_request-inj (req_admit o1 none rs1) (req_admit o2 none rs2) v1 v2 eq =
+    let c = cons-inj 1 1 _ _ eq in
+    let p = encode_entry-prefix-inj o1 o2 (0 ∷ encode_records rs1) (0 ∷ encode_records rs2) v1.0 v2.0 c.1 in
+    let c2 = cons-inj 0 0 (encode_records rs1) (encode_records rs2) p.1 in
+    let rseq = encode_records-inj rs1 rs2 v1.1 v2.1 c2.1 in
+    λ i. req_admit (p.0 i) none (rseq i)
+encode_request-inj (req_admit o1 none rs1) (req_admit o2 (some a2) rs2) v1 v2 eq =
+    let c = cons-inj 1 1 _ _ eq in
+    let p = encode_entry-prefix-inj o1 o2 (0 ∷ encode_records rs1) (1 ∷ (encode_entry a2 ++ encode_records rs2)) v1.0 v2.0 c.1 in
+    absurd (omega only (cons-inj 0 1 _ _ p.1).0)
+encode_request-inj (req_admit o1 (some a1) rs1) (req_admit o2 none rs2) v1 v2 eq =
+    let c = cons-inj 1 1 _ _ eq in
+    let p = encode_entry-prefix-inj o1 o2 (1 ∷ (encode_entry a1 ++ encode_records rs1)) (0 ∷ encode_records rs2) v1.0 v2.0 c.1 in
+    absurd (omega only (cons-inj 1 0 _ _ p.1).0)
+encode_request-inj (req_admit o1 (some a1) rs1) (req_admit o2 (some a2) rs2) v1 v2 eq =
+    let c = cons-inj 1 1 _ _ eq in
+    let p = encode_entry-prefix-inj o1 o2 (1 ∷ (encode_entry a1 ++ encode_records rs1)) (1 ∷ (encode_entry a2 ++ encode_records rs2)) v1.0 v2.0 c.1 in
+    let c2 = cons-inj 1 1 (encode_entry a1 ++ encode_records rs1) (encode_entry a2 ++ encode_records rs2) p.1 in
+    let p2 = encode_entry-prefix-inj a1 a2 (encode_records rs1) (encode_records rs2) v1.1.0 v2.1.0 c2.1 in
+    let rseq = encode_records-inj rs1 rs2 v1.1.1 v2.1.1 p2.1 in
+    λ i. req_admit (p.0 i) (some (p2.0 i)) (rseq i)
+encode_request-inj (req_admit _ none _) (req_query _ _) _ _ eq = absurd (omega only (cons-inj 1 2 _ _ eq).0)
+encode_request-inj (req_admit _ (some _) _) (req_query _ _) _ _ eq = absurd (omega only (cons-inj 1 2 _ _ eq).0)
+encode_request-inj (req_admit _ none _) (req_bind _ _ _) _ _ eq = absurd (omega only (cons-inj 1 3 _ _ eq).0)
+encode_request-inj (req_admit _ (some _) _) (req_bind _ _ _) _ _ eq = absurd (omega only (cons-inj 1 3 _ _ eq).0)
+encode_request-inj (req_query _ _) (req_admit _ none _) _ _ eq = absurd (omega only (cons-inj 2 1 _ _ eq).0)
+encode_request-inj (req_query _ _) (req_admit _ (some _) _) _ _ eq = absurd (omega only (cons-inj 2 1 _ _ eq).0)
+encode_request-inj (req_query l1 rs1) (req_query l2 rs2) v1 v2 eq =
+    let c = cons-inj 2 2 (l1 ++ encode_records rs1) (l2 ++ encode_records rs2) eq in
+    let p = append-prefix-inj l1 l2 (encode_records rs1) (encode_records rs2) (v1.0 ∙ sym v2.0) c.1 in
+    let rseq = encode_records-inj rs1 rs2 v1.1 v2.1 p.1 in
+    λ i. req_query (p.0 i) (rseq i)
+encode_request-inj (req_query _ _) (req_bind _ _ _) _ _ eq = absurd (omega only (cons-inj 2 3 _ _ eq).0)
+encode_request-inj (req_bind _ _ _) (req_admit _ none _) _ _ eq = absurd (omega only (cons-inj 3 1 _ _ eq).0)
+encode_request-inj (req_bind _ _ _) (req_admit _ (some _) _) _ _ eq = absurd (omega only (cons-inj 3 1 _ _ eq).0)
+encode_request-inj (req_bind _ _ _) (req_query _ _) _ _ eq = absurd (omega only (cons-inj 3 2 _ _ eq).0)
+encode_request-inj (req_bind l1 q1 rs1) (req_bind l2 q2 rs2) v1 v2 eq =
+    let c = cons-inj 3 3 (l1 ++ (encode_entry q1 ++ encode_records rs1)) (l2 ++ (encode_entry q2 ++ encode_records rs2)) eq in
+    let p1 = append-prefix-inj l1 l2 (encode_entry q1 ++ encode_records rs1) (encode_entry q2 ++ encode_records rs2) (v1.0 ∙ sym v2.0) c.1 in
+    let p2 = encode_entry-prefix-inj q1 q2 (encode_records rs1) (encode_records rs2) v1.1.0 v2.1.0 p1.1 in
+    let rseq = encode_records-inj rs1 rs2 v1.1.1 v2.1.1 p2.1 in
+    λ i. req_bind (p1.0 i) (p2.0 i) (rseq i)
+
+pub response-unique : (req : Request) (out1 out2 : Key) →
+    Response req out1 → Response req out2 → out1 ≡ out2
+response-unique (req_admit off app recs) out1 out2 r1 r2 =
+    let ok_eq : r1.1 ≡ r2.1 =
+        elim r1.1 as (λ b1. r1.1 ≡ b1 → b1 ≡ r2.1) [
+          | true ↦ λ h1.
+              let cond_ok = r1.2.0.0 h1 in
+              sym (r2.2.0.1 cond_ok)
+          | false ↦ λ h1.
+              elim r2.1 as (λ b2. r2.1 ≡ b2 → false ≡ b2) [
+                | true ↦ λ h2.
+                    let cond_ok = r2.2.0.0 h2 in
+                    absurd (true≢false (sym (r1.2.0.1 cond_ok) ∙ h1))
+                | false ↦ λ _. refl
+              ] refl
+        ] refl in
+    let next_eq : r1.0 ≡ r2.0 =
+        elim r1.1 as (λ b1. r1.1 ≡ b1 → r1.0 ≡ r2.0) [
+          | true ↦ λ h1.
+              let h2 : r2.1 ≡ true = sym ok_eq ∙ h1 in
+              r1.2.1 h1 ∙ sym (r2.2.1 h2)
+          | false ↦ λ h1.
+              let h2 : r2.1 ≡ false = sym ok_eq ∙ h1 in
+              r1.2.2 h1 ∙ sym (r2.2.2 h2)
+        ] refl in
+    r1.3 ∙ (λ i. bool_byte (ok_eq i) ∷ encode_entries (next_eq i)) ∙ sym r2.3
+response-unique (req_query law recs) out1 out2 r1 r2 =
+    let items_eq : r1.0 ≡ r2.0 = r1.1.0 ∙ sym r2.1.0 in
+    r1.2 ∙ ap encode_query_items items_eq ∙ sym r2.2
+response-unique (req_bind law req recs) out1 out2 r1 r2 =
+    let res_eq : r1.0 ≡ r2.0 =
+        elim r1.0 as (λ o1. Bind (records_store recs) law req (records_evidence recs) o1 → o1 ≡ r2.0) [
+          | none ↦ λ b1.
+              elim r2.0 as (λ o2. Bind (records_store recs) law req (records_evidence recs) o2 → none ≡ o2) [
+                | none ↦ λ _. refl
+                | some _ ↦ λ b2. absurd (b1 (b2.0, b2.1, b2.2))
+              ] r2.1
+          | some a1 ↦ λ b1.
+              elim r2.0 as (λ o2. Bind (records_store recs) law req (records_evidence recs) o2 → some a1 ≡ o2) [
+                | none ↦ λ b2. absurd (b2 (b1.0, b1.1, b1.2))
+                | some a2 ↦ λ b2. ap some (b1.3 ∙ sym b2.3)
+              ] r2.1
+        ] r1.1 in
+    r1.2 ∙ ap encode_bind_result res_eq ∙ sym r2.2
+
+pub processed-output-unique : (input out1 out2 : Key) (c1 c2 : ℕ) →
+    Processed input out1 c1 → Processed input out2 c2 →
+    (out1 ≡ out2) × ((c1 ≡ 0) ↔ (c2 ≡ 0))
+processed-output-unique _ out1 out2 _ _ (processed_ok _ r1 _ vr1 eq1 resp1) (processed_ok _ r2 _ vr2 eq2 resp2) =
+    let req_eq : r1 ≡ r2 = encode_request-inj r1 r2 vr1 vr2 (sym eq1 ∙ eq2) in
+    let resp1' : Response r2 out1 = subst (λ r. Response r out1) req_eq resp1 in
+    (response-unique r2 out1 out2 resp1' resp2, (λ _. refl, λ _. refl))
+processed-output-unique _ _ _ _ _ (processed_ok _ r1 _ vr1 eq1 _) (processed_err _ _ inv2 _) =
+    absurd (inv2 (r1, vr1, sym eq1))
+processed-output-unique _ _ _ _ _ (processed_err _ _ inv1 _) (processed_ok _ r2 _ vr2 eq2 _) =
+    absurd (inv1 (r2, vr2, sym eq2))
+processed-output-unique _ _ _ _ _ (processed_err _ _ _ nz1) (processed_err _ _ _ nz2) =
+    (refl, (λ h. absurd (nz1 h), λ h. absurd (nz2 h)))

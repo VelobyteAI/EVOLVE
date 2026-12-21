@@ -1,0 +1,846 @@
+from RattleGenerated.Prelude use ThisTarget, Ok, Err
+mod Wire ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.registry.crate.needs use
+    wire-read_key_exact-loop-i-preserved-goal,
+    wire-read_key_exact-returns-clause-split-goal,
+    wire-read_entry-returns-clause-some_post-goal,
+    wire-read_evidence-returns-clause-some_post-goal,
+    wire-read_records-returns-else-read_entry-clause-err_records-goal,
+    wire-read_records-returns-else-read_evidence-clause-err_records-goal,
+    wire-read_records-returns-else-tag-eq2-clause-err_records-goal,
+    wire-read_records-loop-pos-preserved-goal,
+    wire-read_records-returns-clause-ok_records-goal,
+    wire-write_bytes-loop-i-init-goal,
+    wire-write_bytes-loop-i-preserved-goal,
+    wire-write_bytes-returns-goal,
+    wire-write_entry-returns-goal,
+    wire-write_entries-loop-i-init-goal,
+    wire-write_entries-loop-i-preserved-goal,
+    wire-write_entries-returns-goal,
+    wire-write_query_items-loop-i-init-goal,
+    wire-write_query_items-loop-i-preserved-goal,
+    wire-write_query_items-returns-goal,
+    wire-handle_admit-returns-else-read_entry-clause-processed-goal,
+    wire-handle_admit-returns-then-pos-len-clause-processed-goal,
+    wire-handle_admit-returns-in-Err-clause-processed-goal,
+    wire-handle_admit-returns-else-read_entry-2-clause-processed-goal,
+    wire-handle_admit-returns-in-Err-2-clause-processed-goal,
+    wire-handle_admit-returns-clause-processed-goal,
+    wire-handle_query-returns-else-read_key-clause-processed-goal,
+    wire-handle_query-returns-in-Err-clause-processed-goal,
+    wire-handle_query-returns-clause-processed-goal,
+    wire-handle_bind-returns-else-read_key-clause-processed-goal,
+    wire-handle_bind-returns-else-read_entry-clause-processed-goal,
+    wire-handle_bind-returns-in-Err-clause-processed-goal,
+    wire-handle_bind-returns-clause-processed-goal,
+    wire-process_stream-returns-then-len-eq0-clause-processed-goal,
+    wire-process_stream-returns-clause-processed-goal
+from Rattle.registry.specs use
+    Entry, Evidence, QueryItem, Store, Admit, QuerySpec, Bind, available, conditional
+from Rattle.registry.specs.Wire use
+    Record, rec_entry, rec_evidence, ValidRecords, ValidEntry, ValidEvidence,
+    Request, req_admit, req_query, req_bind, InvalidPacket,
+    Processed, processed_ok, processed_err,
+    encode_entry, encode_evidence, encode_record, encode_records,
+    records_store, records_evidence, encode_entries, encode_query_item, encode_query_items,
+    encode_bind_result, avail_byte,
+    valid_records-append, records_store-append, records_evidence-append,
+    encode_records-append, encode_records-prefix-cancel,
+    encode_entries-append, encode_query_items-append,
+    no_valid_records-bad_tag, no_valid_records-short_entry, no_valid_records-short_evidence,
+    invalid_packet-empty, invalid_packet-bad_op,
+    invalid_packet-admit_short_offered, invalid_packet-admit_missing_flag,
+    invalid_packet-admit_bad_flag, invalid_packet-admit_short_approved,
+    invalid_packet-admit_bad_records_none, invalid_packet-admit_bad_records_some,
+    invalid_packet-query_short_law, invalid_packet-query_bad_records,
+    invalid_packet-bind_short_law, invalid_packet-bind_short_req,
+    invalid_packet-bind_bad_records
+from Rattle.registry.types use
+    Entry as RtEntry, Evidence as RtEvidence, QueryEntry as RtQueryEntry, Availability as RtAvailability
+from native.List use drop, get_elem?, length, take, take-length
+from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil, append_assoc
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev to_entry : RtEntry → Entry
+to_entry e = record {
+    member = e.member;
+    law = e.law;
+    proof = e.proof;
+    artifact = e.artifact;
+    requires_key = e.requires_key;
+}
+
+abbrev to_evidence : RtEvidence → Evidence
+to_evidence ev = record {
+    member = ev.member;
+    requires_key = ev.requires_key;
+    artifact = ev.artifact;
+}
+
+abbrev to_query_item : RtQueryEntry → QueryItem
+to_query_item q = record {
+    entry = to_entry q.entry;
+    availability = elim q.availability [
+        | RtAvailability.Available ↦ available
+        | RtAvailability.Conditional ↦ conditional
+    ];
+}
+
+nil-of-length0 : {A : Type 0} (xs : List A) → length xs ≡ 0 → xs ≡ []
+nil-of-length0 [] _ = refl
+nil-of-length0 (_ ∷ _) h = absurd (omega only h)
+
+drop-nil : {A : Type 0} (n : ℕ) → drop {A = A} n [] ≡ []
+drop-nil zero = refl
+drop-nil (suc _) = refl
+
+drop-ge-nil : {A : Type 0} (n : ℕ) (xs : List A) → length xs ≤ n → drop n xs ≡ []
+drop-ge-nil zero [] _ = refl
+drop-ge-nil (suc _) [] _ = refl
+drop-ge-nil zero (_ ∷ _) h = absurd (omega only h)
+drop-ge-nil (suc n) (_ ∷ xs) h = drop-ge-nil n xs (omega only h)
+
+get_elem?-nil : {A : Type 0} (n : ℕ) → get_elem? {A = A} [] n ≡ none
+get_elem?-nil zero = refl
+get_elem?-nil (suc _) = refl
+
+get_elem?-drop : {A : Type 0} (n k : ℕ) (xs : List A) →
+    get_elem? xs (n + k) ≡ get_elem? (drop n xs) k
+get_elem?-drop zero k xs =
+    let eq : 0 + k ≡ k = omega in
+    ap (get_elem? xs) eq
+get_elem?-drop (suc n) k [] = get_elem?-nil (suc n + k) ∙ sym (get_elem?-nil k)
+get_elem?-drop (suc n) k (x ∷ xs) =
+    let eq : suc n + k ≡ suc (n + k) = omega in
+    ap (get_elem? (x ∷ xs)) eq
+    ∙ get_elem?-drop n k xs
+
+take-drop-split : {A : Type 0} (n : ℕ) (xs : List A) →
+    xs ≡ take n xs ++ drop n xs
+take-drop-split zero _ = refl
+take-drop-split (suc _) [] = refl
+take-drop-split (suc n) (x ∷ xs) = ap (λ t. x ∷ t) (take-drop-split n xs)
+
+drop-add : {A : Type 0} (a b : ℕ) (xs : List A) →
+    drop b (drop a xs) ≡ drop (a + b) xs
+drop-add zero b xs =
+    let eq : b ≡ 0 + b = omega in
+    ap (λ k. drop k xs) eq
+drop-add (suc a) b [] = drop-nil b ∙ sym (drop-nil (suc a + b))
+drop-add (suc a) b (x ∷ xs) =
+    let eq : suc (a + b) ≡ suc a + b = omega in
+    drop-add a b xs ∙ ap (λ k. drop k (x ∷ xs)) eq
+
+map-append : {A B : Type 0} (f : A → B) (xs ys : List A) →
+    map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append _ [] _ = refl
+map-append f (x ∷ xs) ys = ap (λ tl. f x ∷ tl) (map-append f xs ys)
+
+pub wire-read_key_exact-loop-i-preserved {𝓁} : wire-read_key_exact-loop-i-preserved-goal {𝓁}
+wire-read_key_exact-loop-i-preserved known =
+    let at_drop : get_elem? (drop known.args.pos.old known.args.input.now) known.loop-i.i ≡ some known.element-input.value =
+        sym (get_elem?-drop known.args.pos.old known.loop-i.i known.args.input.now) ∙ known.element-input.is in
+    let step : take (known.loop-i.i + 1) (drop known.args.pos.old known.args.input.now)
+             ≡ take known.loop-i.i (drop known.args.pos.old known.args.input.now) ++ [ known.element-input.value ] =
+        take_next (drop known.args.pos.old known.args.input.now) known.loop-i.i at_drop in
+    (omega only (known.i.is, known.loop-i-test.is),
+     known.push.ensures.value
+     ∙ ap (λ xs. xs ++ [ known.element-input.value ]) known.loop-i.invariant.1
+     ∙ sym step
+     ∙ ap (λ n. take n (drop known.args.pos.old known.args.input.now)) (sym known.i.is))
+
+pub wire-read_key_exact-returns-clause-split {𝓁} : wire-read_key_exact-returns-clause-split-goal {𝓁}
+wire-read_key_exact-returns-clause-split known =
+    let i_eq : known.loop-i.i ≡ 32 = omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let out_eq : known.loop-i.out ≡ take 32 (drop known.args.pos.old known.args.input.now) =
+        known.loop-i.invariant.1 ∙ ap (λ n. take n (drop known.args.pos.old known.args.input.now)) i_eq in
+    let split = take-drop-split 32 (drop known.args.pos.old known.args.input.now) in
+    let d_eq : drop 32 (drop known.args.pos.old known.args.input.now) ≡ drop known.args.pos.new known.args.input.now =
+        drop-add known.args.pos.old 32 known.args.input.now ∙ ap (λ p. drop p known.args.input.now) (sym known.end-pos) in
+    split ∙ (λ j. sym out_eq j ++ d_eq j)
+
+pub wire-read_entry-returns-clause-some_post {𝓁} : wire-read_entry-returns-clause-some_post-goal {𝓁}
+wire-read_entry-returns-clause-some_post known e h =
+    let e_eq : record {
+            member = known.read_key_exact-member.result;
+            law = known.read_key_exact-law.result;
+            proof = known.read_key_exact-proof.result;
+            artifact = known.read_key_exact-artifact.result;
+            requires_key = known.read_key_exact-requires_key.result;
+        } ≡ e = some_inj.0 h in
+    let raw_e : RtEntry = record {
+            member = known.read_key_exact-member.result;
+            law = known.read_key_exact-law.result;
+            proof = known.read_key_exact-proof.result;
+            artifact = known.read_key_exact-artifact.result;
+            requires_key = known.read_key_exact-requires_key.result;
+        } in
+    let ve_raw : ValidEntry (to_entry raw_e) =
+        (known.read_key_exact-member.ensures.len,
+         known.read_key_exact-law.ensures.len,
+         known.read_key_exact-proof.ensures.len,
+         known.read_key_exact-artifact.ensures.len,
+         known.read_key_exact-requires_key.ensures.len) in
+    let adv : known.args.pos.new ≡ known.args.pos.old + 160 =
+        omega only (known.read_key_exact-member.ensures.advance,
+            known.read_key_exact-law.ensures.advance,
+            known.read_key_exact-proof.ensures.advance,
+            known.read_key_exact-artifact.ensures.advance,
+            known.read_key_exact-requires_key.ensures.advance) in
+    let m = known.read_key_exact-member.result in
+    let l = known.read_key_exact-law.result in
+    let pr = known.read_key_exact-proof.result in
+    let a = known.read_key_exact-artifact.result in
+    let rk = known.read_key_exact-requires_key.result in
+    let tail = drop known.args.pos.new known.args.input.now in
+    let chain : drop known.args.pos.old known.args.input.now ≡ m ++ (l ++ (pr ++ (a ++ (rk ++ tail)))) =
+        known.read_key_exact-member.ensures.split
+        ∙ ap (λ t. m ++ t) (
+            known.read_key_exact-law.ensures.split
+            ∙ ap (λ t. l ++ t) (
+                known.read_key_exact-proof.ensures.split
+                ∙ ap (λ t. pr ++ t) (
+                    known.read_key_exact-artifact.ensures.split
+                    ∙ ap (λ t. a ++ t) known.read_key_exact-requires_key.ensures.split))) in
+    let reassoc : m ++ (l ++ (pr ++ (a ++ (rk ++ tail)))) ≡ encode_entry (to_entry raw_e) ++ tail =
+        sym (append_assoc m (l ++ (pr ++ (a ++ rk))) tail
+            ∙ ap (λ t. m ++ t) (
+                append_assoc l (pr ++ (a ++ rk)) tail
+                ∙ ap (λ t. l ++ t) (
+                    append_assoc pr (a ++ rk) tail
+                    ∙ ap (λ t. pr ++ t) (append_assoc a rk tail)))) in
+    let split_raw : drop known.args.pos.old known.args.input.now ≡ encode_entry (to_entry raw_e) ++ tail =
+        chain ∙ reassoc in
+    (subst (λ x. ValidEntry (to_entry x)) e_eq ve_raw,
+     adv,
+     subst (λ x. drop known.args.pos.old known.args.input.now ≡ encode_entry (to_entry x) ++ tail) e_eq split_raw)
+
+pub wire-read_evidence-returns-clause-some_post {𝓁} : wire-read_evidence-returns-clause-some_post-goal {𝓁}
+wire-read_evidence-returns-clause-some_post known ev h =
+    let raw_ev : RtEvidence = record {
+            member = known.read_key_exact-member.result;
+            requires_key = known.read_key_exact-requires_key.result;
+            artifact = known.read_key_exact-artifact.result;
+        } in
+    let ev_eq : raw_ev ≡ ev = some_inj.0 h in
+    let ve_raw : ValidEvidence (to_evidence raw_ev) =
+        (known.read_key_exact-member.ensures.len,
+         known.read_key_exact-requires_key.ensures.len,
+         known.read_key_exact-artifact.ensures.len) in
+    let adv : known.args.pos.new ≡ known.args.pos.old + 96 =
+        omega only (known.read_key_exact-member.ensures.advance,
+            known.read_key_exact-requires_key.ensures.advance,
+            known.read_key_exact-artifact.ensures.advance) in
+    let m = known.read_key_exact-member.result in
+    let rk = known.read_key_exact-requires_key.result in
+    let a = known.read_key_exact-artifact.result in
+    let tail = drop known.args.pos.new known.args.input.now in
+    let chain : drop known.args.pos.old known.args.input.now ≡ m ++ (rk ++ (a ++ tail)) =
+        known.read_key_exact-member.ensures.split
+        ∙ ap (λ t. m ++ t) (
+            known.read_key_exact-requires_key.ensures.split
+            ∙ ap (λ t. rk ++ t) known.read_key_exact-artifact.ensures.split) in
+    let reassoc : m ++ (rk ++ (a ++ tail)) ≡ encode_evidence (to_evidence raw_ev) ++ tail =
+        sym (append_assoc m (rk ++ a) tail ∙ ap (λ t. m ++ t) (append_assoc rk a tail)) in
+    let split_raw : drop known.args.pos.old known.args.input.now ≡ encode_evidence (to_evidence raw_ev) ++ tail =
+        chain ∙ reassoc in
+    (subst (λ x. ValidEvidence (to_evidence x)) ev_eq ve_raw,
+     adv,
+     subst (λ x. drop known.args.pos.old known.args.input.now ≡ encode_evidence (to_evidence x) ++ tail) ev_eq split_raw)
+
+pub wire-read_records-returns-else-read_entry-clause-err_records {𝓁} :
+    wire-read_records-returns-else-read_entry-clause-err_records-goal {𝓁}
+wire-read_records-returns-else-read_entry-clause-err_records known code h =
+    let ceq : 1 ≡ code = ap (λ r. elim r [ | Ok _ ↦ 0 | Err c ↦ c ]) h in
+    let nz : code ≢ 0 = λ z. omega only (ceq, z) in
+    let dpos : drop known.loop-pos.pos known.args.input.now ≡ 1 ∷ drop known.pos.result known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is
+        ∙ (λ j. known.if-tag-eq1.is j ∷ drop (sym known.pos.is j) known.args.input.now) in
+    let short : length (drop known.pos.result known.args.input.now) < 160 =
+        (known.read_entry-e.ensures.none_post known.in-None.is).0 in
+    let recs = known.loop-pos.invariant.1 in
+    let vrecs = known.loop-pos.invariant.2 in
+    let pref = known.loop-pos.invariant.3 in
+    (nz,
+     λ w.
+       let eq_all : encode_records recs ++ drop known.loop-pos.pos known.args.input.now ≡ encode_records w.0 =
+           sym pref ∙ sym w.2 in
+       let rem = encode_records-prefix-cancel recs w.0 (drop known.loop-pos.pos known.args.input.now) vrecs w.1 eq_all in
+       no_valid_records-short_entry (drop known.pos.result known.args.input.now) short (rem.0, rem.1, rem.2 ∙ dpos))
+
+pub wire-read_records-returns-else-read_evidence-clause-err_records {𝓁} :
+    wire-read_records-returns-else-read_evidence-clause-err_records-goal {𝓁}
+wire-read_records-returns-else-read_evidence-clause-err_records known code h =
+    let ceq : 1 ≡ code = ap (λ r. elim r [ | Ok _ ↦ 0 | Err c ↦ c ]) h in
+    let nz : code ≢ 0 = λ z. omega only (ceq, z) in
+    let dpos : drop known.loop-pos.pos known.args.input.now ≡ 2 ∷ drop known.pos.result known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is
+        ∙ (λ j. known.if-tag-eq2.is j ∷ drop (sym known.pos.is j) known.args.input.now) in
+    let short : length (drop known.pos.result known.args.input.now) < 96 =
+        (known.read_evidence-ev.ensures.none_post known.in-None-read_evidence.is).0 in
+    let recs = known.loop-pos.invariant.1 in
+    let vrecs = known.loop-pos.invariant.2 in
+    let pref = known.loop-pos.invariant.3 in
+    (nz,
+     λ w.
+       let eq_all : encode_records recs ++ drop known.loop-pos.pos known.args.input.now ≡ encode_records w.0 =
+           sym pref ∙ sym w.2 in
+       let rem = encode_records-prefix-cancel recs w.0 (drop known.loop-pos.pos known.args.input.now) vrecs w.1 eq_all in
+       no_valid_records-short_evidence (drop known.pos.result known.args.input.now) short (rem.0, rem.1, rem.2 ∙ dpos))
+
+pub wire-read_records-returns-else-tag-eq2-clause-err_records {𝓁} :
+    wire-read_records-returns-else-tag-eq2-clause-err_records-goal {𝓁}
+wire-read_records-returns-else-tag-eq2-clause-err_records known code h =
+    let ceq : 4 ≡ code = ap (λ r. elim r [ | Ok _ ↦ 0 | Err c ↦ c ]) h in
+    let nz : code ≢ 0 = λ z. omega only (ceq, z) in
+    let dpos : drop known.loop-pos.pos known.args.input.now ≡ known.element-input.value ∷ drop known.pos.result known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is
+        ∙ ap (λ p. known.element-input.value ∷ drop p known.args.input.now) (sym known.pos.is) in
+    let recs = known.loop-pos.invariant.1 in
+    let vrecs = known.loop-pos.invariant.2 in
+    let pref = known.loop-pos.invariant.3 in
+    (nz,
+     λ w.
+       let eq_all : encode_records recs ++ drop known.loop-pos.pos known.args.input.now ≡ encode_records w.0 =
+           sym pref ∙ sym w.2 in
+       let rem = encode_records-prefix-cancel recs w.0 (drop known.loop-pos.pos known.args.input.now) vrecs w.1 eq_all in
+       no_valid_records-bad_tag known.element-input.value (drop known.pos.result known.args.input.now)
+           known.if-tag-eq1.is known.if-tag-eq2.is (rem.0, rem.1, rem.2 ∙ dpos))
+
+pub wire-read_records-loop-pos-preserved {𝓁} : wire-read_records-loop-pos-preserved-goal {𝓁}
+wire-read_records-loop-pos-preserved known =
+    let recs = known.loop-pos.invariant.1 in
+    let vrecs = known.loop-pos.invariant.2 in
+    let pref = known.loop-pos.invariant.3 in
+    let st_eq = known.loop-pos.invariant.4 in
+    let ev_eq = known.loop-pos.invariant.5 in
+    elim known.if-tag-eq1.branch [
+      | inl w ↦
+          let e = w.in-Some.field-0 in
+          let sp = w.read_entry-e.ensures.some_post e w.in-Some.is in
+          let r = rec_entry (to_entry e) in
+          let recs' = recs ++ [ r ] in
+          let vrecs' : ValidRecords recs' = valid_records-append recs [ r ] vrecs (sp.0, tt) in
+          let dpos : drop known.loop-pos.pos known.args.input.now
+                   ≡ (1 ∷ encode_entry (to_entry e)) ++ drop w.borrow-read_entry.new known.args.input.now =
+              drop_next known.args.input.now known.loop-pos.pos known.element-input.is
+              ∙ (λ j. w.if-tag-eq1.is j ∷ drop (sym known.pos.is j) known.args.input.now)
+              ∙ ap (λ t. 1 ∷ t) sp.2 in
+          let enc_r : encode_records [ r ] ≡ 1 ∷ encode_entry (to_entry e) =
+              append-nil (1 ∷ encode_entry (to_entry e)) in
+          let pref' : drop known.args.start known.args.input.now
+                    ≡ encode_records recs' ++ drop known.if-tag-eq1.pos known.args.input.now =
+              pref
+              ∙ ap (λ t. encode_records recs ++ t) dpos
+              ∙ sym (append_assoc (encode_records recs) (1 ∷ encode_entry (to_entry e)) (drop w.borrow-read_entry.new known.args.input.now))
+              ∙ ap (λ xs. xs ++ drop w.borrow-read_entry.new known.args.input.now) (
+                  ap (λ ys. encode_records recs ++ ys) (sym enc_r)
+                  ∙ sym (encode_records-append recs [ r ]))
+              ∙ ap (λ p. encode_records recs' ++ drop p known.args.input.now) (sym w.pos-is) in
+          let st' : map to_entry known.if-tag-eq1.entries ≡ records_store recs' =
+              ap (map to_entry) (w.entries-is ∙ w.push.ensures.value)
+              ∙ map-append to_entry known.loop-pos.entries [ e ]
+              ∙ ap (λ xs. xs ++ [ to_entry e ]) st_eq
+              ∙ sym (records_store-append recs [ r ]) in
+          let ev' : map to_evidence known.if-tag-eq1.evidence ≡ records_evidence recs' =
+              ap (map to_evidence) w.evidence-is
+              ∙ ev_eq
+              ∙ sym (append-nil (records_evidence recs))
+              ∙ sym (records_evidence-append recs [ r ]) in
+          (subst (λ p. p ≤ length known.args.input.now) (sym w.pos-is) w.read_entry-e.ensures.no_overrun,
+           recs', vrecs', pref', st', ev')
+      | inr w ↦
+          let ev = w.in-Some-read_evidence.field-0 in
+          let sp = w.read_evidence-ev.ensures.some_post ev w.in-Some-read_evidence.is in
+          let r = rec_evidence (to_evidence ev) in
+          let recs' = recs ++ [ r ] in
+          let vrecs' : ValidRecords recs' = valid_records-append recs [ r ] vrecs (sp.0, tt) in
+          let dpos : drop known.loop-pos.pos known.args.input.now
+                   ≡ (2 ∷ encode_evidence (to_evidence ev)) ++ drop w.borrow-read_evidence.new known.args.input.now =
+              drop_next known.args.input.now known.loop-pos.pos known.element-input.is
+              ∙ (λ j. w.if-tag-eq2.is j ∷ drop (sym known.pos.is j) known.args.input.now)
+              ∙ ap (λ t. 2 ∷ t) sp.2 in
+          let enc_r : encode_records [ r ] ≡ 2 ∷ encode_evidence (to_evidence ev) =
+              append-nil (2 ∷ encode_evidence (to_evidence ev)) in
+          let pref' : drop known.args.start known.args.input.now
+                    ≡ encode_records recs' ++ drop known.if-tag-eq1.pos known.args.input.now =
+              pref
+              ∙ ap (λ t. encode_records recs ++ t) dpos
+              ∙ sym (append_assoc (encode_records recs) (2 ∷ encode_evidence (to_evidence ev)) (drop w.borrow-read_evidence.new known.args.input.now))
+              ∙ ap (λ xs. xs ++ drop w.borrow-read_evidence.new known.args.input.now) (
+                  ap (λ ys. encode_records recs ++ ys) (sym enc_r)
+                  ∙ sym (encode_records-append recs [ r ]))
+              ∙ ap (λ p. encode_records recs' ++ drop p known.args.input.now) (sym w.pos-is) in
+          let st' : map to_entry known.if-tag-eq1.entries ≡ records_store recs' =
+              ap (map to_entry) w.entries-is
+              ∙ st_eq
+              ∙ sym (append-nil (records_store recs))
+              ∙ sym (records_store-append recs [ r ]) in
+          let ev' : map to_evidence known.if-tag-eq1.evidence ≡ records_evidence recs' =
+              ap (map to_evidence) (w.evidence-is ∙ w.push-then-tag-eq2.ensures.value)
+              ∙ map-append to_evidence known.loop-pos.evidence [ ev ]
+              ∙ ap (λ xs. xs ++ [ to_evidence ev ]) ev_eq
+              ∙ sym (records_evidence-append recs [ r ]) in
+          (subst (λ p. p ≤ length known.args.input.now) (sym w.pos-is) w.read_evidence-ev.ensures.no_overrun,
+           recs', vrecs', pref', st', ev')
+    ]
+
+pub wire-read_records-returns-clause-ok_records {𝓁} :
+    wire-read_records-returns-clause-ok_records-goal {𝓁}
+wire-read_records-returns-clause-ok_records known st evs h =
+    let pair_eq : (known.from_entries.result, known.loop-pos.evidence) ≡ (st, evs) =
+        ap (λ r. elim r [ | Ok p ↦ p | Err _ ↦ (st, evs) ]) h in
+    let st_eq : known.from_entries.result ≡ st = ap (λ p. p.0) pair_eq in
+    let evs_eq : known.loop-pos.evidence ≡ evs = ap (λ p. p.1) pair_eq in
+    let ge : length known.args.input.now ≤ known.loop-pos.pos =
+        subst (λ n. n ≤ known.loop-pos.pos) known.len.ensures.value known.loop-pos-test.is in
+    let dnil : drop known.loop-pos.pos known.args.input.now ≡ [] =
+        drop-ge-nil known.loop-pos.pos known.args.input.now ge in
+    let enc_eq : drop known.args.start known.args.input.now ≡ encode_records known.loop-pos.invariant.1 =
+        known.loop-pos.invariant.3
+        ∙ ap (λ t. encode_records known.loop-pos.invariant.1 ++ t) dnil
+        ∙ append-nil (encode_records known.loop-pos.invariant.1) in
+    let entries_eq : st.entries ≡ known.loop-pos.entries =
+        ap (λ s. s.entries) (sym st_eq) ∙ known.from_entries.ensures.value in
+    (known.loop-pos.invariant.1,
+     known.loop-pos.invariant.2,
+     enc_eq,
+     ap (map to_entry) entries_eq ∙ known.loop-pos.invariant.4,
+     ap (map to_evidence) (sym evs_eq) ∙ known.loop-pos.invariant.5)
+
+pub wire-write_bytes-loop-i-init {𝓁} : wire-write_bytes-loop-i-init-goal {𝓁}
+wire-write_bytes-loop-i-init known =
+    (omega, sym (append-nil known.args.out.old))
+
+pub wire-write_bytes-loop-i-preserved {𝓁} : wire-write_bytes-loop-i-preserved-goal {𝓁}
+wire-write_bytes-loop-i-preserved known =
+    let step : take (known.loop-i.i + 1) known.args.src.now
+             ≡ take known.loop-i.i known.args.src.now ++ [ known.element-src.value ] =
+        take_next known.args.src.now known.loop-i.i known.element-src.is in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     known.push.ensures.value
+     ∙ ap (λ xs. xs ++ [ known.element-src.value ]) known.loop-i.invariant.1
+     ∙ append_assoc known.args.out.old (take known.loop-i.i known.args.src.now) [ known.element-src.value ]
+     ∙ ap (λ t. known.args.out.old ++ t) (sym step ∙ ap (λ n. take n known.args.src.now) (sym known.i.is)))
+
+pub wire-write_bytes-returns {𝓁} : wire-write_bytes-returns-goal {𝓁}
+wire-write_bytes-returns known =
+    let len-eq : known.loop-i.i ≡ length known.args.src.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    known.end-out
+    ∙ known.loop-i.invariant.1
+    ∙ ap (λ n. known.args.out.old ++ take n known.args.src.now) len-eq
+    ∙ ap (λ t. known.args.out.old ++ t) (take-length known.args.src.now)
+
+pub wire-write_entry-returns {𝓁} : wire-write_entry-returns-goal {𝓁}
+wire-write_entry-returns known =
+    let base = known.args.out.old in
+    let m = known.args.e.now.member in
+    let l = known.args.e.now.law in
+    let pr = known.args.e.now.proof in
+    let a = known.args.e.now.artifact in
+    let rk = known.args.e.now.requires_key in
+    let p1 = known.write_bytes.ensures.value ∙ ap (λ s. base ++ s) known.as_slice.ensures.value in
+    let p2 = known.write_bytes-2.ensures.value ∙ (λ j. p1 j ++ known.as_slice-2.ensures.value j) in
+    let p3 = known.write_bytes-3.ensures.value ∙ (λ j. p2 j ++ known.as_slice-3.ensures.value j) in
+    let p4 = known.write_bytes-4.ensures.value ∙ (λ j. p3 j ++ known.as_slice-4.ensures.value j) in
+    let p5 = known.write_bytes-5.ensures.value ∙ (λ j. p4 j ++ known.as_slice-5.ensures.value j) in
+    p5
+    ∙ append_assoc (((base ++ m) ++ l) ++ pr) a rk
+    ∙ append_assoc ((base ++ m) ++ l) pr (a ++ rk)
+    ∙ append_assoc (base ++ m) l (pr ++ (a ++ rk))
+    ∙ append_assoc base m (l ++ (pr ++ (a ++ rk)))
+
+pub wire-write_entries-loop-i-init {𝓁} : wire-write_entries-loop-i-init-goal {𝓁}
+wire-write_entries-loop-i-init known =
+    (omega, sym (append-nil known.args.out.old))
+
+pub wire-write_entries-loop-i-preserved {𝓁} : wire-write_entries-loop-i-preserved-goal {𝓁}
+wire-write_entries-loop-i-preserved known =
+    let e = known.element-entries.value in
+    let step : take (known.loop-i.i + 1) known.args.entries.now
+             ≡ take known.loop-i.i known.args.entries.now ++ [ e ] =
+        take_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    let enc_step : encode_entries (map to_entry (take (known.loop-i.i + 1) known.args.entries.now))
+                 ≡ encode_entries (map to_entry (take known.loop-i.i known.args.entries.now)) ++ encode_entry (to_entry e) =
+        ap (λ xs. encode_entries (map to_entry xs)) step
+        ∙ ap encode_entries (map-append to_entry (take known.loop-i.i known.args.entries.now) [ e ])
+        ∙ encode_entries-append (map to_entry (take known.loop-i.i known.args.entries.now)) [ to_entry e ]
+        ∙ ap (λ t. encode_entries (map to_entry (take known.loop-i.i known.args.entries.now)) ++ t) (append-nil (encode_entry (to_entry e))) in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     known.write_entry.ensures.value
+     ∙ ap (λ xs. xs ++ encode_entry (to_entry e)) known.loop-i.invariant.1
+     ∙ append_assoc known.args.out.old (encode_entries (map to_entry (take known.loop-i.i known.args.entries.now))) (encode_entry (to_entry e))
+     ∙ ap (λ t. known.args.out.old ++ t) (sym enc_step ∙ ap (λ n. encode_entries (map to_entry (take n known.args.entries.now))) (sym known.i.is)))
+
+pub wire-write_entries-returns {𝓁} : wire-write_entries-returns-goal {𝓁}
+wire-write_entries-returns known =
+    let len-eq : known.loop-i.i ≡ length known.args.entries.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    known.end-out
+    ∙ known.loop-i.invariant.1
+    ∙ ap (λ n. known.args.out.old ++ encode_entries (map to_entry (take n known.args.entries.now))) len-eq
+    ∙ ap (λ xs. known.args.out.old ++ encode_entries (map to_entry xs)) (take-length known.args.entries.now)
+
+pub wire-write_query_items-loop-i-init {𝓁} : wire-write_query_items-loop-i-init-goal {𝓁}
+wire-write_query_items-loop-i-init known =
+    (omega, sym (append-nil known.args.out.old))
+
+pub wire-write_query_items-loop-i-preserved {𝓁} : wire-write_query_items-loop-i-preserved-goal {𝓁}
+wire-write_query_items-loop-i-preserved known =
+    let q = known.element-items.value in
+    let prev = encode_query_items (map to_query_item (take known.loop-i.i known.args.items.now)) in
+    let step : take (known.loop-i.i + 1) known.args.items.now
+             ≡ take known.loop-i.i known.args.items.now ++ [ q ] =
+        take_next known.args.items.now known.loop-i.i known.element-items.is in
+    let enc_step : encode_query_items (map to_query_item (take (known.loop-i.i + 1) known.args.items.now))
+                 ≡ prev ++ encode_query_item (to_query_item q) =
+        ap (λ xs. encode_query_items (map to_query_item xs)) step
+        ∙ ap encode_query_items (map-append to_query_item (take known.loop-i.i known.args.items.now) [ q ])
+        ∙ encode_query_items-append (map to_query_item (take known.loop-i.i known.args.items.now)) [ to_query_item q ]
+        ∙ ap (λ t. prev ++ t) (append-nil (encode_query_item (to_query_item q))) in
+    let out_step : known.match-availability.out
+                 ≡ known.args.out.old ++ (prev ++ encode_query_item (to_query_item q)) =
+        elim known.match-availability.branch [
+          | inl w ↦
+              let avail_b : avail_byte (to_query_item q).availability ≡ 1 =
+                  ap (λ a. avail_byte (elim a [ | RtAvailability.Available ↦ available | RtAvailability.Conditional ↦ conditional ])) w.in-Available.is in
+              w.out-is
+              ∙ w.push.ensures.value
+              ∙ ap (λ xs. xs ++ [ 1 ]) (known.write_entry.ensures.value ∙ ap (λ ys. ys ++ encode_entry (to_entry q.entry)) known.loop-i.invariant.1)
+              ∙ append_assoc (known.args.out.old ++ prev) (encode_entry (to_entry q.entry)) [ 1 ]
+              ∙ append_assoc known.args.out.old prev (encode_entry (to_entry q.entry) ++ [ 1 ])
+              ∙ ap (λ b. known.args.out.old ++ (prev ++ (encode_entry (to_entry q.entry) ++ [ b ]))) (sym avail_b)
+          | inr w ↦
+              let avail_b : avail_byte (to_query_item q).availability ≡ 0 =
+                  ap (λ a. avail_byte (elim a [ | RtAvailability.Available ↦ available | RtAvailability.Conditional ↦ conditional ])) w.in-Conditional.is in
+              w.out-is
+              ∙ w.push-in-Conditional.ensures.value
+              ∙ ap (λ xs. xs ++ [ 0 ]) (known.write_entry.ensures.value ∙ ap (λ ys. ys ++ encode_entry (to_entry q.entry)) known.loop-i.invariant.1)
+              ∙ append_assoc (known.args.out.old ++ prev) (encode_entry (to_entry q.entry)) [ 0 ]
+              ∙ append_assoc known.args.out.old prev (encode_entry (to_entry q.entry) ++ [ 0 ])
+              ∙ ap (λ b. known.args.out.old ++ (prev ++ (encode_entry (to_entry q.entry) ++ [ b ]))) (sym avail_b)
+        ] in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     out_step
+     ∙ ap (λ t. known.args.out.old ++ t) (sym enc_step ∙ ap (λ n. encode_query_items (map to_query_item (take n known.args.items.now))) (sym known.i.is)))
+
+pub wire-write_query_items-returns {𝓁} : wire-write_query_items-returns-goal {𝓁}
+wire-write_query_items-returns known =
+    let len-eq : known.loop-i.i ≡ length known.args.items.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    known.end-out
+    ∙ known.loop-i.invariant.1
+    ∙ ap (λ n. known.args.out.old ++ encode_query_items (map to_query_item (take n known.args.items.now))) len-eq
+    ∙ ap (λ xs. known.args.out.old ++ encode_query_items (map to_query_item xs)) (take-length known.args.items.now)
+
+pub wire-handle_admit-returns-else-read_entry-clause-processed {𝓁} :
+    wire-handle_admit-returns-else-read_entry-clause-processed-goal {𝓁}
+wire-handle_admit-returns-else-read_entry-clause-processed known =
+    let inp_eq : known.args.input.now ≡ 1 ∷ drop 1 known.args.input.now =
+        drop_next known.args.input.now 0 known.requires.op_is_admit in
+    let short : length (drop 1 known.args.input.now) < 160 =
+        (known.read_entry-offered.ensures.none_post known.in-None.is).0 in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-admit_short_offered (drop 1 known.args.input.now) short) in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-handle_admit-returns-then-pos-len-clause-processed {𝓁} :
+    wire-handle_admit-returns-then-pos-len-clause-processed-goal {𝓁}
+wire-handle_admit-returns-then-pos-len-clause-processed known =
+    let off = known.in-Some.field-0 in
+    let sp = known.read_entry-offered.ensures.some_post off known.in-Some.is in
+    let ge : length known.args.input.now ≤ known.borrow-read_entry.new =
+        subst (λ n. n ≤ known.borrow-read_entry.new) known.len.ensures.value known.if-pos-len.is in
+    let dnil : drop known.borrow-read_entry.new known.args.input.now ≡ [] =
+        drop-ge-nil known.borrow-read_entry.new known.args.input.now ge in
+    let inp_eq : known.args.input.now ≡ 1 ∷ encode_entry (to_entry off) =
+        drop_next known.args.input.now 0 known.requires.op_is_admit
+        ∙ ap (λ t. 1 ∷ t) (sp.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dnil ∙ append-nil (encode_entry (to_entry off))) in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-admit_missing_flag (to_entry off) sp.0) in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new-then-pos-len.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-handle_admit-returns-in-Err-clause-processed {𝓁} :
+    wire-handle_admit-returns-in-Err-clause-processed-goal {𝓁}
+wire-handle_admit-returns-in-Err-clause-processed known =
+    let off = known.in-Some.field-0 in
+    let sp = known.read_entry-offered.ensures.some_post off known.in-Some.is in
+    let dflag : drop known.borrow-read_entry.new known.args.input.now ≡ 0 ∷ drop known.pos.result known.args.input.now =
+        drop_next known.args.input.now known.borrow-read_entry.new known.element-input.is
+        ∙ (λ j. known.if-has_approved-eq0.is j ∷ drop (sym known.pos.is j) known.args.input.now) in
+    let inp_eq : known.args.input.now ≡ 1 ∷ (encode_entry (to_entry off) ++ (0 ∷ drop known.pos.result known.args.input.now)) =
+        drop_next known.args.input.now 0 known.requires.op_is_admit
+        ∙ ap (λ t. 1 ∷ t) (sp.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dflag) in
+    let err = known.read_records.ensures.err_records known.in-Err.field-0 known.in-Err.is in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-admit_bad_records_none (to_entry off) (drop known.pos.result known.args.input.now) sp.0 err.1) in
+    subst (λ o. Processed known.args.input.now o known.in-Err.field-0) (sym known.new-in-Err.ensures.value)
+        (processed_err known.args.input.now known.in-Err.field-0 inv err.0)
+
+pub wire-handle_admit-returns-else-read_entry-2-clause-processed {𝓁} :
+    wire-handle_admit-returns-else-read_entry-2-clause-processed-goal {𝓁}
+wire-handle_admit-returns-else-read_entry-2-clause-processed known =
+    let off = known.in-Some.field-0 in
+    let sp = known.read_entry-offered.ensures.some_post off known.in-Some.is in
+    let dflag : drop known.borrow-read_entry.new known.args.input.now ≡ 1 ∷ drop known.pos.result known.args.input.now =
+        drop_next known.args.input.now known.borrow-read_entry.new known.element-input.is
+        ∙ (λ j. known.if-has_approved-eq1.is j ∷ drop (sym known.pos.is j) known.args.input.now) in
+    let inp_eq : known.args.input.now ≡ 1 ∷ (encode_entry (to_entry off) ++ (1 ∷ drop known.pos.result known.args.input.now)) =
+        drop_next known.args.input.now 0 known.requires.op_is_admit
+        ∙ ap (λ t. 1 ∷ t) (sp.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dflag) in
+    let short : length (drop known.pos.result known.args.input.now) < 160 =
+        (known.read_entry-app.ensures.none_post known.in-None-read_entry.is).0 in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-admit_short_approved (to_entry off) (drop known.pos.result known.args.input.now) sp.0 short) in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new-else-read_entry.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-handle_admit-returns-in-Err-2-clause-processed {𝓁} :
+    wire-handle_admit-returns-in-Err-2-clause-processed-goal {𝓁}
+wire-handle_admit-returns-in-Err-2-clause-processed known =
+    let off = known.in-Some.field-0 in
+    let sp1 = known.read_entry-offered.ensures.some_post off known.in-Some.is in
+    let app = known.in-Some-read_entry.field-0 in
+    let sp2 = known.read_entry-app.ensures.some_post app known.in-Some-read_entry.is in
+    let dflag : drop known.borrow-read_entry.new known.args.input.now
+              ≡ 1 ∷ (encode_entry (to_entry app) ++ drop known.borrow-read_entry-then-has_approved-eq1.new known.args.input.now) =
+        drop_next known.args.input.now known.borrow-read_entry.new known.element-input.is
+        ∙ (λ j. known.if-has_approved-eq1.is j ∷ drop (sym known.pos.is j) known.args.input.now)
+        ∙ ap (λ t. 1 ∷ t) sp2.2 in
+    let inp_eq : known.args.input.now
+               ≡ 1 ∷ (encode_entry (to_entry off) ++ (1 ∷ (encode_entry (to_entry app) ++ drop known.borrow-read_entry-then-has_approved-eq1.new known.args.input.now))) =
+        drop_next known.args.input.now 0 known.requires.op_is_admit
+        ∙ ap (λ t. 1 ∷ t) (sp1.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dflag) in
+    let err = known.read_records-then-has_approved-eq1.ensures.err_records known.in-Err-read_records.field-0 known.in-Err-read_records.is in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-admit_bad_records_some (to_entry off) (to_entry app) (drop known.borrow-read_entry-then-has_approved-eq1.new known.args.input.now) sp1.0 sp2.0 err.1) in
+    subst (λ o. Processed known.args.input.now o known.in-Err-read_records.field-0) (sym known.new-in-Err-2.ensures.value)
+        (processed_err known.args.input.now known.in-Err-read_records.field-0 inv err.0)
+
+pub wire-handle_admit-returns-clause-processed {𝓁} :
+    wire-handle_admit-returns-clause-processed-goal {𝓁}
+wire-handle_admit-returns-clause-processed known =
+    let off = known.in-Some.field-0 in
+    let sp1 = known.read_entry-offered.ensures.some_post off known.in-Some.is in
+    elim known.if-has_approved-eq0.branch [
+      | inl w ↦
+          let st = w.in-Ok.field-0.0 in
+          let evs = w.in-Ok.field-0.1 in
+          let okr = w.read_records.ensures.ok_records st evs w.in-Ok.is in
+          let recs = okr.0 in
+          let dflag : drop known.borrow-read_entry.new known.args.input.now ≡ 0 ∷ encode_records recs =
+              drop_next known.args.input.now known.borrow-read_entry.new known.element-input.is
+              ∙ (λ j. w.if-has_approved-eq0.is j ∷ drop (sym known.pos.is j) known.args.input.now)
+              ∙ ap (λ t. 0 ∷ t) okr.2 in
+          let inp_eq : known.args.input.now ≡ 1 ∷ (encode_entry (to_entry off) ++ (0 ∷ encode_records recs)) =
+              drop_next known.args.input.now 0 known.requires.op_is_admit
+              ∙ ap (λ t. 1 ∷ t) (sp1.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dflag) in
+          let adm = w.run_admit.ensures.admitted_out in
+          let adm_store = subst (λ s. Admit s (to_entry off) none adm.0 adm.1) okr.3 adm.2 in
+          let p : Processed known.args.input.now w.run_admit.result 0 =
+              processed_ok known.args.input.now (req_admit (to_entry off) none recs) w.run_admit.result
+                  (sp1.0, okr.1) inp_eq (adm.0, adm.1, adm_store, adm.3) in
+          subst (λ v. Processed known.args.input.now v.0 v.1) (sym w.value-is) p
+      | inr w ↦
+          elim w.if-has_approved-eq1.branch [
+            | inl w1 ↦
+                let app = w1.in-Some-read_entry.field-0 in
+                let sp2 = w1.read_entry-app.ensures.some_post app w1.in-Some-read_entry.is in
+                let st = w1.in-Ok-read_records.field-0.0 in
+                let evs = w1.in-Ok-read_records.field-0.1 in
+                let okr = w1.read_records-then-has_approved-eq1.ensures.ok_records st evs w1.in-Ok-read_records.is in
+                let recs = okr.0 in
+                let dflag : drop known.borrow-read_entry.new known.args.input.now ≡ 1 ∷ (encode_entry (to_entry app) ++ encode_records recs) =
+                    drop_next known.args.input.now known.borrow-read_entry.new known.element-input.is
+                    ∙ (λ j. w1.if-has_approved-eq1.is j ∷ drop (sym known.pos.is j) known.args.input.now)
+                    ∙ ap (λ t. 1 ∷ t) (sp2.2 ∙ ap (λ t. encode_entry (to_entry app) ++ t) okr.2) in
+                let inp_eq : known.args.input.now ≡ 1 ∷ (encode_entry (to_entry off) ++ (1 ∷ (encode_entry (to_entry app) ++ encode_records recs))) =
+                    drop_next known.args.input.now 0 known.requires.op_is_admit
+                    ∙ ap (λ t. 1 ∷ t) (sp1.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dflag) in
+                let adm = w1.run_admit-then-has_approved-eq1.ensures.admitted_out in
+                let adm_store = subst (λ s. Admit s (to_entry off) (some (to_entry app)) adm.0 adm.1) okr.3 adm.2 in
+                let p : Processed known.args.input.now w1.run_admit-then-has_approved-eq1.result 0 =
+                    processed_ok known.args.input.now (req_admit (to_entry off) (some (to_entry app)) recs) w1.run_admit-then-has_approved-eq1.result
+                        (sp1.0, (sp2.0, okr.1)) inp_eq (adm.0, adm.1, adm_store, adm.3) in
+                subst (λ v. Processed known.args.input.now v.0 v.1) (sym (w.value-is ∙ w1.value-is)) p
+            | inr w1 ↦
+                let dflag : drop known.borrow-read_entry.new known.args.input.now ≡ known.element-input.value ∷ drop known.pos.result known.args.input.now =
+                    drop_next known.args.input.now known.borrow-read_entry.new known.element-input.is
+                    ∙ ap (λ p. known.element-input.value ∷ drop p known.args.input.now) (sym known.pos.is) in
+                let inp_eq : known.args.input.now ≡ 1 ∷ (encode_entry (to_entry off) ++ (known.element-input.value ∷ drop known.pos.result known.args.input.now)) =
+                    drop_next known.args.input.now 0 known.requires.op_is_admit
+                    ∙ ap (λ t. 1 ∷ t) (sp1.2 ∙ ap (λ t. encode_entry (to_entry off) ++ t) dflag) in
+                let inv = subst InvalidPacket (sym inp_eq)
+                    (invalid_packet-admit_bad_flag (to_entry off) known.element-input.value (drop known.pos.result known.args.input.now)
+                        sp1.0 w.if-has_approved-eq0.is w1.if-has_approved-eq1.is) in
+                let p : Processed known.args.input.now w1.new-else-has_approved-eq1.result 3 =
+                    subst (λ o. Processed known.args.input.now o 3) (sym w1.new-else-has_approved-eq1.ensures.value)
+                        (processed_err known.args.input.now 3 inv (λ h. omega only h)) in
+                subst (λ v. Processed known.args.input.now v.0 v.1) (sym (w.value-is ∙ w1.value-is)) p
+          ]
+    ]
+
+pub wire-handle_query-returns-else-read_key-clause-processed {𝓁} :
+    wire-handle_query-returns-else-read_key-clause-processed-goal {𝓁}
+wire-handle_query-returns-else-read_key-clause-processed known =
+    let inp_eq : known.args.input.now ≡ 2 ∷ drop 1 known.args.input.now =
+        drop_next known.args.input.now 0 known.requires.op_is_query in
+    let short : length (drop 1 known.args.input.now) < 32 =
+        (known.read_key-law.ensures.none_post known.in-None.is).0 in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-query_short_law (drop 1 known.args.input.now) short) in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-handle_query-returns-in-Err-clause-processed {𝓁} :
+    wire-handle_query-returns-in-Err-clause-processed-goal {𝓁}
+wire-handle_query-returns-in-Err-clause-processed known =
+    let law = known.in-Some.field-0 in
+    let sp = known.read_key-law.ensures.some_post law known.in-Some.is in
+    let inp_eq : known.args.input.now ≡ 2 ∷ (law ++ drop known.borrow-read_key.new known.args.input.now) =
+        drop_next known.args.input.now 0 known.requires.op_is_query
+        ∙ ap (λ t. 2 ∷ t) sp.2 in
+    let err = known.read_records.ensures.err_records known.in-Err.field-0 known.in-Err.is in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-query_bad_records law (drop known.borrow-read_key.new known.args.input.now) sp.0 err.1) in
+    subst (λ o. Processed known.args.input.now o known.in-Err.field-0) (sym known.new-in-Err.ensures.value)
+        (processed_err known.args.input.now known.in-Err.field-0 inv err.0)
+
+pub wire-handle_query-returns-clause-processed {𝓁} :
+    wire-handle_query-returns-clause-processed-goal {𝓁}
+wire-handle_query-returns-clause-processed known =
+    let law = known.in-Some.field-0 in
+    let sp = known.read_key-law.ensures.some_post law known.in-Some.is in
+    let st = known.in-Ok.field-0.0 in
+    let evs = known.in-Ok.field-0.1 in
+    let okr = known.read_records.ensures.ok_records st evs known.in-Ok.is in
+    let recs = okr.0 in
+    let inp_eq : known.args.input.now ≡ 2 ∷ (law ++ encode_records recs) =
+        drop_next known.args.input.now 0 known.requires.op_is_query
+        ∙ ap (λ t. 2 ∷ t) (sp.2 ∙ ap (λ t. law ++ t) okr.2) in
+    let qitems = map to_query_item known.query-items.result in
+    let qs1 : QuerySpec (map to_entry st.entries) law (map to_evidence evs) qitems =
+        subst (λ evl. QuerySpec (map to_entry st.entries) law (map to_evidence evl) qitems)
+            known.as_slice-2.ensures.value
+            (subst (λ l. QuerySpec (map to_entry st.entries) l (map to_evidence known.as_slice-2.result.now) qitems)
+                known.as_slice.ensures.value
+                known.query-items.ensures.query_spec) in
+    let qs2 : QuerySpec (records_store recs) law (records_evidence recs) qitems =
+        subst (λ evl. QuerySpec (records_store recs) law evl qitems) okr.4
+            (subst (λ s. QuerySpec s law (map to_evidence evs) qitems) okr.3 qs1) in
+    let out_eq : known.borrow-write_query_items.new ≡ encode_query_items qitems =
+        known.write_query_items.ensures.value
+        ∙ (λ j. known.new-out.ensures.value j ++ encode_query_items (map to_query_item (known.as_slice-3.ensures.value j))) in
+    processed_ok known.args.input.now (req_query law recs) known.borrow-write_query_items.new
+        (sp.0, okr.1) inp_eq (qitems, qs2, out_eq)
+
+pub wire-handle_bind-returns-else-read_key-clause-processed {𝓁} :
+    wire-handle_bind-returns-else-read_key-clause-processed-goal {𝓁}
+wire-handle_bind-returns-else-read_key-clause-processed known =
+    let inp_eq : known.args.input.now ≡ 3 ∷ drop 1 known.args.input.now =
+        drop_next known.args.input.now 0 known.requires.op_is_bind in
+    let short : length (drop 1 known.args.input.now) < 32 =
+        (known.read_key-law.ensures.none_post known.in-None.is).0 in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-bind_short_law (drop 1 known.args.input.now) short) in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-handle_bind-returns-else-read_entry-clause-processed {𝓁} :
+    wire-handle_bind-returns-else-read_entry-clause-processed-goal {𝓁}
+wire-handle_bind-returns-else-read_entry-clause-processed known =
+    let law = known.in-Some.field-0 in
+    let sp1 = known.read_key-law.ensures.some_post law known.in-Some.is in
+    let inp_eq : known.args.input.now ≡ 3 ∷ (law ++ drop known.borrow-read_key.new known.args.input.now) =
+        drop_next known.args.input.now 0 known.requires.op_is_bind
+        ∙ ap (λ t. 3 ∷ t) sp1.2 in
+    let short : length (drop known.borrow-read_key.new known.args.input.now) < 160 =
+        (known.read_entry-requested.ensures.none_post known.in-None-read_entry.is).0 in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-bind_short_req law (drop known.borrow-read_key.new known.args.input.now) sp1.0 short) in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new-else-read_entry.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-handle_bind-returns-in-Err-clause-processed {𝓁} :
+    wire-handle_bind-returns-in-Err-clause-processed-goal {𝓁}
+wire-handle_bind-returns-in-Err-clause-processed known =
+    let law = known.in-Some.field-0 in
+    let sp1 = known.read_key-law.ensures.some_post law known.in-Some.is in
+    let req = known.in-Some-read_entry.field-0 in
+    let sp2 = known.read_entry-requested.ensures.some_post req known.in-Some-read_entry.is in
+    let inp_eq : known.args.input.now ≡ 3 ∷ (law ++ (encode_entry (to_entry req) ++ drop known.borrow-read_entry.new known.args.input.now)) =
+        drop_next known.args.input.now 0 known.requires.op_is_bind
+        ∙ ap (λ t. 3 ∷ t) (sp1.2 ∙ ap (λ t. law ++ t) sp2.2) in
+    let err = known.read_records.ensures.err_records known.in-Err.field-0 known.in-Err.is in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-bind_bad_records law (to_entry req) (drop known.borrow-read_entry.new known.args.input.now) sp1.0 sp2.0 err.1) in
+    subst (λ o. Processed known.args.input.now o known.in-Err.field-0) (sym known.new-in-Err.ensures.value)
+        (processed_err known.args.input.now known.in-Err.field-0 inv err.0)
+
+pub wire-handle_bind-returns-clause-processed {𝓁} :
+    wire-handle_bind-returns-clause-processed-goal {𝓁}
+wire-handle_bind-returns-clause-processed known =
+    let law = known.in-Some.field-0 in
+    let sp1 = known.read_key-law.ensures.some_post law known.in-Some.is in
+    let req = known.in-Some-read_entry.field-0 in
+    let sp2 = known.read_entry-requested.ensures.some_post req known.in-Some-read_entry.is in
+    let st = known.in-Ok.field-0.0 in
+    let evs = known.in-Ok.field-0.1 in
+    let okr = known.read_records.ensures.ok_records st evs known.in-Ok.is in
+    let recs = okr.0 in
+    let inp_eq : known.args.input.now ≡ 3 ∷ (law ++ (encode_entry (to_entry req) ++ encode_records recs)) =
+        drop_next known.args.input.now 0 known.requires.op_is_bind
+        ∙ ap (λ t. 3 ∷ t) (sp1.2 ∙ ap (λ t. law ++ t) (sp2.2 ∙ ap (λ t. encode_entry (to_entry req) ++ t) okr.2)) in
+    let bs1 : Bind (map to_entry st.entries) law (to_entry req) (map to_evidence evs) known.bind-res.result =
+        subst (λ evl. Bind (map to_entry st.entries) law (to_entry req) (map to_evidence evl) known.bind-res.result)
+            known.as_slice-2.ensures.value
+            (subst (λ l. Bind (map to_entry st.entries) l (to_entry req) (map to_evidence known.as_slice-2.result.now) known.bind-res.result)
+                known.as_slice.ensures.value
+                known.bind-res.ensures.bind_spec) in
+    let bs2 : Bind (records_store recs) law (to_entry req) (records_evidence recs) known.bind-res.result =
+        subst (λ evl. Bind (records_store recs) law (to_entry req) evl known.bind-res.result) okr.4
+            (subst (λ s. Bind s law (to_entry req) (map to_evidence evs) known.bind-res.result) okr.3 bs1) in
+    let out_eq : known.match-res.out ≡ encode_bind_result known.bind-res.result =
+        elim known.match-res.branch [
+          | inl w ↦
+              let art = w.in-Some-res.field-0 in
+              let p1 : w.borrow-push.new ≡ [ 1 ] =
+                  w.push.ensures.value ∙ ap (λ o. o ++ [ 1 ]) known.new-out.ensures.value in
+              let p2 : w.borrow-write_bytes.new ≡ 1 ∷ art =
+                  w.write_bytes.ensures.value ∙ (λ j. p1 j ++ w.as_slice-in-Some.ensures.value j) in
+              w.out-is ∙ p2 ∙ ap encode_bind_result (sym w.in-Some-res.is)
+          | inr w ↦
+              let p1 : w.borrow-push-in-None.new ≡ [ 0 ] =
+                  w.push-in-None.ensures.value ∙ ap (λ o. o ++ [ 0 ]) known.new-out.ensures.value in
+              w.out-is ∙ p1 ∙ ap encode_bind_result (sym w.in-None-res.is)
+        ] in
+    processed_ok known.args.input.now (req_bind law (to_entry req) recs) known.match-res.out
+        (sp1.0, (sp2.0, okr.1)) inp_eq (known.bind-res.result, bs2, out_eq)
+
+pub wire-process_stream-returns-then-len-eq0-clause-processed {𝓁} :
+    wire-process_stream-returns-then-len-eq0-clause-processed-goal {𝓁}
+wire-process_stream-returns-then-len-eq0-clause-processed known =
+    let inp_nil : known.args.input.now ≡ [] =
+        nil-of-length0 known.args.input.now (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    let inv = subst InvalidPacket (sym inp_nil) invalid_packet-empty in
+    subst (λ o. Processed known.args.input.now o 1) (sym known.new.ensures.value)
+        (processed_err known.args.input.now 1 inv (λ h. omega only h))
+
+pub wire-process_stream-returns-clause-processed {𝓁} :
+    wire-process_stream-returns-clause-processed-goal {𝓁}
+wire-process_stream-returns-clause-processed known =
+    let inp_eq : known.args.input.now ≡ known.element-input.value ∷ drop 1 known.args.input.now =
+        drop_next known.args.input.now 0 known.element-input.is in
+    let inv = subst InvalidPacket (sym inp_eq)
+        (invalid_packet-bad_op known.element-input.value (drop 1 known.args.input.now)
+            known.if-op-eq1.is known.if-op-eq2.is known.if-op-eq3.is) in
+    subst (λ o. Processed known.args.input.now o 2) (sym known.new-2.ensures.value)
+        (processed_err known.args.input.now 2 inv (λ h. omega only h))

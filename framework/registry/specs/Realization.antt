@@ -19,6 +19,8 @@ pub record Caller : Type 1 where
   pub input : Key → Key → Key → Type 0
   pub law : Key → Key → Key → Observation → Type 0
   pub premise : Entry → Key → Type 0
+  pub conclusion : Entry → Key → Type 0
+  pub callable : Key → Type 0
 
 abbrev pub Execute : Type 0
 Execute = Key → Key → Key → Key → Option Report
@@ -27,7 +29,8 @@ pub record World : Type 1 where
   pub caller : Caller
   pub execute : Execute
   pub proof : Entry → Type 0
-  pub gain : Store → Entry → Type 0
+  pub supports : Key → Key → Key → Key → Type 0
+  pub goal : Key → Type 0
   pub authority : Store → Entry → Type 0
 
 abbrev pub Refines : World → Entry → Type 0
@@ -36,14 +39,32 @@ Refines w e = (site input schedule : Key) → w.caller.premise e site → w.call
         (r.image ≡ e.artifact) × w.caller.law e.law site input r.observation
 
 abbrev pub Checked : World → Entry → Type 0
-Checked w e = w.proof e × Refines w e ×
-    ((site : Key) × (input : Key) × w.caller.premise e site × w.caller.input e.law site input)
+Checked w e = w.proof e ×
+    ((site : Key) → w.caller.premise e site → w.caller.conclusion e site) ×
+    (w.caller.callable e.law → Refines w e ×
+        ((site : Key) × (input : Key) × w.caller.premise e site × w.caller.input e.law site input))
 
 abbrev pub Valid : World → Store → Type 0
 Valid w s = UniqueMembers s × ((e : Entry) → Has e s → Checked w e)
 
+abbrev pub Offers : World → Entry → Key → Type 0
+Offers w e g = w.supports e.law e.requires_key e.artifact g
+
+abbrev pub Supported : World → Store → Key → Type 0
+Supported w s g = (e : Entry) × Has e s × Checked w e × Offers w e g × w.goal g
+
+abbrev pub Gain : World → Store → Entry → Type 0
+Gain w s e = (g : Key) × Offers w e g × (Checked w e → w.goal g) × (Supported w s g → ⊥)
+
 abbrev pub Qualified : World → Store → Entry → Type 0
-Qualified w s e = Checked w e × w.gain s e × w.authority s e
+Qualified w s e = Checked w e × Gain w s e × w.authority s e
+
+pub no-relabel : (w : World) (s : Store) (old e : Entry) → Valid w s → Has old s →
+    old.law ≡ e.law → old.requires_key ≡ e.requires_key → old.artifact ≡ e.artifact →
+    Qualified w s e → ⊥
+no-relabel w s old e valid present law scope artifact grant =
+    let gain = grant.1 in
+    gain.3 (old, present, valid.1 old present, rw law (rw scope (rw artifact gain.1)), gain.2 grant.0)
 
 abbrev pub Reviewed : World → Store → Entry → Option Entry → Type 0
 Reviewed w s e a = (a ≡ some e) ↔ Qualified w s e
@@ -54,6 +75,19 @@ pub qualified-admission : (w : World) (s : Store) (e : Entry) (a : Option Entry)
 qualified-admission w s e a n ok review step =
     (λ yes. (review.0 (step.0.0 yes).0, (step.0.0 yes).1),
      λ good. step.0.1 (review.1 good.0, good.1))
+
+pub gained : (w : World) (s : Store) (e : Entry) (a : Option Entry) (n : Store) →
+    Reviewed w s e a → Admit s e a n true →
+    (g : Key) × Supported w n g × (Supported w s g → ⊥)
+gained w s e a n review step =
+    let grant = review.0 (step.0.0 refl).0 in
+    let present = subst (Has e) (sym (step.1 refl)) (inl refl) in
+    (grant.1.0, (e, present, grant.0, grant.1.1, grant.1.2 grant.0), grant.1.3)
+
+pub retained : (w : World) (s : Store) (e : Entry) (a : Option Entry) (n : Store) (g : Key) →
+    Admit s e a n true → Supported w s g → Supported w n g
+retained w s e a n g step h =
+    (h.0, subst (Has h.0) (sym (step.1 refl)) (inr h.1), h.2, h.3, h.4)
 
 pub preserved : (w : World) (s : Store) (e : Entry) (a : Option Entry) (n : Store) (ok : Bool) →
     Valid w s → Reviewed w s e a → Admit s e a n ok → Valid w n
@@ -183,7 +217,15 @@ exact-selection choose correct w s now law e k past facts =
         (legal, some_inj.0 (sym hit ∙ plan.0 legal)),
      λ ok. plan.0 ok.0 ∙ ap some (sym ok.1))
 
+pub consequence : (w : World) (s : Store) (now : Current) (law : Key) (e : Entry)
+    (page : List QueryItem) → History w s → Exact w s now → QuerySpec s law now.facts page →
+    Listed page e → w.caller.conclusion e now.context
+consequence w s now law e page past facts q hit =
+    let legal = (shown w s now law page e facts q).0 hit in
+    ((checked-history w s past).1 e legal.0).1 now.context legal.2.0
+
 pub record Request (w : World) (now : Current) (law : Key) : Type 0 where
+  pub capability : w.caller.callable law
   pub input : Key
   pub accepted : w.caller.input law now.context input
 
@@ -204,7 +246,8 @@ pub invoked : (choose : Choose) (correct : Universal choose) →
     (r.image ≡ e.artifact) × w.caller.law law now.context req.input r.observation
 invoked choose correct w s now law e past facts req schedule legal =
     let checked = (checked-history w s past).1 e legal.0 in
-    let proof = checked.1 now.context req.input schedule legal.2.0
+    let eligible = subst w.caller.callable (sym legal.1) req.capability in
+    let proof = (checked.2 eligible).0 now.context req.input schedule legal.2.0
         (subst (λ l. w.caller.input l now.context req.input) (sym legal.1) req.accepted) in
     let pin = (correct w s now law e past facts).0 legal in
     (proof.0, rw pin proof.1, proof.1, proof.2,

@@ -1,0 +1,103 @@
+pub from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+pub from native.List use length, take, drop
+pub from native.Nat use lt_of_lt_of_le, le_trans
+pub from std.List use List, [], ◌∷◌
+pub from std.Logic use ◌⊎◌, ◌↔◌
+pub from std.Path use ◌≡◌, ◌∙◌, sym
+pub from Rattle.authority.specs.Reader use decode_le, decode_u64_at
+
+abbrev pub STREAM_BYTES : ℕ
+STREAM_BYTES = 272
+
+abbrev pub FIELD_BYTES : ℕ
+FIELD_BYTES = 32
+
+abbrev pub WINDOW_LIMIT : ℕ
+WINDOW_LIMIT = 600
+
+abbrev pub field_at : List ℕ → ℕ → List ℕ
+field_at xs off = take FIELD_BYTES (drop off xs)
+
+abbrev pub origin_of : List ℕ → ℕ
+origin_of xs = decode_u64_at xs 0
+
+abbrev pub issued_of : List ℕ → ℕ
+issued_of xs = decode_u64_at xs 8
+
+abbrev pub verification_end_of : List ℕ → ℕ
+verification_end_of xs = decode_u64_at xs 16
+
+abbrev pub inspection_end_of : List ℕ → ℕ
+inspection_end_of xs = decode_u64_at xs 24
+
+abbrev pub now_of : List ℕ → ℕ
+now_of xs = decode_u64_at xs 32
+
+abbrev pub expiry_of : List ℕ → ℕ
+expiry_of xs = decode_u64_at xs 40
+
+abbrev pub author_principal_of : List ℕ → List ℕ
+author_principal_of xs = field_at xs 48
+
+abbrev pub verification_principal_of : List ℕ → List ℕ
+verification_principal_of xs = field_at xs 80
+
+abbrev pub inspection_principal_of : List ℕ → List ℕ
+inspection_principal_of xs = field_at xs 112
+
+abbrev pub expected_verification_of : List ℕ → List ℕ
+expected_verification_of xs = field_at xs 144
+
+abbrev pub authenticated_verification_of : List ℕ → List ℕ
+authenticated_verification_of xs = field_at xs 176
+
+abbrev pub expected_inspection_of : List ℕ → List ℕ
+expected_inspection_of xs = field_at xs 208
+
+abbrev pub authenticated_inspection_of : List ℕ → List ℕ
+authenticated_inspection_of xs = field_at xs 240
+
+pub record TimesOk (origin issued verification_end inspection_end now expiry : ℕ) : Type 0 where
+  pub origin_issued : origin ≤ issued
+  pub issued_ver : issued ≤ verification_end
+  pub ver_now : verification_end ≤ now
+  pub issued_ins : issued ≤ inspection_end
+  pub ins_now : inspection_end ≤ now
+  pub now_expiry : now < expiry
+  pub expiry_window : expiry ≤ origin + WINDOW_LIMIT
+
+pub record FieldsOk (xs : List ℕ) : Type 0 where
+  pub distinct_author_ver : author_principal_of xs ≡ verification_principal_of xs → ⊥
+  pub distinct_author_ins : author_principal_of xs ≡ inspection_principal_of xs → ⊥
+  pub distinct_ver_ins : verification_principal_of xs ≡ inspection_principal_of xs → ⊥
+  pub ver_digest_match : expected_verification_of xs ≡ authenticated_verification_of xs
+  pub ins_digest_match : expected_inspection_of xs ≡ authenticated_inspection_of xs
+  pub distinct_digests : expected_verification_of xs ≡ expected_inspection_of xs → ⊥
+
+pub record Accepts (input : List ℕ) : Type 0 where
+  pub len : length input ≡ STREAM_BYTES
+  pub times : TimesOk (origin_of input) (issued_of input) (verification_end_of input)
+      (inspection_end_of input) (now_of input) (expiry_of input)
+  pub fields : FieldsOk input
+
+abbrev pub Processed : List ℕ → List ℕ → ℕ → Type 0
+Processed input output status =
+    (status ≡ 0) ×
+    ((output ≡ [ 1 ]) ⊎ (output ≡ [ 0 ])) ×
+    ((output ≡ [ 1 ]) ↔ Accepts input) ×
+    ((output ≡ [ 0 ]) ↔ (Accepts input → ⊥))
+
+pub accepts_in_budget : (input : List ℕ) → Accepts input →
+    now_of input < origin_of input + WINDOW_LIMIT
+accepts_in_budget input ok =
+    lt_of_lt_of_le ok.times.now_expiry ok.times.expiry_window
+
+pub accepts_origin_le_now : (input : List ℕ) → Accepts input →
+    origin_of input ≤ now_of input
+accepts_origin_le_now input ok =
+    le_trans ok.times.origin_issued (le_trans ok.times.issued_ver ok.times.ver_now)
+
+pub accepts_auth_digests_distinct : (input : List ℕ) → Accepts input →
+    authenticated_verification_of input ≡ authenticated_inspection_of input → ⊥
+accepts_auth_digests_distinct input ok eq =
+    ok.fields.distinct_digests (ok.fields.ver_digest_match ∙ eq ∙ sym ok.fields.ins_digest_match)

@@ -1,0 +1,103 @@
+#![targets("x86_64-linux")]
+
+use std::vec::Vec;
+
+mod reader;
+
+use crate::reader::decode_u64_le;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
+ghost { from native.List use length, take, drop };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost {
+    from Rattle.authority.specs.Wire use
+        STREAM_BYTES, FIELD_BYTES, WINDOW_LIMIT,
+        TimesOk, FieldsOk, Accepts, Processed
+};
+
+const STREAM_BYTES_VAL: usize = 272;
+const FIELD_BYTES_VAL: usize = 32;
+const WINDOW_LIMIT_VAL: u64 = 600;
+
+fn check_times(
+    origin: u64,
+    issued: u64,
+    verification_end: u64,
+    inspection_end: u64,
+    now: u64,
+    expiry: u64,
+) -> bool
+    ensures exact { (result ≡ true) ↔ TimesOk origin issued verification_end inspection_end now expiry }
+    spec { λ run. total (λ _ _ _ _ _ _ _. no_effects) requires run ensures }
+{
+    origin <= issued
+        && issued <= verification_end
+        && verification_end <= now
+        && issued <= inspection_end
+        && inspection_end <= now
+        && now < expiry
+        && (expiry - origin) <= WINDOW_LIMIT_VAL
+}
+
+fn eq_field_at(input: &[u8], a: usize, b: usize) -> bool
+    requires valid_a { a + FIELD_BYTES ≤ length input.now }
+    requires valid_b { b + FIELD_BYTES ≤ length input.now }
+    ensures exact { (result ≡ true) ↔ (take FIELD_BYTES (drop a input.now) ≡ take FIELD_BYTES (drop b input.now)) }
+    spec { λ run. total (λ _ _ _ _. no_effects) requires run ensures }
+{
+    let mut i: usize = 0;
+    while i < FIELD_BYTES_VAL {
+        if input[a + i] != input[b + i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn check_fields(input: &[u8]) -> bool
+    requires valid_len { length input.now ≡ STREAM_BYTES }
+    ensures exact { (result ≡ true) ↔ FieldsOk input.now }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    !eq_field_at(input, 48, 80)
+        && !eq_field_at(input, 48, 112)
+        && !eq_field_at(input, 80, 112)
+        && eq_field_at(input, 144, 176)
+        && eq_field_at(input, 208, 240)
+        && !eq_field_at(input, 144, 208)
+}
+
+fn check_authority(input: &[u8]) -> bool
+    requires valid_len { length input.now ≡ STREAM_BYTES }
+    ensures exact { (result ≡ true) ↔ Accepts input.now }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    let origin = decode_u64_le(input, 0);
+    let issued = decode_u64_le(input, 8);
+    let verification_end = decode_u64_le(input, 16);
+    let inspection_end = decode_u64_le(input, 24);
+    let now = decode_u64_le(input, 32);
+    let expiry = decode_u64_le(input, 40);
+    check_times(origin, issued, verification_end, inspection_end, now, expiry)
+        && check_fields(input)
+}
+
+pub fn process_stream(input: &[u8]) -> (Vec<u8>, u8)
+    ensures processed { Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    if input.len() != STREAM_BYTES_VAL {
+        out.push(0);
+        return (out, 0);
+    }
+    if check_authority(input) {
+        out.push(1);
+    } else {
+        out.push(0);
+    }
+    (out, 0)
+}

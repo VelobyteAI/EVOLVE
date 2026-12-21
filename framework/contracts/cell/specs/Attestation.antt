@@ -1,0 +1,192 @@
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌, ◌+◌
+from native.Nat use not-le_of_lt, lt_of_lt_of_le
+from Rattle.cell.specs.Model use Key, Library, Law, List, Bool, true, false, Seal,
+    Has, ◌∷◌, [], ◌≡◌, refl, sym, inl, inr, subst
+from Rattle.cell.specs.Interface use Codec
+from Rattle.cell.specs.Rules use Admission
+from Rattle.cell.specs.Deadline use Subject, Authority, Permit, new_entry
+from Rattle.cell.specs.Timing use Scope, Times, Trial, Policy as Objectives, Enforces, Improved
+from std.Option use Option, some, none, some-ne-none, some_inj
+from std.Path use ap, ◌∙◌
+
+pub record Challenge : Type 0 where
+  pub nonce : Key
+  pub audience : Key
+  pub repository : Key
+  pub request : Key
+  pub base : Key
+  pub head : Key
+  pub tree : Key
+  pub submission : Key
+  pub policy : Key
+  pub run : Key
+  pub attempt : Key
+  pub origin : ℕ
+  pub issued : ℕ
+  pub expires : ℕ
+
+pub record Requirement : Type 0 where
+  pub authority : Key
+  pub profile : Key
+  pub assertion : Key
+
+pub record Statement : Type 0 where
+  pub challenge : Challenge
+  pub claim : Requirement
+  pub signer : Key
+  pub finished : ℕ
+  pub complete : Bool
+  pub passed : Bool
+
+pub record Comparison : Type 0 where
+  pub scope : Scope
+  pub baseline : Seal
+  pub candidate : Seal
+  pub before : Times
+  pub after : Times
+  pub old_end : Times
+  pub new_end : Times
+
+pub record Policy : Type 1 where
+  pub now : ℕ
+  pub start : Key → Key → Key → ℕ
+  pub owner : Subject → Key
+  pub principal : Key → Key
+  pub eligible : Subject → Key → Type 0
+  pub resolve : Challenge → Option Subject
+  pub objectives : Objectives
+  pub measured : Requirement → Option Comparison
+  pub audience : Key
+  pub submission : Subject → Key
+  pub current : Subject → ℕ → Option Challenge
+  pub authenticate : Key → Option Statement
+  pub active : Subject → Requirement → Key → ℕ → Type 0
+  pub proof : Subject → Requirement
+  pub scan : Subject → Requirement
+
+pub record Delivery : Type 0 where
+  pub ticket : Challenge
+  pub verification : Key
+  pub inspection : Key
+
+pub record Check (p : Policy) (s : Subject) (ch : Challenge) (t : ℕ) (r : Requirement) (raw : Key) : Type 0 where
+  pub key : Key
+  pub end : ℕ
+  pub received : p.authenticate raw ≡ some (record {
+      challenge = ch; claim = r; signer = key; finished = end; complete = true; passed = true })
+  pub public_role : p.eligible s (p.principal key)
+  pub outside : p.principal key ≡ p.owner s → ⊥
+  pub at_issue : p.active s r key end
+  pub still_active : p.active s r key t
+  pub within : ch.issued ≤ end × end ≤ t
+
+pub record Pair (p : Policy) (s : Subject) (t : ℕ) (d : Delivery) : Type 0 where
+  pub decision : t ≡ p.now
+  pub origin : s.origin ≡ p.start s.repository s.request s.head
+  pub anchored : p.resolve d.ticket ≡ some s
+  pub issued : p.current s t ≡ some d.ticket
+  pub expected : d.ticket ≡ record d.ticket {
+    audience = p.audience; repository = s.repository; request = s.request;
+    base = s.base; head = s.head; tree = s.tree; submission = p.submission s;
+    policy = s.policy; run = s.run; attempt = s.attempt; origin = s.origin }
+  pub started : s.origin ≤ d.ticket.issued
+  pub unexpired : t < d.ticket.expires
+  pub limited : d.ticket.expires ≤ s.origin + 600
+  pub verification : Check p s d.ticket t (p.proof s) d.verification
+  pub inspection : Check p s d.ticket t (p.scan s) d.inspection
+  pub independent : (p.proof s).authority ≡ (p.scan s).authority → ⊥
+  pub separate : p.principal verification.key ≡ p.principal inspection.key → ⊥
+
+mod _ (p : Policy) (s : Subject) (ch : Challenge) (t : ℕ) (r : Requirement) (raw : Key)
+    (h : Check p s ch t r raw) where
+  pub absent : p.authenticate raw ≡ none → ⊥
+  absent empty = some-ne-none _ (sym h.received ∙ empty)
+
+  pub exact : (x : Statement) → p.authenticate raw ≡ some x →
+      (x.challenge ≡ ch) × (x.claim ≡ r) × (x.complete ≡ true) × (x.passed ≡ true) ×
+      p.active s r x.signer t
+  exact x read =
+      let same = some_inj.0 (sym read ∙ h.received) in
+      (ap (λ a. a.challenge) same, ap (λ a. a.claim) same,
+       ap (λ a. a.complete) same, ap (λ a. a.passed) same,
+       subst (λ k. p.active s r k t) (sym (ap (λ a. a.signer) same)) h.still_active)
+
+mod _ (p : Policy) (s : Subject) (t : ℕ) (d : Delivery) (pair : Pair p s t d) where
+  pub in_budget : t < s.origin + 600
+  in_budget = lt_of_lt_of_le pair.unexpired pair.limited
+
+  pub required : (p.authenticate d.verification ≡ none → ⊥) ×
+      (p.authenticate d.inspection ≡ none → ⊥)
+  required = (absent _ _ _ _ _ _ pair.verification, absent _ _ _ _ _ _ pair.inspection)
+
+  pub distinct : d.verification ≡ d.inspection → ⊥
+  distinct eq = pair.separate (ap (λ a. p.principal a.signer)
+      (some_inj.0 (sym pair.verification.received ∙ ap p.authenticate eq ∙ pair.inspection.received)))
+
+pub record Entry : Type 0 where
+  pub operation : Subject
+  pub delivery : Delivery
+  pub accepted : Library
+  pub time : ℕ
+
+abbrev pub Log : Type 0
+Log = List Entry
+
+abbrev pub Spent : Key → Log → Type 0
+Spent nonce l = (entry : Entry) × Has entry l × (entry.delivery.ticket.nonce ≡ nonce)
+
+pub record Aligned (p : Law) (policy : Policy) (s : Subject) (t : ℕ) (d : Delivery)
+    (pair : Pair policy s t d) (k : Key) (authorized : Admission p s.snapshot k) : Type 0 where
+  pub rules : Enforces p policy.objectives
+  pub exact : (required : policy.objectives.required s.snapshot k) →
+      let g = authorized.gain in
+      let x = (rules s.snapshot k g.occurrence g.context g.goal authorized.approved).0.1 required in
+      (x.scope ≡ record x.scope {
+         repository = s.repository; revision = s.base; head = s.head; tree = s.tree;
+         verifier = s.verifier; policy = s.policy; run = s.run; attempt = s.attempt;
+         request = s.request; contract = s.contract; audience = d.ticket.audience;
+         challenge = d.ticket.nonce; submission = d.ticket.submission; started = s.origin }) ×
+      (x.candidate.bytes ≡ s.artifact) ×
+      (policy.measured (policy.proof s) ≡ some (record {
+         scope = x.scope; baseline = x.base; candidate = x.candidate;
+         before = x.samples.before; after = x.samples.after;
+         old_end = x.samples.old_end; new_end = x.samples.new_end })) ×
+      ((i : Trial) → (d.ticket.issued ≤ x.samples.old_end i × x.samples.old_end i ≤ pair.verification.end) ×
+          (d.ticket.issued ≤ x.samples.new_end i × x.samples.new_end i ≤ pair.verification.end))
+
+mod _ (p : Law) (c : Codec p) (a : Authority) (policy : Policy)
+    (s current : Subject) (t : ℕ) (d : Delivery) (before : Log) where
+  pub record Publish (n : Library) (after : Log) : Type 0 where
+    pub verified : Permit p c a s current t n
+    pub external : Pair policy s t d
+    pub protected : let v = new_entry p c a s current t n verified in
+        Aligned p policy s t d external v.0 v.2
+    pub once : Spent d.ticket.nonce before → ⊥
+    pub commit : after ≡ (record { operation = s; delivery = d; accepted = n; time = t }) ∷ before
+
+  pub admitted : (n : Library) (after : Log) → Publish n after →
+      (k : Key) × p.packet s.packet s.snapshot k × Admission p s.snapshot k
+  admitted n after h = new_entry p c a s current t n h.verified
+
+  pub consumed : (n : Library) (after : Log) → Publish n after → Spent d.ticket.nonce after
+  consumed n after h = (record { operation = s; delivery = d; accepted = n; time = t },
+      subst (Has _) (sym h.commit) (inl refl), refl)
+
+pub data Decision (p : Law) (c : Codec p) (a : Authority) (policy : Policy)
+    (s current : Subject) (t : ℕ) (d : Delivery) (l : Log) : Library → Log → Entry → Bool → Type 0 where
+  publish : {n : Library} {after : Log} → Publish p c a policy s current t d l n after →
+      Decision p c a policy s current t d l n after
+        (record { operation = s; delivery = d; accepted = n; time = t }) true
+  cached : {n : Library} {prior : ℕ} →
+      Has (record { operation = s; delivery = d; accepted = n; time = prior }) l →
+      Decision p c a policy s current t d l current.snapshot l
+        (record { operation = s; delivery = d; accepted = n; time = prior }) false
+
+mod _ (p : Law) (c : Codec p) (a : Authority) (policy : Policy)
+    (s current : Subject) (t : ℕ) (d : Delivery) (l : Log) where
+  pub duplicate : (n : Library) (after : Log) (e : Entry) → Spent d.ticket.nonce l → Decision p c a policy s current t d l n after e true → ⊥
+  duplicate _ _ _ spent (publish h) = h.once spent
+
+  pub original : (n : Library) (after : Log) (e : Entry) → Decision p c a policy s current t d l n after e false →
+      (n ≡ current.snapshot) × (after ≡ l) × Has e l × (e.operation ≡ s) × (e.delivery ≡ d)
+  original _ _ _ (cached found) = (refl, refl, found, refl, refl)

@@ -1,0 +1,216 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+from Prim.Native.Nat use suc, zero, ℕ, min, max, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.objective.crate.needs use
+    decode_u64_le-loop-k-preserved-goal,
+    process_stream-returns-clause-processed-goal
+from Rattle.objective.specs.Timing use Trial, first, second, third, median
+from Rattle.objective.specs.Wire use
+    BPS_SCALE, MIN_IMPROVEMENT_BPS, MAX_ELAPSED_NS,
+    decode_le, decode_u64_at, before_of, after_of, Accepts
+from native.List use drop, length, take
+from native.Nat use pow-add
+from std.Bool use Bool, false, true, true≢false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pow-suc-256 : (m : ℕ) → 256 ^ suc m ≡ 256 * 256 ^ m
+pow-suc-256 m = ap (λ e. 256 ^ e) omega ∙ pow-add 256 m 1 ∙ omega
+
+pub decode_u64_le-loop-k-preserved {𝓁} : decode_u64_le-loop-k-preserved-goal {𝓁}
+decode_u64_le-loop-k-preserved known =
+    let xs = known.args.input.now in
+    let off = known.args.offset in
+    let k0 = known.loop-k.k in
+    let k1 = known.k.result in
+    let b = known.element-input.value in
+    let m = 8 - k0 in
+    let k1_le : k1 ≤ 8 = omega only (known.k.is, known.loop-k.invariant.0) in
+    let next_off : (off + k1) + 1 ≡ off + k0 = omega only (known.k.is, known.loop-k-test.is) in
+    let drop_step : drop (off + k1) xs ≡ b ∷ drop (off + k0) xs =
+        drop_next xs (off + k1) known.element-input.is
+        ∙ ap (λ i. b ∷ drop i xs) next_off in
+    let rem_step : 8 - k1 ≡ suc m = omega only (known.k.is, known.loop-k.invariant.0, known.loop-k-test.is) in
+    let take_step : take (8 - k1) (drop (off + k1) xs) ≡ b ∷ take m (drop (off + k0) xs) =
+        ap (λ n. take n (drop (off + k1) xs)) rem_step
+        ∙ ap (take (suc m)) drop_step in
+    let acc_step : known.acc.result ≡ decode_le (take (8 - k1) (drop (off + k1) xs)) =
+        omega only known.acc.is
+        ∙ ap (λ a. b + 256 * a) known.loop-k.invariant.1
+        ∙ sym (ap decode_le take_step) in
+    let pow_step : 256 ^ (8 - k1) ≡ 256 * 256 ^ m =
+        ap (λ n. 256 ^ n) rem_step ∙ pow-suc-256 m in
+    let acc_bound : known.acc.result < 256 ^ (8 - k1) =
+        omega only (known.acc.is, known.ranges-input.value, known.loop-k.invariant.2, pow_step) in
+    (k1_le, acc_step, acc_bound)
+
+max3-lt-min3 : {c1 c2 c3 b1 b2 b3 : ℕ} →
+    ((i j : Trial) →
+        (elim i [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) <
+        (elim j [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ])) →
+    max (max c1 c2) c3 < min (min b1 b2) b3
+max3-lt-min3 sep =
+    omega only (
+        sep first first, sep first second, sep first third,
+        sep second first, sep second second, sep second third,
+        sep third first, sep third second, sep third third)
+
+sep-of-max-lt-min : {c1 c2 c3 b1 b2 b3 : ℕ} →
+    max (max c1 c2) c3 < min (min b1 b2) b3 →
+    (i j : Trial) →
+    (elim i [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) <
+    (elim j [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ])
+sep-of-max-lt-min h first first = omega only h
+sep-of-max-lt-min h first second = omega only h
+sep-of-max-lt-min h first third = omega only h
+sep-of-max-lt-min h second first = omega only h
+sep-of-max-lt-min h second second = omega only h
+sep-of-max-lt-min h second third = omega only h
+sep-of-max-lt-min h third first = omega only h
+sep-of-max-lt-min h third second = omega only h
+sep-of-max-lt-min h third third = omega only h
+
+pub process_stream-returns-clause-processed {𝓁} : process_stream-returns-clause-processed-goal {𝓁}
+process_stream-returns-clause-processed known =
+    let xs = known.args.input.now in
+    let b1 = known.decode_u64_le-b1.result in
+    let c1 = known.decode_u64_le-c1.result in
+    let b2 = known.decode_u64_le-b2.result in
+    let c2 = known.decode_u64_le-c2.result in
+    let b3 = known.decode_u64_le-b3.result in
+    let c3 = known.decode_u64_le-c3.result in
+    let eb1 : b1 ≡ before_of xs first = known.decode_u64_le-b1.ensures.value in
+    let ec1 : c1 ≡ after_of xs first = known.decode_u64_le-c1.ensures.value in
+    let eb2 : b2 ≡ before_of xs second = known.decode_u64_le-b2.ensures.value in
+    let ec2 : c2 ≡ after_of xs second = known.decode_u64_le-c2.ensures.value in
+    let eb3 : b3 ≡ before_of xs third = known.decode_u64_le-b3.ensures.value in
+    let ec3 : c3 ≡ after_of xs third = known.decode_u64_le-c3.ensures.value in
+    let len_ok : length xs ≡ 48 = sym known.len.ensures.value ∙ known.if-len-ne48.is in
+    let out_cases : (known.if-check_objective.out ≡ [ 1 ]) ⊎ (known.if-check_objective.out ≡ [ 0 ]) =
+        elim known.if-check_objective.branch [
+          | inl way ↦
+              inl (way.out-is ∙ way.push-then-check_objective.ensures.value
+                   ∙ ap (λ v. v ++ [ 1 ]) known.new-out.ensures.value)
+          | inr way ↦
+              inr (way.out-is ∙ way.push-else-check_objective.ensures.value
+                   ∙ ap (λ v. v ++ [ 0 ]) known.new-out.ensures.value)
+        ] in
+    let out1_to_acc : known.if-check_objective.out ≡ [ 1 ] → Accepts xs =
+        λ eq1.
+        elim known.if-check_objective.branch [
+          | inl way ↦
+              let p = known.check_objective.ensures.exact.0 way.if-check_objective.is in
+              let vb : (i : Trial) → (0 < before_of xs i) × (before_of xs i ≤ MAX_ELAPSED_NS) = λ i.
+                  elim i as (λ k. (0 < before_of xs k) × (before_of xs k ≤ MAX_ELAPSED_NS)) [
+                    | first ↦ subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) eb1 p.valid_b1
+                    | second ↦ subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) eb2 p.valid_b2
+                    | third ↦ subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) eb3 p.valid_b3
+                  ] in
+              let va : (i : Trial) → (0 < after_of xs i) × (after_of xs i ≤ MAX_ELAPSED_NS) = λ i.
+                  elim i as (λ k. (0 < after_of xs k) × (after_of xs k ≤ MAX_ELAPSED_NS)) [
+                    | first ↦ subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) ec1 p.valid_c1
+                    | second ↦ subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) ec2 p.valid_c2
+                    | third ↦ subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) ec3 p.valid_c3
+                  ] in
+              let sep_raw = sep-of-max-lt-min p.sep in
+              let sep : (i j : Trial) → after_of xs i < before_of xs j = λ i j.
+                  let lhs_eq : (elim i [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) ≡ after_of xs i =
+                      elim i as (λ k. (elim k [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) ≡ after_of xs k) [
+                        | first ↦ ec1
+                        | second ↦ ec2
+                        | third ↦ ec3
+                      ] in
+                  let rhs_eq : (elim j [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ]) ≡ before_of xs j =
+                      elim j as (λ k. (elim k [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ]) ≡ before_of xs k) [
+                        | first ↦ eb1
+                        | second ↦ eb2
+                        | third ↦ eb3
+                      ] in
+                  subst (λ y. after_of xs i < y) rhs_eq
+                      (subst (λ x. x < elim j [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ]) lhs_eq (sep_raw i j)) in
+              let med_a_eq : max (min c1 c2) (min (max c1 c2) c3) ≡ median (after_of xs) =
+                  λ t. max (min (ec1 t) (ec2 t)) (min (max (ec1 t) (ec2 t)) (ec3 t)) in
+              let med_b_eq : max (min b1 b2) (min (max b1 b2) b3) ≡ median (before_of xs) =
+                  λ t. max (min (eb1 t) (eb2 t)) (min (max (eb1 t) (eb2 t)) (eb3 t)) in
+              let imp : BPS_SCALE * median (after_of xs) ≤ (BPS_SCALE - MIN_IMPROVEMENT_BPS) * median (before_of xs) =
+                  subst (λ mb. BPS_SCALE * median (after_of xs) ≤ (BPS_SCALE - MIN_IMPROVEMENT_BPS) * mb) med_b_eq
+                      (subst (λ ma. BPS_SCALE * ma ≤ (BPS_SCALE - MIN_IMPROVEMENT_BPS) * max (min b1 b2) (min (max b1 b2) b3))
+                          med_a_eq p.imp) in
+              record {
+                len = len_ok;
+                valid_before = vb;
+                valid_after = va;
+                separated = sep;
+                improves = imp;
+              }
+          | inr way ↦
+              let eq0 : known.if-check_objective.out ≡ [ 0 ] =
+                  way.out-is ∙ way.push-else-check_objective.ensures.value
+                  ∙ ap (λ v. v ++ [ 0 ]) known.new-out.ensures.value in
+              absurd (grind only (eq1, eq0))
+        ] in
+    let acc_to_out1 : Accepts xs → known.if-check_objective.out ≡ [ 1 ] =
+        λ acc.
+        let vb1 = subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) (sym eb1) (acc.valid_before first) in
+        let vb2 = subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) (sym eb2) (acc.valid_before second) in
+        let vb3 = subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) (sym eb3) (acc.valid_before third) in
+        let vc1 = subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) (sym ec1) (acc.valid_after first) in
+        let vc2 = subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) (sym ec2) (acc.valid_after second) in
+        let vc3 = subst (λ z. (0 < z) × (z ≤ MAX_ELAPSED_NS)) (sym ec3) (acc.valid_after third) in
+        let sep_raw : (i j : Trial) →
+            (elim i [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) <
+            (elim j [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ]) = λ i j.
+            let lhs_eq : after_of xs i ≡ elim i [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ] =
+                elim i as (λ k. after_of xs k ≡ elim k [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) [
+                  | first ↦ sym ec1
+                  | second ↦ sym ec2
+                  | third ↦ sym ec3
+                ] in
+            let rhs_eq : before_of xs j ≡ elim j [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ] =
+                elim j as (λ k. before_of xs k ≡ elim k [ | first ↦ b1 | second ↦ b2 | third ↦ b3 ]) [
+                  | first ↦ sym eb1
+                  | second ↦ sym eb2
+                  | third ↦ sym eb3
+                ] in
+            subst (λ y. (elim i [ | first ↦ c1 | second ↦ c2 | third ↦ c3 ]) < y) rhs_eq
+                (subst (λ x. x < before_of xs j) lhs_eq (acc.separated i j)) in
+        let sep_lt = max3-lt-min3 sep_raw in
+        let med_a_eq : median (after_of xs) ≡ max (min c1 c2) (min (max c1 c2) c3) =
+            λ t. max (min (sym ec1 t) (sym ec2 t)) (min (max (sym ec1 t) (sym ec2 t)) (sym ec3 t)) in
+        let med_b_eq : median (before_of xs) ≡ max (min b1 b2) (min (max b1 b2) b3) =
+            λ t. max (min (sym eb1 t) (sym eb2 t)) (min (max (sym eb1 t) (sym eb2 t)) (sym eb3 t)) in
+        let imp = subst (λ mb. BPS_SCALE * max (min c1 c2) (min (max c1 c2) c3) ≤ (BPS_SCALE - MIN_IMPROVEMENT_BPS) * mb) med_b_eq
+                (subst (λ ma. BPS_SCALE * ma ≤ (BPS_SCALE - MIN_IMPROVEMENT_BPS) * median (before_of xs))
+                    med_a_eq acc.improves) in
+        let chk_true : known.check_objective.result ≡ true =
+            known.check_objective.ensures.exact.1 (record {
+                valid_b1 = vb1;
+                valid_b2 = vb2;
+                valid_b3 = vb3;
+                valid_c1 = vc1;
+                valid_c2 = vc2;
+                valid_c3 = vc3;
+                sep = sep_lt;
+                imp = imp;
+            }) in
+        elim known.if-check_objective.branch [
+          | inl way ↦
+              way.out-is ∙ way.push-then-check_objective.ensures.value
+              ∙ ap (λ v. v ++ [ 1 ]) known.new-out.ensures.value
+          | inr way ↦
+              absurd (true≢false (sym chk_true ∙ way.if-check_objective.is))
+        ] in
+    let out0_to_not_acc : known.if-check_objective.out ≡ [ 0 ] → Accepts xs → ⊥ =
+        λ eq0 acc. grind only (eq0, acc_to_out1 acc) in
+    let not_acc_to_out0 : (Accepts xs → ⊥) → known.if-check_objective.out ≡ [ 0 ] =
+        λ not_acc.
+        elim out_cases [
+          | inl eq1 ↦ absurd (not_acc (out1_to_acc eq1))
+          | inr eq0 ↦ eq0
+        ] in
+    (refl, out_cases, (out1_to_acc, acc_to_out1), (out0_to_not_acc, not_acc_to_out0))

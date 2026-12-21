@@ -1,0 +1,31 @@
+pub from Prim.Native.Nat use ℕ, min, max, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌
+from native.Nat use lt_of_lt_of_le, le-min, le-max_left
+
+pub data Trial : Type 0 where
+  first : Trial
+  second : Trial
+  third : Trial
+
+abbrev pub Times : Type 0
+Times = Trial → ℕ
+
+abbrev pub median : Times → ℕ
+median t = max (min (t first) (t second)) (min (max (t first) (t second)) (t third))
+
+pub lower : (t : Times) (b : ℕ) → ((i : Trial) → b < t i) → b < median t
+lower t b all = lt_of_lt_of_le (le-min (all first) (all second))
+    (le-max_left (min (t first) (t second)) (min (max (t first) (t second)) (t third)))
+
+pub upper : (t : Times) (b : ℕ) → ((i : Trial) → t i < b) → median t < b
+upper t b all = omega only (all first, all second, all third)
+
+pub median_le : (t : Times) (b : ℕ) → ((i : Trial) → t i ≤ b) → median t ≤ b
+median_le t b all = omega only (upper t (b + 1) (λ i. omega only (all i)))
+
+pub median_pos : (t : Times) → ((i : Trial) → 0 < t i) → 0 < median t
+median_pos t all = lower t 0 all
+
+pub median_faster : (before after : Times) → ((i j : Trial) → after i < before j) →
+    median after < median before
+median_faster before after sep =
+    upper after _ (λ i. lower before _ (sep i))

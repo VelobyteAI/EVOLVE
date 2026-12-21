@@ -1,0 +1,197 @@
+from Prim.Native.Nat use ℕ, min, max, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌
+from native.Nat use lt_irrefl, lt_of_lt_of_le, lt_of_le_of_lt, le_trans, min-le_left,
+    min-le_right, le-max_left, le-max_right, le-min, max-le
+from Rattle.cell.specs.Model use Law, Caller, Key, Library, Has, Realizes, true, Claim, Opportunity, ◌↔◌, ◌∷◌, Use, Seal, Same, ◌≡◌, sym, refl, subst
+from Rattle.cell.specs.Rules use Admission, Derives, Supports, Closed, Gain, Nontrivial
+from Rattle.cell.specs.Extension use Transition, Offer, accepted, complies
+from std.Path use ap, ◌∙◌
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Binding use Permission
+from native.Nat use le_of_eq, not-le_of_lt
+from std.Option use Option, some, none, none-ne-some, some_inj
+
+pub data Trial : Type 0 where
+  first : Trial
+  second : Trial
+  third : Trial
+
+abbrev pub Times : Type 0
+Times = Trial → ℕ
+
+abbrev pub median : Times → ℕ
+median t = max (min (t first) (t second)) (min (max (t first) (t second)) (t third))
+
+pub lower : (t : Times) (b : ℕ) → ((i : Trial) → b < t i) → b < median t
+lower t b all = lt_of_lt_of_le (le-min (all first) (all second))
+    (le-max_left (min (t first) (t second)) (min (max (t first) (t second)) (t third)))
+
+pub upper : (t : Times) (b : ℕ) → ((i : Trial) → t i < b) → median t < b
+upper t b all = omega only (all first, all second, all third)
+
+pub record Scope : Type 0 where
+  pub repository : Key
+  pub revision : Key
+  pub head : Key
+  pub snapshot : Library
+  pub contribution : Key
+  pub tree : Key
+  pub verifier : Key
+  pub policy : Key
+  pub run : Key
+  pub attempt : Key
+  pub workload : Key
+  pub parameters : Key
+  pub target : Key
+  pub runner : Key
+  pub settings : Key
+  pub warmup : Key
+  pub expected : Key
+  pub request : Key
+  pub challenge : Key
+  pub audience : Key
+  pub submission : Key
+  pub contract : Key
+  pub started : ℕ
+
+pub record Reading : Type 0 where
+  pub observed : Key
+  pub elapsed : ℕ
+  pub finished : ℕ
+
+abbrev pub Data : Type 0
+Data = Scope → Seal → Trial → Option Reading
+
+pub record Record (p : Caller) (e : Key) (scope : Scope) (base candidate : Seal)
+    (measure : Data) (margin : ℕ) : Type 0 where
+  pub correct : Same p e base.choice candidate.choice
+  pub floor : 0 < margin
+  pub bounded : margin < 10000
+  pub before : Times
+  pub after : Times
+  pub old_end : Times
+  pub new_end : Times
+  pub old_limit : (i : Trial) → scope.started ≤ old_end i × old_end i < scope.started + 600
+  pub new_limit : (i : Trial) → scope.started ≤ new_end i × new_end i < scope.started + 600
+  pub old : (i : Trial) → measure scope base i ≡ some (record {
+      observed = scope.expected; elapsed = before i; finished = old_end i })
+  pub proposed : (i : Trial) → measure scope candidate i ≡ some (record {
+      observed = scope.expected; elapsed = after i; finished = new_end i })
+  pub positive : (i : Trial) → 0 < after i
+  pub separated : (i j : Trial) → after i < before j
+  pub improves : 10000 * median after ≤ (10000 - margin) * median before
+
+pub record Policy : Type 1 where
+  pub enabled : Library → Key → Use → Key → Key → Type 0
+  pub required : Library → Key → Type 0
+  pub margin : ℕ
+  pub effective : Key → Key
+  pub trusted : Scope → Use → Key → Key → Seal → Seal → Type 0
+  pub measure : Data
+
+pub record Improved (p : Caller) (cfg : Policy) (l : Library) (k : Key)
+    (u : Use) (e goal : Key) : Type 0 where
+  pub scope : Scope
+  pub current : scope.snapshot ≡ l
+  pub member : scope.contribution ≡ k
+  pub base : Seal
+  pub candidate : Seal
+  pub prior : Has base.choice.member l
+  pub incoming : candidate.choice.member ≡ k
+  pub baseline_checked : Realizes p e base
+  pub candidate_checked : Realizes p e candidate
+  pub exact : cfg.trusted scope u e goal base candidate
+  pub distinct : cfg.effective base.bytes ≡ cfg.effective candidate.bytes → ⊥
+  pub samples : Record p e scope base candidate cfg.measure cfg.margin
+
+mod _ (p : Caller) (cfg : Policy) (l : Library) (k : Key)
+    (u : Use) (e goal : Key) (t : Improved p cfg l k u e goal) where
+  pub replay : (i : Trial) (r : Reading) → cfg.measure t.scope t.candidate i ≡ some r →
+      (r.observed ≡ t.scope.expected) × (r.elapsed ≡ t.samples.after i) ×
+      (r.finished < t.scope.started + 600)
+  replay i r eq =
+      let exact = some_inj.0 (sym eq ∙ t.samples.proposed i) in
+      (ap (λ a. a.observed) exact, ap (λ a. a.elapsed) exact,
+       subst (λ a. a.finished < t.scope.started + 600) (sym exact) (t.samples.new_limit i).1)
+
+  pub absent : (i : Trial) → cfg.measure t.scope t.candidate i ≡ none → ⊥
+  absent i missing = none-ne-some _ (sym missing ∙ t.samples.proposed i)
+
+abbrev pub Approve : Caller → Policy → Library → Key → Use → Key → Key → Type 0
+Approve p cfg l k u e goal = cfg.enabled l k u e goal ×
+    (cfg.required l k → Improved p cfg l k u e goal)
+
+abbrev pub Enforces : Law → Policy → Type 0
+Enforces p cfg = (l : Library) (k : Key) (u : Use) (e goal : Key) →
+    p.policy l k u e goal →
+    (ok : Approve p.caller cfg l k u e goal) ×
+      ((needed : cfg.required l k) →
+        let pair = ok.1 needed in
+        (p.conclusion e u ≡ executable pair.candidate) ×
+        Permission p l (record { snapshot = l; root = pair.base.choice; artifact = pair.base }) e)
+
+mod _ (p : Law) (cfg : Policy) (enforces : Enforces p cfg)
+    (l : Library) (d : Offer p) (n : Library) (ok : Transition p l d n true) where
+  pub authorized : let g = (accepted p l d n ok).gain in
+      Approve p.caller cfg l d.member g.occurrence g.context g.goal
+  authorized = (enforces l d.member _ _ _ (complies p l d n ok)).0
+
+  pub subject : (required : cfg.required l d.member) →
+      let g = (accepted p l d n ok).gain in
+      p.conclusion g.context g.occurrence ≡ executable (authorized.1 required).candidate
+  unfolding authorized
+  subject required = ((enforces l d.member _ _ _ (complies p l d n ok)).1 required).0
+
+  pub prior_binding : (required : cfg.required l d.member) →
+      let old = (authorized.1 required).base in
+      Permission p l (record { snapshot = l; root = old.choice; artifact = old }) (accepted p l d n ok).gain.context
+  unfolding authorized
+  prior_binding required = ((enforces l d.member _ _ _ (complies p l d n ok)).1 required).1
+
+  pub faster : (required : cfg.required l d.member) →
+      let test = authorized.1 required in
+      (median test.samples.after < median test.samples.before) ×
+      (test.candidate.bytes ≡ test.base.bytes → ⊥)
+  faster required =
+      let t = authorized.1 required in
+      (upper t.samples.after _ (λ i. lower t.samples.before _ (t.samples.separated i)),
+       λ eq. t.distinct (ap cfg.effective (sym eq)))
+
+  pub inconclusive : cfg.required l d.member →
+      ((u : Use) (e g : Key) → Improved p.caller cfg l d.member u e g → ⊥) → ⊥
+  inconclusive required absent = absent _ _ _ (authorized.1 required)
+
+pub record Threshold (p : Law) (l : Library) (e g : Key) (bound : ℕ) : Type 1 where
+  pub measured : Claim → ℕ → Type 0
+  pub offers : (j : Claim) (time : ℕ) → measured j time → time ≤ bound → Opportunity p e j g
+  pub prior : (j : Claim) → Derives p l e j → Opportunity p e j g →
+      (time : ℕ) × measured j time × time ≤ bound
+
+mod _ (p : Law) (cfg : Policy) (l : Library) (k : Key) (u : Use) (e goal : Key)
+    (t : Improved p.caller cfg l k u e goal)
+    (threshold : Threshold p l e goal (median t.samples.after)) where
+  pub gain : u.member ≡ k → Closed p (k ∷ l) e u →
+      p.conclusion e u ≡ executable t.candidate →
+      threshold.measured (executable t.candidate) (median t.samples.after) →
+      ((j : Claim) (time : ℕ) → Derives p l e j → threshold.measured j time →
+          median t.samples.after < time) → Gain p l k
+  gain key ready result attained prior = record {
+    context = e;
+    goal = goal;
+    legal = ready.0.1.1;
+    occurrence = u;
+    subject = key;
+    available = ready;
+    distinct = subst (Nontrivial p e) (sym result) tt;
+    useful = subst (λ j. Opportunity p e j goal) (sym result)
+        (threshold.offers (executable t.candidate) (median t.samples.after) attained (le_of_eq refl));
+    before = unavailable;
+  }
+    where
+      unavailable : Supports p l e goal → ⊥
+      unavailable older =
+          let match = threshold.prior older.0 older.1 older.2 in
+          not-le_of_lt (prior older.0 match.0 older.1 match.1) match.2
+
+  pub already_known : (j : Claim) (time : ℕ) → Derives p l e j → threshold.measured j time →
+      time ≤ median t.samples.after → Supports p l e goal
+  already_known j time known measured faster = (j, known, threshold.offers j time measured faster)

@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from native.List use drop, get_elem?, length, take
+from std.Path use ◌≡◌
+from Rattle.authority.crate.given use reader-decode_u64_le-given, eq_field_at-given
+from Rattle.authority.specs.Reader use decode_le
+from Rattle.authority.specs.Wire use FIELD_BYTES
+
+abbrev pub reader-decode_u64_le {𝓁} : reader-decode_u64_le-given {𝓁, _}
+reader-decode_u64_le = record {
+  loop-k = λ now.
+    (now.k ≤ 8)
+    × (now.acc ≡ decode_le (take (8 - now.k) (drop (now.offset + now.k) now.input.now)))
+    × (now.acc < 256 ^ (8 - now.k));
+  loop-k-measure = λ now. now.k;
+}
+
+abbrev pub eq_field_at {𝓁} : eq_field_at-given {𝓁, _}
+eq_field_at = record {
+  loop-i = λ now.
+    (now.i ≤ FIELD_BYTES)
+    × ((j : ℕ) → j < now.i → get_elem? now.input.now (now.a + j) ≡ get_elem? now.input.now (now.b + j));
+  loop-i-measure = λ now. FIELD_BYTES - now.i;
+}

@@ -1,0 +1,70 @@
+pub mod Reader
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.authority.crate.needs use
+    eq_field_at-returns-then-input-input-clause-exact-goal,
+    eq_field_at-returns-clause-exact-goal
+from Rattle.authority.specs.Wire use FIELD_BYTES
+from native.List use
+    drop, ext_get_or, get_elem?, get_elem?-eq-get_or,
+    get_or, get_or-drop, get_or-take, length, length-drop, length-take_of_le, take
+from std.Bool use true≢false
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Option use some, some_inj
+
+pub from Rattle.authority.crate.proofs.Reader use reader-decode_u64_le-loop-k-preserved
+
+pub eq_field_at-returns-then-input-input-clause-exact {𝓁} : eq_field_at-returns-then-input-input-clause-exact-goal {𝓁}
+eq_field_at-returns-then-input-input-clause-exact known =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ eq.
+     let xs = known.args.input.now in
+     let a = known.args.a in
+     let b = known.args.b in
+     let i = known.loop-i.i in
+     let i_lt : i < FIELD_BYTES = known.loop-i-test.is in
+     let lhs = get_or-take FIELD_BYTES (drop a xs) i 0 i_lt ∙ get_or-drop a xs i 0 in
+     let rhs = get_or-take FIELD_BYTES (drop b xs) i 0 i_lt ∙ get_or-drop b xs i 0 in
+     let ga_eq : get_or xs (a + i) 0 ≡ get_or xs (b + i) 0 =
+         sym lhs ∙ ap (λ l. get_or l i 0) eq ∙ rhs in
+     let ea : some (get_or xs (a + i) 0) ≡ some known.element-input.value =
+         sym (get_elem?-eq-get_or xs 0 (omega only (known.requires.valid_a, i_lt)))
+         ∙ known.element-input.is in
+     let eb : some (get_or xs (b + i) 0) ≡ some known.element-input-2.value =
+         sym (get_elem?-eq-get_or xs 0 (omega only (known.requires.valid_b, i_lt)))
+         ∙ known.element-input-2.is in
+     let val_eq : known.element-input.value ≡ known.element-input-2.value =
+         some_inj.0 (sym ea ∙ ap some ga_eq ∙ eb) in
+     absurd (known.if-input-input.is val_eq))
+
+pub eq_field_at-returns-clause-exact {𝓁} : eq_field_at-returns-clause-exact-goal {𝓁}
+eq_field_at-returns-clause-exact known =
+    (λ _.
+     let xs = known.args.input.now in
+     let a = known.args.a in
+     let b = known.args.b in
+     let len_a : length (take FIELD_BYTES (drop a xs)) ≡ FIELD_BYTES =
+         length-take_of_le FIELD_BYTES (drop a xs)
+             (subst (λ n. FIELD_BYTES ≤ n) (sym (length-drop a xs)) (omega only known.requires.valid_a)) in
+     let len_b : length (take FIELD_BYTES (drop b xs)) ≡ FIELD_BYTES =
+         length-take_of_le FIELD_BYTES (drop b xs)
+             (subst (λ n. FIELD_BYTES ≤ n) (sym (length-drop b xs)) (omega only known.requires.valid_b)) in
+     ext_get_or 0 (take FIELD_BYTES (drop a xs)) (take FIELD_BYTES (drop b xs)) (len_a ∙ sym len_b)
+         (λ j hj.
+          let j_lt : j < FIELD_BYTES = subst (λ n. j < n) len_a hj in
+          let j_lt_i : j < known.loop-i.i = omega only (j_lt, known.loop-i-test.is) in
+          let elem_eq : get_elem? xs (a + j) ≡ get_elem? xs (b + j) = known.loop-i.invariant.1 j j_lt_i in
+          let some_eq : some (get_or xs (a + j) 0) ≡ some (get_or xs (b + j) 0) =
+              sym (get_elem?-eq-get_or xs 0 (omega only (j_lt, known.requires.valid_a)))
+              ∙ elem_eq
+              ∙ get_elem?-eq-get_or xs 0 (omega only (j_lt, known.requires.valid_b)) in
+          let val_eq : get_or xs (a + j) 0 ≡ get_or xs (b + j) 0 = some_inj.0 some_eq in
+          get_or-take FIELD_BYTES (drop a xs) j 0 j_lt
+          ∙ get_or-drop a xs j 0
+          ∙ val_eq
+          ∙ sym (get_or-take FIELD_BYTES (drop b xs) j 0 j_lt ∙ get_or-drop b xs j 0)),
+     λ _. refl)

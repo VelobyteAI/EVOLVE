@@ -1,6 +1,40 @@
 set -euo pipefail
 
-[ "$#" -eq 3 ] || [ "$#" -eq 4 ] || { echo "usage: $0 SDK SOURCE_TAR NEW_OUT [KEY]" >&2; exit 2; }
+usage() {
+  echo "usage: $0 [--caller CALLER_DIR [--candidate CAND_DIR]] SDK SOURCE_TAR NEW_OUT [KEY]" >&2
+  exit 2
+}
+
+caller_arg=""
+cand_arg=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --caller)
+      [ "$#" -ge 2 ] || usage
+      [ -z "$caller_arg" ] || usage
+      caller_arg="$2"
+      shift 2
+      ;;
+    --candidate)
+      [ "$#" -ge 2 ] || usage
+      [ -z "$cand_arg" ] || usage
+      cand_arg="$2"
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    --*)
+      usage
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+[ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd)"
@@ -14,6 +48,13 @@ sdk_arg="$1"; tar_arg="$2"; out_arg="$3"; key_arg="${4:-}"; scratch_base="${TMPD
 if [ "$#" -eq 4 ] && [ -z "$key_arg" ]; then
   die "invalid implementation KEY: empty"
 fi
+if [ -n "$cand_arg" ] && [ -z "$caller_arg" ]; then
+  die "--candidate requires --caller"
+fi
+if [ -n "$cand_arg" ] && [ -n "$key_arg" ]; then
+  die "cannot combine --candidate and KEY"
+fi
+
 out_clean="$out_arg"
 while [ "${#out_clean}" -gt 1 ] && [ "${out_clean%/}" != "$out_clean" ]; do out_clean="${out_clean%/}"; done
 [ -n "$out_clean" ] && [ ! -L "$out_clean" ] && [ ! -e "$out_clean" ] || die "NEW_OUT already exists or is invalid"
@@ -22,6 +63,21 @@ not_symlink "$scratch_base" && [ -d "$scratch_base" ] || die "invalid TMPDIR"
 
 sdk_dir="$(cd -- "$sdk_arg" && pwd)"
 tar_file="$(cd -- "$(dirname -- "$tar_arg")" && pwd)/$(basename -- "$tar_arg")"
+
+caller_dir=""
+cand_dir=""
+if [ -n "$caller_arg" ]; then
+  not_symlink "$caller_arg" && [ -d "$caller_arg" ] || die "invalid CALLER_DIR directory"
+  caller_dir="$(cd -- "$caller_arg" && pwd)"
+  if [ -n "$key_arg" ]; then
+    validate_key_name "$key_arg"
+    not_symlink "$caller_dir/implementations" && [ -d "$caller_dir/implementations" ] || die "missing implementations directory in caller crate"
+    cand_dir="$caller_dir/implementations/$key_arg"
+  elif [ -n "$cand_arg" ]; then
+    not_symlink "$cand_arg" && [ -d "$cand_arg" ] || die "invalid CAND_DIR directory"
+    cand_dir="$(cd -- "$cand_arg" && pwd)"
+  fi
+fi
 
 work="$(mktemp -d "$scratch_base/evolve-build.XXXXXX")"
 cleanup() {
@@ -47,18 +103,21 @@ while IFS= read -r line; do
   [[ "$line" == [-d]* ]] || die "disallowed archive entry: $line"
 done <<< "$tar_list"
 
-prepare_connector_workspace "$key_arg"
+if [ -n "$caller_dir" ]; then
+  prepare_caller_workspace "$caller_dir" "$cand_dir"
+else
+  prepare_connector_workspace "$key_arg"
+fi
 
-mkdir -p "$work/cli" "$work/entry/"{src,proofs} "$work/$bin_root/"{cli,entry}
+mkdir -p "$work/cli" "$work/$bin_root/cli"
 tar -xzf "$tar_file" -C "$work/cli" --strip-components=5 "${cli_paths[@]}"
-copy_layer "$repo_root/framework/entry/src" "$work/entry/src"
-copy_layer "$repo_root/framework/entry/proofs" "$work/entry/proofs"
+install_entry_crate "$connector_law_mod"
 check_tree "$work"
 
 (cd -- "$work" && find "${connector_crates[@]}" cli entry -type f \( -name '*.rt' -o -name '*.rs' -o -name '*.antt' \) -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) > "$work/source-hashes.txt"
 [ -s "$work/source-hashes.txt" ] || die "no source files hashed"
 
-compile_connector_stack "$key_arg"
+compile_connector_stack
 compile_lib cli
 
 entry_proofs=()
@@ -70,12 +129,14 @@ run_step bodies --crate-name entry --threads 1 --output "$bin_root/entry/entry.r
 run_step theorem --crate-name entry --threads 12 --library-crates "$lib_crates" --output "$bin_root/entry/entry.theorem" "${theorem_common[@]}" "${dep_ifaces[@]}" "${std_codegen[@]}" "${dep_codegen[@]}" "${dep_contracts[@]}" "${entry_proofs[@]}" entry/src/main.rt
 
 run_verdict entry "${connector_crates[@]}" cli entry
+write_proof_hashes "$work/proof-hashes.txt" "${connector_crates[@]}" cli entry
 
 verdict_bin="$work/$bin_root/entry/entry.verdict"
 [ ! -L "$verdict_bin" ] && [ -f "$verdict_bin" ] && [ -s "$verdict_bin" ] && [ -x "$verdict_bin" ] || die "missing, empty, or nonexecutable verdict"
 mkdir -m 0700 -- "$out_clean" || die "NEW_OUT already exists or cannot be created"
 out_dir="$(cd -- "$out_clean" && pwd)"
 cp -- "$work/source-hashes.txt" "$out_dir/source-hashes.txt"
+cp -- "$work/proof-hashes.txt" "$out_dir/proof-hashes.txt"
 cp -- "$work/build-commands.txt" "$out_dir/build-commands.txt"
 out_tmp="$(mktemp "$out_dir/.evolve.XXXXXX")"
 if ! cp -- "$verdict_bin" "$out_tmp" || ! chmod 0755 "$out_tmp" || [ ! -s "$out_tmp" ] || [ ! -x "$out_tmp" ]; then
