@@ -1,0 +1,1140 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lookup ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, zero, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    lookup-encode_varint-loop-n-init-goal,
+    lookup-encode_varint-loop-n-preserved-goal,
+    lookup-encode_varint-returns-then-n-eq0-clause-canonical-goal,
+    lookup-encode_varint-returns-then-n-eq0-clause-exact-goal,
+    lookup-encode_varint-returns-then-n-eq0-clause-prefix-goal,
+    lookup-lookup_bytes-returns-clause-matched-goal,
+    lookup-read_varint-returns-then-b0-lt128-clause-decode_none-goal,
+    lookup-read_varint-returns-then-b0-lt128-clause-decode_some-goal,
+    lookup-read_varint-returns-then-b1-lt128-clause-decode_none-goal,
+    lookup-read_varint-returns-then-b1-lt128-clause-decode_some-goal,
+    lookup-skip_entries-closure-1-Fn-call-returns-then-len-len-goal,
+    lookup-skip_entries-closure-1-Fn-call-returns-goal,
+    lookup-skip_entries-try_fold-res-requires-goal,
+    lookup-skip_entries-returns-clause-no_overrun-goal,
+    lookup-skip_entries-returns-clause-monotonic-goal,
+    lookup-skip_entries-returns-clause-skip_none-goal,
+    lookup-skip_entries-returns-clause-skip_some-goal,
+    lookup-search_entries-closure-1-Fn-call-returns-then-len-len-goal,
+    lookup-search_entries-closure-1-Fn-call-returns-then-starts_with-goal,
+    lookup-search_entries-closure-1-Fn-call-returns-goal,
+    lookup-search_entries-overflow_sub-end-goal,
+    lookup-search_entries-skip_entries-end-requires-clause-valid_cursor-goal,
+    lookup-search_entries-returns-else-skip_entries-clause-search_none-goal,
+    lookup-search_entries-overflow_add-result-goal,
+    lookup-search_entries-returns-clause-no_overrun-goal,
+    lookup-search_entries-returns-clause-found_bound-goal,
+    lookup-search_entries-returns-clause-search_none-goal,
+    lookup-search_entries-returns-clause-search_some-goal
+from Rattle.cell.crate.closures use
+    lookup-search_entries-closure-1-FnMut-members,
+    lookup-search_entries-closure-1-Value,
+    lookup-skip_entries-closure-1-FnMut-members,
+    lookup-skip_entries-closure-1-Value
+from Rattle.cell.specs.CodecBridge use enc_varint-eq
+from Rattle.cell.specs.Model use Key, Library
+from Rattle.cell.specs.Provider use enc_varint, eq_key, eq_key-iff, eq_key-refl, find_lookup_go
+from Rattle.cell.specs.Restore use decode_bytes, decode_key_list_n
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint, decode_varint_aux, encode_varint, encode_varint_go, u64_limit_pow
+from Rattle.core.contracts use
+    iter-fallible-impl-Fallible-for-Result-T-E-members,
+    iter-step-impl-Iterator-for-Range-T-members,
+    iter-step-integers-impl-Step-for-usize-members,
+    ops-range-Range-Value as Range,
+    slice-RefSlice-Value
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
+from Rattle.core.specs.Lemmas.Traits.Iterator use runs_keep
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Traits.Iterator use Runs
+from Rattle.core.specs.Traits.Iterator.Results use Continues
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from RattleGenerated.Prelude use Err, Ok, Result, drop, ltb, take, ⊤
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.Bits use bit_and-two-pow-sub-one, two-pow-le-two-pow
+from native.List use
+    drop-append_of_le, drop-drop, drop-length, get_elem?, get_elem?-eq-get_or, get_or,
+    get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-drop,
+    length-take_of_le, take-append-drop, take-append_of_le, take-length
+from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-lt_iff_lt-mul, mod-eq_of_lt, mod-mod, pow-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, foldr, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌, ◌≢◌, inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub bit_and-127 : (n : ℕ) → bit_and n 127 ≡ n % 128
+bit_and-127 n = bit_and-two-pow-sub-one 7 n
+
+pub foldr-nil {ℓ κ} : {A : Type ℓ} {B : Type κ} (f : A → B → B) (z : B)
+    → foldr f z [] ≡ z
+unfolding foldr
+foldr-nil _ _ = refl
+
+pub foldr-snoc {ℓ κ} : {A : Type ℓ} {B : Type κ} (f : A → B → B) (z : B) (xs : List A) (x : A)
+    → foldr f z (xs ++ [ x ]) ≡ foldr f (f x z) xs
+unfolding foldr
+foldr-snoc _ _ [] _ = refl
+foldr-snoc f z (y ∷ ys) x = ap (f y) (foldr-snoc f z ys x)
+
+pub lookup-encode_varint-loop-n-init {𝓁} : lookup-encode_varint-loop-n-init-goal {𝓁}
+lookup-encode_varint-loop-n-init known =
+    grind (with_elements, drop-length, take-length, foldr-nil)
+
+pub lookup-encode_varint-loop-n-preserved {𝓁} : lookup-encode_varint-loop-n-preserved-goal {𝓁}
+lookup-encode_varint-loop-n-preserved known =
+    let base = length known.args.out.old in
+    let prev = known.loop-n.out in
+    let added = drop base prev in
+    let b = known.byte.result + 128 in
+    let step-drop : drop base known.borrow-push-2.new ≡ added ++ [ b ] =
+        grind (with_elements, known.push-2.ensures.value, drop-append_of_le, known.loop-n.invariant) in
+    let step-take : take base known.borrow-push-2.new ≡ known.args.out.old =
+        grind (with_elements, known.push-2.ensures.value, take-append_of_le, known.loop-n.invariant) in
+    let step-fold : foldr (λ x acc. x % 128 + 128 * acc) known.n.result (added ++ [ b ]) ≡ known.args.n =
+        let mod-b : (known.byte.result + 128) % 128 + 128 * known.n.result ≡ known.loop-n.n =
+            omega only (known.byte.is, known.n.is, bit_and-127 known.loop-n.n) in
+        foldr-snoc (λ x acc. x % 128 + 128 * acc) known.n.result added b
+        ∙ ap (λ acc. foldr (λ x a. x % 128 + 128 * a) acc added) mod-b
+        ∙ known.loop-n.invariant.4 in
+    let step-all : (i : ℕ) → i < length (added ++ [ b ]) → 128 ≤ get_or (added ++ [ b ]) i 0 =
+        λ i lt.
+        let cases : (i < length added) ⊎ (i ≡ length added) =
+            omega only (lt, with_elements) in
+        elim cases [
+          | inl early ↦
+              grind only (early, get_or-append added [ b ] 0 i early, known.loop-n.invariant.3 i early)
+          | inr last ↦
+              let ge : length added ≤ i = omega only last in
+              let idx-is : i - length added ≡ 0 = omega only last in
+              let at-last : get_or (added ++ [ b ]) i 0 ≡ b =
+                  get_or-append_right added [ b ] 0 i ge ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+              omega only (at-last)
+        ] in
+    let step-lt256 : (i : ℕ) → i < length (added ++ [ b ]) → get_or (added ++ [ b ]) i 0 < 256 =
+        λ i lt.
+        let cases : (i < length added) ⊎ (i ≡ length added) =
+            omega only (lt, with_elements) in
+        elim cases [
+          | inl early ↦
+              grind only (early, get_or-append added [ b ] 0 i early, known.loop-n.invariant.5 i early)
+          | inr last ↦
+              let ge : length added ≤ i = omega only last in
+              let idx-is : i - length added ≡ 0 = omega only last in
+              let at-last : get_or (added ++ [ b ]) i 0 ≡ b =
+                  get_or-append_right added [ b ] 0 i ge ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+              omega only (at-last, known.byte.is, bit_and-127 known.loop-n.n)
+        ] in
+    (grind only (known.push-2.ensures.value, known.loop-n.invariant, with_elements),
+     step-take,
+     (λ _. omega only (known.n.is, known.if-n-eq0.is)),
+     (λ i lt. grind only (step-drop, step-all i (grind only (step-drop, lt)))),
+     grind only (step-drop, step-fold),
+     (λ i lt. grind only (step-drop, step-lt256 i (grind only (step-drop, lt)))))
+
+pub lookup-encode_varint-returns-then-n-eq0-clause-prefix {𝓁} :
+    lookup-encode_varint-returns-then-n-eq0-clause-prefix-goal {𝓁}
+lookup-encode_varint-returns-then-n-eq0-clause-prefix known =
+    grind (with_elements, known.push.ensures.value, take-append_of_le, known.loop-n.invariant)
+
+pub lookup-encode_varint-returns-then-n-eq0-clause-canonical {𝓁} :
+    lookup-encode_varint-returns-then-n-eq0-clause-canonical-goal {𝓁}
+lookup-encode_varint-returns-then-n-eq0-clause-canonical known =
+    let base = length known.args.out.old in
+    let prev = known.loop-n.out in
+    let added = drop base prev in
+    let b = known.byte.result in
+    let step-drop : drop base known.args.out.new ≡ added ++ [ b ] =
+        grind (with_elements, known.push.ensures.value, drop-append_of_le, known.loop-n.invariant) in
+    let step-fold : foldr (λ x acc. x % 128 + 128 * acc) 0 (added ++ [ b ]) ≡ known.args.n =
+        let mod-b : b % 128 + 128 * 0 ≡ known.loop-n.n =
+            omega only (known.byte.is, known.n.is, known.if-n-eq0.is, bit_and-127 known.loop-n.n) in
+        foldr-snoc (λ x acc. x % 128 + 128 * acc) 0 added b
+        ∙ ap (λ acc. foldr (λ x a. x % 128 + 128 * a) acc added) mod-b
+        ∙ known.loop-n.invariant.4 in
+    let last-at : get_or (added ++ [ b ]) (length (added ++ [ b ]) - 1) 0 ≡ b =
+        let len-is : length (added ++ [ b ]) ≡ length added + 1 = grind only with_elements in
+        let ge : length added ≤ length (added ++ [ b ]) - 1 = omega only len-is in
+        let idx-is : length (added ++ [ b ]) - 1 - length added ≡ 0 = omega only len-is in
+        get_or-append_right added [ b ] 0 (length (added ++ [ b ]) - 1) ge
+        ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+    let step-all : (i : ℕ) → i + 1 < length (added ++ [ b ]) → 128 ≤ get_or (added ++ [ b ]) i 0 =
+        λ i lt.
+        let early : i < length added = grind only (lt, with_elements) in
+        grind only (early, get_or-append added [ b ] 0 i early, known.loop-n.invariant.3 i early) in
+    grind only (
+        step-drop, step-fold, last-at, step-all,
+        known.loop-n.invariant, known.byte.is, known.n.is, known.if-n-eq0.is,
+        bit_and-127 known.loop-n.n, with_elements)
+
+foldr-varint-pos : (xs : List ℕ)
+    → 1 ≤ length xs
+    → 1 ≤ get_or xs (length xs - 1) 0
+    → get_or xs (length xs - 1) 0 < 128
+    → 1 ≤ foldr (λ b acc. b % 128 + 128 * acc) 0 xs
+unfolding foldr
+foldr-varint-pos [] ne _ _ = absurd (omega only (ne, with_elements))
+foldr-varint-pos (x ∷ []) _ lo hi =
+    let m : x % 128 ≡ x = mod-eq_of_lt (omega only hi) in
+    omega only (lo, m)
+foldr-varint-pos (x ∷ y ∷ ys) _ lo hi =
+    let idx : length (x ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega only with_elements in
+    let lo' : 1 ≤ get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 =
+        subst (λ k. 1 ≤ get_or (x ∷ y ∷ ys) k 0) idx lo in
+    let hi' : get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 < 128 =
+        subst (λ k. get_or (x ∷ y ∷ ys) k 0 < 128) idx hi in
+    let ih : 1 ≤ foldr (λ b acc. b % 128 + 128 * acc) 0 (y ∷ ys) =
+        foldr-varint-pos (y ∷ ys) (omega only with_elements) lo' hi' in
+    omega only ih
+
+varint-canonical-unique : (fuel n : ℕ) (xs : List ℕ)
+    → n < 2 ^ (7 * fuel + 1)
+    → 1 ≤ length xs
+    → (1 < length xs → 1 ≤ get_or xs (length xs - 1) 0)
+    → get_or xs (length xs - 1) 0 < 128
+    → ((i : ℕ) → i + 1 < length xs → 128 ≤ get_or xs i 0)
+    → ((i : ℕ) → i < length xs → get_or xs i 0 < 256)
+    → foldr (λ b acc. b % 128 + 128 * acc) 0 xs ≡ n
+    → xs ≡ encode_varint_go fuel n
+unfolding foldr encode_varint_go
+varint-canonical-unique zero n [] _ ne _ _ _ _ _ =
+    absurd (omega only (ne, with_elements))
+varint-canonical-unique zero n (b ∷ []) bound _ _ last_lt _ _ fold_eq =
+    let b_lt : b < 128 = omega only (last_lt, with_elements) in
+    let b_eq_n : b ≡ n = sym (mod-eq_of_lt b_lt) ∙ omega only fold_eq in
+    let n_mod : n % 128 ≡ n = mod-eq_of_lt (omega only (bound, b_lt, b_eq_n)) in
+    ap (λ v. [ v ]) (b_eq_n ∙ sym n_mod)
+varint-canonical-unique zero n (b ∷ y ∷ ys) bound _ last_nz last_lt _ _ fold_eq =
+    let idx : length (b ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega only with_elements in
+    let lo' : 1 ≤ get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 =
+        subst (λ k. 1 ≤ get_or (b ∷ y ∷ ys) k 0) idx (last_nz (omega only with_elements)) in
+    let hi' : get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 < 128 =
+        subst (λ k. get_or (b ∷ y ∷ ys) k 0 < 128) idx last_lt in
+    let pos_rest : 1 ≤ foldr (λ c acc. c % 128 + 128 * acc) 0 (y ∷ ys) =
+        foldr-varint-pos (y ∷ ys) (omega only with_elements) lo' hi' in
+    absurd (omega only (bound, fold_eq, pos_rest))
+varint-canonical-unique (suc f) n [] _ ne _ _ _ _ _ =
+    absurd (omega only (ne, with_elements))
+varint-canonical-unique (suc f) n (b ∷ []) _ _ _ last_lt _ _ fold_eq =
+    let b_lt : b < 128 = omega only (last_lt, with_elements) in
+    let b_eq_n : b ≡ n = sym (mod-eq_of_lt b_lt) ∙ omega only fold_eq in
+    let n_lt : n < 128 = omega only (b_lt, b_eq_n) in
+    let cond_eq : cond (ltb n 128) [ n ] ((n % 128 + 128) ∷ encode_varint_go f (n / 128)) ≡ [ n ] =
+        grind only n_lt in
+    ap (λ v. [ v ]) b_eq_n ∙ sym cond_eq
+varint-canonical-unique (suc f) n (b ∷ y ∷ ys) bound _ last_nz last_lt cont_ge lt_256 fold_eq =
+    let rest = foldr (λ c acc. c % 128 + 128 * acc) 0 (y ∷ ys) in
+    let b_ge : 128 ≤ b = cont_ge 0 (omega only with_elements) in
+    let b_lt256 : b < 256 = lt_256 0 (omega only with_elements) in
+    let b_sub_lt : b - 128 < 128 = omega only (b_ge, b_lt256) in
+    let b_mod : b % 128 ≡ b - 128 =
+        let b_split : b ≡ (b - 128) + 1 * 128 = omega only b_ge in
+        let m : ((b - 128) + 1 * 128) % 128 ≡ (b - 128) % 128 = add-mul-mod_self_left (b - 128) 128 1 in
+        ap (λ v. v % 128) b_split ∙ m ∙ mod-eq_of_lt b_sub_lt in
+    let b_mod_lt : b % 128 < 128 = omega only (b_mod, b_sub_lt) in
+    let idx : length (b ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega only with_elements in
+    let lo' : 1 ≤ get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 =
+        subst (λ k. 1 ≤ get_or (b ∷ y ∷ ys) k 0) idx (last_nz (omega only with_elements)) in
+    let hi' : get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 < 128 =
+        subst (λ k. get_or (b ∷ y ∷ ys) k 0 < 128) idx last_lt in
+    let pos_rest : 1 ≤ rest =
+        foldr-varint-pos (y ∷ ys) (omega only with_elements) lo' hi' in
+    let n_ge : 128 ≤ n = omega only (fold_eq, pos_rest) in
+    let exp_eq : 7 * suc f + 1 ≡ (7 * f + 1) + 7 = omega in
+    let pow_split : 2 ^ (7 * suc f + 1) ≡ 2 ^ (7 * f + 1) * 128 =
+        ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 (7 * f + 1) 7 in
+    let pos_128 : 0 < 128 = omega in
+    let div_n : n / 128 ≡ rest =
+        ap (λ v. v / 128) (sym fold_eq)
+        ∙ add-mul-div_left (b % 128) rest pos_128
+        ∙ grind only b_mod_lt in
+    let rest_lt : n / 128 < 2 ^ (7 * f + 1) =
+        (div-lt_iff_lt-mul pos_128).1 (omega only (bound, pow_split)) in
+    let rest_bound : rest < 2 ^ (7 * f + 1) =
+        subst (λ r. r < 2 ^ (7 * f + 1)) div_n rest_lt in
+    let mod_n : n % 128 ≡ b % 128 =
+        ap (λ v. v % 128) (sym fold_eq)
+        ∙ add-mul-mod_self_left (b % 128) 128 rest
+        ∙ mod-mod b 128 in
+    let b_eq : b ≡ n % 128 + 128 = omega only (b_ge, b_mod, mod_n) in
+    let ih_rest : y ∷ ys ≡ encode_varint_go f rest =
+        varint-canonical-unique f rest (y ∷ ys) rest_bound
+            (omega only with_elements)
+            (λ _. lo')
+            hi'
+            (λ i lt. cont_ge (suc i) (omega only (lt, with_elements)))
+            (λ i lt. lt_256 (suc i) (omega only (lt, with_elements)))
+            refl in
+    let ih : y ∷ ys ≡ encode_varint_go f (n / 128) =
+        ih_rest ∙ sym (ap (encode_varint_go f) div_n) in
+    let cond_eq : cond (ltb n 128) [ n ] ((n % 128 + 128) ∷ encode_varint_go f (n / 128))
+        ≡ (n % 128 + 128) ∷ encode_varint_go f (n / 128) =
+        grind only n_ge in
+    ap2_cons b (y ∷ ys) (n % 128 + 128) (encode_varint_go f (n / 128)) b_eq ih ∙ sym cond_eq
+  where
+    ap2_cons : {A : Type 0} (x : A) (xs : List A) (y : A) (ys : List A) → x ≡ y → xs ≡ ys → x ∷ xs ≡ y ∷ ys
+    ap2_cons _ _ _ _ p q = ap (λ h. h ∷ _) p ∙ ap (λ t. _ ∷ t) q
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+pub lookup-encode_varint-returns-then-n-eq0-clause-exact {𝓁} :
+    lookup-encode_varint-returns-then-n-eq0-clause-exact-goal {𝓁}
+lookup-encode_varint-returns-then-n-eq0-clause-exact known =
+    let base = length known.args.out.old in
+    let prev = known.loop-n.out in
+    let added_prev = drop base prev in
+    let b = known.byte.result in
+    let added = drop base known.args.out.new in
+    let step-drop : added ≡ added_prev ++ [ b ] =
+        grind (with_elements, known.push.ensures.value, drop-append_of_le, known.loop-n.invariant) in
+    let canon = lookup-encode_varint-returns-then-n-eq0-clause-canonical known in
+    let step-lt256 : (i : ℕ) → i < length (added_prev ++ [ b ]) → get_or (added_prev ++ [ b ]) i 0 < 256 =
+        λ i lt.
+        let cases : (i < length added_prev) ⊎ (i ≡ length added_prev) =
+            omega only (lt, with_elements) in
+        elim cases [
+          | inl early ↦
+              grind only (early, get_or-append added_prev [ b ] 0 i early, known.loop-n.invariant.5 i early)
+          | inr last ↦
+              let ge : length added_prev ≤ i = omega only last in
+              let idx-is : i - length added_prev ≡ 0 = omega only last in
+              let at-last : get_or (added_prev ++ [ b ]) i 0 ≡ b =
+                  get_or-append_right added_prev [ b ] 0 i ge ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+              omega only (at-last, known.byte.is, bit_and-127 known.loop-n.n)
+        ] in
+    let added-lt256 : (i : ℕ) → i < length added → get_or added i 0 < 256 =
+        λ i lt. grind only (step-drop, step-lt256 i (grind only (step-drop, lt))) in
+    let pow-le : 2 ^ usize_bits ≤ 2 ^ 64 = two-pow-le-two-pow usize_bits 64 usize_bits-le-64 in
+    let n-bound : known.args.n < 2 ^ (7 * 9 + 1) =
+        omega only (known.ranges.n, known.target-width, pow-le) in
+    let added_eq : added ≡ encode_varint known.args.n =
+        varint-canonical-unique 9 known.args.n added n-bound
+            (grind only (step-drop, with_elements))
+            canon.0 canon.1 canon.2 added-lt256 canon.3 in
+    let pref = lookup-encode_varint-returns-then-n-eq0-clause-prefix known in
+    sym (take-append-drop base known.args.out.new)
+    ∙ ap (λ t. t ++ added) pref
+    ∙ ap (λ t. known.args.out.old ++ t) added_eq
+
+pub lookup-lookup_bytes-returns-clause-matched {𝓁} :
+    lookup-lookup_bytes-returns-clause-matched-goal {𝓁}
+lookup-lookup_bytes-returns-clause-matched known =
+    λ i conds.
+    let is_found = (known.lookup_member.ensures.hit i).1 conds in
+    let enc = known.encode_lookup.ensures.found i is_found in
+    (enc.0, enc.1, enc.2.3)
+
+iff-none-of-some {ℓ} : {A : Type ℓ} {x : ℕ} {y : A} {lhs : Option ℕ} {rhs : Option A} →
+    lhs ≡ some x → rhs ≡ some y →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-some eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym eq1 ∙ bad))),
+     (λ bad. absurd (some-ne-none _ (sym eq2 ∙ bad))))
+
+iff-some-of-some : {x : ℕ} {rest : Key} {lhs : Option ℕ} {rhs : Option (ℕ × Key)} →
+    lhs ≡ some x → rhs ≡ some (x, rest) →
+    (n : ℕ) → (lhs ≡ some n → rhs ≡ some (n, rest)) × (rhs ≡ some (n, rest) → lhs ≡ some n)
+iff-some-of-some {x} {rest} eq1 eq2 n =
+    ((λ h. subst (λ k. _ ≡ some (k, rest)) (some_inj.0 (sym eq1 ∙ h)) eq2),
+     (λ h. subst (λ k. _ ≡ some k) (ap (λ p. p.0) (some_inj.0 (sym eq2 ∙ h))) eq1))
+
+varint-1byte : (xs : Key) (pos pos' b0 elem0 : ℕ) →
+    get_elem? xs pos ≡ some elem0 →
+    b0 ≡ elem0 →
+    b0 < 128 →
+    pos' ≡ pos + 1 →
+    decode_varint (drop pos xs) ≡ some (b0, drop pos' xs)
+unfolding decode_varint decode_varint_aux
+varint-1byte xs pos pos' b0 elem0 at0 eq0 lt0 pend =
+    let cons_eq : drop pos xs ≡ elem0 ∷ drop (pos + 1) xs = drop_next xs pos at0 in
+    let step_eq : decode_varint_aux 9 (elem0 ∷ drop (pos + 1) xs) ≡ some (b0, drop (pos + 1) xs) =
+        grind only (eq0, lt0) in
+    ap (decode_varint_aux 9) cons_eq
+    ∙ step_eq
+    ∙ ap (λ p. some (b0, drop p xs)) (sym pend)
+
+varint-2byte : (xs : Key) (pos pos' b0 elem0 b1 elem1 : ℕ) →
+    get_elem? xs pos ≡ some elem0 →
+    b0 ≡ elem0 →
+    elem0 < 256 →
+    128 ≤ b0 →
+    get_elem? xs (pos + 1) ≡ some elem1 →
+    b1 ≡ elem1 →
+    b1 ≢ 0 →
+    b1 < 128 →
+    pos' ≡ pos + 2 →
+    decode_varint (drop pos xs) ≡ some ((b0 - 128) + 128 * b1, drop pos' xs)
+unfolding decode_varint decode_varint_aux
+varint-2byte xs pos pos' b0 elem0 b1 elem1 at0 eq0 lt256 ge0 at1 eq1 ne1 lt1 pend =
+    let cons0 : drop pos xs ≡ elem0 ∷ drop (pos + 1) xs = drop_next xs pos at0 in
+    let cons1 : drop (pos + 1) xs ≡ elem1 ∷ drop (pos + 1 + 1) xs = drop_next xs (pos + 1) at1 in
+    let step1 : decode_varint_aux 8 (elem1 ∷ drop (pos + 1 + 1) xs) ≡ some (b1, drop (pos + 1 + 1) xs) =
+        grind only (eq1, ne1, lt1) in
+    let step0 : decode_varint_aux 9 (elem0 ∷ elem1 ∷ drop (pos + 1 + 1) xs)
+        ≡ some ((b0 - 128) + 128 * b1, drop (pos + 1 + 1) xs) =
+        grind only (eq0, lt256, ge0, step1) in
+    ap (decode_varint_aux 9) (cons0 ∙ ap (λ t. elem0 ∷ t) cons1)
+    ∙ step0
+    ∙ ap (λ p. some ((b0 - 128) + 128 * b1, drop p xs)) (omega only pend)
+
+pub lookup-read_varint-returns-then-b0-lt128-clause-decode_none {𝓁} :
+    lookup-read_varint-returns-then-b0-lt128-clause-decode_none-goal {𝓁}
+lookup-read_varint-returns-then-b0-lt128-clause-decode_none known =
+    iff-none-of-some refl
+        (varint-1byte known.args.input.now known.args.pos.old known.args.pos.new
+            known.b0.result known.element-input.value known.element-input.is
+            known.b0.is known.if-b0-lt128.is known.end-pos)
+
+pub lookup-read_varint-returns-then-b0-lt128-clause-decode_some {𝓁} :
+    lookup-read_varint-returns-then-b0-lt128-clause-decode_some-goal {𝓁}
+lookup-read_varint-returns-then-b0-lt128-clause-decode_some known =
+    iff-some-of-some refl
+        (varint-1byte known.args.input.now known.args.pos.old known.args.pos.new
+            known.b0.result known.element-input.value known.element-input.is
+            known.b0.is known.if-b0-lt128.is known.end-pos)
+
+pub lookup-read_varint-returns-then-b1-lt128-clause-decode_none {𝓁} :
+    lookup-read_varint-returns-then-b1-lt128-clause-decode_none-goal {𝓁}
+lookup-read_varint-returns-then-b1-lt128-clause-decode_none known =
+    iff-none-of-some refl
+        (varint-2byte known.args.input.now known.args.pos.old known.args.pos.new
+            known.b0.result known.element-input.value known.b1.result known.element-input-2.value
+            known.element-input.is known.b0.is known.ranges-input.value known.if-b0-lt128.is
+            known.element-input-2.is known.b1.is known.if-b1-ne0.is known.if-b1-lt128.is known.end-pos)
+
+pub lookup-read_varint-returns-then-b1-lt128-clause-decode_some {𝓁} :
+    lookup-read_varint-returns-then-b1-lt128-clause-decode_some-goal {𝓁}
+lookup-read_varint-returns-then-b1-lt128-clause-decode_some known =
+    iff-some-of-some refl
+        (varint-2byte known.args.input.now known.args.pos.old known.args.pos.new
+            known.b0.result known.element-input.value known.b1.result known.element-input-2.value
+            known.element-input.is known.b0.is known.ranges-input.value known.if-b0-lt128.is
+            known.element-input-2.is known.b1.is known.if-b1-ne0.is known.if-b1-lt128.is known.end-pos)
+
+bytes-fail-eq : (xs : Key) (pos0 pos1 len : ℕ) →
+    pos1 ≤ length xs →
+    length xs - pos1 < len →
+    decode_varint (drop pos0 xs) ≡ some (len, drop pos1 xs) →
+    decode_bytes (drop pos0 xs) ≡ none
+unfolding decode_bytes
+bytes-fail-eq xs pos0 pos1 len no-overrun lt dec-v =
+    let len-lt : length (drop pos1 xs) < len = omega only (lt, length-drop pos1 xs, no-overrun) in
+    grind only (dec-v, len-lt)
+
+bytes-ok-eq : (xs : Key) (pos0 pos1 pos2 len : ℕ) →
+    pos1 + len ≤ length xs →
+    pos2 ≡ pos1 + len →
+    decode_varint (drop pos0 xs) ≡ some (len, drop pos1 xs) →
+    decode_bytes (drop pos0 xs) ≡ some (take len (drop pos1 xs), drop pos2 xs)
+unfolding decode_bytes
+bytes-ok-eq xs pos0 pos1 pos2 len bound peq dec-v =
+    let len-le : len ≤ length (drop pos1 xs) = omega only (bound, length-drop pos1 xs) in
+    let drop-eq : drop len (drop pos1 xs) ≡ drop pos2 xs =
+        drop-drop len pos1 xs ∙ ap (λ k. drop k xs) (sym peq) in
+    grind only (dec-v, len-le) ∙ ap (λ d. some (take len (drop pos1 xs), d)) drop-eq
+
+pub lookup-skip_entries-closure-1-Fn-call-returns-then-len-len {𝓁} :
+    lookup-skip_entries-closure-1-Fn-call-returns-then-len-len-goal {𝓁}
+lookup-skip_entries-closure-1-Fn-call-returns-then-len-len known =
+    let dec-v = (known.read_varint-len.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    record {
+      lower =
+        ((λ _ _ eq. absurd (grind only eq)),
+         (λ _. bytes-fail-eq known.args.parameter-1.0.0.now known.args.parameter-1.0.1 known.borrow-read_varint.new
+             known.in-Some.field-0 known.read_varint-len.ensures.no_overrun
+             (omega only (known.if-len-len.is, known.len.ensures.value)) dec-v),
+         (λ _ _ eq. absurd (grind only eq)));
+    }
+
+pub lookup-skip_entries-closure-1-Fn-call-returns {𝓁} :
+    lookup-skip_entries-closure-1-Fn-call-returns-goal {𝓁}
+lookup-skip_entries-closure-1-Fn-call-returns known =
+    let cur = known.borrow-read_varint.new in
+    let len = known.in-Some.field-0 in
+    let bound : cur + len ≤ length known.args.parameter-1.0.0.now =
+        omega only (known.read_varint-len.ensures.no_overrun, known.if-len-len.is, known.len.ensures.value) in
+    let dec-v = (known.read_varint-len.ensures.decode_some len).0 known.in-Some.is in
+    record {
+      lower =
+        ((λ inp next eq.
+            let ieq : inp ≡ known.args.parameter-1.0.0 = grind only eq in
+            let nx : next ≡ cur + len = grind only eq in
+            (ap (λ x. x.now) ieq, omega only (nx, bound), omega only (nx, known.read_varint-len.ensures.monotonic))),
+         (λ eq. absurd (grind only eq)),
+         (λ inp next eq.
+            let nx : next ≡ cur + len = grind only eq in
+            (take len (drop cur known.args.parameter-1.0.0.now),
+             bytes-ok-eq known.args.parameter-1.0.0.now known.args.parameter-1.0.1 cur next len bound nx dec-v)));
+    }
+
+abbrev SkipHolds : (input : Key) (pos0 count : ℕ) → Range ℕ → (slice-RefSlice-Value ℕ × ℕ) → Type 0
+SkipHolds input pos0 count rest kept =
+    (kept.0.now ≡ input)
+    × (rest.end ≡ count)
+    × (rest.start ≤ count)
+    × (kept.1 ≤ length input)
+    × (pos0 ≤ kept.1)
+    × (decode_key_list_n (count - rest.start) (drop kept.1 input) ≡ none →
+        decode_key_list_n count (drop pos0 input) ≡ none)
+    × ((xs_rem : Library) (tail : Key) →
+        decode_key_list_n (count - rest.start) (drop kept.1 input) ≡ some (xs_rem, tail) →
+        (xs_all : Library) × (decode_key_list_n count (drop pos0 input) ≡ some (xs_all, tail)))
+
+skip-step-none : (input : Key) (pos0 count k p p' : ℕ) (bs : Key) →
+    k < count →
+    decode_bytes (drop p input) ≡ some (bs, drop p' input) →
+    (decode_key_list_n (count - k) (drop p input) ≡ none →
+        decode_key_list_n count (drop pos0 input) ≡ none) →
+    decode_key_list_n (count - (k + 1)) (drop p' input) ≡ none →
+    decode_key_list_n count (drop pos0 input) ≡ none
+unfolding decode_key_list_n
+skip-step-none input pos0 count k p p' bs lt dec_b prev h_none =
+    let sub_eq : count - k ≡ suc (count - (k + 1)) = omega only lt in
+    let k_none : decode_key_list_n (count - k) (drop p input) ≡ none =
+        ap (λ n. decode_key_list_n n (drop p input)) sub_eq
+        ∙ grind only (dec_b, h_none) in
+    prev k_none
+
+skip-step-some : (input : Key) (pos0 count k p p' : ℕ) (bs : Key) (xs_rem : Library) (tail : Key) →
+    k < count →
+    decode_bytes (drop p input) ≡ some (bs, drop p' input) →
+    ((xs_r : Library) (tl : Key) →
+        decode_key_list_n (count - k) (drop p input) ≡ some (xs_r, tl) →
+        (xs_all : Library) × (decode_key_list_n count (drop pos0 input) ≡ some (xs_all, tl))) →
+    decode_key_list_n (count - (k + 1)) (drop p' input) ≡ some (xs_rem, tail) →
+    (xs_all : Library) × (decode_key_list_n count (drop pos0 input) ≡ some (xs_all, tail))
+unfolding decode_key_list_n
+skip-step-some input pos0 count k p p' bs xs_rem tail lt dec_b prev h_some =
+    let sub_eq : count - k ≡ suc (count - (k + 1)) = omega only lt in
+    let k_some : decode_key_list_n (count - k) (drop p input) ≡ some (bs ∷ xs_rem, tail) =
+        ap (λ n. decode_key_list_n n (drop p input)) sub_eq
+        ∙ grind only (dec_b, h_some) in
+    prev (bs ∷ xs_rem) tail k_some
+
+skip-runs {𝓁} : (input_ref : slice-RefSlice-Value ℕ) (pos0 count : ℕ) →
+    pos0 ≤ length input_ref.now →
+    {f0 f : lookup-skip_entries-closure-1-Value} {rest : Range ℕ} {kept : slice-RefSlice-Value ℕ × ℕ} →
+    Runs (iter-step-impl-Iterator-for-Range-T-members {𝓁} ℕ (iter-step-integers-impl-Step-for-usize-members {𝓁})).next_gives
+        (Continues
+            (lookup-skip_entries-closure-1-FnMut-members {𝓁} record {}).post
+            (iter-fallible-impl-Fallible-for-Result-T-E-members {𝓁} (slice-RefSlice-Value ℕ × ℕ) ⊤).success_of_gives)
+        (record { start = 0; end = count })
+        f0
+        (input_ref, pos0)
+        rest f kept →
+    SkipHolds input_ref.now pos0 count rest kept
+skip-runs input_ref pos0 count pos_ok runs =
+    runs_keep _ _ _ _ _ (λ r _ k. SkipHolds input_ref.now pos0 count r k)
+        (refl, refl, omega, pos_ok, omega,
+         (λ h. subst (λ k. decode_key_list_n k (drop pos0 input_ref.now) ≡ none) omega h),
+         (λ xs tl h. (xs, subst (λ k. decode_key_list_n k (drop pos0 input_ref.now) ≡ some (xs, tl)) omega h)))
+        (λ r _ st x after _ next prev step turned.
+            let (ok_b, _, ok_s) = turned.1.lower in
+            let next_ok = ok_b next.0 next.1 (grind only turned.2) in
+            let bs_ok = ok_s next.0 next.1 (grind only turned.2) in
+            let x_eq : x ≡ r.start = grind only step.lower in
+            let a_start : after.start ≡ r.start + 1 = grind only (step.lower, x_eq) in
+            let a_end : after.end ≡ count = grind only (step.lower, prev.1) in
+            let x_lt : r.start < count = grind only (step.lower, prev.1) in
+            (next_ok.0 ∙ prev.0, a_end, omega only (x_lt, a_start),
+             omega only (next_ok.1, ap length prev.0), omega only (prev.4, next_ok.2),
+             (λ hn. skip-step-none input_ref.now pos0 count r.start st.1 next.1 bs_ok.0 x_lt
+                 (subst (λ xs. decode_bytes (drop st.1 xs) ≡ some (bs_ok.0, drop next.1 xs)) prev.0 bs_ok.1)
+                 prev.5 (subst (λ k. decode_key_list_n (count - k) (drop next.1 input_ref.now) ≡ none) a_start hn)),
+             (λ xs_r tl hs. skip-step-some input_ref.now pos0 count r.start st.1 next.1 bs_ok.0 xs_r tl x_lt
+                 (subst (λ xs. decode_bytes (drop st.1 xs) ≡ some (bs_ok.0, drop next.1 xs)) prev.0 bs_ok.1)
+                 prev.6 (subst (λ k. decode_key_list_n (count - k) (drop next.1 input_ref.now) ≡ some (xs_r, tl)) a_start hs))))
+        runs
+
+pub lookup-skip_entries-try_fold-res-requires {𝓁} :
+    lookup-skip_entries-try_fold-res-requires-goal {𝓁}
+lookup-skip_entries-try_fold-res-requires known =
+    λ _ kept _ reaches.
+    let (_, runs, _, _) = reaches in
+    let holds = skip-runs known.args.input known.args.pos known.args.count known.requires.valid_cursor runs in
+    record { lower = subst (λ xs. kept.1 ≤ length xs) (sym holds.0) holds.3 }
+
+some_inj_ok : {A B E : Type 0} {x y : A × B} {r : Result (A × B) E} → r ≡ Ok x → r ≡ Ok y → y ≡ x
+some_inj_ok eq1 eq2 = grind only (eq1, eq2)
+
+pub lookup-skip_entries-returns-clause-no_overrun {𝓁} :
+    lookup-skip_entries-returns-clause-no_overrun-goal {𝓁}
+lookup-skip_entries-returns-clause-no_overrun known =
+    λ end eq.
+    let (_, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = skip-runs known.args.input known.args.pos known.args.count known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦
+          let ok_eq : known.try_fold-res.result ≡ Ok (kept.0, end) = grind only (eq, known.match-res.branch, way.1.lower) in
+          let keq : kept.1 ≡ end = ap (λ p. p.1) (some_inj_ok ok_eq way.1.lower) in
+          subst (λ k. k ≤ length known.args.input.now) keq holds.3
+      | inr way ↦
+          let bad : known.try_fold-res.result ≡ Err tt = grind only way.2 in
+          absurd (grind only (eq, known.match-res.branch, bad))
+    ]
+
+pub lookup-skip_entries-returns-clause-monotonic {𝓁} :
+    lookup-skip_entries-returns-clause-monotonic-goal {𝓁}
+lookup-skip_entries-returns-clause-monotonic known =
+    λ end eq.
+    let (_, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = skip-runs known.args.input known.args.pos known.args.count known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦
+          let ok_eq : known.try_fold-res.result ≡ Ok (kept.0, end) = grind only (eq, known.match-res.branch, way.1.lower) in
+          let keq : kept.1 ≡ end = grind only (way.1, ok_eq) in
+          subst (λ k. known.args.pos ≤ k) keq holds.4
+      | inr way ↦
+          let bad : known.try_fold-res.result ≡ Err tt = grind only way.2 in
+          absurd (grind only (eq, known.match-res.branch, bad))
+    ]
+
+pub lookup-skip_entries-returns-clause-skip_none {𝓁} :
+    lookup-skip_entries-returns-clause-skip_none-goal {𝓁}
+lookup-skip_entries-returns-clause-skip_none known =
+    λ eq.
+    let (rest, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = skip-runs known.args.input known.args.pos known.args.count known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦
+          let ok_eq : known.try_fold-res.result ≡ Ok kept = way.1.lower in
+          absurd (grind only (eq, known.match-res.branch, ok_eq))
+      | inr way ↦
+          let r_lt : rest.start < known.args.count = grind only (way.1.lower, holds.1) in
+          let err_none = way.2.2.lower.1 (grind only way.2.3) in
+          let err_none' : decode_bytes (drop kept.1 known.args.input.now) ≡ none =
+              subst (λ xs. decode_bytes (drop kept.1 xs) ≡ none) holds.0 err_none in
+          let sub_eq : known.args.count - rest.start ≡ suc (known.args.count - (rest.start + 1)) = omega only r_lt in
+          let k_none : decode_key_list_n (known.args.count - rest.start) (drop kept.1 known.args.input.now) ≡ none =
+              unfold decode_key_list_n in
+              ap (λ n. decode_key_list_n n (drop kept.1 known.args.input.now)) sub_eq ∙ grind only err_none' in
+          holds.5 k_none
+    ]
+
+pub lookup-skip_entries-returns-clause-skip_some {𝓁} :
+    lookup-skip_entries-returns-clause-skip_some-goal {𝓁}
+lookup-skip_entries-returns-clause-skip_some known =
+    λ end eq.
+    let (rest, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = skip-runs known.args.input known.args.pos known.args.count known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦
+          let ok_eq : known.try_fold-res.result ≡ Ok (kept.0, end) = grind only (eq, known.match-res.branch, way.1.lower) in
+          let keq : kept.1 ≡ end = grind only (way.1, ok_eq) in
+          let r_ge : known.args.count ≤ rest.start = grind only (way.0.lower, holds.1) in
+          let sub0 : known.args.count - rest.start ≡ 0 = omega only r_ge in
+          let base_some : decode_key_list_n (known.args.count - rest.start) (drop kept.1 known.args.input.now)
+              ≡ some ([], drop end known.args.input.now) =
+              unfold decode_key_list_n in
+              ap (λ n. decode_key_list_n n (drop kept.1 known.args.input.now)) sub0
+              ∙ ap (λ k. some ([], drop k known.args.input.now)) keq in
+          holds.6 [] (drop end known.args.input.now) base_some
+      | inr way ↦
+          let bad : known.try_fold-res.result ≡ Err tt = grind only way.2 in
+          absurd (grind only (eq, known.match-res.branch, bad))
+    ]
+
+eq_key-false-of-ne : (a b : Key) → a ≢ b → eq_key a b ≡ false
+eq_key-false-of-ne a b ne =
+    elim (eq_key a b) as (λ r. eq_key a b ≡ r → eq_key a b ≡ false) [
+      | true ↦ λ eqb. absurd (ne ((eq_key-iff a b).0 eqb))
+      | false ↦ λ eqb. eqb
+    ] refl
+
+ne-of-len-ne : (xs tgt : Key) (len : ℕ) →
+    len ≤ length xs →
+    (len ≡ length tgt → ⊥) →
+    take len xs ≡ tgt → ⊥
+ne-of-len-ne xs tgt len le ne eq =
+    let lt : length (take len xs) ≡ len = length-take_of_le len xs le in
+    ne (sym lt ∙ ap length eq)
+
+ne-of-head-ne : (inp tgt : Key) (cur len a b : ℕ) →
+    0 < len →
+    cur + len ≤ length inp →
+    cur < length inp →
+    get_elem? inp cur ≡ some a →
+    get_elem? tgt 0 ≡ some b →
+    (a ≡ b → ⊥) →
+    take len (drop cur inp) ≡ tgt → ⊥
+ne-of-head-ne inp tgt cur len a b pos_len bound cur_lt at_a at_b ne eq =
+    let add0 : cur + 0 ≡ cur = omega in
+    let at0_take : get_elem? (take len (drop cur inp)) 0 ≡ some a =
+        let le : len ≤ length (drop cur inp) = omega only (bound, length-drop cur inp) in
+        let take_lt : 0 < length (take len (drop cur inp)) =
+            omega only (pos_len, length-take_of_le len (drop cur inp) le) in
+        get_elem?-eq-get_or (take len (drop cur inp)) 0 take_lt
+        ∙ ap some (get_or-take len (drop cur inp) 0 0 pos_len
+            ∙ get_or-drop cur inp 0 0
+            ∙ ap (λ idx. get_or inp idx 0) add0)
+        ∙ sym (get_elem?-eq-get_or inp 0 cur_lt)
+        ∙ at_a in
+    let eq_some : some a ≡ some b = sym at0_take ∙ ap (λ k. get_elem? k 0) eq ∙ at_b in
+    ne (some_inj.0 eq_some)
+
+eq-of-starts_with : (eq : ℕ → ℕ → Bool) → ((a b : ℕ) → eq a b ≡ true → a ≡ b) →
+    (tail tgt : Key) (len : ℕ) →
+    len ≡ length tgt →
+    len ≤ length tail →
+    list_eq eq tgt (take (length tgt) tail) ≡ true →
+    take len tail ≡ tgt
+eq-of-starts_with eq eq_sound tail tgt len leq _ sw =
+    let sw' : list_eq eq tgt (take len tail) ≡ true =
+        subst (λ k. list_eq eq tgt (take k tail) ≡ true) (sym leq) sw in
+    sym (same_if_list_eq eq tgt (take len tail) sw' eq_sound)
+
+ne-of-not-starts_with : (eq : ℕ → ℕ → Bool) → ((a : ℕ) → eq a a ≡ true) →
+    (tail tgt : Key) (len : ℕ) →
+    len ≡ length tgt →
+    list_eq eq tgt (take (length tgt) tail) ≡ false →
+    take len tail ≡ tgt → ⊥
+ne-of-not-starts_with eq eq_r tail tgt len leq sw eq_tk =
+    let sw' : list_eq eq tgt (take len tail) ≡ false =
+        subst (λ k. list_eq eq tgt (take k tail) ≡ false) (sym leq) sw in
+    let refl_eq : list_eq eq tgt tgt ≡ true =
+        list_eq_itself eq tgt eq_r in
+    let bad : true ≡ false = sym refl_eq ∙ ap (list_eq eq tgt) (sym eq_tk) ∙ sw' in
+    absurd (grind only bad)
+
+nil-of-len0 : (xs : Key) → length xs ≡ 0 → xs ≡ []
+nil-of-len0 [] _ = refl
+nil-of-len0 (_ ∷ _) h = absurd (omega only h)
+
+pub lookup-search_entries-closure-1-Fn-call-returns-then-len-len {𝓁} :
+    lookup-search_entries-closure-1-Fn-call-returns-then-len-len-goal {𝓁}
+lookup-search_entries-closure-1-Fn-call-returns-then-len-len known =
+    let dec-v = (known.read_varint-len.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    record {
+      lower =
+        ((λ _ _ _ eq. absurd (grind only eq)),
+         (λ _. bytes-fail-eq known.args.parameter-1.0.0.now known.args.parameter-1.0.2 known.borrow-read_varint.new
+             known.in-Some.field-0 known.read_varint-len.ensures.no_overrun
+             (omega only (known.if-len-len.is, known.len.ensures.value)) dec-v),
+         (λ _ _ _ eq. absurd (grind only eq)),
+         (λ _ _ eq. absurd (grind only eq)));
+    }
+
+pub lookup-search_entries-closure-1-Fn-call-returns-then-starts_with {𝓁} :
+    lookup-search_entries-closure-1-Fn-call-returns-then-starts_with-goal {𝓁}
+lookup-search_entries-closure-1-Fn-call-returns-then-starts_with known =
+    let inp = known.args.parameter-1.0.0.now in
+    let tgt = known.args.parameter-1.0.1.now in
+    let cur = known.borrow-read_varint.new in
+    let len = known.in-Some.field-0 in
+    let bound : cur + len ≤ length inp =
+        omega only (known.read_varint-len.ensures.no_overrun, known.if-len-len.is, known.len.ensures.value) in
+    let dec-v = (known.read_varint-len.ensures.decode_some len).0 known.in-Some.is in
+    let leq : len ≡ length tgt = known.if-len-len-2.is ∙ known.len-2.ensures.value in
+    let take_eq : take len (drop cur inp) ≡ tgt =
+        elim known.after-if-len-eq0-then-len-len.branch [
+          | inl w ↦
+              ap (λ k. take k (drop cur inp)) w.if-len-eq0.is
+              ∙ sym (nil-of-len0 tgt (sym leq ∙ w.if-len-eq0.is))
+          | inr w ↦
+              let sw : list_eq _ tgt (take (length tgt) (drop cur inp)) ≡ true =
+                  subst (λ s. list_eq _ tgt (take (length tgt) s) ≡ true)
+                      known.split_at-tail.ensures.rest
+                      (sym w.starts_with.ensures.value ∙ w.if-starts_with.is) in
+              eq-of-starts_with _ (λ _ _ h. grind only h) (drop cur inp) tgt len leq (omega only (bound, length-drop cur inp)) sw
+        ] in
+    let b_ok : decode_bytes (drop known.args.parameter-1.0.2 inp) ≡ some (tgt, drop (cur + len) inp) =
+        subst (λ bs. decode_bytes (drop known.args.parameter-1.0.2 inp) ≡ some (bs, drop (cur + len) inp))
+            take_eq (bytes-ok-eq inp known.args.parameter-1.0.2 cur (cur + len) len bound refl dec-v) in
+    record {
+      lower =
+        ((λ _ _ _ eq. absurd (grind only eq)),
+         (λ eq. absurd (grind only eq)),
+         (λ _ _ _ eq. absurd (grind only eq)),
+         (λ next mk eq.
+             let nx : next ≡ cur + len = grind only eq in
+             let meq : mk ≡ known.args.parameter-1.1 = grind only eq in
+             (meq, omega only (nx, bound),
+              subst (λ k. decode_bytes (drop known.args.parameter-1.0.2 inp) ≡ some (tgt, drop k inp)) (sym nx) b_ok)));
+    }
+
+pub lookup-search_entries-closure-1-Fn-call-returns {𝓁} :
+    lookup-search_entries-closure-1-Fn-call-returns-goal {𝓁}
+lookup-search_entries-closure-1-Fn-call-returns known =
+    let inp = known.args.parameter-1.0.0.now in
+    let tgt = known.args.parameter-1.0.1.now in
+    let cur = known.borrow-read_varint.new in
+    let len = known.in-Some.field-0 in
+    let bound : cur + len ≤ length inp =
+        omega only (known.read_varint-len.ensures.no_overrun, known.if-len-len.is, known.len.ensures.value) in
+    let dec-v = (known.read_varint-len.ensures.decode_some len).0 known.in-Some.is in
+    let bs = take len (drop cur inp) in
+    let bs_ne : bs ≡ tgt → ⊥ =
+        elim known.if-len-len-2.branch [
+          | inl way ↦
+              let leq : len ≡ length tgt = way.if-len-len-2.is ∙ known.len-2.ensures.value in
+              elim way.not-then-inp-tgt.branch [
+                | inl w ↦
+                    ne-of-head-ne inp tgt cur len way.element-inp.value way.element-tgt.value
+                        (omega only way.if-len-eq0.is)
+                        bound
+                        (omega only (bound, way.if-len-eq0.is))
+                        way.element-inp.is way.element-tgt.is w.if-inp-tgt.is
+                | inr w ↦
+                    let sw : list_eq _ tgt (take (length tgt) (drop cur inp)) ≡ false =
+                        subst (λ s. list_eq _ tgt (take (length tgt) s) ≡ false)
+                            way.split_at-tail.ensures.rest
+                            (sym w.starts_with.ensures.value ∙ w.if-starts_with.is) in
+                    ne-of-not-starts_with _ (λ _. grind) (drop cur inp) tgt len leq sw
+              ]
+          | inr way ↦
+              ne-of-len-ne (drop cur inp) tgt len (omega only (bound, length-drop cur inp))
+                  (λ eq. way.if-len-len-2.is (eq ∙ sym known.len-2.ensures.value))
+        ] in
+    record {
+      lower =
+        ((λ i_r t_r next eq.
+            let ieq : i_r ≡ known.args.parameter-1.0.0 = grind only eq in
+            let teq : t_r ≡ known.args.parameter-1.0.1 = grind only eq in
+            let nx : next ≡ cur + len = grind only eq in
+            (ap (λ x. x.now) ieq, ap (λ x. x.now) teq,
+             omega only (nx, bound), omega only (nx, known.read_varint-len.ensures.monotonic))),
+         (λ eq. absurd (grind only eq)),
+         (λ i_r t_r next eq.
+            let nx : next ≡ cur + len = grind only eq in
+            (bs, bytes-ok-eq inp known.args.parameter-1.0.2 cur next len bound nx dec-v, bs_ne)),
+         (λ _ _ eq. absurd (grind only eq)));
+    }
+
+abbrev SearchHolds : (input target : Key) (pos0 start rem : ℕ) → Range ℕ →
+    (slice-RefSlice-Value ℕ × slice-RefSlice-Value ℕ × ℕ) → Type 0
+SearchHolds input target pos0 start rem rest kept =
+    (kept.0.now ≡ input)
+    × (kept.1.now ≡ target)
+    × (rest.end ≡ rem)
+    × (rest.start ≤ rem)
+    × (kept.2 ≤ length input)
+    × (pos0 ≤ kept.2)
+    × (decode_key_list_n (rem - rest.start) (drop kept.2 input) ≡ none →
+        decode_key_list_n rem (drop pos0 input) ≡ none)
+    × ((xs_rem : Library) (tail : Key) →
+        decode_key_list_n (rem - rest.start) (drop kept.2 input) ≡ some (xs_rem, tail) →
+        (xs_all : Library)
+        × (decode_key_list_n rem (drop pos0 input) ≡ some (xs_all, tail))
+        × (find_lookup_go target start xs_all ≡ find_lookup_go target (start + rest.start) xs_rem))
+
+search-step-none : (input : Key) (pos0 rem k p p' : ℕ) (bs : Key) →
+    k < rem →
+    decode_bytes (drop p input) ≡ some (bs, drop p' input) →
+    (decode_key_list_n (rem - k) (drop p input) ≡ none →
+        decode_key_list_n rem (drop pos0 input) ≡ none) →
+    decode_key_list_n (rem - (k + 1)) (drop p' input) ≡ none →
+    decode_key_list_n rem (drop pos0 input) ≡ none
+unfolding decode_key_list_n
+search-step-none input pos0 rem k p p' bs lt dec_b prev h_none =
+    let sub_eq : rem - k ≡ suc (rem - (k + 1)) = omega only lt in
+    let k_none : decode_key_list_n (rem - k) (drop p input) ≡ none =
+        ap (λ n. decode_key_list_n n (drop p input)) sub_eq
+        ∙ grind only (dec_b, h_none) in
+    prev k_none
+
+search-step-some : (input target : Key) (pos0 start rem k p p' : ℕ) (bs : Key) (xs_rem : Library) (tail : Key) →
+    k < rem →
+    decode_bytes (drop p input) ≡ some (bs, drop p' input) →
+    (bs ≡ target → ⊥) →
+    ((xs_r : Library) (tl : Key) →
+        decode_key_list_n (rem - k) (drop p input) ≡ some (xs_r, tl) →
+        (xs_all : Library)
+        × (decode_key_list_n rem (drop pos0 input) ≡ some (xs_all, tl))
+        × (find_lookup_go target start xs_all ≡ find_lookup_go target (start + k) xs_r)) →
+    decode_key_list_n (rem - (k + 1)) (drop p' input) ≡ some (xs_rem, tail) →
+    (xs_all : Library)
+    × (decode_key_list_n rem (drop pos0 input) ≡ some (xs_all, tail))
+    × (find_lookup_go target start xs_all ≡ find_lookup_go target (start + (k + 1)) xs_rem)
+unfolding decode_key_list_n
+search-step-some input target pos0 start rem k p p' bs xs_rem tail lt dec_b ne prev h_some =
+    let sub_eq : rem - k ≡ suc (rem - (k + 1)) = omega only lt in
+    let k_some : decode_key_list_n (rem - k) (drop p input) ≡ some (bs ∷ xs_rem, tail) =
+        ap (λ n. decode_key_list_n n (drop p input)) sub_eq
+        ∙ grind only (dec_b, h_some) in
+    let res = prev (bs ∷ xs_rem) tail k_some in
+    let eq_f : find_lookup_go target (start + k) (bs ∷ xs_rem) ≡ find_lookup_go target (start + (k + 1)) xs_rem =
+        let idx_eq : (start + k) + 1 ≡ start + (k + 1) = omega in
+        unfold find_lookup_go in
+        grind only (eq_key-false-of-ne bs target ne)
+        ∙ ap (λ idx. find_lookup_go target idx xs_rem) idx_eq in
+    (res.0, res.1, res.2 ∙ eq_f)
+
+search-runs {𝓁} : (input_ref target_ref : slice-RefSlice-Value ℕ) (pos0 start rem : ℕ) →
+    pos0 ≤ length input_ref.now →
+    {f0 f : lookup-search_entries-closure-1-Value} {rest : Range ℕ}
+    {kept : slice-RefSlice-Value ℕ × slice-RefSlice-Value ℕ × ℕ} →
+    Runs (iter-step-impl-Iterator-for-Range-T-members {𝓁} ℕ (iter-step-integers-impl-Step-for-usize-members {𝓁})).next_gives
+        (Continues
+            (lookup-search_entries-closure-1-FnMut-members {𝓁} record {}).post
+            (iter-fallible-impl-Fallible-for-Result-T-E-members {𝓁}
+                (slice-RefSlice-Value ℕ × slice-RefSlice-Value ℕ × ℕ)
+                (Option (ℕ × ℕ))).success_of_gives)
+        (record { start = 0; end = rem })
+        f0
+        (input_ref, target_ref, pos0)
+        rest f kept →
+    SearchHolds input_ref.now target_ref.now pos0 start rem rest kept
+search-runs input_ref target_ref pos0 start rem pos_ok runs =
+    let z_eq : start + 0 ≡ start = omega in
+    runs_keep _ _ _ _ _ (λ r _ k. SearchHolds input_ref.now target_ref.now pos0 start rem r k)
+        (refl, refl, refl, omega, pos_ok, omega,
+         (λ h. subst (λ k. decode_key_list_n k (drop pos0 input_ref.now) ≡ none) omega h),
+         (λ xs tl h. (xs, subst (λ k. decode_key_list_n k (drop pos0 input_ref.now) ≡ some (xs, tl)) omega h,
+             ap (λ idx. find_lookup_go target_ref.now idx xs) (sym z_eq))))
+        (λ r _ st x after _ next prev step turned.
+            let (ok_b, _, ok_s, _) = turned.1.lower in
+            let next_ok = ok_b next.0 next.1 next.2 (grind only turned.2) in
+            let bs_ok = ok_s next.0 next.1 next.2 (grind only turned.2) in
+            let x_eq : x ≡ r.start = grind only step.lower in
+            let a_start : after.start ≡ r.start + 1 = grind only (step.lower, x_eq) in
+            let a_end : after.end ≡ rem = grind only (step.lower, prev.2) in
+            let x_lt : r.start < rem = grind only (step.lower, prev.2) in
+            let db_eq : decode_bytes (drop st.2 input_ref.now) ≡ some (bs_ok.0, drop next.2 input_ref.now) =
+                subst (λ xs. decode_bytes (drop st.2 xs) ≡ some (bs_ok.0, drop next.2 xs)) prev.0 bs_ok.1 in
+            let bs_ne : bs_ok.0 ≡ target_ref.now → ⊥ =
+                subst (λ t. bs_ok.0 ≡ t → ⊥) prev.1 bs_ok.2 in
+            (next_ok.0 ∙ prev.0, next_ok.1 ∙ prev.1, a_end, omega only (x_lt, a_start),
+             omega only (next_ok.2, ap length prev.0), omega only (prev.5, next_ok.3),
+             (λ hn. search-step-none input_ref.now pos0 rem r.start st.2 next.2 bs_ok.0 x_lt db_eq
+                 prev.6 (subst (λ k. decode_key_list_n (rem - k) (drop next.2 input_ref.now) ≡ none) a_start hn)),
+             (λ xs_r tl hs.
+                 let s = search-step-some input_ref.now target_ref.now pos0 start rem r.start st.2 next.2 bs_ok.0 xs_r tl x_lt db_eq bs_ne prev.7
+                     (subst (λ k. decode_key_list_n (rem - k) (drop next.2 input_ref.now) ≡ some (xs_r, tl)) a_start hs) in
+                 (s.0, s.1, s.2 ∙ ap (λ idx. find_lookup_go target_ref.now idx xs_r) (ap (λ m. start + m) (sym a_start))))))
+        runs
+
+pub lookup-search_entries-overflow_sub-end {𝓁} :
+    lookup-search_entries-overflow_sub-end-goal {𝓁}
+lookup-search_entries-overflow_sub-end known =
+    let (rest, _, _, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦ absurd (grind only (way.1.lower, known.in-Err.is, known.in-Some.is))
+      | inr way ↦
+          let r_lt : rest.start < known.args.rem = grind only (way.1.lower, holds.2) in
+          let err_some = way.2.2.lower.3 (known.in-Some.field-0.0) (known.in-Some.field-0.1) (grind only (way.2.3, known.in-Err.is, known.in-Some.is)) in
+          let x_eq : way.0 ≡ rest.start = grind only way.1.lower in
+          let k_eq : known.in-Some.field-0.1 ≡ rest.start = err_some.0 ∙ x_eq in
+          omega only (r_lt, k_eq)
+    ]
+
+pub lookup-search_entries-skip_entries-end-requires-clause-valid_cursor {𝓁} :
+    lookup-search_entries-skip_entries-end-requires-clause-valid_cursor-goal {𝓁}
+lookup-search_entries-skip_entries-end-requires-clause-valid_cursor known =
+    let (_, _, _, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦ absurd (grind only (way.1.lower, known.in-Err.is, known.in-Some.is))
+      | inr way ↦
+          let err_some = way.2.2.lower.3 (known.in-Some.field-0.0) (known.in-Some.field-0.1) (grind only (way.2.3, known.in-Err.is, known.in-Some.is)) in
+          omega only (err_some.1, ap length holds.0)
+    ]
+
+pub lookup-search_entries-returns-else-skip_entries-clause-search_none {𝓁} :
+    lookup-search_entries-returns-else-skip_entries-clause-search_none-goal {𝓁}
+lookup-search_entries-returns-else-skip_entries-clause-search_none known =
+    λ _.
+    let (rest, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦ absurd (grind only (way.1.lower, known.in-Err.is, known.in-Some.is))
+      | inr way ↦
+          let r_lt : rest.start < known.args.rem = grind only (way.1.lower, holds.2) in
+          let err_some = way.2.2.lower.3 (known.in-Some.field-0.0) (known.in-Some.field-0.1) (grind only (way.2.3, known.in-Err.is, known.in-Some.is)) in
+          let x_eq : way.0 ≡ rest.start = grind only way.1.lower in
+          let k_eq : known.in-Some.field-0.1 ≡ rest.start = err_some.0 ∙ x_eq in
+          let skip_none = known.skip_entries-end.ensures.skip_none known.in-None-skip_entries.is in
+          let dec_b : decode_bytes (drop kept.2 known.args.input.now) ≡ some (known.args.target.now, drop known.in-Some.field-0.0 known.args.input.now) =
+              subst (λ t. decode_bytes (drop kept.2 known.args.input.now) ≡ some (t, drop known.in-Some.field-0.0 known.args.input.now)) holds.1
+                  (subst (λ xs. decode_bytes (drop kept.2 xs) ≡ some (kept.1.now, drop known.in-Some.field-0.0 xs)) holds.0 err_some.2) in
+          let rem_eq : known.args.rem - rest.start ≡ suc (known.args.rem - (known.in-Some.field-0.1 + 1)) = omega only (r_lt, k_eq) in
+          let k_none : decode_key_list_n (known.args.rem - rest.start) (drop kept.2 known.args.input.now) ≡ none =
+              unfold decode_key_list_n in
+              ap (λ n. decode_key_list_n n (drop kept.2 known.args.input.now)) rem_eq ∙ grind only (dec_b, skip_none) in
+          holds.6 k_none
+    ]
+
+pub lookup-search_entries-overflow_add-result {𝓁} :
+    lookup-search_entries-overflow_add-result-goal {𝓁}
+lookup-search_entries-overflow_add-result known =
+    let (rest, _, _, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim branch [
+      | inl way ↦ absurd (grind only (way.1.lower, known.in-Err.is, known.in-Some.is))
+      | inr way ↦
+          let r_lt : rest.start < known.args.rem = grind only (way.1.lower, holds.2) in
+          let err_some = way.2.2.lower.3 (known.in-Some.field-0.0) (known.in-Some.field-0.1) (grind only (way.2.3, known.in-Err.is, known.in-Some.is)) in
+          let x_eq : way.0 ≡ rest.start = grind only way.1.lower in
+          let k_eq : known.in-Some.field-0.1 ≡ rest.start = err_some.0 ∙ x_eq in
+          omega only (r_lt, k_eq, known.requires.fits_idx, known.target-width)
+    ]
+
+pub lookup-search_entries-returns-clause-no_overrun {𝓁} :
+    lookup-search_entries-returns-clause-no_overrun-goal {𝓁}
+lookup-search_entries-returns-clause-no_overrun known =
+    λ end found eq.
+    let (rest, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim known.match-res.branch [
+      | inl w ↦
+          let eeq : end ≡ w.in-Ok.field-0.2 = grind only (eq, w.value-is) in
+          elim branch [
+            | inl way ↦
+                let keq : kept.2 ≡ end = grind only (way.1.lower, w.in-Ok.is, eeq) in
+                subst (λ k. k ≤ length known.args.input.now) keq holds.4
+            | inr way ↦ absurd (grind only (way.2.3, w.in-Ok.is))
+          ]
+      | inr w ↦
+          elim w.match-res-in-Err.branch [
+            | inl w2 ↦ absurd (grind only (eq, w.value-is, w2.value-is))
+            | inr w2 ↦
+                let eeq : end ≡ w2.in-Some-skip_entries.field-0 = grind only (eq, w.value-is, w2.value-is) in
+                subst (λ k. k ≤ length known.args.input.now) (sym eeq)
+                    (w2.skip_entries-end.ensures.no_overrun w2.in-Some-skip_entries.field-0 w2.in-Some-skip_entries.is)
+          ]
+    ]
+
+pub lookup-search_entries-returns-clause-found_bound {𝓁} :
+    lookup-search_entries-returns-clause-found_bound-goal {𝓁}
+lookup-search_entries-returns-clause-found_bound known =
+    λ end idx eq.
+    let (rest, _, _, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim known.match-res.branch [
+      | inl w ↦ absurd (grind only (eq, w.value-is))
+      | inr w ↦
+          elim w.match-res-in-Err.branch [
+            | inl w2 ↦ absurd (grind only (eq, w.value-is, w2.value-is))
+            | inr w2 ↦
+                let ieq : idx ≡ known.args.start + w2.in-Some.field-0.1 = grind only (eq, w.value-is, w2.value-is) in
+                elim branch [
+                  | inl way ↦ absurd (grind only (way.1.lower, w.in-Err.is, w2.in-Some.is))
+                  | inr way ↦
+                      let r_lt : rest.start < known.args.rem = grind only (way.1.lower, holds.2) in
+                      let err_some = way.2.2.lower.3 (w2.in-Some.field-0.0) (w2.in-Some.field-0.1) (grind only (way.2.3, w.in-Err.is, w2.in-Some.is)) in
+                      let x_eq : way.0 ≡ rest.start = grind only way.1.lower in
+                      let k_eq : w2.in-Some.field-0.1 ≡ rest.start = err_some.0 ∙ x_eq in
+                      (omega only (ieq, k_eq), omega only (ieq, k_eq, r_lt))
+                ]
+          ]
+    ]
+
+pub lookup-search_entries-returns-clause-search_none {𝓁} :
+    lookup-search_entries-returns-clause-search_none-goal {𝓁}
+lookup-search_entries-returns-clause-search_none known =
+    λ eq.
+    let (rest, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim known.match-res.branch [
+      | inl w ↦ absurd (grind only (eq, w.value-is))
+      | inr w ↦
+          elim w.match-res-in-Err.branch [
+            | inl w2 ↦
+                elim branch [
+                  | inl way ↦ absurd (grind only (way.1.lower, w.in-Err.is, w2.in-None.is))
+                  | inr way ↦
+                      let r_lt : rest.start < known.args.rem = grind only (way.1.lower, holds.2) in
+                      let err_none = way.2.2.lower.1 (grind only (way.2.3, w.in-Err.is, w2.in-None.is)) in
+                      let err_none' : decode_bytes (drop kept.2 known.args.input.now) ≡ none =
+                          subst (λ xs. decode_bytes (drop kept.2 xs) ≡ none) holds.0 err_none in
+                      let sub_eq : known.args.rem - rest.start ≡ suc (known.args.rem - (rest.start + 1)) = omega only r_lt in
+                      let k_none : decode_key_list_n (known.args.rem - rest.start) (drop kept.2 known.args.input.now) ≡ none =
+                          unfold decode_key_list_n in
+                          ap (λ n. decode_key_list_n n (drop kept.2 known.args.input.now)) sub_eq ∙ grind only err_none' in
+                      holds.6 k_none
+                ]
+            | inr w2 ↦ absurd (grind only (eq, w.value-is, w2.value-is))
+          ]
+    ]
+
+bits_in-le-64' : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64' bits32 = omega
+bits_in-le-64' bits64 = omega
+
+usize_bits-le-64' : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64' = bits_in-le-64' this_target.target.pointer_size
+
+u64_limit-ge-addr' : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr' =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64')
+
+pub lookup-search_entries-returns-clause-search_some {𝓁} :
+    lookup-search_entries-returns-clause-search_some-goal {𝓁}
+lookup-search_entries-returns-clause-search_some known =
+    λ end found eq.
+    let (rest, _, kept, runs, branch) = known.try_fold-res.ensures.value in
+    let holds = search-runs known.args.input known.args.target known.args.pos known.args.start known.args.rem known.requires.valid_cursor runs in
+    elim known.match-res.branch [
+      | inl w ↦
+          let eeq : end ≡ w.in-Ok.field-0.2 = grind only (eq, w.value-is) in
+          let feq : found ≡ none = grind only (eq, w.value-is) in
+          elim branch [
+            | inl way ↦
+                let keq : kept.2 ≡ end = grind only (way.1.lower, w.in-Ok.is, eeq) in
+                let r_ge : known.args.rem ≤ rest.start = grind only (way.0.lower, holds.2) in
+                let sub0 : known.args.rem - rest.start ≡ 0 = omega only r_ge in
+                let base_some : decode_key_list_n (known.args.rem - rest.start) (drop kept.2 known.args.input.now)
+                    ≡ some ([], drop end known.args.input.now) =
+                    unfold decode_key_list_n in
+                    ap (λ n. decode_key_list_n n (drop kept.2 known.args.input.now)) sub0
+                    ∙ ap (λ k. some ([], drop k known.args.input.now)) keq in
+                let h7 = holds.7 [] (drop end known.args.input.now) base_some in
+                let go_nil : find_lookup_go known.args.target.now (known.args.start + rest.start) [] ≡ [ 1 ] = refl in
+                (h7.0, h7.1, h7.2 ∙ go_nil ∙ ap (λ f. elim f [ none ↦ [ 1 ] | some idx ↦ 2 ∷ encode_varint (idx + 1) ]) (sym feq))
+            | inr way ↦ absurd (grind only (way.2.3, w.in-Ok.is))
+          ]
+      | inr w ↦
+          elim w.match-res-in-Err.branch [
+            | inl w2 ↦ absurd (grind only (eq, w.value-is, w2.value-is))
+            | inr w2 ↦
+                let eeq : end ≡ w2.in-Some-skip_entries.field-0 = grind only (eq, w.value-is, w2.value-is) in
+                let feq : found ≡ some (known.args.start + w2.in-Some.field-0.1) = grind only (eq, w.value-is, w2.value-is) in
+                elim branch [
+                  | inl way ↦ absurd (grind only (way.1.lower, w.in-Err.is, w2.in-Some.is))
+                  | inr way ↦
+                      let r_lt : rest.start < known.args.rem = grind only (way.1.lower, holds.2) in
+                      let err_some = way.2.2.lower.3 (w2.in-Some.field-0.0) (w2.in-Some.field-0.1) (grind only (way.2.3, w.in-Err.is, w2.in-Some.is)) in
+                      let x_eq : way.0 ≡ rest.start = grind only way.1.lower in
+                      let k_eq : w2.in-Some.field-0.1 ≡ rest.start = err_some.0 ∙ x_eq in
+                      let skip_some = w2.skip_entries-end.ensures.skip_some w2.in-Some-skip_entries.field-0 w2.in-Some-skip_entries.is in
+                      let skip_some' : decode_key_list_n (known.args.rem - (w2.in-Some.field-0.1 + 1)) (drop w2.in-Some.field-0.0 known.args.input.now)
+                          ≡ some (skip_some.0, drop end known.args.input.now) =
+                          subst (λ k. decode_key_list_n (known.args.rem - (w2.in-Some.field-0.1 + 1)) (drop w2.in-Some.field-0.0 known.args.input.now) ≡ some (skip_some.0, drop k known.args.input.now)) (sym eeq) skip_some.1 in
+                      let dec_b : decode_bytes (drop kept.2 known.args.input.now) ≡ some (known.args.target.now, drop w2.in-Some.field-0.0 known.args.input.now) =
+                          subst (λ t. decode_bytes (drop kept.2 known.args.input.now) ≡ some (t, drop w2.in-Some.field-0.0 known.args.input.now)) holds.1
+                              (subst (λ xs. decode_bytes (drop kept.2 xs) ≡ some (kept.1.now, drop w2.in-Some.field-0.0 xs)) holds.0 err_some.2) in
+                      let rem_eq : known.args.rem - rest.start ≡ suc (known.args.rem - (w2.in-Some.field-0.1 + 1)) = omega only (r_lt, k_eq) in
+                      let k_some : decode_key_list_n (known.args.rem - rest.start) (drop kept.2 known.args.input.now)
+                          ≡ some (known.args.target.now ∷ skip_some.0, drop end known.args.input.now) =
+                          unfold decode_key_list_n in
+                          ap (λ n. decode_key_list_n n (drop kept.2 known.args.input.now)) rem_eq ∙ grind only (dec_b, skip_some') in
+                      let h7 = holds.7 (known.args.target.now ∷ skip_some.0) (drop end known.args.input.now) k_some in
+                      let idx = known.args.start + w2.in-Some.field-0.1 in
+                      let idx_lt : idx + 1 < U64_LIMIT =
+                          omega only (r_lt, k_eq, known.requires.fits_idx, u64_limit-ge-addr') in
+                      let step_idx : suc (known.args.start + rest.start) ≡ idx + 1 = omega only k_eq in
+                      let go_hit : find_lookup_go known.args.target.now (known.args.start + rest.start) (known.args.target.now ∷ skip_some.0)
+                          ≡ 2 ∷ encode_varint (idx + 1) =
+                          unfold find_lookup_go in
+                          grind only (eq_key-refl known.args.target.now)
+                          ∙ ap (λ v. 2 ∷ v) (ap enc_varint step_idx ∙ enc_varint-eq (idx + 1) idx_lt) in
+                      (h7.0, h7.1, h7.2 ∙ go_hit ∙ ap (λ f. elim f [ none ↦ [ 1 ] | some i ↦ 2 ∷ encode_varint (i + 1) ]) (sym feq))
+                ]
+          ]
+    ]

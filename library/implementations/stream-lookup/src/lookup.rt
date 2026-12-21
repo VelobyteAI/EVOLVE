@@ -1,0 +1,326 @@
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.List use get_elem?, get_or, length, drop };
+ghost { from std.List use List, ◌∷◌, foldr };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from RattleSpecs.ThisTarget use usize_bits };
+ghost {
+    from Rattle.cell.specs.Unsigned use
+        encode_varint as spec_encode_varint,
+        decode_varint as spec_decode_varint
+};
+ghost {
+    from Rattle.cell.specs.Restore use
+        decode_bytes as spec_decode_bytes,
+        decode_key_list_n as spec_decode_key_list_n
+};
+ghost { from Rattle.cell.specs.Provider use find_lookup_go as spec_find_lookup_go };
+
+pub const RESULT_UNBOUND: u8 = 0;
+pub const RESULT_NO_MATCH: u8 = 1;
+pub const RESULT_MATCH: u8 = 2;
+
+#[derive(Clone, Copy, Drop)]
+pub enum LookupOutcome {
+    Unbound,
+    NotFound,
+    Found(usize),
+}
+
+pub fn lookup_member(active: bool, members: &[Vec<u8>], target: &[u8], start: usize) -> LookupOutcome
+    ensures unbound { active ≡ false → result ≡ types.lookup-LookupOutcome.Unbound }
+    ensures bound { active ≡ true → result ≢ types.lookup-LookupOutcome.Unbound }
+    ensures hit {
+        (i : ℕ) →
+            (result ≡ types.lookup-LookupOutcome.Found i ↔
+                ((active ≡ true)
+                 × (start ≤ i)
+                 × (i < length members.now)
+                 × (get_elem? members.now i ≡ Some target.now)
+                 × ((j : ℕ) → start ≤ j → j < i → get_elem? members.now j ≢ Some target.now)))
+    }
+    ensures miss {
+        active ≡ true →
+            (result ≡ types.lookup-LookupOutcome.NotFound ↔
+                ((j : ℕ) → start ≤ j → j < length members.now → get_elem? members.now j ≢ Some target.now))
+    }
+    spec { λ run. total (λ _ _ _ _ _. no_effects) requires run ensures }
+{
+    if !active {
+        return LookupOutcome::Unbound;
+    }
+    let mut i = start;
+    while i < members.len() {
+        if members[i].as_slice() == target {
+            return LookupOutcome::Found(i);
+        }
+        i += 1;
+    }
+    LookupOutcome::NotFound
+}
+
+pub fn encode_varint(mut n: usize, out: &mut Vec<u8>)
+    ensures prefix { take (length out.old) out.new ≡ out.old }
+    ensures nonempty { length out.old < length out.new }
+    ensures canonical {
+        let added = drop (length out.old) out.new in
+        (1 < length added → 1 ≤ get_or added (length added - 1) 0)
+        × (get_or added (length added - 1) 0 < 128)
+        × ((i : ℕ) → i + 1 < length added → 128 ≤ get_or added i 0)
+        × (foldr (λ b acc. b % 128 + 128 * acc) 0 added ≡ n)
+    }
+    ensures exact { out.new ≡ out.old ++ spec_encode_varint n }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte + 0x80);
+    }
+}
+
+pub fn encode_lookup(outcome: LookupOutcome) -> Vec<u8>
+    requires {
+        (i : ℕ) → outcome ≡ types.lookup-LookupOutcome.Found i → i + 1 < 2 ^ usize_bits
+    }
+    ensures unbound { outcome ≡ types.lookup-LookupOutcome.Unbound → result ≡ [ 0 ] }
+    ensures not_found { outcome ≡ types.lookup-LookupOutcome.NotFound → result ≡ [ 1 ] }
+    ensures found {
+        (i : ℕ) → outcome ≡ types.lookup-LookupOutcome.Found i →
+            (2 ≤ length result)
+            × (get_elem? result 0 ≡ Some 2)
+            × (let tail = drop 1 result in
+               (1 < length tail → 1 ≤ get_or tail (length tail - 1) 0)
+               × (get_or tail (length tail - 1) 0 < 128)
+               × ((k : ℕ) → k + 1 < length tail → 128 ≤ get_or tail k 0)
+               × (foldr (λ b acc. b % 128 + 128 * acc) 0 tail ≡ i + 1))
+    }
+    ensures found_exact {
+        (i : ℕ) → outcome ≡ types.lookup-LookupOutcome.Found i →
+            result ≡ 2 ∷ spec_encode_varint (i + 1)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    match outcome {
+        LookupOutcome::Unbound => {
+            out.push(RESULT_UNBOUND);
+        }
+        LookupOutcome::NotFound => {
+            out.push(RESULT_NO_MATCH);
+        }
+        LookupOutcome::Found(i) => {
+            out.push(RESULT_MATCH);
+            encode_varint(i + 1, &mut out);
+        }
+    }
+    out
+}
+
+pub fn lookup_bytes(active: bool, members: &[Vec<u8>], target: &[u8], start: usize) -> Vec<u8>
+    ensures unbound { active ≡ false → result ≡ [ 0 ] }
+    ensures no_match {
+        active ≡ true →
+            (result ≡ [ 1 ] ↔
+                ((j : ℕ) → start ≤ j → j < length members.now → get_elem? members.now j ≢ Some target.now))
+    }
+    ensures matched {
+        (i : ℕ) →
+            ((active ≡ true)
+             × (start ≤ i)
+             × (i < length members.now)
+             × (get_elem? members.now i ≡ Some target.now)
+             × ((j : ℕ) → start ≤ j → j < i → get_elem? members.now j ≢ Some target.now)) →
+            ((2 ≤ length result)
+             × (get_elem? result 0 ≡ Some 2)
+             × (foldr (λ b acc. b % 128 + 128 * acc) 0 (drop 1 result) ≡ i + 1))
+    }
+    ensures matched_exact {
+        (i : ℕ) →
+            ((active ≡ true)
+             × (start ≤ i)
+             × (i < length members.now)
+             × (get_elem? members.now i ≡ Some target.now)
+             × ((j : ℕ) → start ≤ j → j < i → get_elem? members.now j ≢ Some target.now)) →
+            result ≡ 2 ∷ spec_encode_varint (i + 1)
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    encode_lookup(lookup_member(active, members, target, start))
+}
+
+#[inline]
+pub fn read_varint(input: &[u8], pos: &mut usize) -> Option<usize>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        spec_decode_varint (drop pos.old input.now) ≡ none
+    }
+    ensures decode_some {
+        (n : ℕ) →
+            (result ≡ Some n) ↔
+            (spec_decode_varint (drop pos.old input.now) ≡ some (n, drop pos.new input.now))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let p = *pos;
+    if p >= input.len() {
+        return None;
+    }
+    let b0 = input[p] as usize;
+    if b0 < 128 {
+        *pos = p + 1;
+        return Some(b0);
+    }
+    if p + 1 < input.len() {
+        let b1 = input[p + 1] as usize;
+        if b1 != 0 && b1 < 128 {
+            *pos = p + 2;
+            return Some((b0 - 128) + 128 * b1);
+        }
+    }
+    crate::unsigned::decode_varint(input, pos)
+}
+
+#[inline]
+pub fn skip_entries<'a>(input: &'a [u8], pos: usize, count: usize) -> Option<usize>
+    requires valid_cursor { pos ≤ length input.now }
+    ensures no_overrun { (end : ℕ) → result ≡ Some end → end ≤ length input.now }
+    ensures monotonic { (end : ℕ) → result ≡ Some end → pos ≤ end }
+    ensures skip_none {
+        result ≡ None →
+        spec_decode_key_list_n count (drop pos input.now) ≡ none
+    }
+    ensures skip_some {
+        (end : ℕ) →
+            result ≡ Some end →
+            (xs : List (List ℕ)) ×
+            (spec_decode_key_list_n count (drop pos input.now) ≡ some (xs, drop end input.now))
+    }
+    spec { λ run. total (λ _ _ _ _. no_effects) requires run ensures }
+{
+    let step = |state: (&'a [u8], usize), _i: usize| -> Result<(&'a [u8], usize), ()>
+        spec {
+            λ run. total (λ _ _ _. no_effects)
+                (λ _ state _. state.1 ≤ length state.0.now)
+                run
+                (λ _ state _ result.
+                    ((inp : _) (next : ℕ) → result ≡ Ok (inp, next) →
+                        (inp.now ≡ state.0.now) × (next ≤ length state.0.now) × (state.1 ≤ next))
+                    × (result ≡ Err tt → spec_decode_bytes (drop state.1 state.0.now) ≡ none)
+                    × ((inp : _) (next : ℕ) → result ≡ Ok (inp, next) →
+                        (bs : List ℕ) × (spec_decode_bytes (drop state.1 state.0.now) ≡ some (bs, drop next state.0.now))))
+        }
+    {
+        let inp = state.0;
+        let mut cur = state.1;
+        let Some(len) = read_varint(inp, &mut cur) else {
+            return Err(());
+        };
+        if len > inp.len() - cur {
+            return Err(());
+        }
+        Ok((inp, cur + len))
+    };
+    let res = (0..count).try_fold((input, pos), step);
+    match res {
+        Ok((_, end)) => Some(end),
+        Err(()) => None,
+    }
+}
+
+#[inline]
+pub fn search_entries<'a>(
+    input: &'a [u8],
+    pos: usize,
+    start: usize,
+    rem: usize,
+    target: &'a [u8],
+) -> Option<(usize, Option<usize>)>
+    requires valid_cursor { pos ≤ length input.now }
+    requires fits_idx { start + rem < 2 ^ usize_bits }
+    ensures no_overrun {
+        (end : ℕ) (found : Option ℕ) →
+            result ≡ Some (end, found) → end ≤ length input.now
+    }
+    ensures found_bound {
+        (end idx : ℕ) →
+            result ≡ Some (end, Some idx) → (start ≤ idx) × (idx < start + rem)
+    }
+    ensures search_none {
+        result ≡ None →
+        spec_decode_key_list_n rem (drop pos input.now) ≡ none
+    }
+    ensures search_some {
+        (end : ℕ) (found : Option ℕ) →
+            result ≡ Some (end, found) →
+            (xs : List (List ℕ))
+            × (spec_decode_key_list_n rem (drop pos input.now) ≡ some (xs, drop end input.now))
+            × (spec_find_lookup_go target.now start xs ≡
+                elim found [
+                    | none ↦ [ 1 ]
+                    | some idx ↦ 2 ∷ spec_encode_varint (idx + 1)
+                ])
+    }
+    spec { λ run. total (λ _ _ _ _ _ _. no_effects) requires run ensures }
+{
+    let step = |state: (&'a [u8], &'a [u8], usize), k: usize|
+        -> Result<(&'a [u8], &'a [u8], usize), Option<(usize, usize)>>
+        spec {
+            λ run. total (λ _ _ _. no_effects)
+                (λ _ state _. state.2 ≤ length state.0.now)
+                run
+                (λ _ state k result.
+                    ((inp : _) (tgt : _) (next : ℕ) → result ≡ Ok (inp, tgt, next) →
+                        (inp.now ≡ state.0.now) × (tgt.now ≡ state.1.now)
+                        × (next ≤ length state.0.now) × (state.2 ≤ next))
+                    × (result ≡ Err None → spec_decode_bytes (drop state.2 state.0.now) ≡ none)
+                    × ((inp : _) (tgt : _) (next : ℕ) → result ≡ Ok (inp, tgt, next) →
+                        (bs : List ℕ)
+                        × (spec_decode_bytes (drop state.2 state.0.now) ≡ some (bs, drop next state.0.now))
+                        × (bs ≢ state.1.now))
+                    × ((next mk : ℕ) → result ≡ Err (Some (next, mk)) →
+                        (mk ≡ k)
+                        × (next ≤ length state.0.now)
+                        × (spec_decode_bytes (drop state.2 state.0.now) ≡ some (state.1.now, drop next state.0.now))))
+        }
+    {
+        let inp = state.0;
+        let tgt = state.1;
+        let mut cur = state.2;
+        let Some(len) = read_varint(inp, &mut cur) else {
+            return Err(None);
+        };
+        if len > inp.len() - cur {
+            return Err(None);
+        }
+        if len == tgt.len() {
+            let (_, tail) = inp.split_at(cur);
+            if len == 0 || (inp[cur] == tgt[0] && tail.starts_with(tgt)) {
+                return Err(Some((cur + len, k)));
+            }
+        }
+        Ok((inp, tgt, cur + len))
+    };
+    let res = (0..rem).try_fold((input, target, pos), step);
+    match res {
+        Ok((_, _, end)) => Some((end, None)),
+        Err(None) => None,
+        Err(Some((after_pos, k))) => {
+            let Some(end) = skip_entries(input, after_pos, rem - (k + 1)) else {
+                return None;
+            };
+            Some((end, Some(start + k)))
+        }
+    }
+}

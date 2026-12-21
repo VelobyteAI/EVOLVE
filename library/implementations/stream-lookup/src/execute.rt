@@ -1,0 +1,53 @@
+use std::vec::Vec;
+use crate::lookup::{LookupOutcome, encode_lookup, read_varint, search_entries, skip_entries};
+
+ghost { from native.List use drop };
+ghost { from std.Option use none, some };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost {
+    from Rattle.cell.specs.Provider use
+        dec_archive as spec_dec_archive,
+        find_lookup_go as spec_find_lookup_go
+};
+
+const MAGIC_ARCHIVE: u8 = 0x41;
+
+pub fn run_lookup(input: &[u8], target: &[u8], start: usize) -> Vec<u8>
+    ensures {
+        result ≡ elim (spec_dec_archive input.now) [
+            | none ↦ [ 1 ]
+            | some members ↦ spec_find_lookup_go target.now start (drop start members)
+        ]
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 || input[0] != MAGIC_ARCHIVE {
+        return encode_lookup(LookupOutcome::NotFound);
+    }
+    let mut pos = 1usize;
+    let Some(count) = read_varint(input, &mut pos) else {
+        return encode_lookup(LookupOutcome::NotFound);
+    };
+    if count <= start || count > input.len() - pos {
+        return encode_lookup(LookupOutcome::NotFound);
+    }
+    let pos_at_start = if start == 0 {
+        pos
+    } else {
+        let Some(p) = skip_entries(input, pos, start) else {
+            return encode_lookup(LookupOutcome::NotFound);
+        };
+        p
+    };
+    let Some((end_pos, found)) = search_entries(input, pos_at_start, start, count - start, target) else {
+        return encode_lookup(LookupOutcome::NotFound);
+    };
+    if end_pos != input.len() {
+        return encode_lookup(LookupOutcome::NotFound);
+    }
+    match found {
+        None => encode_lookup(LookupOutcome::NotFound),
+        Some(idx) => encode_lookup(LookupOutcome::Found(idx)),
+    }
+}

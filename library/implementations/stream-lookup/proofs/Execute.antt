@@ -1,0 +1,434 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Execute ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use zero, suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    execute-run_lookup-returns-else-read_varint-goal,
+    execute-run_lookup-returns-else-search_entries-goal,
+    execute-run_lookup-returns-else-skip_entries-goal,
+    execute-run_lookup-returns-goal,
+    execute-run_lookup-returns-then-count-len-goal,
+    execute-run_lookup-returns-then-end_pos-len-goal
+from Rattle.cell.specs.CodecBridge use
+    dec_archive-eq,
+    dec_key_items-length-le,
+    dec_key_list-overlarge-fails,
+    decode_key_list-to-dec_key_list
+from Rattle.cell.specs.Model use Key, Library, Octets
+from Rattle.cell.specs.Provider use dec_archive, find_lookup_go
+from Rattle.cell.specs.Restore use decode_archive, decode_key_list, decode_key_list_n
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint, u64_limit_pow
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleChecker.Goals.EachItem {0} use EachItem
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use drop, drop-length, drop_left, get_elem?, length, length-append, length-drop
+from native.Nat use zero-add
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Rattle.cell.specs.Model.Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+dec_archive-of-slice : (xs : Key) →
+    EachItem ℕ (λ item. item < 2 ^ 8) xs →
+    length xs < U64_LIMIT →
+    dec_archive xs ≡ decode_archive xs
+dec_archive-of-slice xs items len_lt =
+    dec_archive-eq xs (octets-of-each_item xs items) len_lt
+
+decode_key_list_n-length : (n : ℕ) (xs : Key) (ms : Library) (tl : Key) →
+    decode_key_list_n n xs ≡ some (ms, tl) → length ms ≡ n
+unfolding decode_key_list_n
+decode_key_list_n-length zero xs ms tl h =
+    let eqp : ([], xs) ≡ (ms, tl) = some_inj.0 h in
+    ap (λ p. length p.0) (sym eqp)
+decode_key_list_n-length (suc n) xs ms tl h =
+    elim (Rattle.cell.specs.Restore.decode_bytes xs) as (λ o. Rattle.cell.specs.Restore.decode_bytes xs ≡ o → decode_key_list_n (suc n) xs ≡ some (ms, tl) → length ms ≡ suc n) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (decode_key_list_n n p.1) as (λ o2. decode_key_list_n n p.1 ≡ o2 → decode_key_list_n (suc n) xs ≡ some (ms, tl) → length ms ≡ suc n) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 h3.
+                let ih = decode_key_list_n-length n p.1 q.0 q.1 eq2 in
+                let eqp : (p.0 ∷ q.0, q.1) ≡ (ms, tl) = some_inj.0 (sym (grind only (eq, eq2)) ∙ h3) in
+                ap (λ r. length r.0) (sym eqp) ∙ ap suc ih
+          ] refl h2
+    ] refl h
+
+decode_key_list_n-split : (a b : ℕ) (xs : Key) →
+    decode_key_list_n (a + b) xs ≡
+    elim (decode_key_list_n a xs) [
+      | none ↦ none
+      | some p ↦ elim (decode_key_list_n b p.1) [
+          | none ↦ none
+          | some q ↦ some (p.0 ++ q.0, q.1)
+        ]
+    ]
+unfolding decode_key_list_n
+decode_key_list_n-split zero b xs =
+    ap (λ k. decode_key_list_n k xs) (zero-add b)
+    ∙ elim (decode_key_list_n b xs) as (λ o. o ≡ elim o [ none ↦ none | some q ↦ some ([] ++ q.0, q.1) ]) [
+      | none ↦ refl
+      | some q ↦ refl
+    ]
+decode_key_list_n-split (suc a) b xs =
+    elim (Rattle.cell.specs.Restore.decode_bytes xs) as (λ o. Rattle.cell.specs.Restore.decode_bytes xs ≡ o →
+        decode_key_list_n (suc a + b) xs ≡
+        elim (decode_key_list_n (suc a) xs) [
+          | none ↦ none
+          | some p ↦ elim (decode_key_list_n b p.1) [ none ↦ none | some q ↦ some (p.0 ++ q.0, q.1) ]
+        ]) [
+      | none ↦ λ eq. grind only eq
+      | some p ↦ λ eq.
+          let ih = decode_key_list_n-split a b p.1 in
+          grind only (eq, ih)
+    ] refl
+
+decode_key_list_n-length-le : (n : ℕ) (xs : Key) (ms : Library) (tl : Key) →
+    decode_key_list_n n xs ≡ some (ms, tl) → n ≤ length xs
+unfolding decode_key_list_n
+decode_key_list_n-length-le zero _ _ _ _ = omega
+decode_key_list_n-length-le (suc n) xs ms tl h =
+    elim (Rattle.cell.specs.Restore.decode_bytes xs) as (λ o. Rattle.cell.specs.Restore.decode_bytes xs ≡ o → decode_key_list_n (suc n) xs ≡ some (ms, tl) → suc n ≤ length xs) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (decode_key_list_n n p.1) as (λ o2. decode_key_list_n n p.1 ≡ o2 → decode_key_list_n (suc n) xs ≡ some (ms, tl) → suc n ≤ length xs) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 _.
+                let step_lt : length p.1 < length xs = Rattle.cell.specs.CodecBridge.decode_bytes-length-lt xs p.0 p.1 eq in
+                let ih : n ≤ length p.1 = decode_key_list_n-length-le n p.1 q.0 q.1 eq2 in
+                omega only (step_lt, ih)
+          ] refl h2
+    ] refl h
+
+decode_key_list_n-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → decode_key_list_n n xs ≡ none
+decode_key_list_n-overlong n xs lt =
+    elim (decode_key_list_n n xs) as (λ o. decode_key_list_n n xs ≡ o → decode_key_list_n n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq. absurd (omega only (lt, decode_key_list_n-length-le n xs p.0 p.1 eq))
+    ] refl
+
+nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+archive-none-of-kl-none : (xs : Key) →
+    get_elem? xs 0 ≡ some 65 →
+    decode_key_list (drop 1 xs) ≡ none →
+    decode_archive xs ≡ none
+unfolding decode_archive
+archive-none-of-kl-none xs at65 kl_none =
+    ap decode_archive (drop_next xs 0 at65) ∙ grind only kl_none
+
+archive-none-of-kl-tail : (xs : Key) (pos_end : ℕ) (members : Library) →
+    get_elem? xs 0 ≡ some 65 →
+    pos_end ≤ length xs →
+    pos_end ≢ length xs →
+    decode_key_list (drop 1 xs) ≡ some (members, drop pos_end xs) →
+    decode_archive xs ≡ none
+unfolding decode_archive
+archive-none-of-kl-tail xs pos_end members at65 le ne dec-kl =
+    let rem-pos : 0 < length (drop pos_end xs) = omega only (le, ne, length-drop pos_end xs) in
+    let parts = nonempty-of-pos-len (drop pos_end xs) rem-pos in
+    let dec-cons : decode_key_list (drop 1 xs) ≡ some (members, parts.0 ∷ parts.1) =
+        subst (λ r. decode_key_list (drop 1 xs) ≡ some (members, r)) parts.2 dec-kl in
+    ap decode_archive (drop_next xs 0 at65) ∙ grind only dec-cons
+
+archive-some-of-kl-nil : (xs : Key) (pos_end : ℕ) (members : Library) →
+    get_elem? xs 0 ≡ some 65 →
+    pos_end ≡ length xs →
+    decode_key_list (drop 1 xs) ≡ some (members, drop pos_end xs) →
+    decode_archive xs ≡ some members
+unfolding decode_archive
+archive-some-of-kl-nil xs pos_end members at65 peq dec-kl =
+    let rem-nil : drop pos_end xs ≡ [] = ap (λ k. drop k xs) peq ∙ drop-length xs in
+    let dec-nil : decode_key_list (drop 1 xs) ≡ some (members, []) =
+        subst (λ r. decode_key_list (drop 1 xs) ≡ some (members, r)) rem-nil dec-kl in
+    ap decode_archive (drop_next xs 0 at65) ∙ grind only dec-nil
+
+pub execute-run_lookup-returns-else-read_varint {𝓁} :
+    execute-run_lookup-returns-else-read_varint-goal {𝓁}
+execute-run_lookup-returns-else-read_varint known =
+    let at65 : get_elem? known.args.input.now 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let dv_none : decode_varint (drop 1 known.args.input.now) ≡ none =
+        known.read_varint-count.ensures.decode_none.0 known.in-None.is in
+    let kl_none : decode_key_list (drop 1 known.args.input.now) ≡ none =
+        unfold decode_key_list in grind only dv_none in
+    let da_none : decode_archive known.args.input.now ≡ none =
+        archive-none-of-kl-none known.args.input.now at65 kl_none in
+    let dec_p : dec_archive known.args.input.now ≡ none =
+        dec_archive-of-slice known.args.input.now known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) ∙ da_none in
+    known.encode_lookup-else-read_varint.ensures.not_found refl ∙ sym (grind only dec_p)
+
+pub execute-run_lookup-returns-then-count-len {𝓁} :
+    execute-run_lookup-returns-then-count-len-goal {𝓁}
+execute-run_lookup-returns-then-count-len known =
+    let inp = known.args.input.now in
+    let at65 : get_elem? inp 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let dec_p : dec_archive inp ≡ decode_archive inp =
+        dec_archive-of-slice inp known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) in
+    let out_eq : known.encode_lookup-then-count-len.result ≡ [ 1 ] =
+        known.encode_lookup-then-count-len.ensures.not_found refl in
+    elim known.after-if-count-start-2.branch [
+      | inl way ↦
+          let spec_eq : elim (decode_archive inp) [
+                  | none ↦ [ 1 ]
+                  | some members ↦ find_lookup_go known.args.target.now known.args.start (drop known.args.start members)
+              ] ≡ [ 1 ] =
+              elim (decode_archive inp) as (λ o. decode_archive inp ≡ o → elim o [ none ↦ [ 1 ] | some members ↦ find_lookup_go known.args.target.now known.args.start (drop known.args.start members) ] ≡ [ 1 ]) [
+                | none ↦ λ _. refl
+                | some members ↦ λ h.
+                    let dv_some : decode_varint (drop 1 inp) ≡ some (known.in-Some.field-0, drop known.borrow-read_varint.new inp) =
+                        (known.read_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+                    let h_kl : decode_archive inp ≡ some members = h in
+                    let kl_eq : decode_key_list (drop 1 inp) ≡ some (members, []) =
+                        unfold decode_archive in
+                        elim (decode_key_list (drop 1 inp)) as (λ o. decode_key_list (drop 1 inp) ≡ o → decode_archive (65 ∷ drop 1 inp) ≡ some members → o ≡ some (members, [])) [
+                          | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+                          | some (ms, []) ↦ λ eq h2.
+                              let meq : ms ≡ members = some_inj.0 (sym (grind only eq) ∙ h2) in
+                              ap (λ m. some (m, [])) meq
+                          | some (_, _ ∷ _) ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+                        ] refl (subst (λ x. decode_archive x ≡ some members) (drop_next inp 0 at65) h_kl) in
+                    let dkn : decode_key_list_n known.in-Some.field-0 (drop known.borrow-read_varint.new inp) ≡ some (members, []) =
+                        unfold decode_key_list in sym (grind only dv_some) ∙ kl_eq in
+                    let mlen : length members ≡ known.in-Some.field-0 =
+                        decode_key_list_n-length known.in-Some.field-0 (drop known.borrow-read_varint.new inp) members [] dkn in
+                    let drop_nil : drop known.args.start members ≡ [] =
+                        (native.List.length-eq-zero_iff (drop known.args.start members)).0
+                            (omega only (mlen, way.if-count-start.is, native.List.length-drop known.args.start members)) in
+                    ap (find_lookup_go known.args.target.now known.args.start) drop_nil
+              ] refl in
+          out_eq ∙ sym (grind only (dec_p, spec_eq))
+      | inr way ↦
+          let dv_some : decode_varint (drop 1 inp) ≡ some (known.in-Some.field-0, drop known.borrow-read_varint.new inp) =
+              (known.read_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+          let lt_tail : length (drop known.borrow-read_varint.new inp) < known.in-Some.field-0 =
+              omega only (way.if-count-len.is, way.len-else-count-start.ensures.value,
+                  known.read_varint-count.ensures.no_overrun, length-drop known.borrow-read_varint.new inp) in
+          let dkn_none : decode_key_list_n known.in-Some.field-0 (drop known.borrow-read_varint.new inp) ≡ none =
+              decode_key_list_n-overlong known.in-Some.field-0 (drop known.borrow-read_varint.new inp) lt_tail in
+          let kl_none : decode_key_list (drop 1 inp) ≡ none =
+              unfold decode_key_list in grind only (dv_some, dkn_none) in
+          let da_none : decode_archive inp ≡ none = archive-none-of-kl-none inp at65 kl_none in
+          out_eq ∙ sym (grind only (dec_p, da_none))
+    ]
+
+pub execute-run_lookup-returns-else-skip_entries {𝓁} :
+    execute-run_lookup-returns-else-skip_entries-goal {𝓁}
+execute-run_lookup-returns-else-skip_entries known =
+    let inp = known.args.input.now in
+    let count = known.in-Some.field-0 in
+    let pos0 = known.borrow-read_varint.new in
+    let at65 : get_elem? inp 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let dec_p : dec_archive inp ≡ decode_archive inp =
+        dec_archive-of-slice inp known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) in
+    let dv_some : decode_varint (drop 1 inp) ≡ some (count, drop pos0 inp) =
+        (known.read_varint-count.ensures.decode_some count).0 known.in-Some.is in
+    let s_none : decode_key_list_n known.args.start (drop pos0 inp) ≡ none =
+        known.skip_entries-p.ensures.skip_none known.in-None-skip_entries.is in
+    let c_split : count ≡ known.args.start + (count - known.args.start) =
+        omega only known.if-count-start.is in
+    let dkn_none : decode_key_list_n count (drop pos0 inp) ≡ none =
+        ap (λ k. decode_key_list_n k (drop pos0 inp)) c_split
+        ∙ decode_key_list_n-split known.args.start (count - known.args.start) (drop pos0 inp)
+        ∙ grind only s_none in
+    let kl_none : decode_key_list (drop 1 inp) ≡ none =
+        unfold decode_key_list in grind only (dv_some, dkn_none) in
+    let da_none : decode_archive inp ≡ none = archive-none-of-kl-none inp at65 kl_none in
+    known.encode_lookup-else-skip_entries.ensures.not_found refl ∙ sym (grind only (dec_p, da_none))
+
+kl-of-split : (inp : Key) (pos0 start count pos_at_start end_pos : ℕ) (xs : Library) →
+    decode_varint (drop 1 inp) ≡ some (count, drop pos0 inp) →
+    start ≤ count →
+    ((start ≡ 0) → pos_at_start ≡ pos0) →
+    ((start ≢ 0) → (prefix : Library) × (decode_key_list_n start (drop pos0 inp) ≡ some (prefix, drop pos_at_start inp))) →
+    decode_key_list_n (count - start) (drop pos_at_start inp) ≡ some (xs, drop end_pos inp) →
+    (all_xs : Library)
+    × (decode_key_list (drop 1 inp) ≡ some (all_xs, drop end_pos inp))
+    × (drop start all_xs ≡ xs)
+kl-of-split inp pos0 zero count pos_at_start end_pos xs dv _ z_eq _ dkn_rem =
+    let p_eq : pos_at_start ≡ pos0 = z_eq refl in
+    let dkn_all : decode_key_list_n count (drop pos0 inp) ≡ some (xs, drop end_pos inp) =
+        subst (λ p. decode_key_list_n count (drop p inp) ≡ some (xs, drop end_pos inp)) p_eq
+            (subst (λ k. decode_key_list_n k (drop pos_at_start inp) ≡ some (xs, drop end_pos inp)) omega dkn_rem) in
+    let kl_some : decode_key_list (drop 1 inp) ≡ some (xs, drop end_pos inp) =
+        unfold decode_key_list in grind only (dv, dkn_all) in
+    (xs, kl_some, refl)
+kl-of-split inp pos0 (suc s) count pos_at_start end_pos xs dv le _ nz_eq dkn_rem =
+    let pr = nz_eq (λ bad. omega only bad) in
+    let c_split : count ≡ suc s + (count - suc s) = omega only le in
+    let dkn_all : decode_key_list_n count (drop pos0 inp) ≡ some (pr.0 ++ xs, drop end_pos inp) =
+        ap (λ k. decode_key_list_n k (drop pos0 inp)) c_split
+        ∙ decode_key_list_n-split (suc s) (count - suc s) (drop pos0 inp)
+        ∙ grind only (pr.1, dkn_rem) in
+    let kl_some : decode_key_list (drop 1 inp) ≡ some (pr.0 ++ xs, drop end_pos inp) =
+        unfold decode_key_list in grind only (dv, dkn_all) in
+    let plen : length pr.0 ≡ suc s = decode_key_list_n-length (suc s) (drop pos0 inp) pr.0 (drop pos_at_start inp) pr.1 in
+    let drop_eq : drop (suc s) (pr.0 ++ xs) ≡ xs =
+        ap (λ k. drop k (pr.0 ++ xs)) (sym plen) ∙ drop_left pr.0 xs in
+    (pr.0 ++ xs, kl_some, drop_eq)
+
+kl-none-of-rem-none : (inp : Key) (pos0 start count pos_at_start : ℕ) →
+    decode_varint (drop 1 inp) ≡ some (count, drop pos0 inp) →
+    start ≤ count →
+    ((start ≡ 0) → pos_at_start ≡ pos0) →
+    ((start ≢ 0) → (prefix : Library) × (decode_key_list_n start (drop pos0 inp) ≡ some (prefix, drop pos_at_start inp))) →
+    decode_key_list_n (count - start) (drop pos_at_start inp) ≡ none →
+    decode_key_list (drop 1 inp) ≡ none
+kl-none-of-rem-none inp pos0 zero count pos_at_start dv _ z_eq _ rem_none =
+    let p_eq : pos_at_start ≡ pos0 = z_eq refl in
+    let dkn_none : decode_key_list_n count (drop pos0 inp) ≡ none =
+        subst (λ p. decode_key_list_n count (drop p inp) ≡ none) p_eq
+            (subst (λ k. decode_key_list_n k (drop pos_at_start inp) ≡ none) omega rem_none) in
+    unfold decode_key_list in grind only (dv, dkn_none)
+kl-none-of-rem-none inp pos0 (suc s) count pos_at_start dv le _ nz_eq rem_none =
+    let pr = nz_eq (λ bad. omega only bad) in
+    let c_split : count ≡ suc s + (count - suc s) = omega only le in
+    let dkn_none : decode_key_list_n count (drop pos0 inp) ≡ none =
+        ap (λ k. decode_key_list_n k (drop pos0 inp)) c_split
+        ∙ decode_key_list_n-split (suc s) (count - suc s) (drop pos0 inp)
+        ∙ grind only (pr.1, rem_none) in
+    unfold decode_key_list in grind only (dv, dkn_none)
+
+pub execute-run_lookup-returns-else-search_entries {𝓁} :
+    execute-run_lookup-returns-else-search_entries-goal {𝓁}
+execute-run_lookup-returns-else-search_entries known =
+    let inp = known.args.input.now in
+    let count = known.in-Some.field-0 in
+    let pos0 = known.borrow-read_varint.new in
+    let at65 : get_elem? inp 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let dec_p : dec_archive inp ≡ decode_archive inp =
+        dec_archive-of-slice inp known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) in
+    let dv_some : decode_varint (drop 1 inp) ≡ some (count, drop pos0 inp) =
+        (known.read_varint-count.ensures.decode_some count).0 known.in-Some.is in
+    let rem_none : decode_key_list_n (count - known.args.start) (drop known.if-start-eq0.pos_at_start inp) ≡ none =
+        known.search_entries-end_pos.ensures.search_none known.in-None-search_entries.is in
+    let kl_none : decode_key_list (drop 1 inp) ≡ none =
+        kl-none-of-rem-none inp pos0 known.args.start count known.if-start-eq0.pos_at_start dv_some
+            (omega only known.if-count-start.is)
+            (λ z. elim known.if-start-eq0.branch [ | inl w ↦ w.pos_at_start-is | inr w ↦ absurd (w.if-start-eq0.is z) ])
+            (λ nz. elim known.if-start-eq0.branch [
+              | inl w ↦ absurd (nz w.if-start-eq0.is)
+              | inr w ↦
+                  let sk = w.skip_entries-p.ensures.skip_some w.in-Some-skip_entries.field-0 w.in-Some-skip_entries.is in
+                  (sk.0, subst (λ k. decode_key_list_n known.args.start (drop pos0 inp) ≡ some (sk.0, drop k inp)) (sym w.pos_at_start-is) sk.1)
+            ])
+            rem_none in
+    let da_none : decode_archive inp ≡ none = archive-none-of-kl-none inp at65 kl_none in
+    known.encode_lookup-else-search_entries.ensures.not_found refl ∙ sym (grind only (dec_p, da_none))
+
+pub execute-run_lookup-returns-then-end_pos-len {𝓁} :
+    execute-run_lookup-returns-then-end_pos-len-goal {𝓁}
+execute-run_lookup-returns-then-end_pos-len known =
+    let inp = known.args.input.now in
+    let count = known.in-Some.field-0 in
+    let pos0 = known.borrow-read_varint.new in
+    let end_pos = known.in-Some-search_entries.field-0.0 in
+    let found = known.in-Some-search_entries.field-0.1 in
+    let at65 : get_elem? inp 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let dec_p : dec_archive inp ≡ decode_archive inp =
+        dec_archive-of-slice inp known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) in
+    let dv_some : decode_varint (drop 1 inp) ≡ some (count, drop pos0 inp) =
+        (known.read_varint-count.ensures.decode_some count).0 known.in-Some.is in
+    let sr = known.search_entries-end_pos.ensures.search_some end_pos found known.in-Some-search_entries.is in
+    let end_le : end_pos ≤ length inp =
+        known.search_entries-end_pos.ensures.no_overrun end_pos found known.in-Some-search_entries.is in
+    let end_ne : end_pos ≢ length inp =
+        λ eq. known.if-end_pos-len.is (eq ∙ sym known.len-2.ensures.value) in
+    let split = kl-of-split inp pos0 known.args.start count known.if-start-eq0.pos_at_start end_pos sr.0 dv_some
+        (omega only known.if-count-start.is)
+        (λ z. elim known.if-start-eq0.branch [ | inl w ↦ w.pos_at_start-is | inr w ↦ absurd (w.if-start-eq0.is z) ])
+        (λ nz. elim known.if-start-eq0.branch [
+          | inl w ↦ absurd (nz w.if-start-eq0.is)
+          | inr w ↦
+              let sk = w.skip_entries-p.ensures.skip_some w.in-Some-skip_entries.field-0 w.in-Some-skip_entries.is in
+              (sk.0, subst (λ k. decode_key_list_n known.args.start (drop pos0 inp) ≡ some (sk.0, drop k inp)) (sym w.pos_at_start-is) sk.1)
+        ])
+        sr.1 in
+    let da_none : decode_archive inp ≡ none =
+        archive-none-of-kl-tail inp end_pos split.0 at65 end_le end_ne split.1 in
+    known.encode_lookup-then-end_pos-len.ensures.not_found refl ∙ sym (grind only (dec_p, da_none))
+
+pub execute-run_lookup-returns {𝓁} :
+    execute-run_lookup-returns-goal {𝓁}
+execute-run_lookup-returns known =
+    let inp = known.args.input.now in
+    let count = known.in-Some.field-0 in
+    let pos0 = known.borrow-read_varint.new in
+    let end_pos = known.in-Some-search_entries.field-0.0 in
+    let found = known.in-Some-search_entries.field-0.1 in
+    let at65 : get_elem? inp 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let dec_p : dec_archive inp ≡ decode_archive inp =
+        dec_archive-of-slice inp known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) in
+    let dv_some : decode_varint (drop 1 inp) ≡ some (count, drop pos0 inp) =
+        (known.read_varint-count.ensures.decode_some count).0 known.in-Some.is in
+    let sr = known.search_entries-end_pos.ensures.search_some end_pos found known.in-Some-search_entries.is in
+    let end_eq : end_pos ≡ length inp = known.if-end_pos-len.is ∙ known.len-2.ensures.value in
+    let split = kl-of-split inp pos0 known.args.start count known.if-start-eq0.pos_at_start end_pos sr.0 dv_some
+        (omega only known.if-count-start.is)
+        (λ z. elim known.if-start-eq0.branch [ | inl w ↦ w.pos_at_start-is | inr w ↦ absurd (w.if-start-eq0.is z) ])
+        (λ nz. elim known.if-start-eq0.branch [
+          | inl w ↦ absurd (nz w.if-start-eq0.is)
+          | inr w ↦
+              let sk = w.skip_entries-p.ensures.skip_some w.in-Some-skip_entries.field-0 w.in-Some-skip_entries.is in
+              (sk.0, subst (λ k. decode_key_list_n known.args.start (drop pos0 inp) ≡ some (sk.0, drop k inp)) (sym w.pos_at_start-is) sk.1)
+        ])
+        sr.1 in
+    let da_some : decode_archive inp ≡ some split.0 =
+        archive-some-of-kl-nil inp end_pos split.0 at65 end_eq split.1 in
+    let dec_some : dec_archive inp ≡ some split.0 = dec_p ∙ da_some in
+    let out_eq : known.match-found.value ≡
+        elim found [ | none ↦ [ 1 ] | some idx ↦ 2 ∷ Rattle.cell.specs.Unsigned.encode_varint (idx + 1) ] =
+        elim known.match-found.branch [
+          | inl w ↦
+              subst (λ f. known.match-found.value ≡ elim f [ none ↦ [ 1 ] | some idx ↦ 2 ∷ Rattle.cell.specs.Unsigned.encode_varint (idx + 1) ])
+                  (sym w.in-None-found.is) (w.value-is ∙ w.encode_lookup-in-None.ensures.not_found refl)
+          | inr w ↦
+              subst (λ f. known.match-found.value ≡ elim f [ none ↦ [ 1 ] | some idx ↦ 2 ∷ Rattle.cell.specs.Unsigned.encode_varint (idx + 1) ])
+                  (sym w.in-Some-found.is) (w.value-is ∙ w.encode_lookup-in-Some.ensures.found_exact w.in-Some-found.field-0 refl)
+        ] in
+    out_eq
+    ∙ sym sr.2
+    ∙ ap (find_lookup_go known.args.target.now known.args.start) (sym split.2)
+    ∙ sym (grind only dec_some)
