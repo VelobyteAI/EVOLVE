@@ -169,3 +169,22 @@ pub fn copy_terms(terms: &[Term]) -> Vec<Term>
     }
     copy
 }
+
+pub fn has_name(names: &[Vec<u8>], name: &Vec<u8>) -> bool
+    ensures { result ≡ twin.has_name names.now name.now }
+{
+    match names {
+        [] => false,
+        [first, rest @ ..] => same_name(first, name) || has_name(rest, name),
+    }
+}
+
+pub fn mentions(term: &Term, names: &[Vec<u8>]) -> bool
+    ensures { result ≡ twin.mentions term.now names.now }
+{
+    match term {
+        Term::Var(name) => has_name(names, name),
+        Term::App(f, a) => mentions(f, names) || mentions(a, names),
+        _ => false,
+    }
+}

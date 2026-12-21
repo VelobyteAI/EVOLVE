@@ -1,8 +1,8 @@
 from Rattle.evolve.specs.Sites use part, walk
 from Rattle.evolve.specs.Solve use bump, judge
-from Rattle.evolve.specs.Terms use fill, replace
+from Rattle.evolve.specs.Terms use fill, mentions, replace
 from Rattle.evolve.specs.Wires use fit_in
-from Rattle.evolve.types use App, Hole, Impl, Know, Need, Num, Offer, Op, Setting, Sym, Term, Var
+from Rattle.evolve.types use App, Hole, Impl, Know, Need, Num, Offer, Op, Setting, Sym, Term, Var, Waiting
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, true, ℕ, ◌++◌, ◌∷◌
 
 abbrev pub arguments : Term → List Term
@@ -18,12 +18,17 @@ weigh setting [] s = []
 weigh setting (premise ∷ later) s =
     record {
       atom = replace setting.flat (fill s premise);
-      verdict = judge setting.depth setting.knows setting.facts (replace setting.flat (fill s premise));
+      verdict =
+          cond (mentions (replace setting.flat (fill s premise)) setting.free) Waiting
+            (judge setting.depth setting.knows setting.facts (replace setting.flat (fill s premise)));
     }
       ∷ weigh setting later s
 
 abbrev pub is_hole : Term → Bool
 is_hole term = elim term [ Hole _ ↦ true | other ↦ false ]
+
+abbrev pub is_var : Term → Bool
+is_var term = elim term [ Var _ ↦ true | other ↦ false ]
 
 abbrev pub anchored :
     Setting → ℕ → List ℕ → Term → ℕ → List ℕ → List Term → ℕ → ℕ → Term → List Offer
@@ -72,7 +77,8 @@ at_site setting wire term path =
     elim (part term path) [
       | None ↦ []
       | Some subject ↦
-          by_knows setting wire path subject setting.knows ++ by_impls setting wire path subject setting.impls
+          by_knows setting wire path subject setting.knows
+            ++ cond (is_var subject) [] (by_impls setting wire path subject setting.impls)
     ]
 
 abbrev pub over_paths : Setting → ℕ → Term → List (List ℕ) → List Offer

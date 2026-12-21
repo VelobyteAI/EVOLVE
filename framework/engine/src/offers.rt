@@ -1,8 +1,8 @@
 use crate::sites::{part, walk};
 use crate::solve::judge;
-use crate::terms::{fill, replace};
+use crate::terms::{fill, mentions, replace};
 use crate::wires::fit_in;
-use crate::{Know, Need, Offer, Setting, Term};
+use crate::{Know, Need, Offer, Setting, Term, Verdict};
 
 ghost { use Rattle.evolve.specs.Offers as twin };
 
@@ -26,7 +26,11 @@ pub fn weigh(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)])
     let mut needs = Vec::new();
     for premise in premises {
         let atom = replace(&setting.flat, &fill(bindings, premise));
-        let verdict = judge(setting.depth, &setting.knows, &setting.facts, &atom);
+        let verdict = if mentions(&atom, &setting.free) {
+            Verdict::Waiting
+        } else {
+            judge(setting.depth, &setting.knows, &setting.facts, &atom)
+        };
         needs.push(Need { atom, verdict });
     }
     needs
@@ -37,6 +41,15 @@ fn is_hole(term: &Term) -> bool
 {
     match term {
         Term::Hole(_) => true,
+        _ => false,
+    }
+}
+
+fn is_var(term: &Term) -> bool
+    ensures { result ≡ twin.is_var term.now }
+{
+    match term {
+        Term::Var(_) => true,
         _ => false,
     }
 }
@@ -162,8 +175,10 @@ fn at_site(setting: &Setting, wire: u64, term: &Term, path: &Vec<u8>) -> Vec<Off
         None => Vec::new(),
         Some(subject) => {
             let mut found = by_knows(setting, wire, path, &subject);
-            let mut more = by_impls(setting, wire, path, &subject);
-            found.append(&mut more);
+            if !is_var(&subject) {
+                let mut more = by_impls(setting, wire, path, &subject);
+                found.append(&mut more);
+            }
             found
         }
     }

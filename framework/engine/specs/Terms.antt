@@ -1,7 +1,7 @@
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.evolve.types use App, Hole, Num, Op, Sym, Term, Var
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
 
 abbrev pub same_name : List ℕ → List ℕ → Bool
 same_name a b = list_eq eqb a b
@@ -51,3 +51,15 @@ fit (Sym x) t s = elim t [ Sym y ↦ cond (same_name x y) (Some s) None | other 
 fit (Op code) t s = elim t [ Op other ↦ cond (eqb code other) (Some s) None | unlike ↦ None ]
 fit (App f a) t s =
     elim t [ App g b ↦ elim (fit f g s) [ None ↦ None | Some grown ↦ fit a b grown ] | other ↦ None ]
+
+abbrev pub has_name : List (List ℕ) → List ℕ → Bool
+has_name [] name = false
+has_name (first ∷ rest) name = same_name first name || has_name rest name
+
+abbrev pub mentions : Term → List (List ℕ) → Bool
+mentions (Hole _) names = false
+mentions (Var name) names = has_name names name
+mentions (Num _) names = false
+mentions (Sym _) names = false
+mentions (Op _) names = false
+mentions (App f a) names = mentions f names || mentions a names
