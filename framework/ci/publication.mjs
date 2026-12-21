@@ -218,12 +218,26 @@ export async function revalidate(policy, ticket, api, target) {
   }), "Required checks did not run successfully on the reviewed runner");
 }
 
+export function decision(ticket, change, files, verification, started, ended) {
+  const receipt = {
+    ticket, parent: ticket.base, tree: change.target, files, changes: change.changes,
+    prior: verification.base, candidate: verification.candidate, proof: verification.proof,
+    installation: verification.state.version, worker: verification.state.engine,
+    artifacts: identity(verification.receipt), evidence: identity(verification),
+    benchmarks: verification.measurements.map(benchmark),
+    started, ended,
+  };
+  return { ...receipt, verification: identity(receipt) };
+}
+
 export async function publish(policy, ticket, receipt, api, now = Date.now) {
+  const { verification, ...body } = receipt;
   requireThat(
-    receipt.verification === identity(ticket) &&
+    verification === identity(body) && identity(receipt.ticket) === identity(ticket) &&
       receipt.parent === ticket.base &&
       oid(receipt.tree) &&
-      [receipt.evidence, receipt.files, receipt.changes].every((value) =>
+      [receipt.evidence, receipt.files, receipt.changes, receipt.prior, receipt.candidate,
+        receipt.proof, receipt.installation, receipt.worker, receipt.artifacts].every((value) =>
         typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) &&
       Number.isSafeInteger(receipt.started) && Number.isSafeInteger(receipt.ended) &&
       receipt.started >= ticket.start &&
@@ -289,17 +303,7 @@ async function main() {
     const proposal = join(dir, "candidate");
     const files = stage(".", change, proposal);
     const verification = sandbox(proposal, dir, ticket.expires);
-    return {
-      verification: identity(ticket),
-      parent: ticket.base,
-      tree: change.target,
-      files,
-      changes: change.changes,
-      evidence: identity(verification),
-      benchmarks: verification.measurements.map(benchmark),
-      started,
-      ended: Date.now(),
-    };
+    return decision(ticket, change, files, verification, started, Date.now());
   });
   budget(ticket, receipt.ended);
   output("decision", Buffer.from(JSON.stringify(receipt)).toString("base64url"));

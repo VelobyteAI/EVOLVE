@@ -1,7 +1,9 @@
+import { join } from "node:path";
 import { collect, id, installed, invoke, requireThat, workspace } from "./package.mjs";
 import { identity, temporary, tree } from "./artifacts.mjs";
 import { open } from "./engine.mjs";
 import { measure, objective, result } from "./measure.mjs";
+import { saveTheory } from "./theory.mjs";
 
 const approvals = new WeakMap();
 
@@ -63,7 +65,7 @@ ${checks.join("\n\n")}`,
   return invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], work.root);
 }
 
-export function verify(folder, base = []) {
+export function verify(folder, base = [], dest) {
   const roots = [installed("library"), ...base];
   const existing = collect(roots);
   const added = collect([folder]);
@@ -79,33 +81,29 @@ export function verify(folder, base = []) {
       "The proposed implementation is the unchanged baseline");
     return { name, profile };
   });
-  const proof = temporary((dir) => {
+  return temporary((dir) => {
     const work = workspace(dir, merged);
     obligations(work, added.names);
-    return identity(tree(work.root));
+    const proof = identity(tree(join(work.root, "src")));
+    const engine = open({ extra: [...base, folder] });
+    const measurements = [];
+    for (const { name, profile } of workloads) {
+      const samples = measure(engine, name, profile);
+      const report = temporary((dir) => result(workspace(dir, merged), profile, samples));
+      requireThat(report.passed, "No gain on the protected workload: " + JSON.stringify(report));
+      measurements.push(report);
+    }
+    const current = collect([...roots, folder]);
+    requireThat(identity(merged.files) === identity(current.files), "Submission changed");
+    const subject = { base: identity(existing.files), candidate: identity(merged.files), added: added.names };
+    const approved = {
+      ...subject, proof, state: engine.state, receipt: engine.index.receipt, measurements,
+    };
+    if (dest) approved.theory = saveTheory(work, dest, engine.state, subject, "Admission");
+    approvals.set(approved, {
+      digest: identity(approved),
+      payload: { packages: added.files, subject: identity(added.files) },
+    });
+    return approved;
   });
-  const engine = open({ extra: [...base, folder] });
-  const measurements = [];
-  for (const { name, profile } of workloads) {
-    const samples = measure(engine, name, profile);
-    const report = temporary((dir) => result(workspace(dir, merged), profile, samples));
-    requireThat(report.passed, "No gain on the protected workload: " + JSON.stringify(report));
-    measurements.push(report);
-  }
-  const current = collect([...roots, folder]);
-  requireThat(identity(merged.files) === identity(current.files), "Submission changed");
-  const approved = {
-    base: identity(existing.files),
-    candidate: identity(merged.files),
-    proof,
-    added: added.names,
-    state: engine.state,
-    receipt: engine.index.receipt,
-    measurements,
-  };
-  approvals.set(approved, {
-    digest: identity(approved),
-    payload: { packages: added.files, subject: identity(added.files) },
-  });
-  return approved;
 }

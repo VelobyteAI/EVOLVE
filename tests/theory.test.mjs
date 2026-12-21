@@ -106,8 +106,12 @@ test("growing the vocabulary preserves previous higher-order questions and reope
   const operations = "examples/classes/operations";
   const lemmas = "examples/classes/lemmas";
   const ask = JSON.parse(text("examples/classes/scope.json"));
-  const initial = verify(scope);
+  const evidence = join(mkdtempSync(join(tmpdir(), "admitted-")), "proof");
+  const initial = verify(scope, [], evidence);
   assert.match(initial.proof, /^[0-9a-f]{64}$/);
+  assert.equal(initial.theory.source, initial.proof);
+  assert.match(text(join(evidence, "src/evolve/specs/Admission.antt")), /pub preserves/);
+  invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], evidence);
   const prior = open({ extra: [scope] }).derive(ask);
   assert.deepEqual(prior.goals.map((g) => [g.established, g.refuted]), [[true, false], [false, true]]);
   const program = JSON.parse(text("examples/classes/program.json"));

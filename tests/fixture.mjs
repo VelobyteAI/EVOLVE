@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { identity } from "../framework/host/artifacts.mjs";
-import { identify, publish } from "../framework/ci/publication.mjs";
+import { decision, identify, publish } from "../framework/ci/publication.mjs";
 import { text } from "../framework/host/package.mjs";
 
 const policy = JSON.parse(text("framework/ci/policy.json"));
@@ -79,17 +78,10 @@ export function fixture({
     },
   }));
   const ticket = identify(policy, env, event);
-  const receipt = {
-    verification: identity(ticket),
-    parent: base,
-    benchmarks: [],
-    tree,
-    evidence: "e".repeat(64),
-    files: "f".repeat(64),
-    changes: "a".repeat(64),
-    started: start + 500,
-    ended: start + 3000,
-  };
+  const receipt = decision(structuredClone(ticket), { target: tree, changes: "a".repeat(64) }, "f".repeat(64), {
+    base: "b".repeat(64), candidate: "c".repeat(64), proof: "e".repeat(64),
+    state: { version: "d".repeat(64), engine: "3".repeat(64) }, receipt: {}, measurements: [],
+  }, start + 500, start + 3000);
   const branch = { sha: base };
   const merged = { sha: final, commit: { tree: { sha: tree } }, parents: [{ sha: base }] };
   const candidate = { sha: head, commit: { tree: { sha: tree } } };

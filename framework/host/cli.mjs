@@ -25,17 +25,23 @@ function main() {
   });
   const [command, file] = positionals;
   if (values.help || !command) {
-    console.log(
-      "Usage: evolve check | list | verify PACKAGE_DIR | outline|patterns|orders|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore|resume DIR --digest SHA256",
-    );
-    console.log("       evolve link GRAPH.json --client CRATE --to DIR");
-    console.log("       evolve history");
-    console.log("       evolve configurations GRAPH.json");
-    console.log("       evolve show PACKAGE_NAME [--library DIR]");
-    console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
-    console.log(
-      "Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --boundary FILE.antt, --where FILE.antt",
-    );
+    console.log(`EVOLVE   A proof library for Rattle
+
+  evolve check | list | history
+  evolve show NAME
+  evolve verify PACKAGE_DIR [--to PROOF_DIR]
+  evolve derive QUESTION.json [--to PROOF_DIR]
+  evolve query|patterns|outline|possible GRAPH.json
+  evolve configurations|orders|diagnose|plan|pin GRAPH.json
+  evolve space GRAPH.json --to PROOF_DIR
+  evolve build|run GRAPH.json [--client CRATE]
+  evolve link GRAPH.json --client CRATE --to DIR
+  evolve pack GRAPH.json [--client CRATE] --to DIR
+  evolve restore|resume DIR --digest SHA256 [--grants FILE]
+
+Add --library DIR for each source root. Select a worker with --index STEPS.json.
+Supply --grants FILE for current authority. For a graph you can also specify
+--boundary FILE.antt and --where FILE.antt. See docs/use.md for examples.`);
     return;
   }
   const questions = ["configurations", "outline", "patterns", "orders", "query", "possible", "diagnose", "plan"];
@@ -55,7 +61,7 @@ function main() {
     where: graphCommands,
     index: ["check", "list", "derive", ...graphCommands],
     client: ["link", "run", "build", "pack"],
-    to: ["pack", "link", "derive", "space"],
+    to: ["pack", "link", "derive", "space", "verify"],
     digest: ["restore", "resume"],
   };
   for (const [name, value] of Object.entries(values)) {
@@ -87,7 +93,7 @@ function main() {
     if (command === "restore") return print(restored.record);
     return result(restored.run({ inherit: true }), restored.record.receipt.key.client);
   }
-  if (proposal) return print(verify(proposal, extra));
+  if (proposal) return print(verify(proposal, extra, dest));
   const engine = open({ extra, index, authority, boundary });
   if (command === "check") return print({ state: engine.state, index: engine.index.path });
   if (command === "list") return print(engine.catalog);

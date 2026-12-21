@@ -8,7 +8,7 @@ import { sandbox } from "../framework/ci/sandbox.mjs";
 import { preview } from "../framework/ci/preview.mjs";
 import { identity } from "../framework/host/artifacts.mjs";
 import { fixture } from "./fixture.mjs";
-import { verifySource } from "../framework/ci/publication.mjs";
+import { decision, verifySource } from "../framework/ci/publication.mjs";
 
 const start = Date.now();
 const dir = mkdtempSync(join(tmpdir(), "evolve-integration-"));
@@ -87,10 +87,7 @@ async function submit(branch, root) {
       return next;
     },
   });
-  Object.assign(trial.receipt, {
-    benchmarks: [],
-    evidence: identity(evidence), started, ended: Date.now(), files: sources, changes: change.changes,
-  });
+  Object.assign(trial.receipt, decision(trial.ticket, change, sources, evidence, started, Date.now()));
   verifySource(repo, trial.ticket, trial.receipt);
   const merged = await trial.attempt(Date.now());
   await assert.rejects(trial.attempt(Date.now()));
@@ -102,6 +99,10 @@ async function submit(branch, root) {
   env.EVOLVE_HOME = join(work, "reopen");
   const reopened = cli("check");
   assert.deepEqual(reopened.state, evidence.state);
+  const recorded = cli("history").admissions.at(-1);
+  assert.deepEqual(recorded, { commit: merged, receipt: trial.receipt });
+  assert.equal(recorded.receipt.installation, reopened.state.version);
+  assert.equal(recorded.receipt.worker, reopened.state.engine);
   retain(branch, {
     preview: checked,
     ticket: trial.ticket,
