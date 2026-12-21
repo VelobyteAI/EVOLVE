@@ -2,7 +2,6 @@ toolchain_tag="rattle-3237c1496bb7-linux-x86_64"
 toolchain_asset="rattle-sdk-1a4905df3398.tar.zst"
 toolchain_asset_sha="15c606e0a9786a95e1ca3583ee4d4f238641474352d72218d2d6a04f2368b883"
 toolchain_release_sha="1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec"
-toolchain_compiler_sha="f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
 toolchain_library_crates="core,os,access,global,alloc,heap,std"
 toolchain_out="bazel-out/k8-fastbuild/bin"
 
@@ -33,8 +32,11 @@ toolchain_open() {
   toolchain_work="$2"
   [ -x "$toolchain_sdk/rattle" ] && [ -f "$toolchain_sdk/release.json" ] || toolchain_fail "no Rattle toolchain at $1"
   (
-    cd "$toolchain_sdk"
-    printf '%s  release.json\n%s  rattle\n' "$toolchain_release_sha" "$toolchain_compiler_sha" | sha256sum -c --quiet
+    cd "$toolchain_sdk" \
+      && printf '%s  release.json\n' "$toolchain_release_sha" | sha256sum -c --quiet \
+      && jq -r '.files | to_entries[] | "\(.value | ltrimstr("sha256:"))  \(.key)"' release.json | sha256sum -c --quiet \
+      && diff <(jq -r '.files | keys[]' release.json | LC_ALL=C sort) \
+        <(find . ! -type d ! -path ./release.json | sed 's|^\./||' | LC_ALL=C sort) > /dev/null
   ) || toolchain_fail "the Rattle toolchain at $1 is not the pinned release"
   mkdir -p "$toolchain_work/sdk" "$toolchain_work/$toolchain_out"
   ln -sfn "$toolchain_sdk/bazel-out" "$toolchain_work/sdk/bazel-out"

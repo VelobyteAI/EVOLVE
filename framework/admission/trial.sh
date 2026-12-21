@@ -30,7 +30,7 @@ propose() {
 }
 
 expect() {
-  local branch="$1" paused="$2" status="$3" words="$4" head log
+  local branch="$1" paused="$2" status="$3" words="$4" target="${5:-main}" head log
   head="$(git -C "$trial/origin.git" rev-parse "$branch")"
   rm -rf "$trial/work"
   git clone -q "$trial/origin.git" "$trial/work"
@@ -39,7 +39,7 @@ expect() {
     cd "$trial/work"
     export PATH="$trial/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=trial/trial
     export GITHUB_SERVER_URL=https://example.invalid RUNNER_TEMP="$trial" GH_TOKEN=trial
-    export EVOLVE_ADMISSION_PAUSED="$paused" TRIAL="$trial"
+    export EVOLVE_ADMISSION_PAUSED="$paused" TRIAL="$trial" TRIAL_TARGET="$target"
     bash framework/admission/admit.sh 7 "$head" main
   ) > "$log" 2>&1 && got=0 || got=$?
   if [ "$got" -eq "$status" ] && grep -q -- "$words" "$log"; then
@@ -64,6 +64,9 @@ cat > "$trial/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
+  *"--jq .base.ref")
+    printf '%s\n' "$TRIAL_TARGET"
+    ;;
   *"/merge "*)
     head="$(printf '%s\n' "$@" | sed -n 's/^sha=//p')"
     cd "$TRIAL/merge"
@@ -82,16 +85,26 @@ adds() { package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twic
 mixes() { adds; printf '\n' >> evolve; }
 repeats() { package trial_repeats twice_twice '(text.twice x)' '(text.twice x)' 'twice x' 'twice x'; }
 lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
+helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
+strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
+shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
 propose mixed mixes
 propose repeated repeats
 propose false lies
+propose helped helps
+propose strayed strays
+propose shadowed shadows
 propose added adds
 
 before="$(git -C "$trial/origin.git" rev-parse main)"
 expect mixed false 0 'left for review'
 expect repeated false 0 'twice_twice known'
 expect false false 1 'refused'
+expect helped false 1 'refused'
+expect strayed false 0 'payload.rt is outside a library package'
+expect shadowed false 0 'the package name evolve is reserved'
 expect added true 0 'publication is paused'
+expect added false 1 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
 (sleep 10 && git -C "$trial/origin.git" update-ref refs/heads/main "$moved" "$before") &

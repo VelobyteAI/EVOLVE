@@ -33,7 +33,7 @@ sandbox() {
 report() {
   local body
   body="$(printf '**EVOLVE admission: %s**\n\n```\n%s\n```\n' "$1" "$(printf '%s\n' "$2" | tr -d '`' | tail -n 60 | cut -c1-400)")"
-  printf '%s\n' "$body"
+  printf '%s\n' "$body" | sed 's/^/| /'
   printf '%s\n' "$body" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   [ -z "${GH_TOKEN:-}" ] || gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pull/comments" -f body="$body" > /dev/null || true
 }
@@ -84,19 +84,31 @@ main() {
       report "refused" "$reply"
       return 1
     fi
+    for package in "${packages[@]}"; do
+      if ! grep -qx "(verified $package)" <<< "$reply"; then
+        report "refused" "the verification did not confirm $package"
+        return 1
+      fi
+    done
     [ "$(tip)" = "$base" ] || continue
     if [ "${EVOLVE_ADMISSION_PAUSED:-}" = true ]; then
       report "verified, and publication is paused" "$reply"
       return 0
     fi
+    if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)" != "$branch" ]; then
+      report "refused" "the pull request no longer targets $branch"
+      return 1
+    fi
     if ! merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$head" \
-      -f merge_method=squash -f commit_title="Admit ${packages[*]} (#$pull)" --jq .sha)"; then
+      -f merge_method=squash -f commit_title="Admit ${packages[*]} (#$pull)" \
+      -f commit_message="Verified against $base by the admission workflow." --jq .sha)"; then
       [ "$(tip)" = "$base" ] || continue
       report "verified, and GitHub declined the merge" "$reply"
       return 1
     fi
-    origin fetch -q --no-tags origin "$merged"
-    if [ "$(git rev-parse "$merged^")" != "$base" ] || [ "$(git rev-parse "$merged^{tree}")" != "$tree" ]; then
+    origin fetch -q --no-tags origin "$merged" || true
+    if [ "$(git rev-parse "$merged^" 2> /dev/null)" != "$base" ] \
+      || [ "$(git rev-parse "$merged^{tree}" 2> /dev/null)" != "$tree" ]; then
       report "MERGED A TREE THAT WAS NOT VERIFIED" "merge $merged; verified base $base and tree $tree"
       return 1
     fi

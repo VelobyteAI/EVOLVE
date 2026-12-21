@@ -105,9 +105,9 @@ A package is judged against the packages that do not use it.
 ## What a pull request may contain
 
 A pull request that only adds new packages, with only `package.evolve`,
-`src/**.rt`, `specs/**.antt`, `proofs/**.antt` and `lemmas/**.antt` as plain
+`src/lib.rt`, `specs/**.antt`, `proofs/**.antt` and `lemmas/**.antt` as plain
 files, is verified and merged by machine when each package is `eligible`, within
-ten minutes. `./evolve lane BASE HEAD` tells you which way a change goes before
+ten minutes. A package whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells you which way a change goes before
 you open it.
 
 Everything else waits for a maintainer: a change to an existing package, to
