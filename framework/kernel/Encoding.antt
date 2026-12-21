@@ -1,0 +1,46 @@
+from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Model use Law, Nums, Value
+from native.Bool use ltb
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, sym, ◌≡◌, ◌∙◌
+
+abbrev pub Bytes : Value → Type 0
+Bytes xs = every (λ v. ltb v 256) xs ≡ true
+
+pub record Codec (A : Type 0) : Type 0 where
+  pub write : A → Value
+  pub read : Value → Option A
+  pub range : (a : A) → Bytes (write a)
+  pub roundTrip : (a : A) → read (write a) ≡ some a
+
+pub distinct : {A : Type 0} (c : Codec A) (x y : A) → c.write x ≡ c.write y → x ≡ y
+distinct c x y same =
+    let eq = sym (c.roundTrip x) ∙ ap c.read same ∙ c.roundTrip y in grind_qf eq
+
+abbrev pub Relation : Type 0 → Type 0 → Type 1
+Relation A B = Nums → A → B → Type 0
+
+abbrev pub onWire : {A B : Type 0} → Codec A → Codec B → Relation A B → Law
+onWire {A} {B} input output relation p (y ∷ x ∷ []) =
+    (a : A) → input.read x ≡ some a →
+      (b : B) × (output.read y ≡ some b) × relation p a b
+onWire input output relation _ _ = ⊥
+
+pub realize : {A B : Type 0} (input : Codec A) (output : Codec B)
+    (relation : Relation A B) (p : Nums) (x : A) (y : Value)
+    → onWire input output relation p [ y, input.write x ]
+    → (b : B) × (output.read y ≡ some b) × relation p x b
+realize input output relation p x y delivered = delivered x (input.roundTrip x)
+
+pub compose : {A B C : Type 0} (first : Codec A) (middle : Codec B) (last : Codec C)
+    (r : Relation A B) (s : Relation B C)
+    (p q : Nums) (x : A) (y z : Value)
+    → onWire first middle r p [ y, first.write x ]
+    → onWire middle last s q [ z, y ]
+    → (b : B) × (c : C) × (middle.read y ≡ some b) × (last.read z ≡ some c) × r p x b × s q b c
+compose first middle last r s p q x y z one two =
+    let a = realize first middle r p x y one in
+    let b = two a.0 a.1 in
+    (a.0, b.0, a.1, b.1, a.2, b.2)

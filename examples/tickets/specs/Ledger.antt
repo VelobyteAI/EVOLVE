@@ -1,0 +1,97 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌
+from Rattle.evolve.specs.Run use History
+from Rattle.laws.specs.Encoding use Codec, Bytes, Relation, onWire
+from Rattle.laws.specs.Model use Value, member
+from Rattle.laws.specs.Network use distinct
+from native.List use length, drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Bool use true
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+abbrev units : ℕ → Value
+units zero = []
+units (suc n) = 0 ∷ units n
+
+pub byteRange : (n : ℕ) → Bytes (units n)
+byteRange zero = refl
+byteRange (suc n) = byteRange n
+
+pub counted : (n : ℕ) → length (units n) ≡ n
+counted zero = refl
+counted (suc n) = ap suc (counted n)
+
+abbrev pub balance : Codec ℕ
+balance = record {
+    write = units;
+    read = λ s. some (length s);
+    range = byteRange;
+    roundTrip = λ n. ap some (counted n)
+}
+
+abbrev pub debit : Relation ℕ ℕ
+debit _ a b = a ≡ suc b
+
+pub withdraw : (s next : Value)
+    → 0 < length s → next ≡ drop 1 s → onWire balance balance debit [] [ next, s ]
+withdraw [] next h issued = absurd omega
+withdraw (x ∷ xs) next h issued = λ n reads. (length next, refl, grind_qf)
+
+abbrev pub requests : ℕ → List Value
+requests zero = []
+requests (suc n) = [] ∷ requests n
+
+abbrev pub issued : List (List Value) → Value
+issued [] = []
+issued ((_ ∷ ticket ∷ []) ∷ rest) = ticket ++ issued rest
+issued (_ ∷ rest) = issued rest
+
+pub record Account (n : ℕ) (s out : Value) (log : List (List Value)) (code : ℕ) : Type 0 where
+  pub conserved : issued log ++ out ≡ s
+  pub paid : length (issued log) ≡ length log
+  pub balance : length log + length out ≡ length s
+  pub status : ((length log ≡ n) × (code ≡ 0)) ⊎ ((length log < n) × (out ≡ []) × (code ≡ 2))
+
+pub settle : (n : ℕ) (s out : Value) (log : List (List Value)) (code : ℕ)
+    → History s (requests n) out log code → Account n s out log code
+settle zero s out log code h =
+    rw h.1 record { conserved = h.0; paid = refl; balance = rw h.0 omega; status = inl (refl, h.2) }
+settle (suc n) [] out [] code h =
+    record { conserved = h.0; paid = refl; balance = rw h.0 refl; status = inr (omega, h.0, h.1) }
+settle (suc n) (x ∷ xs) out [] code h = absurd (h.2 (omega, tt))
+settle (suc n) s out ([] ∷ log) code h = absurd h
+settle (suc n) [] out ((next ∷ exports) ∷ log) code h = absurd (omega h.0.0)
+settle (suc n) (x ∷ xs) out ((next ∷ exports) ∷ log) code h =
+    let after : next ≡ xs = grind_qf (h.1.1.0, h.1.2, h.1.3) in
+    let receipt : exports ≡ [ [ x ] ] = grind_qf (h.1.1.1.0, h.1.2, h.1.4) in
+    let one = withdraw (x ∷ xs) next omega after (suc (length xs)) refl in
+    let amount : length next ≡ one.0 = grind_qf one.1 in
+    let rest = settle n next out log code h.2 in
+    rw receipt record {
+      conserved = ap (λ t. x ∷ t) (rest.conserved ∙ after);
+      paid = ap suc rest.paid;
+      balance = omega (rest.balance, one.2, amount);
+      status = elim rest.status [
+        | inl ok ↦ inl (ap suc ok.0, ok.1)
+        | inr stopped ↦ inr (omega stopped.0, stopped.1, stopped.2)
+      ];
+    }
+
+included : (i : ℕ) (left right : Value) →
+    member i left ≡ true → member i (left ++ right) ≡ true
+included i [] right p = absurd grind_qf
+included i (x ∷ xs) right p = grind_qf (included i xs right)
+
+prefix : (xs ys : Value) → distinct (xs ++ ys) ≡ true → distinct xs ≡ true
+prefix [] ys h = refl
+prefix (x ∷ xs) ys h = grind_qf (included x xs ys, prefix xs ys grind_qf)
+
+pub noDoubleIssue : (n : ℕ) (s out : Value) (log : List (List Value)) (code : ℕ)
+    → distinct s ≡ true → Account n s out log code → distinct (issued log) ≡ true
+noDoubleIssue n s out log code unique report =
+    prefix (issued log) out (rw report.conserved unique)
+
+abbrev pub Closed : Value → Value → Type 0
+Closed s answer = (out : Value) × (log : List (List Value)) × (code : ℕ)
+    × Account 3 s out log code × (answer ≡ out ++ [ code ])

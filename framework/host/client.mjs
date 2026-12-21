@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "
 import { dirname, join } from "node:path";
 import { hashFile, identity, temporary, tree } from "./artifacts.mjs";
 import { invoke, requireThat, save } from "./package.mjs";
+import { execute } from "./invoke.mjs";
 
 export function prepareClient(client, entry) {
   mkdirSync(entry);
@@ -21,17 +22,27 @@ export function prepareClient(client, entry) {
 export function linkClient(engine, record, client, dest) {
   requireThat(!existsSync(dest), "Choose a fresh destination for the linked program");
   const staged = mkdtempSync(join(dirname(dest), ".evolve-client-"));
+  function install(info) {
+    const contents = identity(tree(staged));
+    const program = join(dest, "program");
+    engine.authorize(record);
+    renameSync(staged, dest);
+    return Object.freeze({
+      program, ...info,
+      run(options) {
+        requireThat(identity(tree(dest)) === contents, "Linked evidence or executable changed");
+        engine.authorize(record);
+        return execute(program, info.image, options);
+      },
+    });
+  }
   try {
-    if (record.receipt.key.plan.callerProof) {
+    if (record.receipt.key.client) {
+      const requested = temporary((dir) => prepareClient(client, join(dir, "entry")));
+      requireThat(requested === record.receipt.key.client, "A different caller was verified");
       engine.authorize(record);
       cpSync(record.path, staged, { recursive: true });
-      engine.authorize(record);
-      renameSync(staged, dest);
-      return {
-        program: join(dest, "program"),
-        image: record.receipt.image,
-        client: record.receipt.key.client,
-      };
+      return install({ image: record.receipt.image, client: requested });
     }
     return temporary((dir) => {
       const entry = join(dir, "entry");
@@ -54,9 +65,7 @@ export function linkClient(engine, record, client, dest) {
         proofs: hashFile(join(staged, "proofs.sha256")),
       };
       save(join(staged, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
-      engine.authorize(record);
-      renameSync(staged, dest);
-      return { program: join(dest, "program"), image: receipt.image, component: record.receipt.image };
+      return install({ image: receipt.image, component: record.receipt.image, client: receipt.client });
     });
   } finally {
     rmSync(staged, { recursive: true, force: true });

@@ -155,12 +155,8 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     if (previous) requireThat(extendsSnapshot(previous, api), "Caller installation changed");
     return evaluate(input, where, (work, dir, grants) => {
       const plan = choose(work);
-      requireThat(
-        plan.callerProof === Boolean(client),
-        plan.callerProof
-          ? "A component needs --client with a Rattle proof of its input requirements"
-          : "Use link to integrate a process interface into an application",
-      );
+      requireThat(!plan.callerProof || client,
+        "A component needs --client with a Rattle proof of its input requirements");
       const key = {
         state,
         input: structuredClone(input),

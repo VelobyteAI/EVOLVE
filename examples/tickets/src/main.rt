@@ -1,0 +1,36 @@
+#![never_panics]
+
+ghost { from Rattle.cli.specs.Filter use Exits, OnCourse };
+ghost { from Rattle.std.specs.System.Io use Own, all_calls };
+ghost { from Rattle.entry.specs.Ledger use requests, Account, Closed };
+
+#[total]
+fn redeem(input: Vec<u8>, events: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<Vec<u8>>>, u8)
+    requires { events.now ≡ requests (length events.now) }
+    ensures { Account (length events.now) input result.0 result.1 result.2 }
+{
+    evolve::drive(input, events)
+}
+
+#[total]
+fn dispense(input: Vec<u8>) -> Vec<u8>
+    ensures { Closed input result }
+{
+    let (mut out, _, code) = redeem(input, &[Vec::new(), Vec::new(), Vec::new()]);
+    out.push(code);
+    out
+}
+
+fn main() -> u8
+    always io { Own (OnCourse Closed) io.log }
+    ensures io { Exits (λ x y. Closed x y) (all_calls io.log) result }
+{
+    let Some(input) = cli::read_input() else {
+        return cli::CALL_FAILED;
+    };
+    let output = dispense(input);
+    if cli::write_output(&output) != 0 {
+        return cli::CALL_FAILED;
+    }
+    0
+}

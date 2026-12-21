@@ -29,7 +29,7 @@ test("drive commits accepted transitions in order and stops on rejection", () =>
   const linked = linkClient(lib, program, "examples/history", join(scratch, "history"));
   assert.deepEqual(program.receipt.key.plan.schedule, [["Compact", [2], [1, 0]]]);
   for (const initial of [Buffer.alloc(0), Buffer.from([0, 255, 66])]) {
-    const result = spawnSync(linked.program, [], { input: initial });
+    const result = linked.run({ input: initial });
     assert.equal(result.status, 0);
     assert.deepEqual(result.stdout, Buffer.concat([Buffer.from([65, 66, 2, 65, 66, 1]), initial, Buffer.from([2])]));
   }
@@ -130,9 +130,17 @@ test("an independent Rattle application calls the selected theorem twice", () =>
   const linked = linkClient(original, program, "examples/client", join(scratch, "twice"));
   assert.equal(linked.component, program.receipt.image);
   assert.notEqual(linked.image, linked.component);
-  const result = spawnSync(linked.program, [], { input });
+  const result = linked.run({ input });
   assert.equal(result.status, 0);
   assert.deepEqual(result.stdout, Buffer.concat(Array(9).fill(input)));
+  writeFileSync(authority, "[5]");
+  try {
+    assert.throws(() => linked.run({ input }), /grants changed/);
+  } finally {
+    writeFileSync(authority, "[]");
+  }
+  writeFileSync(join(scratch, "twice", "receipt.json"), "{}");
+  assert.throws(() => linked.run({ input }), /Linked evidence/);
 });
 
 test("a Rattle consumer proves the order and identity of repeated intermediate observations", () => {
@@ -140,7 +148,7 @@ test("a Rattle consumer proves the order and identity of repeated intermediate o
   const program = caller.build(JSON.parse(text("examples/export/program.json")));
   const linked = linkClient(caller, program, "examples/export", join(scratch, "exports"));
   for (const bytes of ["", "HELLO"]) {
-    const result = spawnSync(linked.program, [], { input: bytes });
+    const result = linked.run({ input: bytes });
     assert.equal(result.status, 0);
     assert.equal(result.stdout.toString(), "B" + bytes + "AB" + bytes + "B" + bytes);
   }
