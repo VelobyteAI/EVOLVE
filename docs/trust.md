@@ -103,9 +103,10 @@ else. Keep the machine lane to contributors you would let open a pull request.
 ## What has not been exercised
 
 - The admission workflow has run against a local Git remote with a stand-in for
-  GitHub's merge call. It has not run on GitHub, and the branch protection it
-  relies on has not been inspected.
-- Fetching the toolchain with `evolve toolchain` has not been run from a clean
-  machine.
+  GitHub's merge call, including a base that moved during verification. It has
+  not run on GitHub, and the branch protection it relies on has not been
+  inspected.
+- Nothing has been built on the runner. Fetching the toolchain, starting the
+  sandbox and the time each step takes are known from one development machine.
 - Nothing has been realized from a library of more than a dozen packages, so the
   engine's speed on a large library is unknown.
