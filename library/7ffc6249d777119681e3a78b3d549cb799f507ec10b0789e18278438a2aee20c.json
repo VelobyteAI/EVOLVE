@@ -1,0 +1,95 @@
+{
+  "kind": "rewrite",
+  "match": [
+    "handoff"
+  ],
+  "name": "migrate.bucket_modulo_hash",
+  "parameters": {
+    "encoding": {
+      "choices": [
+        "raw",
+        "zlib"
+      ],
+      "default": "raw"
+    },
+    "min_len": {
+      "default": 1024,
+      "max": 16384,
+      "min": 256
+    },
+    "stride": {
+      "default": 1024,
+      "max": 8192,
+      "min": 256
+    }
+  },
+  "plan": [
+    {
+      "args": {
+        "codec": "$encoding"
+      },
+      "op": "transfer",
+      "rattle": {
+        "body": [
+          "let cap = min2(remaining, budget);",
+          "if position > min_len && stride > 0 { ((position / stride) % cap) + 1 } else { 1 }"
+        ],
+        "functions": [
+          {
+            "arguments": [
+              "a",
+              "b"
+            ],
+            "body": [
+              "if a <= b { a } else { b }"
+            ],
+            "ensures": [
+              "(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)"
+            ],
+            "name": "min2"
+          }
+        ],
+        "inputs": {
+          "min_len": "$min_len",
+          "stride": "$stride"
+        }
+      }
+    }
+  ],
+  "trial": {
+    "baseline": "sha256:5d22c3076f5eabaa87483259d1419879e367a815d988578d6641bf38c1e965de",
+    "baseline_parameters": {
+      "encoding": "raw"
+    },
+    "objective": "adaptive",
+    "parameters": {
+      "encoding": "raw"
+    },
+    "workload": {
+      "alternatives": {
+        "min_len": 4096,
+        "stride": 512
+      },
+      "points": [
+        {
+          "position": 512,
+          "pressure": 2,
+          "remaining": 4,
+          "result": 1
+        },
+        {
+          "position": 2048,
+          "pressure": 2,
+          "remaining": 4,
+          "result": 3
+        },
+        {
+          "position": 3072,
+          "pressure": 2,
+          "remaining": 4,
+          "result": 4
+        }
+      ]
+    }
+  }
+}
