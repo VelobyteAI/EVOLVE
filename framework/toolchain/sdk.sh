@@ -1,3 +1,5 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/pins.sh"
+
 die() { echo "$1" >&2; exit 1; }
 
 not_symlink() {
@@ -43,8 +45,7 @@ verify_pinned_sdk() {
   (
     cd -- "$sdk_dir"
     printf '%s\n' \
-      "1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec  release.json" \
-      "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  rattle" | sha256sum -c --quiet
+      "$release_sha  release.json" "$rattle_sha  rattle" | sha256sum -c --quiet
     jq -r '.files | to_entries[] | "\(.value | sub("^sha256:";""))  \(.key)"' release.json | sha256sum -c --quiet
     diff <(jq -r '.files | keys[]' release.json | LC_ALL=C sort) \
       <(find . -type f ! -path ./release.json -printf '%P\n' | LC_ALL=C sort)

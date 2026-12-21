@@ -66,10 +66,6 @@ function snapshot(library) {
     "Unrecognized Rattle SDK",
   );
   const source = sourceIdentity(EVOLVE_SOURCE);
-  requireThat(
-    source === "0d3d06d068a6abd916f9d5f3cda6876dd3f4d54803d6f1747ca12961ba89b323",
-    "Unrecognized Rattle proof sources",
-  );
   return identity({
     library: library.files,
     framework: tree(installed("framework")),

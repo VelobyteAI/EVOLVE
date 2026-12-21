@@ -25,5 +25,8 @@ export function sourceIdentity(root) {
     scan(directory + "/src");
   }
   for (const part of ["src", "proofs", "specs"]) scan("rattle/examples/zlib/cli/" + part);
-  return identity(files);
+  const source = identity(files);
+  requireThat(source === "0d3d06d068a6abd916f9d5f3cda6876dd3f4d54803d6f1747ca12961ba89b323",
+    "Unrecognized Rattle proof sources");
+  return source;
 }

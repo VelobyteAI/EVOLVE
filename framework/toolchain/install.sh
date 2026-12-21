@@ -8,14 +8,12 @@ check_tree() { local bad; bad="$(find "$@" -not -type f -not -type d -print -qui
 sdk_tag="rattle-3237c1496bb7-linux-x86_64"
 sdk_asset="rattle-sdk-1a4905df3398.tar.zst"
 sdk_archive_sha="15c606e0a9786a95e1ca3583ee4d4f238641474352d72218d2d6a04f2368b883"
-release_sha="1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec"
-rattle_sha="f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+source "$(dirname -- "${BASH_SOURCE[0]}")/pins.sh"
 src_url="https://codeload.github.com/anthropics/rattle/tar.gz/3237c1496bb7566637d2bacf51c67d8c984d4e56"
 src_sha="4e5d430bc3da0ac290af65d97899923e08cb2941e95258d198666c8b752446f0"
 bwrap_url="https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb"
 bwrap_deb_len="50436"
 bwrap_deb_sha="2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094"
-bwrap_sha="e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71"
 
 dest_clean="$1"
 while [ "${#dest_clean}" -gt 1 ] && [ "${dest_clean%/}" != "$dest_clean" ]; do dest_clean="${dest_clean%/}"; done
