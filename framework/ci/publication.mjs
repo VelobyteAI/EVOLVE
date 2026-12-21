@@ -6,6 +6,7 @@ import { requireThat, text } from "../host/package.mjs";
 import { identity, temporary } from "../host/artifacts.mjs";
 import { oid, route, stage } from "./transition.mjs";
 import { sandbox } from "./sandbox.mjs";
+import { benchmark, message } from "../host/history.mjs";
 
 const workflow = ".github/workflows/verify.yml";
 const controller = ".github/workflows/admit.yml";
@@ -220,6 +221,7 @@ export async function revalidate(policy, ticket, api, target) {
 export async function publish(policy, ticket, receipt, api, now = Date.now) {
   requireThat(
     receipt.verification === identity(ticket) &&
+      receipt.parent === ticket.base &&
       oid(receipt.tree) &&
       [receipt.evidence, receipt.files, receipt.changes].every((value) =>
         typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) &&
@@ -236,7 +238,7 @@ export async function publish(policy, ticket, receipt, api, now = Date.now) {
     sha: ticket.head,
     merge_method: "squash",
     commit_title: "Admit verified EVOLVE contribution (#" + ticket.number + ")",
-    commit_message: "EVOLVE proof receipt " + identity(receipt),
+    commit_message: message(receipt),
   });
   requireThat(merged.merged && oid(merged.sha), "Merge not confirmed");
   const result = await api("commits/" + merged.sha);
@@ -289,10 +291,12 @@ async function main() {
     const verification = sandbox(proposal, dir, ticket.expires);
     return {
       verification: identity(ticket),
+      parent: ticket.base,
       tree: change.target,
       files,
       changes: change.changes,
       evidence: identity(verification),
+      benchmarks: verification.measurements.map(benchmark),
       started,
       ended: Date.now(),
     };

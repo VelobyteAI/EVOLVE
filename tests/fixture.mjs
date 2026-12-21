@@ -81,6 +81,8 @@ export function fixture({
   const ticket = identify(policy, env, event);
   const receipt = {
     verification: identity(ticket),
+    parent: base,
+    benchmarks: [],
     tree,
     evidence: "e".repeat(64),
     files: "f".repeat(64),

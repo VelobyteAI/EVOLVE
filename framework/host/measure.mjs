@@ -2,6 +2,7 @@ import { digest, identity } from "./artifacts.mjs";
 import { text, requireThat } from "./package.mjs";
 import { nums, nat } from "./session.mjs";
 import { read } from "./report.mjs";
+import { arch, cpus, platform, release } from "node:os";
 
 export const objectives = () => JSON.parse(text("framework/ci/objectives.json"));
 
@@ -23,6 +24,8 @@ export function measure(engine, name, profile) {
   const base = engine.build(root);
   const next = engine.build({ ...root, steps: [{ rule: name, at: [1] }] });
   const expected = [[name, profile.params, [1, 0]]];
+  requireThat(identity(base.receipt.key.plan.schedule) === identity(root.nodes),
+    "The baseline must run the protected implementation");
   requireThat(
     identity(next.receipt.key.plan.schedule) === identity(expected),
     "The measured proof must select the offered implementation",
@@ -46,6 +49,9 @@ export function measure(engine, name, profile) {
     }
   }
   return {
+    setting: identity([platform(), release(), arch(), cpus()[0]?.model, process.version]),
+    baseline: profile.operation,
+    implementation: name,
     profile: profile.name,
     objective: identity(profile),
     input: digest(input),
@@ -70,5 +76,5 @@ decision = array [ b (improves ${nat(profile.pairs)} ${nat(profile.minimumBasisP
     n (median ${nums(samples.old)}), n (median ${nums(samples.fresh)}) ]`,
   );
   const [passed, beforeNs, afterNs] = read(work, "Measured", "decision");
-  return { passed, beforeNs, afterNs, ...samples };
+  return { ...samples, passed, beforeNs, afterNs };
 }

@@ -51,6 +51,7 @@ test("an installation must deliberately leave the paused state", () => {
 test("stale or unreviewed evidence cannot authorize a write", async () => {
   for (const mutate of [
     (f) => (f.branch.sha = head),
+    (f) => (f.receipt.parent = final),
     (f) => (f.pr.head.sha = base),
     (f) => (f.pr.draft = true),
     (f) => (f.pr.state = "closed"),

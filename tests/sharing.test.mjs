@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { test } from "node:test";
+import { contribution, verify } from "../framework/host/admit.mjs";
+import { open } from "../framework/host/engine.mjs";
+import { deployment } from "../framework/host/live.mjs";
+import { sharing } from "../framework/host/sharing.mjs";
+
+test("forwarding and aggregate consent are independent, scoped and revocable", async () => {
+  const engine = open();
+  const result = verify("examples/knowledge/library");
+  const changed = structuredClone(result);
+  assert.throws(() => contribution(changed), /unchanged/);
+  const desired = contribution(result);
+  assert.deepEqual(Object.keys(desired.packages), ["FlagResult", "Flags"]);
+  const published = [];
+  const reported = [];
+  const transports = {
+    forward: (dest, payload) => published.push([dest, payload]),
+    report: (dest, payload) => reported.push([dest, payload]),
+  };
+  const owner = sharing(engine, transports);
+  const fork = sharing(engine, transports);
+  const destination = "knowledge";
+  const metrics = "private";
+  assert.throws(() => owner.allowForward(destination, result, "different"), /differs/);
+  const first = owner.allowForward(destination, result, desired.subject);
+  assert.throws(() => fork.forward(first, destination), /No current consent/);
+  assert.throws(() => owner.forward(first, metrics), /No current consent/);
+  assert.throws(() => owner.report(first, destination), /No current consent/);
+  assert.ok(owner.revoke(first));
+  assert.throws(() => owner.forward(first, destination), /No current consent/);
+  assert.deepEqual(published, []);
+  const grant = owner.allowForward(destination, result, desired.subject);
+  owner.forward(grant, destination);
+  assert.deepEqual(published, [[destination, desired]]);
+  assert.throws(() => owner.forward(grant, destination), /No current consent/);
+  assert.deepEqual(reported, []);
+  const root = { nodes: [["Postings", [], [1, 0]]] };
+  const off = deployment(engine, root);
+  assert.throws(() => owner.allowReport(metrics, off), /disabled/);
+  const live = deployment(engine, root, { collect: true });
+  const token = live.prepare([]);
+  live.activate(token, 0);
+  assert.throws(() => owner.allowReport(metrics, live), /No completed/);
+  const hold = live.acquire({ private: "no customer state" });
+  const child = hold.start();
+  const end = once(child, "close");
+  child.stdout.resume();
+  child.stdin.end("not public");
+  assert.equal((await end)[0], 0);
+  hold.release();
+  const choice = owner.allowReport(metrics, live);
+  assert.throws(() => owner.forward(choice, metrics), /No current consent/);
+  assert.throws(() => fork.report(choice, metrics), /No current consent/);
+  assert.throws(() => owner.report(choice, destination), /No current consent/);
+  assert.deepEqual(reported, []);
+  owner.report(choice, metrics);
+  assert.throws(() => owner.report(choice, metrics), /No current consent/);
+  const [[receiver, value]] = reported;
+  assert.equal(receiver, metrics);
+  assert.deepEqual(Object.keys(value), ["implementation", "statistic", "value"]);
+  assert.equal(value.implementation, token.id);
+  assert.ok(Number(value.value) > 0);
+  result.added.push("Unverified");
+  assert.throws(() => owner.allowForward(destination, result, desired.subject), /unchanged/);
+});

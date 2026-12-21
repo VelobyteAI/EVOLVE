@@ -1,9 +1,9 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
-import { identity, tree } from "./artifacts.mjs";
+import { checkRecord, identity, tree } from "./artifacts.mjs";
 import { sources, open, pin } from "./engine.mjs";
-import { requireThat, save, text } from "./package.mjs";
+import { collect, requireThat, save, text } from "./package.mjs";
 
 function provenance(dir) {
   const git = (args) => {
@@ -15,6 +15,8 @@ function provenance(dir) {
     commit,
     tree: git(["rev-parse", "HEAD^{tree}"]),
     clean: commit !== null && git(["status", "--porcelain", "--", "."]) === "",
+    packages: Object.fromEntries(Object.entries(collect([dir]).files).map(([name, files]) =>
+      [name, identity(files)])),
   };
 }
 
@@ -30,11 +32,14 @@ export function pack(engine, record, dest) {
     const packages = sources(engine);
     const { input, plan } = record.receipt.key;
     const meta = {
-      schema: 1,
+      schema: 2,
       input,
       selected: pin(input, plan),
       index: engine.index.receipt.key.input.steps,
       framework: manifest("framework"),
+      library: identity(packages.files),
+      program: identity(record.receipt),
+      worker: identity(engine.index.receipt),
       sources: packages.roots.map(provenance),
     };
     save(join(stage, "manifest.json"), JSON.stringify(meta, null, 2) + "\n");
@@ -65,17 +70,31 @@ export function pack(engine, record, dest) {
   }
 }
 
-export function restore(dir, digest, authority) {
+export function recover(dir, digest, authority) {
+  const store = resolve(process.env.EVOLVE_HOME || ".evolve");
+  requireThat(store !== resolve(dir) && !store.startsWith(resolve(dir) + sep), "Put EVOLVE_HOME outside the archive");
   requireThat(
     typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest) && manifest(dir) === digest,
     "Bundle digest mismatch",
   );
   const meta = JSON.parse(text(join(dir, "manifest.json")));
   requireThat(
-    meta.schema === 1 && meta.framework === manifest("framework"),
+    meta.schema === 2 && meta.framework === manifest("framework"),
     "Use the corresponding reviewed framework",
   );
   const expected = JSON.parse(text(join(dir, "result/receipt.json")));
+  const worker = JSON.parse(text(join(dir, "index/receipt.json")));
+  checkRecord({ path: join(dir, "result"), receipt: expected });
+  checkRecord({ path: join(dir, "index"), receipt: worker });
+  const files = collect([join(dir, "library")]).files;
+  const origins = Object.assign({}, ...meta.sources.map((root) => root.packages));
+  requireThat(
+    identity(expected) === meta.program && identity(worker) === meta.worker &&
+      identity(files) === meta.library && Object.keys(origins).length === Object.keys(files).length &&
+      meta.sources.every(({ packages }) => Object.entries(packages).every(([name, hash]) =>
+        Object.hasOwn(files, name) && identity(files[name]) === hash)),
+    "Archive provenance does not match the captured installation",
+  );
   const source = join(dir, "result/evolve/specs/Boundary.antt");
   const restriction = join(dir, "result/evolve/specs/Restriction.antt");
   const engine = open({
@@ -89,7 +108,8 @@ export function restore(dir, digest, authority) {
   const request = identity(current) === identity(expected.key.grants) ? meta.input : meta.selected;
   const record = engine.build(request, existsSync(restriction) ? text(restriction) : "", client);
   requireThat(
-    record.receipt.image === expected.image &&
+    engine.state.engine === worker.image && engine.state.table === expected.key.state.table &&
+      record.receipt.image === expected.image &&
       record.receipt.entry === expected.entry &&
       identity(pin(meta.input, record.receipt.key.plan)) === identity(meta.selected) &&
       identity(record.receipt.key.plan.schedule) === identity(expected.key.plan.schedule),
@@ -97,5 +117,11 @@ export function restore(dir, digest, authority) {
   );
   engine.authorize(record);
   requireThat(manifest(dir) === digest, "Bundle changed during restoration");
-  return record;
+  return Object.freeze({
+    record, engine, run: (options) => engine.run(record, options),
+  });
+}
+
+export function restore(dir, digest, authority) {
+  return recover(dir, digest, authority).record;
 }

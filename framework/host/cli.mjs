@@ -2,9 +2,10 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { open, pin } from "./engine.mjs";
-import { pack, restore } from "./bundle.mjs";
+import { pack, recover } from "./bundle.mjs";
 import { verify } from "./admit.mjs";
 import { linkClient } from "./client.mjs";
+import { history } from "./history.mjs";
 import { text, requireThat } from "./package.mjs";
 
 function main() {
@@ -25,9 +26,10 @@ function main() {
   const [command, file] = positionals;
   if (values.help || !command) {
     console.log(
-      "Usage: evolve check | list | verify PACKAGE_DIR | outline|patterns|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256",
+      "Usage: evolve check | list | verify PACKAGE_DIR | outline|patterns|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore|resume DIR --digest SHA256",
     );
     console.log("       evolve link GRAPH.json --client CRATE --to DIR");
+    console.log("       evolve history");
     console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
     console.log(
       "Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --boundary FILE.antt, --where FILE.antt",
@@ -37,22 +39,22 @@ function main() {
   const questions = ["outline", "patterns", "query", "possible", "diagnose", "plan"];
   const graphCommands = ["space", ...questions, "pin", "pack", "build", "run", "link"];
   requireThat(
-    ["check", "list", "verify", "derive", "restore", ...graphCommands].includes(command),
+    ["check", "list", "history", "verify", "derive", "restore", "resume", ...graphCommands].includes(command),
     "Unknown command",
   );
   requireThat(
-    positionals.length === (["list", "check"].includes(command) ? 1 : 2),
+    positionals.length === (["list", "check", "history"].includes(command) ? 1 : 2),
     "Wrong number of arguments",
   );
   const uses = {
     library: ["check", "list", "verify", "derive", ...graphCommands],
-    grants: ["derive", "restore", ...graphCommands],
+    grants: ["derive", "restore", "resume", ...graphCommands],
     boundary: graphCommands,
     where: graphCommands,
     index: ["check", "list", "derive", ...graphCommands],
     client: ["link", "run", "build", "pack"],
     to: ["pack", "link", "derive", "space"],
-    digest: ["restore"],
+    digest: ["restore", "resume"],
   };
   for (const [name, value] of Object.entries(values)) {
     requireThat(uses[name]?.includes(command), "Unsupported --" + name + " for " + command);
@@ -62,7 +64,7 @@ function main() {
     );
   }
   const proposal = command === "verify" && resolve(file);
-  const archive = command === "restore" && resolve(file);
+  const archive = ["restore", "resume"].includes(command) && resolve(file);
   requireThat(!["space", "pack", "link"].includes(command) || values.to, "Provide --to DIR");
   requireThat(command !== "link" || values.client, "Provide --client CRATE");
   const dest = values.to && resolve(values.to);
@@ -76,7 +78,13 @@ function main() {
   const boundary = values.boundary && resolve(values.boundary);
   process.chdir(fileURLToPath(new URL("../..", import.meta.url)));
   const print = (data) => console.log(JSON.stringify(data, null, 2));
-  if (archive) return print(restore(archive, values.digest, authority));
+  if (command === "history") return print(history());
+  if (archive) {
+    process.env.EVOLVE_HOME ||= resolve(archive, "../.evolve");
+    const restored = recover(archive, values.digest, authority);
+    if (command === "restore") return print(restored.record);
+    return result(restored.run({ inherit: true }), restored.record.receipt.key.client);
+  }
   if (proposal) return print(verify(proposal, extra));
   const engine = open({ extra, index, authority, boundary });
   if (command === "check") return print({ state: engine.state, index: engine.index.path });
@@ -93,8 +101,15 @@ function main() {
   if (command === "link") return print(linkClient(engine, record, client, dest));
   if (dest) return print(pack(engine, record, dest));
   if (command === "build") return print(record);
-  const job = engine.run(record, { inherit: true });
+  return result(engine.run(record, { inherit: true }), record.receipt.key.client);
+}
+
+function result(job, client) {
   if (job.error) throw job.error;
+  if (client && job.status !== null) {
+    process.exitCode = job.status;
+    return;
+  }
   if (job.status === 2) {
     console.error("Input does not satisfy the caller's declared requirements.");
     process.exitCode = 2;

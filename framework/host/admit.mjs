@@ -3,6 +3,14 @@ import { identity, temporary } from "./artifacts.mjs";
 import { open } from "./engine.mjs";
 import { measure, objective, result } from "./measure.mjs";
 
+const approvals = new WeakMap();
+
+export function contribution(verified) {
+  const approval = approvals.get(verified);
+  requireThat(approval && identity(verified) === approval.digest, "Need the unchanged local verification");
+  return structuredClone(approval.payload);
+}
+
 export function obligations(work, names) {
   const { module, library } = work;
   const checks = [];
@@ -44,12 +52,17 @@ export function verify(folder, base = []) {
     added.names.length && merged.names.length === existing.names.length + added.names.length,
     "Only new packages are eligible",
   );
+  const workloads = added.names.filter((n) => added.files[n].speed).map((name) => {
+    const profile = objective(added.files[name]);
+    requireThat(existing.executable.includes(profile.operation), "Unknown baseline");
+    requireThat(added.files[name].body !== existing.files[profile.operation].body,
+      "The proposed implementation is the unchanged baseline");
+    return { name, profile };
+  });
   temporary((dir) => obligations(workspace(dir, merged), added.names));
   const engine = open({ extra: [...base, folder] });
   const measurements = [];
-  for (const name of added.names.filter((n) => added.files[n].speed)) {
-    const profile = objective(added.files[name]);
-    requireThat(existing.executable.includes(profile.operation), "Unknown baseline");
+  for (const { name, profile } of workloads) {
     const samples = measure(engine, name, profile);
     const report = temporary((dir) => result(workspace(dir, merged), profile, samples));
     requireThat(report.passed, "No gain on the protected workload: " + JSON.stringify(report));
@@ -57,7 +70,7 @@ export function verify(folder, base = []) {
   }
   const current = collect(["library", ...base, folder]);
   requireThat(identity(merged.files) === identity(current.files), "Submission changed");
-  return {
+  const approved = {
     base: identity(existing.files),
     candidate: identity(merged.files),
     added: added.names,
@@ -65,4 +78,9 @@ export function verify(folder, base = []) {
     receipt: engine.index.receipt,
     measurements,
   };
+  approvals.set(approved, {
+    digest: identity(approved),
+    payload: { packages: added.files, subject: identity(added.files) },
+  });
+  return approved;
 }
