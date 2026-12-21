@@ -179,6 +179,8 @@ def assess(before, after):
     }
     for key in sorted(delta & after.families.keys()):
         family, record = after.family(key), after.get(key)
+        if family.program:
+            raise Review("Program constructions require complete universal simulation proof")
         trial = record.get("trial")
         if any("rattle" in step for step in record["plan"]):
             for call in family.calls:

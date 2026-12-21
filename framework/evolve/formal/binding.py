@@ -39,7 +39,7 @@ def _program(catalog, scope, facts, atoms, active, binaries):
         for transition, call in zip(family.pattern, family.calls, strict=True):
             require(offset < len(scope.calls), "Unmatched executable call")
             f.check(f"{f.number(transition)} == {f.number(scope.program[offset])}")
-            primitive = basis.primitive(call.op)
+            primitive = call.contract(basis)
             _step(f, call, scope.calls[offset], primitive, transition, env, facts | last)
             if call.algorithm:
                 key = call.algorithm.id
@@ -47,6 +47,20 @@ def _program(catalog, scope, facts, atoms, active, binaries):
                 active[key] = reference(binaries[key])
             last = primitive.emits
             offset += 1
+        if family.program:
+            cap_basis = catalog.contract(family)
+            f.check(f"{f.number(family.program.fingerprint)} == {f.number(family.calls[0].contract(basis).version)}")
+            f.check(f"{f.number(family.program.contract)} == {f.number(cap_basis.id)}")
+            cap_transitions = {p.transition for p in cap_basis.primitives.values() if p.capability is not None}
+            allowed_trans = family.pattern if family.program.mode == "reactive" or family.pattern[0] in cap_transitions else tuple(sorted(cap_transitions))
+            for cname in sorted(family.program.summary.used_caps):
+                cap_prim = cap_basis.primitive(cname)
+                f.cover(cap_prim.needs, facts)
+                f.cover([cap_prim.transition], allowed_trans)
+            for step in catalog.get(family.id)["plan"]:
+                if "use" in step:
+                    child = catalog.family(step["use"])
+                    f.domain(child.domain, f.mapping(step["args"], family.domain, env))
         f.cover(family.emits, last)
     require(offset == len(scope.calls), "Incomplete executable choice")
     f.cover(scope.facts, last)

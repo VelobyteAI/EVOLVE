@@ -16,14 +16,17 @@ from .planning import default_plan as default_plan
 from .prefix import Prefix
 from .programs import Programs, authorize
 from .request import Busy, Request, ServingError, Stream
+from .serving_host import ServingHost
 from .transfer import Transfer
 
 
 class Fleet:
+    host = staticmethod(ServingHost.from_plan)
+
     def __init__(
         self, catalog: Catalog, providers, plan=None, *, max_requests=256, controller=None, private=False
     ):
-        require(catalog.basis.id == serving().id, "Unknown serving basis")
+        require(catalog.basis.id == serving().id, "Incompatible token provider binding")
         context = capabilities(providers, private=private)
         self.contract = providers[0].contract
         require(
@@ -125,15 +128,16 @@ class Fleet:
         require(
             prompt and len(prompt) + limit <= self.contract.context, "Invalid prompt or context overflow"
         )
+        selection = self.current
         hit = self.prefix.find(prompt) if self.prefix else None
         extent = len(prompt) + limit
         if hit and not self.ledger.fits(hit.owner, extent):
             hit = None
-        worker = self.instances[hit.owner] if hit else self._select(prompt, self.current, extent=extent)
+        worker = self.instances[hit.owner] if hit else self._select(prompt, selection, extent=extent)
         stream = Stream(next(self._sequence), limit, self.cancel)
         item = Request(stream, worker.index, prompt, limit, frozenset(stop))
         item.started_ns = begin
-        item.assignment = self.current
+        item.assignment = selection
         self.ledger.reserve(item, self.instances)
         probes.route(begin, item, item.owner, 1)
         if self.observer:

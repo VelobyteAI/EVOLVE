@@ -187,10 +187,49 @@ def points(catalog, recipes, maximum, context, lock):
     for item in recipes:
         axes.append(variants(search, item, maximum))
         require(prod(map(len, axes)) <= maximum, "Configured search exceeds max_plans")
-    result = tuple(search.compose(catalog.basis.entry, point, context=context) for point in product(*axes))
+    result = tuple(
+        search.compose(
+            tuple(op for choice in point for op in catalog.family(choice.entry).pattern),
+            point,
+            context=context,
+        )
+        for point in product(*axes)
+    )
     require(len({p.id for p in result}) == len(result), "Duplicate plan in deployment grid")
     locks = [(int(key.split(".", 1)[0]), key.split(".", 1)[1]) for key in lock]
     if locks:
         first = result[0].restrict(locks)
         result = tuple(p.refinement(first) for p in result)
     return result
+
+
+def start_service(catalog, providers, plan, args, controller):
+    from ..runtime.fleet import Fleet
+
+    if any(catalog.family(c.entry).program is not None for c in plan.choices):
+        return Fleet.host(
+            catalog,
+            providers,
+            plan,
+            max_requests=args.max_requests,
+            private=args.private_prefix,
+            controller=controller,
+        )
+    return Fleet(
+        catalog,
+        providers,
+        plan,
+        max_requests=args.max_requests,
+        controller=controller,
+        private=args.private_prefix,
+    )
+
+
+def configure_control(fleet, catalog, args):
+    from ..runtime.live import Control
+
+    Control(fleet, catalog, args.candidates, private=args.private_prefix)
+
+
+def deployment_choice(fleet):
+    return dict(selected=fleet.plan.id)

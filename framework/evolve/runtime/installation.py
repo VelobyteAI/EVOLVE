@@ -143,7 +143,7 @@ def pin(
     max_requests=256,
 ):
     require(type(private) is bool, "Specify the prefix reuse permission")
-    checked = Fleet(
+    checked = layout.service(
         catalog, providers, plan, max_requests=max_requests, controller=controller, private=private
     ).plan
     require(plan is not None and checked.id == plan.id, "Incorrect binding")
@@ -254,7 +254,7 @@ def load(
     stored = json.loads(blob)
     search = Binder(catalog)
     choices = [search.choice(item["entry"], item["parameters"]) for item in stored["choices"]]
-    plan = search.compose(catalog.basis.entry, choices, context=capabilities(providers, private=private))
+    plan = search.compose(tuple(stored["match"]), choices, context=capabilities(providers, private=private))
     plan = layout.recover(search, providers, plan.restrict(stored["locks"]), stored.get("regions", []))
     layout.bind(catalog, providers, plan, private=private)
     if proof:
@@ -281,7 +281,7 @@ def reopen(root, key, providers, *, require_proof=False, **options):
         require_proof=require_proof,
         execution_only=True,
     )
-    return Fleet(catalog, providers, plan, **options)
+    return layout.service(catalog, providers, plan, **options)
 
 
 def refine(catalog, historical, *, context=(), providers=()):

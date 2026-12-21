@@ -4,7 +4,8 @@ from time import monotonic_ns as perf_counter_ns
 
 from ..library.data import identity, integer, require
 from ..library.tuning import candidates
-from .fleet import Fleet, capabilities
+from . import layout
+from .fleet import capabilities
 from .installation import execution_id
 from .programs import available
 
@@ -23,7 +24,7 @@ async def measure(
     cycle=0,
     execution=None,
 ):
-    async with Fleet(
+    async with layout.service(
         catalog, providers, plan, max_requests=concurrency, controller=controller, private=private
     ) as fleet:
         if private:
@@ -39,10 +40,19 @@ async def measure(
 
 
 def _counters(fleet):
+    if hasattr(fleet, "instances"):
+        return dict(
+            steps=sum(i.steps for i in fleet.instances),
+            rows=sum(i.rows for i in fleet.instances),
+            prompt_rows=sum(i.prompt_rows for i in fleet.instances),
+            transfers=fleet.metrics["transfers"],
+            encoded_bytes=fleet.metrics["encoded_bytes"],
+            worker_payload_bytes=fleet.metrics["worker_payload_bytes"],
+        )
     return dict(
-        steps=sum(i.steps for i in fleet.instances),
-        rows=sum(i.rows for i in fleet.instances),
-        prompt_rows=sum(i.prompt_rows for i in fleet.instances),
+        steps=fleet.metrics["steps"],
+        rows=fleet.metrics["rows"],
+        prompt_rows=fleet.metrics["prompt_rows"],
         transfers=fleet.metrics["transfers"],
         encoded_bytes=fleet.metrics["encoded_bytes"],
         worker_payload_bytes=fleet.metrics["worker_payload_bytes"],

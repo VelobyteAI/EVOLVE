@@ -37,7 +37,7 @@ class Resolution:
         )
 
 
-def read_relation(key, raw, basis, families):
+def read_relation(key, raw, basis, families, *, adapters=None):
     left, right = reference(raw.get("left")), reference(raw.get("right"))
     require(left != right and left in families and right in families, "Expected two distinct constructions")
     a, b = families[left], families[right]
@@ -49,6 +49,18 @@ def read_relation(key, raw, basis, families):
         ),
         "A different program needs its own implementation proof",
     )
+    active_basis = basis
+    if a.program or b.program:
+        require(
+            a.program
+            and b.program
+            and a.program.fingerprint == b.program.fingerprint
+            and tuple(a.domain.parameters) == tuple(b.domain.parameters),
+            "Different program realization",
+        )
+        if a.program.contract != basis.id:
+            require(adapters and a.program.contract in adapters, "Unknown capability contract")
+            active_basis = adapters[a.program.contract]
     kind = raw["kind"]
     required = ("kind", "left", "right")
     if kind == "specialize":
@@ -67,8 +79,8 @@ def read_relation(key, raw, basis, families):
     fields(raw, required, ("when",))
     require(kind == "equal", f"Unexpected relationship {kind!r}")
     guard = frozenset(names(raw.get("when", [])))
-    require(guard == basis.environment(guard), "Unknown equality guard")
-    basis.check_facts(guard | a.needs | b.needs)
+    require(guard == active_basis.environment(guard), "Unknown equality guard")
+    active_basis.check_facts(guard | a.needs | b.needs)
     require(
         canonical(a.domain.describe()) == canonical(b.domain.describe())
         and a.emits == b.emits
@@ -77,7 +89,7 @@ def read_relation(key, raw, basis, families):
     )
     for x, y in zip(a.calls, b.calls, strict=True):
         require(x.op == y.op, "Equality requires a common primitive law")
-        hidden = basis.primitive(x.op).internal
+        hidden = x.contract(active_basis).internal
         checks.agree(a.domain, [(v, y.args[k]) for k, v in x.args.items() if k not in hidden])
     return Relation(key, kind, left, right, frozen({}), guard)
 

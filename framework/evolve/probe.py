@@ -1,6 +1,5 @@
 import asyncio
 
-from .library import serving
 from .library.data import identity, require
 from .library.index import Binder
 from .providers.reference import Reference
@@ -42,6 +41,24 @@ async def _run(catalog, providers, plan, controller):
     return dict(plan=plan.id, output=identity(result), calls=sum(i.steps for i in fleet.instances))
 
 
+async def _run_program(catalog, providers, choice, plan_id, controller):
+    expected = _target()
+    async with Fleet.host(
+        catalog, providers, choice, private=True, max_requests=2, controller=controller
+    ) as host:
+        result, shorter = await asyncio.gather(
+            host.generate(PROMPT, limit=LIMIT),
+            host.generate(PROMPT, limit=LIMIT, stop={expected[0]}),
+        )
+        repeated = await host.generate(PROMPT, limit=LIMIT)
+        require(
+            expected == result == repeated and shorter == expected[:1],
+            "Reference tokens or stop boundary disagree with the serial target",
+        )
+    require(all(not p.live for p in providers), "Reference state leak")
+    return dict(plan=plan_id, output=identity(result), calls=host.metrics["steps"])
+
+
 def scenario(conditions):
     platforms = {item.removeprefix("device.") for item in conditions if item.startswith("device.")}
     require(len(platforms) <= 1, "Conflicting device conditions")
@@ -54,7 +71,6 @@ def scenario(conditions):
 
 
 async def _exercise(catalog, keys, controller=None):
-    require(catalog.basis.id == serving().id, "Reference test requires the stock serving basis")
     binder = Binder(catalog)
     rows = []
     for key in sorted(keys):
@@ -65,6 +81,37 @@ async def _exercise(catalog, keys, controller=None):
             scope = (edge.when if edge else frozenset()) | family.needs
             providers, platform = scenario(scope)
             context = capabilities(providers, private=True)
+            if family.program:
+                require(
+                    family.pattern == ("serve",) and family.program.mode == "reactive",
+                    "Program constructions require a reactive serve entry for reference probing",
+                )
+                points = [{}]
+                witnesses = catalog.get(entry).get("witnesses") or {}
+                for pair in witnesses.values():
+                    for point in pair:
+                        if point not in points:
+                            points.append(point)
+                for point in points:
+                    choice = binder.choice(entry, point)
+                    plan = binder.compose(family.pattern, [choice], context=context)
+                    original = family.bind(point)
+                    require(
+                        original == [dict(op=op, args=dict(args)) for op, args in plan.calls],
+                        "Historical binding did not preserve the selected calls",
+                    )
+                    sample = await _run_program(catalog, providers, choice, plan.id, controller)
+                    rows.append(
+                        dict(
+                            record=key,
+                            family=entry,
+                            binding=identity(original),
+                            cpu=sample,
+                            modeled_device=platform,
+                            physical_target="cpu",
+                        )
+                    )
+                continue
             private = "prefix-owner" in family.needs | family.emits
             initial = default_plan(catalog, context=context, reuse=private)
             witness = catalog.get(entry).get("trial")

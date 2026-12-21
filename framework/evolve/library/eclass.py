@@ -30,8 +30,9 @@ def component(search, entry, parameters=None, *, facts=(), historical=False, bud
     integer(budget, minimum=1, maximum=1_000_000)
     catalog = search.catalog
     facts = frozenset(facts)
-    catalog.basis.check_facts(facts)
     initial = catalog.family(entry)
+    contract = getattr(catalog, "contract", None)
+    (contract(initial) if contract else catalog.basis).check_facts(facts)
     require(initial.needs <= facts, f"Missing guarantees for {initial.name}")
     queue = deque()
     seen = set()

@@ -5,7 +5,7 @@ from pathlib import Path
 from ..library.data import integer, require
 from ..library.index import Binder
 from ..runtime import installation, layout, programs
-from ..runtime.fleet import Fleet, capabilities, default_plan
+from ..runtime.fleet import capabilities, default_plan
 from . import bench, profiling, server
 from .program import add_commands as add_programs
 from .program import provider as provider
@@ -82,6 +82,7 @@ def _read_plan(path, catalog, context, providers, controller, private, *, measur
     locks = []
     expected = None
     regions = []
+    match_pattern = None
     if type(raw) is dict:
         require("choices" in raw, "Expected a plan with choices")
         if "execution" in raw or "plan" in raw:
@@ -95,6 +96,8 @@ def _read_plan(path, catalog, context, providers, controller, private, *, measur
         require(raw.get("snapshot") == catalog.id, "Plan belongs to another snapshot")
         locks = raw.get("locks", [])
         regions = raw.get("regions", [])
+        if "match" in raw:
+            match_pattern = tuple(raw["match"])
         raw = raw["choices"]
     require(type(raw) is list, "Supply a list of choices")
     selections = []
@@ -107,7 +110,8 @@ def _read_plan(path, catalog, context, providers, controller, private, *, measur
         )
         require(item.get("snapshot", catalog.id) == catalog.id, "Stale plan choice")
         selections.append(search.choice(item["entry"], item.get("parameters", {})))
-    plan = search.compose(catalog.basis.entry, selections, context=context).restrict(locks)
+    pattern = match_pattern or tuple(op for c in selections for op in catalog.family(c.entry).pattern)
+    plan = search.compose(pattern, selections, context=context).restrict(locks)
     plan = layout.recover(search, providers, plan, regions)
     require(expected is None or plan.id == expected, "Measured plan changed")
     return plan
@@ -125,7 +129,7 @@ async def demo(fleet, args):
             output=outputs,
             finish_reason=stream.result.reason,
             metrics=dict(fleet.metrics),
-            instance_steps=[w.steps for w in fleet.instances],
+            instance_steps=[w.steps for w in fleet.instances] if hasattr(fleet, "instances") else [fleet.metrics["steps"]],
         )
 
 
@@ -173,11 +177,12 @@ async def _run(args, catalog):
 
 
 async def execute(args, catalog, providers, controller):
+    from .config import configure_control, deployment_choice, plans, start_service
+
     context = capabilities(providers, private=args.private_prefix)
     codec, frontend = server.binding(args, providers[0].contract)
     trial = None
     if getattr(args, "config", None):
-        from .config import plans
 
         args.candidates = plans(args, catalog, context)
         plan = args.candidates[0]
@@ -233,18 +238,10 @@ async def execute(args, catalog, providers, controller):
         locks.append((int(pos), key))
     if args.command != "benchmark":
         plan = plan.restrict(locks)
-    fleet = Fleet(
-        catalog,
-        providers,
-        plan,
-        max_requests=args.max_requests,
-        controller=controller,
-        private=args.private_prefix,
-    )
+    fleet = start_service(catalog, providers, plan, args, controller)
     if getattr(args, "control_socket", None):
-        from ..runtime.live import Control
-
-        Control(fleet, catalog, args.candidates, private=args.private_prefix)
+        require(hasattr(fleet, "instances"), "Live switching requires a staged Fleet plan")
+        configure_control(fleet, catalog, args)
     if getattr(args, "training_handoff", False) and args.command == "serve":
         from ..providers.cuda import CudaAllocator
         from ..runtime.training import Handoff
@@ -258,7 +255,7 @@ async def execute(args, catalog, providers, controller):
         return dict(
             model=fleet.contract.model,
             snapshot=catalog.id,
-            selected=plan.id,
+            **deployment_choice(fleet),
             **(
                 dict(program=args.selected_program, programs=args.bindings)
                 if hasattr(args, "bindings")

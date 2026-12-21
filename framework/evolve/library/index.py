@@ -176,37 +176,36 @@ class Binder:
 
     def compose(self, program, choices, *, context=(), incoming=()):
         catalog = self.catalog
+        base = getattr(catalog, "selection", catalog)
+        adapters = getattr(base, "adapters", {})
+        contract = getattr(base, "contract", None)
         context = frozenset(context)
-        require(context == catalog.basis.environment(context), "Unrecognized context facts")
-        catalog.basis.check_facts(context)
+        bases = (catalog.basis, *adapters.values())
+        require(context == frozenset().union(*(b.environment(context) for b in bases)), "Unrecognized context facts")
+        for b in bases:
+            b.check_facts(context)
         program = tuple(program)
         require(program and len(program) <= 4096, "Invalid program extent")
         last = frozenset(incoming)
-        require(not catalog.basis.environment(last), "Ambient facts must come from the context")
+        require(not any(b.environment(last) for b in bases), "Ambient facts must come from the context")
         calls, selected = [], []
         for selection in choices:
-            require(
-                isinstance(selection, Choice) and selection.snapshot == catalog.id,
-                "Stale or invalid selection",
-            )
+            require(isinstance(selection, Choice) and selection.snapshot == catalog.id, "Stale or invalid selection")
             entry = catalog.family(selection.entry)
             require(entry.id not in catalog.presets, "Resolve the preset first")
             offset = len(calls)
+            require(program[offset : offset + len(entry.pattern)] == entry.pattern, "Selected region mismatch")
+            entry_basis = contract(entry) if contract else catalog.basis
             require(
-                program[offset : offset + len(entry.pattern)] == entry.pattern, "Selected region mismatch"
-            )
-            require(
-                entry.needs <= last | context,
+                entry.needs <= last | entry_basis.environment(context) | (context & entry.needs),
                 f"Missing guarantees for {entry.name}: {entry.needs - last - context}",
             )
             values = entry.domain.bind(selection.parameters)
             selected.append(Choice(entry.id, frozen(values), catalog.id))
-            for step in entry.bind(values):
-                kernel = catalog.basis.primitive(step["op"])
+            for step, call in zip(entry.bind(values), entry.calls, strict=True):
+                kernel = call.contract(entry_basis)
                 require(kernel.needs <= last | context, "Unsatisfied implementation premise")
-                values = kernel.controls.bind(
-                    {k: v for k, v in step["args"].items() if not k.startswith("@")}
-                )
+                values = kernel.controls.bind({k: v for k, v in step["args"].items() if not k.startswith("@")})
                 values.update({k: v for k, v in step["args"].items() if k.startswith("@")})
                 calls.append((step["op"], frozen(values)))
                 last = kernel.emits

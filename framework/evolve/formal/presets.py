@@ -8,7 +8,7 @@ def _needs(edge, family):
 
 def _visible(catalog, edge, call):
     names = sorted(call.args)
-    internal = catalog.basis.primitive(call.op).internal if edge.kind == "equal" else ()
+    internal = call.contract(catalog.basis).internal if edge.kind == "equal" else ()
     return [(i, k) for i, k in enumerate(names) if k not in internal]
 
 

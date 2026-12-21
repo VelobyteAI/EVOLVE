@@ -22,24 +22,48 @@ def realize(catalog, plan, implementations, *, context=(), incoming=()):
         .restrict(plan.locks)
     )
     require(plan.snapshot == catalog.id and trusted.id == plan.id, "Stale or unbound implementation")
-    bound = []
-    previous = None
-    for op, parameters in trusted.calls:
-        require(op in implementations, "Missing program implementation")
-        item = implementations[op]
-        rule = catalog.basis.primitive(op)
-        require(item.version == rule.version, "Program revision disagrees with the operation")
-        require(previous is None or previous == item.source, "Incompatible component boundary")
-        previous = item.target
-        require("@program" not in parameters, "Dynamic selection needs a checked execution bundle")
-        revision = identity([catalog.basis.id, op, rule.version, dict(parameters)])
-        bound.append((item, parameters, revision))
-    steps = iter(
-        Component.leaf(source=item.source, target=item.target, revision=revision, run=item.build(params))
-        for item, params, revision in bound
-    )
+    calls = iter(trusted.calls)
     pieces = []
     for choice in trusted.choices:
         family = catalog.family(choice.entry)
-        pieces.append(link(*(next(steps) for _ in family.calls)))
+        if family.program:
+            for _ in family.calls:
+                next(calls)
+            pieces.append(_operation(catalog, choice, implementations))
+            continue
+        parts = []
+        for _ in family.calls:
+            op, parameters = next(calls)
+            require(op in implementations, "Missing program implementation")
+            item = implementations[op]
+            rule = catalog.basis.primitive(op)
+            require(item.version == rule.version, "Program revision disagrees with the operation")
+            require("@program" not in parameters, "Dynamic selection needs a checked execution bundle")
+            revision = identity([catalog.basis.id, op, rule.version, dict(parameters)])
+            parts.append(
+                Component.leaf(
+                    source=item.source, target=item.target, revision=revision, run=item.build(parameters)
+                )
+            )
+        pieces.append(link(*parts))
     return link(*pieces)
+
+
+def _operation(catalog, choice, implementations):
+    machine = catalog.machine(choice)
+    require(machine.program.mode == "batch", "Reactive programs require a runtime host")
+    used = machine.program.summary.used_caps
+    require(used <= implementations.keys(), "Missing capability implementations")
+    handlers = {k: implementations[k] for k in used}
+    contract = getattr(catalog, "contract", None)
+    active_basis = contract(machine.family) if contract else catalog.basis
+
+    async def step(row):
+        return await machine.run(row, active_basis, handlers)
+
+    return Component.leaf(
+        source=identity(["record", dict(machine.program.inputs)]),
+        target=identity(machine.program.output),
+        revision=identity(choice.describe()),
+        run=step,
+    )

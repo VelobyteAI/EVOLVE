@@ -61,7 +61,7 @@ def _family(family, basis):
     env = _env(family.domain)
     assumes = list(conditions(family.domain, env))
     for i, call in enumerate(family.calls):
-        target = basis.primitive(call.op).controls
+        target = call.contract(basis).controls
         args = {k: render(v, env) for k, v in call.args.items()}
         for j, check in enumerate(conditions(target, args)):
             yield _goal(f"valid_{family.id[7:]}_{i}_{j}", env, assumes, check)
@@ -93,7 +93,7 @@ def _relation(edge, catalog):
         yield _goal(
             f"op_{edge.id[7:]}_{idx}", env, assumes, f"({number(left.op)} : Int) = {number(right.op)}"
         )
-        hidden = catalog.basis.primitive(left.op).internal if edge.kind == "equal" else ()
+        hidden = left.contract(catalog.basis).internal if edge.kind == "equal" else ()
         for j, name in enumerate(sorted(left.args)):
             if name in hidden:
                 continue
@@ -102,10 +102,16 @@ def _relation(edge, catalog):
 
 
 def obligations(catalog, keys=None):
+    from . import emit
+
     for key in sorted(catalog.objects if keys is None else keys):
         if key in catalog.families:
             family = catalog.family(key)
-            yield structure.path(family, catalog.basis)
+            if family.program:
+                from . import flow
+
+                yield from flow.obligations(family, catalog.get(key), emit, catalog=catalog)
+            yield structure.path(family, catalog.contract(family))
             yield from structure.witnesses(catalog, family, render, conditions, number)
             yield from _family(family, catalog.basis)
             yield from _components(catalog, family)
@@ -123,7 +129,15 @@ def script(catalog, keys=None, max_bytes=2_000_000):
     selected = sorted(catalog.objects if keys is None else keys)
     scope = Path(__file__).with_name("Scope.lean").read_text()
     library = Path(__file__).with_name("Library.lean").read_text()
-    parts = [library, scope.removeprefix("import Std"), f"namespace Receipt_{catalog.id[7:]}\n"]
+    context = Path(__file__).with_name("Context.lean").read_text()
+    program = Path(__file__).with_name("Program.lean").read_text()
+    parts = [
+        library,
+        scope.removeprefix("import Std"),
+        context.removeprefix("import Std"),
+        program.removeprefix("import Std"),
+        f"namespace Receipt_{catalog.id[7:]}\n",
+    ]
     count = 0
     from itertools import chain
 

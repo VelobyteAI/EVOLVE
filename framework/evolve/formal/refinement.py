@@ -104,7 +104,7 @@ def path(catalog, family, f, env):
     facts = family.needs
     f.check(f"0 < {f.number(len(family.pattern))}")
     for transition, call in zip(family.pattern, family.calls, strict=True):
-        primitive = catalog.basis.primitive(call.op)
+        primitive = call.contract(catalog.basis)
         f.check(f"{f.number(transition)} == {f.number(primitive.transition)}")
         f.cover(primitive.needs, facts)
         args = {k: f.term(term, env) for k, term in call.args.items()}
@@ -112,7 +112,7 @@ def path(catalog, family, f, env):
         for name, value in args.items():
             if name.startswith("@") and name != "@program":
                 f.check(f"0 <= {value} && {value} <= 9007199254740991i64")
-        facts = primitive.emits | catalog.basis.environment(family.needs)
+        facts = primitive.emits | catalog.contract(family).environment(family.needs)
     f.cover(family.emits, facts)
     for step in catalog.get(family.id)["plan"]:
         if "use" in step:
@@ -137,7 +137,7 @@ def relationship(catalog, edge, f, env):
     for a, b in zip(left.calls, right.calls, strict=True):
         f.check(f"{f.number(a.op)} == {f.number(b.op)}")
         require(a.args.keys() == b.args.keys(), "Different relationship controls")
-        private = catalog.basis.primitive(a.op).internal if edge.kind == "equal" else ()
+        private = a.contract(catalog.basis).internal if edge.kind == "equal" else ()
         for key, term in a.args.items():
             if key not in private:
                 f.check(f"{f.term(term, env)} == {f.term(b.args[key], mapped)}")
@@ -220,6 +220,12 @@ def emit(catalog, selected, *, admission=None):
             relationship(catalog, edge, universal, names)
         else:
             path(catalog, family, universal, names)
+        extra = []
+        concrete = Formula(atoms)
+        if not edge and family.program:
+            from .flow import certify
+
+            extra = certify(family, catalog.get(key), universal, concrete, names, params, catalog=catalog)
         code.append(universal.body(name, params))
         if edge and edge.kind == "equal":
             from dataclasses import replace
@@ -234,13 +240,12 @@ def emit(catalog, selected, *, admission=None):
             back_values = other.bind()
             args = ", ".join(backward.number(back_values[k]) for k in names)
             entry.append(f"if !reverse_{name}({args}) {{ return 1; }}")
-        concrete = Formula(atoms)
         default = concrete.literal_row(source.bind())
         concrete.domain(source, default)
         if not edge:
             witness(catalog, family, concrete)
         code.append(concrete.body(f"instance_{i}"))
-        args = ", ".join(default[k] for k in names)
+        args = ", ".join([*default.values(), *extra])
         entry.append(f"if !{name}({args}) || !instance_{i}() {{ return 1; }}")
     if admission is not None:
         from . import novelty

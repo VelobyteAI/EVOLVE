@@ -40,6 +40,15 @@ class Installed:
     def resolve(self, key, parameters=None):
         return self.selection.resolve(key, parameters)
 
+    def contract(self, entry):
+        return self.selection.contract(entry)
+
+    def machine(self, choice):
+        from ..library.index import Binder
+
+        require(choice.snapshot == self.id, "Stale operation")
+        return self.selection.machine(Binder(self.selection).choice(choice.entry, choice.parameters))
+
 
 def activate(payload, snapshot, positions):
     base = Catalog.empty()

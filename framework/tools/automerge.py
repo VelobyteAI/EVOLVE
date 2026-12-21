@@ -51,14 +51,14 @@ def source(run):
     return origin(run)
 
 
-def context(body, env, *, routing=False):
+def context(body, env):
     require(env["GITHUB_EVENT_NAME"] == "workflow_run", "Expected a trusted workflow")
     require(body["repository"]["id"] == REPO_ID and env["GITHUB_REPOSITORY"] == REPO, "Wrong repo")
     require(env["GITHUB_REF"] == "refs/heads/main", "Unexpected default branch")
     return dict(
         repo=REPO_ID,
         base=oid(env["GITHUB_SHA"]),
-        **(origin if routing else source)(body["workflow_run"]),
+        **source(body["workflow_run"]),
         run=int(env["GITHUB_RUN_ID"]),
         attempt=int(env["GITHUB_RUN_ATTEMPT"]),
         checker=checker_id(),
@@ -233,24 +233,21 @@ def publish(target, receipt, api=github, pause=time.sleep):
     print(f"Merged PR #{number} as {commit}, verified tree {tree}")
 
 
-def prepare(target, passed, enabled):
+def prepare(target):
     tree = merge_tree(".", target)
     if lane(target["base"], tree) == "framework":
-        return "review"
-    if not passed or not enabled:
-        return None
+        return False
     checked_merge(".", target)
     result = preflight(".", target["base"], target["head"])
     require(result["decision"] == "proof-required", "No eligible contribution")
-    return "eligible"
+    return True
 
 
 def main():
     env = os.environ
     body = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
-    routing = "RECEIPT" not in env and ("NUMBER" not in env or env.get("PREFLIGHT") == "1")
-    require(routing or active(env), "Admission is paused")
-    target = context(body, env, routing=routing)
+    require(active(env), "Admission is paused")
+    target = context(body, env)
     require(git(".", "rev-parse", "HEAD").decode().strip() == target["base"], "Wrong checkout")
     if "RECEIPT" in env:
         number = select(target, github)
@@ -259,10 +256,9 @@ def main():
     elif "NUMBER" in env:
         target["number"] = int(env["NUMBER"])
         if env.get("PREFLIGHT") == "1":
-            choice = prepare(target, body["workflow_run"]["conclusion"] == "success", active(env))
-            if choice:
+            if prepare(target):
                 with open(env["GITHUB_OUTPUT"], "a") as f:
-                    print("eligible=yes" if choice == "eligible" else f"review={target['number']}", file=f)
+                    print("eligible=yes", file=f)
             return
         checked_merge(".", target)
         result = prove(target)

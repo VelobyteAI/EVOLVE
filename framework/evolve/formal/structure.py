@@ -15,7 +15,7 @@ def _facts(values):
 
 def path(family, basis):
     def operation(call):
-        law = basis.primitive(call.op)
+        law = call.contract(basis)
         return f"⟨{_id(law.transition)}, {_facts(law.needs)}, {_facts(law.emits)}⟩"
 
     steps = "[" + ", ".join(map(operation, family.calls)) + "]"

@@ -4,10 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import algorithm, checks
-from .data import fields, frozen, identity, names, reference, require, symbol
+from .data import Invalid, fields, frozen, identity, names, reference, require, symbol
 from .domain import Domain, translate
 from .expr import Expr, expression
-from .kernel import Decision
+from .kernel import Decision, Primitive
 
 MAX_CALLS = 32
 MAX_TERMS = 2048
@@ -19,6 +19,10 @@ class Call:
     args: Mapping[str, Expr]
     algorithm: algorithm.Algorithm | None = None
     decision: Decision | None = None
+    definition: Primitive | None = None
+
+    def contract(self, basis):
+        return self.definition or basis.primitive(self.op)
 
     def concrete(self, point):
         return {"op": self.op, "args": translate(self.args, point)}
@@ -35,6 +39,7 @@ class Family:
     emits: frozenset[str]
     dependencies: tuple[str, ...]
     signature: str
+    program: object = None
 
     def bind(self, parameters=None):
         point = self.domain.bind(parameters)
@@ -47,6 +52,7 @@ class Family:
             match=list(self.pattern),
             requires=sorted(self.needs),
             produces=sorted(self.emits),
+            **(dict(program=self.program.describe()) if self.program else {}),
             programs=[
                 dict(step=i, **c.algorithm.describe()) for i, c in enumerate(self.calls) if c.algorithm
             ],
@@ -89,14 +95,76 @@ def _inline(child, args):
         )
 
 
-def read_family(key, raw, basis, previous):
+def _program(key, raw, basis, previous, domain, pattern, name, *, adapters=None):
+    from .flow import build
+
     fields(
-        raw, ("kind", "name", "match", "plan"), ("parameters", "where", "requires", "witnesses", "trial")
+        raw,
+        ("kind", "name", "match", "plan"),
+        ("parameters", "where", "requires", "produces", "witnesses", "contract"),
+    )
+    require(len(pattern) == 1, "Program construction must denote one operation")
+    if "contract" in raw:
+        contract_id = reference(raw["contract"])
+        if contract_id == basis.id:
+            active_basis = basis
+        elif adapters and contract_id in adapters:
+            active_basis = adapters[contract_id]
+        else:
+            raise Invalid(f"Unknown capability contract {contract_id!r}")
+    else:
+        active_basis = basis
+    needs = frozenset(names(raw.get("requires", [])))
+    emits = frozenset(names(raw.get("produces", [])))
+    active_basis.check_facts(active_basis.environment(needs))
+    require(
+        not active_basis.environment(emits) and not basis.environment(emits),
+        "Context facts cannot impersonate a local output",
+    )
+    program, deps = build(raw, domain, active_basis, previous, bindings, needs, emits)
+    if program.mode == "reactive":
+        transitions = {p.transition for p in active_basis.primitives.values() if p.capability is not None}
+        require(pattern[0] in transitions, "Reactive program must target a capability transition")
+    else:
+        non_cap = {p.transition for p in basis.primitives.values() if p.capability is None}
+        require(pattern[0] not in non_cap, "Batch program cannot impersonate a non-capability transition")
+    op = "program." + program.fingerprint[7:]
+    require(
+        op not in basis.primitives and op not in active_basis.primitives,
+        "External operation collision",
+    )
+    args = frozen({k: expression("$" + k, domain.parameters) for k in domain.parameters})
+    calls = (
+        Call(
+            op,
+            args,
+            definition=Primitive(pattern[0], domain, needs, emits, version=program.fingerprint),
+        ),
+    )
+    signature = identity(
+        [op, list(pattern), sorted(needs), sorted(emits), active_basis.id, domain.describe(), list(deps)]
+    )
+    family = Family(key, name, pattern, domain, calls, needs, emits, deps, signature, program)
+    terms = [t for c in calls for t in c.args.values()]
+    checks.distinct_witness(domain, terms, raw.get("witnesses", {}))
+    return family
+
+
+def read_family(key, raw, basis, previous, *, adapters=None):
+    plan = raw.get("plan")
+    if type(plan) is list and plan and type(plan[-1]) is dict and "program" in plan[-1]:
+        name = symbol(raw.get("name"))
+        pattern = names(raw.get("match"), MAX_CALLS, unique=False)
+        domain = Domain.read(raw.get("parameters", {}), raw.get("where", []))
+        return _program(key, raw, basis, previous, domain, pattern, name, adapters=adapters)
+    fields(
+        raw,
+        ("kind", "name", "match", "plan"),
+        ("parameters", "where", "requires", "witnesses", "trial"),
     )
     name = symbol(raw["name"])
     pattern = names(raw["match"], MAX_CALLS, unique=False)
     domain = Domain.read(raw.get("parameters", {}), raw.get("where", []))
-    plan = raw["plan"]
     require(type(plan) is list and 0 < len(plan) <= MAX_CALLS, "Invalid plan length")
     needs = set(names(raw.get("requires", [])))
     require(needs == basis.environment(needs), "Unknown context requirement")
@@ -110,6 +178,7 @@ def read_family(key, raw, basis, previous):
             ref = reference(step["use"])
             require(ref in previous, "Missing construction")
             child = previous[ref]
+            require(child.program is None, "Wire program sub-constructions inside a program plan")
             args = bindings(domain, child.domain, step["args"])
             dependencies.append(ref)
             nested = list(_inline(child, args))

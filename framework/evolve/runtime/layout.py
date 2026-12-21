@@ -15,7 +15,7 @@ def member(providers, index):
 
 def bind(catalog, providers, plan, *, private=False):
     basis = capabilities(providers, private=private)
-    local = Binder(catalog).compose(catalog.basis.entry, plan.choices, context=basis).restrict(plan.locks)
+    local = Binder(catalog).compose(plan.program, plan.choices, context=basis).restrict(plan.locks)
     children = []
     for index, proposed in plan.regions:
         worker = member(providers, index)
@@ -36,6 +36,18 @@ def bind(catalog, providers, plan, *, private=False):
     return selected
 
 
+def service(catalog, providers, plan, *, max_requests=256, controller=None, private=False):
+    from .fleet import Fleet
+
+    if plan is not None and any(catalog.family(c.entry).program is not None for c in plan.choices):
+        return Fleet.host(
+            catalog, providers, plan, max_requests=max_requests, private=private, controller=controller
+        )
+    return Fleet(
+        catalog, providers, plan, max_requests=max_requests, controller=controller, private=private
+    )
+
+
 def recover(search, providers, plan, records, depth=0):
     require(type(records) is list and depth <= 32, "Invalid component records")
     children = []
@@ -46,7 +58,7 @@ def recover(search, providers, plan, records, depth=0):
         require(type(stored) is dict and stored.get("snapshot") == search.catalog.id, "Stale worker choice")
         choices = [search.choice(x["entry"], x["parameters"]) for x in stored["choices"]]
         child = search.compose(
-            search.catalog.basis.entry, choices, context=capabilities(group.members)
+            tuple(stored["match"]), choices, context=capabilities(group.members)
         ).restrict(stored["locks"])
         selected = recover(search, group.members, child, stored.get("regions", []), depth + 1)
         from ..library.data import identity

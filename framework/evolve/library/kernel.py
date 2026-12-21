@@ -1,8 +1,77 @@
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 
-from .data import frozen, identity, integer, require, symbol
+from .data import frozen, identity, integer, names, require, symbol
 from .domain import Domain
+
+SCALAR_TYPES = frozenset({"int", "bool", "symbol", "bytes", "unit"})
+EFFECTS = frozenset({"pure", "read", "step", "commit", "release", "wait"})
+
+
+def _has_handle(spec):
+    if isinstance(spec, str):
+        return False
+    tag = spec[0]
+    if tag == "handle":
+        return True
+    if tag in ("option", "list", "move"):
+        return _has_handle(spec[1])
+    if tag == "map":
+        return _has_handle(spec[2])
+    return any(_has_handle(v) for v in spec[1].values())
+
+
+def valid_type(spec, *, allow_move=False, depth=0):
+    require(depth <= 12, "Type nesting too deep")
+    if isinstance(spec, str):
+        require(spec in SCALAR_TYPES, f"Unknown type {spec!r}")
+        return spec
+    require(type(spec) is list and len(spec) >= 2, "Invalid compound type")
+    tag = spec[0]
+    if tag == "handle":
+        require(len(spec) == 2, "Invalid handle type")
+        return ["handle", symbol(spec[1])]
+    if tag == "move":
+        require(allow_move and len(spec) == 2, "Invalid move annotation")
+        inner = valid_type(spec[1], allow_move=False, depth=depth + 1)
+        require(_has_handle(inner), "Only linear handle values can be moved")
+        return ["move", inner]
+    if tag in ("option", "list"):
+        require(len(spec) == 2, f"Invalid {tag} type")
+        return [tag, valid_type(spec[1], allow_move=allow_move, depth=depth + 1)]
+    if tag == "map":
+        require(len(spec) == 3 and spec[1] in ("int", "symbol"), "Map requires int or symbol keys")
+        return ["map", spec[1], valid_type(spec[2], allow_move=allow_move, depth=depth + 1)]
+    if tag == "record":
+        require(len(spec) == 2 and type(spec[1]) is dict and len(spec[1]) <= 32, "Invalid record type")
+        fields_spec = {
+            symbol(k): valid_type(v, allow_move=allow_move, depth=depth + 1)
+            for k, v in sorted(spec[1].items())
+        }
+        return ["record", fields_spec]
+    raise ValueError(f"Unknown type constructor {tag!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class Capability:
+    inputs: tuple[tuple[str, object], ...]
+    output: object
+    effect: str = "pure"
+
+    def __post_init__(self):
+        require(self.effect in EFFECTS, f"Unknown capability effect {self.effect!r}")
+        require(type(self.inputs) is tuple and len(self.inputs) <= 16, "Invalid capability inputs")
+        names([k for k, _ in self.inputs], limit=16)
+        checked = tuple((symbol(k), valid_type(v, allow_move=True)) for k, v in self.inputs)
+        object.__setattr__(self, "inputs", checked)
+        object.__setattr__(self, "output", valid_type(self.output, allow_move=False))
+
+    def describe(self):
+        return dict(
+            inputs=[[k, v] for k, v in self.inputs],
+            output=self.output,
+            effect=self.effect,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,9 +109,10 @@ class Primitive:
     internal: frozenset[str] = frozenset()
 
     decision: Decision | None = None
+    capability: Capability | None = None
 
     def describe(self):
-        return dict(
+        data = dict(
             transition=self.transition,
             decision=asdict(self.decision) if self.decision else None,
             controls=self.controls.describe(),
@@ -51,6 +121,9 @@ class Primitive:
             version=self.version,
             internal=sorted(self.internal),
         )
+        if self.capability is not None:
+            data["capability"] = self.capability.describe()
+        return data
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,7 +12,7 @@ ROOT = Path(__file__).parent
 LEAN_VERSION = "4.19.0"
 OPTIONS = ("-j2", "-t0", "-DmaxHeartbeats=400000", "-DwarningAsError=true")
 SHARD = 128
-KERNEL = ("Serving.lean", "Trace.lean", "Index.lean", "Context.lean")
+KERNEL = ("Serving.lean", "Trace.lean", "Index.lean", "Context.lean", "Program.lean")
 
 
 def _blocks(catalog, selected, *, split):
