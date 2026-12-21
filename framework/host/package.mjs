@@ -84,7 +84,7 @@ export function workspace(parent, library) {
     cpSync("framework/kernel", specs, {recursive: true});
     const {names, files, operations, rules} = library;
     function module(name, source) {
-        save(join(specs, name + ".antt"), source + "\n");
+        save(join(specs, name + ".antt"), source);
         writeFileSync(join(specs, "Lib.antt"), "pub mod " + name + "\n", {flag:"a"});
     }
     module("Keys", "from Prim.Native.Nat use ℕ\n" + names.map(name =>

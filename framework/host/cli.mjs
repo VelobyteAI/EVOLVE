@@ -10,32 +10,46 @@ import { text, requireThat } from "./package.mjs";
 
 function main() {
     const {positionals, values} = parseArgs({allowPositionals:true, options:{
-        library:{type:"string",multiple:true}, grants:{type:"string"}, index:{type:"string"},
+        library:{type:"string",multiple:true}, grants:{type:"string"}, index:{type:"string"},boundary:{type:"string"},
         where:{type:"string"}, help:{type:"boolean"}, to:{type:"string"}, digest:{type:"string"},client:{type:"string"}
     }});
     const [command, file] = positionals;
     if (values.help || !command) {
         console.log("Usage: evolve check | list | verify PACKAGE_DIR | query|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256");
         console.log("       evolve link GRAPH.json --client CRATE --to DIR");
-        console.log("Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --where FILE.antt");
+        console.log("Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --boundary FILE.antt, --where FILE.antt");
         return;
     }
     requireThat(["check","list","verify","query","plan","pin","pack","restore","build","run","link"].includes(command), "Unknown command");
     requireThat(positionals.length === (["list","check"].includes(command) ? 1 : 2), "Wrong number of arguments");
+    const uses = {
+        library: ["check","list","verify","query","plan","pin","pack","build","run","link"],
+        grants: ["query","plan","pin","pack","restore","build","run","link"],
+        boundary: ["query","plan","pin","pack","build","run","link"],
+        where: ["query","plan","pin","pack","build","run","link"],
+        index: ["check","list","query","plan","pin","pack","build","run","link"],
+        client: ["link"], to: ["pack","link"], digest: ["restore"]
+    };
+    for (const [name,value] of Object.entries(values)) {
+        requireThat(uses[name]?.includes(command), "Unsupported --" + name + " for " + command);
+        requireThat([value].flat().every(v=>v.trim()), "Empty --" + name);
+    }
     const proposal = command === "verify" && resolve(file);
     const archive = command === "restore" && resolve(file);
     const dest = ["pack","link"].includes(command) && resolve(values.to);
     const client = command === "link" && resolve(values.client);
     const input = !proposal && !archive && file && JSON.parse(text(file));
     const where = values.where && text(values.where);
+    requireThat(!values.where || where.trim(), "Empty restriction");
     const index = values.index && JSON.parse(text(values.index));
     const extra = values.library?.map(p => resolve(p)) ?? [];
     const authority = values.grants && resolve(values.grants);
+    const boundary = values.boundary && resolve(values.boundary);
     process.chdir(fileURLToPath(new URL("../..",import.meta.url)));
     const print = data => console.log(JSON.stringify(data,null,2));
     if (archive) return print(restore(archive,values.digest,authority));
     if (proposal) return print(verify(proposal, extra));
-    const engine = open({extra,index,authority});
+    const engine = open({extra,index,authority,boundary});
     if (command === "check") return print({state:engine.state,index:engine.index.path});
     if (command === "list") return print(engine.catalog);
     if (command === "pin") return print(pin(input,engine.plan(input,where)));

@@ -1,4 +1,4 @@
-import { list, id, requireThat } from "./package.mjs";
+import { list, id, requireThat, invoke } from "./package.mjs";
 
 export function nat(v) {
     requireThat(Number.isSafeInteger(v) && v >= 0 ||
@@ -14,11 +14,14 @@ function fields(obj, allowed) {
     for (const key of Object.keys(obj)) requireThat(allowed.includes(key), "Unknown field " + key);
 }
 
-export function session(work, input, grants, where = "", table) {
+export function session(work, input, grants, where = "", table, boundary="") {
     fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires"]);
     const {operations,rules} = work.library;
     const {nodes,output=1,observe=[],steps=[],ask={},goals=[],hints=[],rounds=16,depth=4} = input;
-    const domain=(input.requires ?? []).map(([name,args])=>[name,args,[0]]);
+    const domain=(input.requires ?? []).map(row=>{
+        requireThat(Array.isArray(row) && row.length === 2, "An input requirement needs a name and arguments");
+        return [row[0],row[1],[0]];
+    });
     for (const row of [...nodes,...goals,...domain]) {
         requireThat(Array.isArray(row) && row.length === 3 && operations.includes(row[0]), "Unknown atom " + row[0]);
     }
@@ -29,7 +32,10 @@ export function session(work, input, grants, where = "", table) {
         return `record { ids = ${nums(r.rule ? [id(r.rule)] : [])}; sites = ${nums(r.at ?? [])};
             within = ${nums(r.within ?? [])}; locks = ${bindings(r.lock)}; bindings = ${bindings(r.bind)} }`;
     }
+    requireThat(typeof where === "string" && (where === "" || where.trim()), "Empty restriction");
     if (where) work.module("Restriction", where);
+    if (boundary) work.module("Boundary",boundary);
+    work.boundary=boundary;
     work.domain=domain;
     const index = table
         ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
@@ -43,13 +49,22 @@ from Rattle.evolve.specs.Select use Search
 from Rattle.evolve.specs.Release use Intent
 from Rattle.evolve.specs.Report use Data, catalog, query, choose
 from std.List use [], ◌∷◌
-${where ? "from Rattle.evolve.specs.Restriction use allowed" : "from std.Bool use true"}
+from std.Bool use true
+${where ? "from Rattle.evolve.specs.Restriction use allowed" : ""}
+${boundary ? `use Rattle.evolve.specs.Boundary as Boundary
+from Rattle.evolve.specs.Model use Graph
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+pub reflects : (g : Graph) → (Boundary.permits g ≡ true) ↔ Boundary.obligation g
+reflects = Boundary.exact` : ""}
 
 abbrev pub searchFor : Search world
 searchFor = record {
     lib = library; checked = checked;
     root = ${graph(nodes)};
     domain = ${graph(domain)};
+    permitsRun = ${boundary ? "Boundary.permits" : "λ _. true"};
     visible = ${nums([0,output,...observe])};
     scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(hints)}; grants = ${nums(grants)} }
 }
@@ -70,4 +85,5 @@ page = query world searchFor intent
 
 abbrev pub program : Data
 program = choose world searchFor intent`);
+    if (boundary || where) invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
 }

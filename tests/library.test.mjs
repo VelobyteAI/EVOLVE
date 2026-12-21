@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { open } from "../framework/host/engine.mjs";
+import { pack,restore } from "../framework/host/bundle.mjs";
 import { verify } from "../framework/host/admit.mjs";
 import { text } from "../framework/host/package.mjs";
 
@@ -131,6 +132,27 @@ test("complete default, partial obligations and rights are distinct",()=>{
     writeFileSync(authority,"[42]");
     const reopened=open({extra,authority}).build(input);
     assert.deepEqual(reopened.receipt,program.receipt);
+});
+
+test("a caller controls resource sharing across the final schedule",()=>{
+    const boundary=join(scratch,"Linear.antt");
+    copyFileSync("examples/letters/Linear.antt",boundary);
+    const limited=open({extra,authority,boundary});
+    const uses=fixture("shared");
+    const exposed=limited.query(uses).alternatives[0];
+    assert.ok(exposed && !exposed.permitted && !exposed.runnable);
+    assert.equal(shop.query(uses).alternatives[0].permitted,true);
+    assert.throws(()=>limited.plan({...uses,depth:0}),/No runnable/);
+    const input={...uses,observe:[],nodes:uses.nodes.slice(0,2)};
+    const program=limited.build(input);
+    assert.ok(program.receipt.key.plan.permitted);
+    assert.equal(run(limited.authorize(program),"h").toString(),"ABh");
+    const saved=pack(limited,program,extra,"",join(scratch,"policy"));
+    const fresh=restore(saved.path,saved.digest,authority);
+    assert.deepEqual(fresh.receipt,program.receipt);
+    writeFileSync(boundary,"");
+    assert.throws(()=>limited.authorize(program),/boundary changed/);
+    assert.throws(()=>open({extra,authority,boundary}),/Empty boundary/);
 });
 
 test("ordinary contribution and EVOLVE's own index",()=>{

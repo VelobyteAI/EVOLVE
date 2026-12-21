@@ -9,6 +9,7 @@ import { open,pin } from "../framework/host/engine.mjs";
 import { deployment } from "../framework/host/live.mjs";
 import { pack,restore } from "../framework/host/bundle.mjs";
 import { text } from "../framework/host/package.mjs";
+import { linkClient } from "../framework/host/client.mjs";
 
 const scratch=mkdtempSync(join(tmpdir(),"replacement-"));
 const extra=["examples/contribution/library"];
@@ -55,6 +56,16 @@ test("staged activation, deferred work and rollback",async()=>{
     writeFileSync(authority,"[11]");
     try {assert.throws(()=>operator.acquire(null),/grants changed/);}
     finally {writeFileSync(authority,"[]");}
+});
+
+test("an independent Rattle application calls the selected theorem twice",()=>{
+    const program=original.build(JSON.parse(text("examples/concatenate.json")));
+    const linked=linkClient(original,program,"examples/client",join(scratch,"twice"));
+    assert.equal(linked.component,program.receipt.image);
+    assert.notEqual(linked.image,linked.component);
+    const result=spawnSync(linked.program,[],{input});
+    assert.equal(result.status,0);
+    assert.deepEqual(result.stdout,Buffer.concat(Array(9).fill(input)));
 });
 
 test("pin the actual bindings and reopen with fresh authority",()=>{

@@ -23,7 +23,7 @@ provide${wire} ${values.join(" ")} accepted ${proofs.join(" ")} =
         (${atom(row)}) refl (${stateOf(prefix)}) ${conjunction(proofs.toReversed())}`;
 }
 
-function certificate(schedule, output, guarded) {
+function certificate(schedule, output, guarded, caller) {
     const names = ["v0", ...schedule.map(([,,[wire]]) => "v" + wire)];
     const clauses = schedule.map(hypothesis);
     const state = stateOf(schedule);
@@ -35,6 +35,7 @@ from Rattle.evolve.specs.Checked use checked
 from Rattle.evolve.specs.Input use local, justify, schedule
 ${[...guarded].map(n => "use Rattle.evolve.specs.Pre"+n+" as Pre"+n).join("\n")}
 from Rattle.evolve.specs.Session use searchFor, intent
+${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
 from Rattle.evolve.specs.Release use Delivers, deliver, start, write, selected, extract
 from Rattle.evolve.specs.Logic use weaken
 from std.Path use refl, ◌≡◌
@@ -58,6 +59,10 @@ scheduled = ${graph(schedule)}
 
 pub exactSchedule : scheduled ≡ schedule (extract (selected world searchFor intent) refl).graph
 exactSchedule = refl
+${caller ? `
+pub permission : Boundary.obligation scheduled
+permission = (reflects scheduled).0 refl
+` : ""}
 
 pub certify : (${names.join(" ")} : Value) →
     Accepts v0 →
@@ -157,7 +162,7 @@ export function link(work, dest, plan, output) {
     const {schedule} = plan;
     const {files, executable, validators} = work.library;
     const guarded = new Set(executable.filter(n=>files[n].requires));
-    work.module("Run", certificate(schedule, output, guarded));
+    work.module("Run", certificate(schedule, output, guarded, work.boundary));
     const entry = join(dest, "evolve");
     mkdirSync(join(entry, "src"), {recursive:true});
     mkdirSync(join(entry, "proofs"));

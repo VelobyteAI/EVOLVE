@@ -25,7 +25,7 @@ from Rattle.evolve.specs.Network use
 from Rattle.evolve.specs.Select use
     Search, Step, Plan, initial, Opportunity, inspect, Request, any, wanted, propose,
     discover, advance, replay, combinations, complete, realize
-from Rattle.evolve.specs.Match use extendLinks
+from Rattle.evolve.specs.Match use extendLinks, locked
 from Rattle.evolve.specs.Closure use satisfied, settled
 from Rattle.evolve.specs.Coverage use In, Allowed, FitsAll, image, enter, kept, completeParams, completeMatch, registered
 from Rattle.evolve.specs.Index use Filter
@@ -81,7 +81,7 @@ reaches e g hints extra m u h =
 pub advertised : (w : World) (q : Search w) (src : Plan w q) (req : Request)
     (e : Entry) (m : Match) (u : Instance) →
     In e q.lib.rules →
-    FitsAll src.graph e.rule.before empty m →
+    FitsAll src.graph e.rule.before (locked req.locks) m →
     grounded e src.graph (q.scope.hints ++ map (λ b. b.1) req.locks) (allocate e.rule.fresh src.next) m u →
     (same req.ids [] || member e.id req.ids) ≡ true →
     (not (eqb (length e.rule.after) 0)) ≡ true → wanted req e u ≡ true →
@@ -89,11 +89,11 @@ pub advertised : (w : World) (q : Search w) (src : Plan w q) (req : Request)
 advertised w q src req e m u listed fitted solved named rewrite wantedNow =
     let hints = q.scope.hints ++ map (λ b. b.1) req.locks in
     let links = allocate e.rule.fresh src.next in
-    let binds = completeMatch q.scope.index src.graph e.rule.before empty m fitted in
-    let all = matches q.scope.index src.graph e.rule.before empty in
+    let binds = completeMatch q.scope.index src.graph e.rule.before (locked req.locks) m fitted in
+    let all = matches q.scope.index src.graph e.rule.before (locked req.locks) in
     let got = enter (ground e src.graph hints links) all m u binds
         (reaches e src.graph hints links m u solved) in
-    let row = kept (wanted req e) (offers q.scope.index e src.graph hints src.next) u got wantedNow in
+    let row = kept (wanted req e) (offers q.scope.index e src.graph hints src.next req.locks) u got wantedNow in
     registered w q src req e u listed (rw (named, rewrite) row)
 
 pub closed : (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Verified w es)

@@ -58,7 +58,8 @@ export function restore(dir,digest,authority) {
     const extra=[join(dir,"library")];
     requireThat(identity(libraries(extra).files) === identity(collect(extra).files),
         "The local shared library differs from this snapshot");
-    const engine=open({extra,index:meta.index,authority});
+    const source=join(dir,"result/evolve/specs/Boundary.antt");
+    const engine=open({extra,index:meta.index,authority,boundary:existsSync(source)?source:undefined});
     const record=engine.build(meta.input,text(join(dir,"restriction.antt")));
     requireThat(record.receipt.image===expected.image &&
         identity(pin(meta.input,record.receipt.key.plan))===identity(meta.selected) &&

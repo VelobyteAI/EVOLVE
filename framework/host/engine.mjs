@@ -10,7 +10,7 @@ const snapshots = new WeakMap();
 export function extendsSnapshot(base, next) {
     const a = snapshots.get(base);
     const b = snapshots.get(next);
-    return Boolean(a && b && a.authority === b.authority && a.framework === b.framework &&
+    return Boolean(a && b && a.authority === b.authority && a.framework === b.framework && a.boundary === b.boundary &&
         Object.keys(a.files).every(name=> b.files[name] && identity(b.files[name]) === identity(a.files[name])));
 }
 
@@ -62,12 +62,14 @@ function worker(library, version, config) {
     });
 }
 
-export function open({extra=[], index=[], authority}={}) {
+export function open({extra=[], index=[], authority, boundary}={}) {
+    const contract = boundary ? text(boundary) : "";
+    requireThat(!boundary || contract.trim(), "Empty boundary");
     const roots = extra.map(x => resolve(x));
     const library = libraries(roots);
     const version = snapshot(library);
     const engine = immutable(worker(library,version,structuredClone(index)));
-    const state = immutable({version, engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
+    const state = immutable({version, boundary:digest(contract), engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
         table:identity(engine.table)});
     const issued = new WeakSet();
 
@@ -76,6 +78,7 @@ export function open({extra=[], index=[], authority}={}) {
     }
 
     function current(grants) {
+        requireThat(!boundary || text(boundary) === contract, "Caller boundary changed. Reopen this session.");
         requireThat(snapshot(libraries(roots)) === version, "Library changed. Reopen this session.");
         requireThat(identity(permissions()) === identity(grants), "Operator grants changed. Reopen this session.");
         checkRecord(engine.record);
@@ -86,7 +89,7 @@ export function open({extra=[], index=[], authority}={}) {
         current(grants);
         return temporary(dir => {
             const work = workspace(dir,library);
-            session(work, input, grants, where, engine.table);
+            session(work, input, grants, where, engine.table, contract);
             const result = action(work,dir,grants);
             current(grants);
             return result;
@@ -115,6 +118,6 @@ export function open({extra=[], index=[], authority}={}) {
         plan:(input,where="") => evaluate(input,where,work => choose(work)),
         index:engine.record
     });
-    snapshots.set(api,{files:library.files,authority:authority && resolve(authority),framework:identity(tree("framework"))});
+    snapshots.set(api,{files:library.files,authority:authority && resolve(authority),framework:identity(tree("framework")),boundary:state.boundary});
     return api;
 }

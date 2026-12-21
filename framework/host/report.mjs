@@ -30,12 +30,12 @@ export function read(work, file, name) {
 
 const use = ([rule, params, links]) => ({rule, params, links});
 const step = ([choice, at, evidence]) => ({...use(choice), at, evidence: evidence.map(use)});
-const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable]) =>
-    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable});
+const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted]) =>
+    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted});
 const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
 const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
-const plan = ([steps, nodes, runnable, pending, rights, unmet]) =>
-    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet});
+const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted]) =>
+    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted});
 
 export function describe(work) {
     const [valid, finite, alternatives, failed] = read(work, "Session", "page");

@@ -2,7 +2,7 @@ from std.Bool use false
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.evolve.specs.Closure use Scope, close, decide, missing, permits
 from Rattle.evolve.specs.Cut use Legal, cut, every
-from Rattle.evolve.specs.Input use ready, checkable
+from Rattle.evolve.specs.Input use ready, checkable, schedule
 from Rattle.evolve.specs.Logic use Bindings, identity, read, rows, same, transitive
 from Rattle.evolve.specs.Match use Instance, concatMap, keep, offers, singleton
 from Rattle.evolve.specs.Model use
@@ -21,6 +21,7 @@ pub record Search (w : World) : Type 0 where
   pub visible : Nums
   pub root : Graph
   pub domain : Graph
+  pub permitsRun : Graph → Bool
 
 pub record Step : Type 0 where
   pub choice : Instance
@@ -49,6 +50,7 @@ pub record Opportunity (w : World) (q : Search w) : Type 0 where
   pub guard : Bool
   pub connected : Bool
   pub granted : Bool
+  pub permitted : Bool
   pub runnableNow : Bool
   pub saturated : Bool
   pub selected : Option (Plan w q)
@@ -67,6 +69,7 @@ inspect w q src e sound u =
     let need = rows u.bs u.p e.rule.needs in
     let step : Step = record { choice = u; sites = endpoints e.rule u; support = ev.used } in
     let connected = valid q.lib q.visible dst in
+    let permitted = q.permitsRun (schedule dst) in
     let legal = Legal q.visible prior target ev.known e.rule u.p u.bs in
     let selection : Option (Plan w q) =
       cond (connected && granted)
@@ -90,7 +93,8 @@ inspect w q src e sound u =
       guard = e.rule.guard u.p;
       connected = connected;
       granted = granted;
-      runnableNow = granted && connected && legal && ready w q.lib q.checked q.scope q.domain dst;
+      permitted = permitted;
+      runnableNow = granted && connected && legal && permitted && ready w q.lib q.checked q.scope q.domain dst;
       saturated = facts.stable;
       selected = selection;
     }
@@ -116,7 +120,7 @@ abbrev pub propose : Scope → Graph → ℕ → Request → Entry → List Inst
 propose scope g next request e =
     let hints = scope.hints ++ map (λ b. b.1) request.locks in
     cond ((same request.ids [] || member e.id request.ids) && not (eqb (length e.rule.after) 0))
-      (keep (wanted request e) (offers scope.index e g hints next)) []
+      (keep (wanted request e) (offers scope.index e g hints next request.locks)) []
 
 abbrev pub scan : (w : World) (q : Search w)
     → Plan w q
@@ -146,7 +150,8 @@ combinations w q requests =
     cond (admissible w q) (replay w q requests (initial w q)) []
 
 abbrev pub complete : (w : World) (q : Search w) → Plan w q → Bool
-complete w q plan = ready w q.lib q.checked q.scope q.domain plan.graph
+complete w q plan =
+    q.permitsRun (schedule plan.graph) && ready w q.lib q.checked q.scope q.domain plan.graph
 
 abbrev pub realize : (w : World) (q : Search w) → ℕ → Plan w q → List (Plan w q)
 realize w q zero src = cond (complete w q src) [ src ] []
