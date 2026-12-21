@@ -99,6 +99,17 @@ no hidden witnesses. Closure without new evidence cannot bootstrap a cyclic
 assumption. Backward explanations match a desired conclusion and report
 possible sufficient premises. The explanation itself establishes no fact.
 
+Use `deny` on a pattern to express a negative fact. The reserved head 0,
+shown as `!`, takes the positive head followed by its arguments. The world
+requires a defined positive subject and a function from its proposition
+to the empty type. [Hierarchy.refutes](framework/kernel/Hierarchy.antt)
+proves the incompatibility for the same valuation. Installation checks
+that no contribution occupies 0. Negation uses ordinary implication,
+matching, grants and support. A rejected guard only rules out that
+instance. Absence from a closure never constructs a negative fact.
+Conditional derivations remain conditional on the supplied hypotheses,
+which callers must avoid making inconsistent.
+
 For a candidate the implementation removes matched atoms, inserts the
 replacement, and recomputes evidence on the resulting graph and the
 unchanged caller domain. [Cut](framework/kernel/Cut.antt) checks that the

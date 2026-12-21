@@ -1,15 +1,28 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.laws.specs.Cut use every
-from Rattle.laws.specs.Model use Law, Nums, Value, World
+from Rattle.laws.specs.Model use Atom, Holds, Law, Nums, State, Value, World, denial
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌||◌
-from std.List use List, map
+from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, ◌∙◌, ◌≡◌
 
 pub record View : Type 1 where
   pub defined : ℕ → Bool
   pub meaning : World
+
+abbrev pub negative : View → Law
+negative v [] _ = ⊥
+negative v (k ∷ args) xs = (v.defined k ≡ true) × ¬ v.meaning k args xs
+
+abbrev pub signed : View → World
+signed v k = cond (v.defined k) (v.meaning k) (cond (eqb k 0) (negative v) λ _ _. ⊥)
+
+pub refutes : (v : View) → v.defined 0 ≡ false → (s : State) (a : Atom)
+    → Holds (signed v) s (denial a) → ¬ Holds (signed v) s a
+refutes v reserved s a h =
+    let proof : negative v (a.key ∷ a.args) (map s a.ports) = rw reserved at h in
+    λ fact. proof.1 (rw proof.0 at fact)
 
 abbrev pub Predicate : Type 1
 Predicate = Nums → List Law → List Value → Type 0
@@ -62,3 +75,12 @@ preserves d n (suc m) k le h =
           let step : (layer d (suc m)).meaning k ≡ (layer d m).meaning k = rw km refl in
           step ∙ preserves d n m k small h
     ]
+
+pub interpreted : (d : Definitions) (n m k : ℕ)
+    → n ≤ m
+    → (layer d n).defined k ≡ true
+    → signed (layer d m) k ≡ (layer d n).meaning k
+interpreted d n m k le h =
+    let visible = stillKnown d n m k le h in
+    let eq : signed (layer d m) k ≡ (layer d m).meaning k = rw visible refl in
+    eq ∙ preserves d n m k le h

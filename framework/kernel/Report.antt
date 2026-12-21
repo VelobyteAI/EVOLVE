@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, suc, zero
-from Rattle.laws.specs.Closure use Reason, close, explain, focus
+from Rattle.laws.specs.Closure use Reason, close, explain, focus, support
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Input use blocked, checkable, dependencies, schedule, validInputs
 from Rattle.laws.specs.Logic use has
@@ -7,7 +7,7 @@ from Rattle.laws.specs.Match use Instance, concatMap, keep, unique
 from Rattle.laws.specs.Symbolic use Schema, backwards, finite, forwards, openSlots, outlines, projected
 from Rattle.laws.specs.Model use
     Arg, Atom, Domain, Entry, Graph, Library, Nums, Operation, Pattern, World, choices, inferred,
-    guided, lit, openFrom, var
+    denial, guided, lit, openFrom, var
 from Rattle.laws.specs.Network use Topology, analyze, required, runnable
 from Rattle.laws.specs.Release use Intent, family, present, selected
 from Rattle.laws.specs.Select use
@@ -110,22 +110,25 @@ option w q o =
       b o.permitted, structure o.topology,
       array
         [ b c.sufficient, b c.realized, b c.aliases, b c.observable, b c.retained, b c.context ],
-      b o.runnableNow ]
+      b o.runnableNow, graph o.refuted ]
 
 abbrev pub reason : Reason → Data
 reason r = array [ instance r.instance, graph r.missing, b r.guarded, b r.granted ]
 
-abbrev pub why : (w : World) (q : Search w) → Graph → Atom → Data
-why w q known a =
+abbrev pub why : (w : World) (q : Search w) → Graph → (Graph → List Instance) → Atom → Data
+why w q known trace a =
     array [ row a, b (has known a),
       array (map reason (concatMap (explain q.scope known a) q.lib.rules)),
-      array (map schema (concatMap (backwards a) q.lib.rules)) ]
+      array (map schema (concatMap (backwards a) q.lib.rules)),
+      b (has known (denial a)),
+      array (map reason (concatMap (explain q.scope known (denial a)) q.lib.rules)),
+      array (map instance (trace [ a ])), array (map instance (trace [ denial a ])) ]
 
 abbrev pub deductions : (w : World) (q : Search w) → Graph → Graph → Data
 deductions w q hypotheses goals =
     let c = close w hypotheses (focus q.scope goals) q.lib.rules q.checked in
     array [ graph hypotheses, graph c.evidence.known, b c.stable,
-      array (map instance c.evidence.used), array (map (why w q c.evidence.known) goals),
+      array (map instance c.evidence.used), array (map (why w q c.evidence.known (support c.evidence)) goals),
       array (map schema (concatMap (forwards q.scope c.evidence.known) q.lib.rules)),
       b (every finite q.lib.rules) ]
 

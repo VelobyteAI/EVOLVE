@@ -15,13 +15,24 @@ abbrev pub typedArg : ℕ → Arg → Bool
 typedArg n (lit _) = true
 typedArg n (var i) = ltb i n
 
-abbrev pub signature : Library → Pattern → Bool
-signature lib a = elim a.head [
+abbrev positive : Library → Pattern → Bool
+positive lib a = elim a.head [
   | var _ ↦ true
   | lit k ↦ elim (symbol lib k) [
     | none ↦ false
     | some op ↦ eqb (length a.ports) (suc op.arity) || (not op.executable && same a.ports [])
   ]
+]
+
+abbrev pub signature : Library → Pattern → Bool
+signature lib a = elim a.head [
+  | var _ ↦ true
+  | lit k ↦ cond (eqb k 0)
+    (elim a.args [
+      | [] ↦ false
+      | name ∷ args ↦ positive lib record { head = name; args = args; ports = a.ports }
+    ])
+    (positive lib a)
 ]
 
 abbrev pub goodDomain : Domain → Bool

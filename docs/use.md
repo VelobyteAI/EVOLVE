@@ -200,11 +200,14 @@ is a proof for arbitrary positive moduli. The following asks about wire
 
 ```sh
 ./evolve verify examples/bounds/library
-./evolve derive examples/bounds/question.json --library examples/bounds/library | jq '[.goals[].established]'
+./evolve verify examples/bounds/exclusions --library examples/bounds/library
+./evolve derive examples/bounds/question.json --library examples/bounds/library \
+  --library examples/bounds/exclusions | jq '[.goals[] | [.established,.refuted]]'
 ```
 
 The first answer follows from the rule for any length on that wire.
-The second remains unproved. Passing a goal supplies candidate wire and
+The second remains unproved. The third is refuted by `ZeroCapacity`.
+`proof` and `counterproof` show the corresponding dependencies. Passing a goal supplies candidate wire and
 parameter values only. Only actual hypotheses and checked consequences
 participate in the premise match.
 

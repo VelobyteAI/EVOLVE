@@ -148,7 +148,7 @@ export function workspace(parent, library) {
   module(
     "Meanings",
     `from Rattle.laws.specs.Model use World, member
-from Rattle.laws.specs.Hierarchy use Definitions, layer, apply
+from Rattle.laws.specs.Hierarchy use Definitions, layer, apply, signed
 from Rattle.laws.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
@@ -167,7 +167,7 @@ abbrev pub height : ℕ
 height = suc (high ${list(operations.map(rank))})
 
 abbrev pub world : World
-world = (layer definitions height).meaning`, laws,
+world = signed (layer definitions height)`, laws,
   );
   module(
     "Catalog",
@@ -197,10 +197,15 @@ jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`,
     "Checked",
     `from Rattle.laws.specs.Model use Verified
 from Rattle.evolve.specs.Catalog use world, library
+from Rattle.laws.specs.Meanings use definitions, height
+from Rattle.laws.specs.Hierarchy use layer
 from Rattle.laws.specs.Shape use aligned
 from std.Path use refl, ◌≡◌
-from std.Bool use true
+from std.Bool use true, false
 ${modules(rules.map((n) => "Proof" + n))}
+
+pub reserved : (layer definitions height).defined 0 ≡ false
+reserved = refl
 
 pub wellFormed : aligned library ≡ true
 wellFormed = refl

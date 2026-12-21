@@ -73,11 +73,17 @@ NewProperty w lib k =
     × (¬ w op.key q negative)
     × Different w op (keep (λ o. not (eqb o.key k) && eqb op.arity o.arity) lib.operations)
 
-abbrev pub validFact : Library → Atom → Bool
-validFact lib a = elim (symbol lib a.key) [
+abbrev positive : Library → Atom → Bool
+positive lib a = elim (symbol lib a.key) [
   | none ↦ false
   | some op ↦ point op a.args && shape op (length a.ports)
 ]
+
+abbrev pub validFact : Library → Atom → Bool
+validFact lib a =
+    cond (eqb a.key 0)
+      (elim a.args [ [] ↦ false | k ∷ args ↦ positive lib (atom k args a.ports) ])
+      (positive lib a)
 
 pub record Subset (w : World) : Type 0 where
   pub entries : List Entry

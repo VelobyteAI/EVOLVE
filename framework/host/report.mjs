@@ -2,6 +2,7 @@ import { id, normalize, requireThat } from "./package.mjs";
 
 export function read(work, file, name) {
   const keys = new Map(work.library.names.map((n) => [id(n), n]));
+  keys.set("0", "!");
   const nf = normalize(work, file, name);
   const tokens = nf
     .replaceAll("Rattle.laws.specs.Report.", "")
@@ -49,8 +50,10 @@ const option = ([
   shape,
   [sufficient, realized, aliases, observable, retained, context],
   linkable,
+  refuted,
 ]) => ({
   ...step(choice),
+  refuted,
   produces,
   needs,
   missing,
@@ -73,8 +76,10 @@ const domains = (xs) => xs.map(([d]) =>
 const schema = ([rule, at, bound, links, open, parameters, before, after, needs, rights]) => ({
   rule, at, bound, links, open, parameters: domains(parameters), before, after, needs, rights,
 });
-const goal = ([row, established, reasons, sufficient]) => ({
-  row, established, reasons: reasons.map(reason), sufficient: sufficient.map(schema),
+const goal = ([row, established, reasons, sufficient, refuted, denials, proof, counterproof]) => ({
+  row, established, refuted, reasons: reasons.map(reason), sufficient: sufficient.map(schema),
+  denials: denials.map(reason),
+  proof: proof.map(use), counterproof: counterproof.map(use),
 });
 const plan = ([
   steps,

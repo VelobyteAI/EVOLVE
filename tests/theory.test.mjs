@@ -13,7 +13,17 @@ test("a requested point and wire guide instantiation but do not become facts", (
   const theory = open({ extra: [folder] });
   const ask = JSON.parse(text("examples/bounds/question.json"));
   const result = theory.derive(ask);
-  assert.deepEqual(result.goals.map((g) => g.established), [true, false]);
+  assert.deepEqual(result.goals.map((g) => g.established), [true, false, false]);
+  assert.ok(!result.goals[2].refuted);
+  const negative = "examples/bounds/exclusions";
+  verify(negative, [folder]);
+  const extended = open({ extra: [folder, negative] });
+  const answers = extended.derive(ask);
+  assert.deepEqual(answers.goals.map((g) => [g.established, g.refuted]), [
+    [true, false], [false, false], [false, true],
+  ]);
+  assert.equal(answers.goals[2].denials[0].rule, "ZeroCapacity");
+  assert.equal(extended.derive({ ...ask, rounds: 0 }).goals[2].refuted, false);
   assert.equal(result.finite, false);
   assert.deepEqual(result.given, []);
   assert.equal(result.goals[1].reasons[0].guard, false);
