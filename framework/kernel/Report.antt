@@ -3,6 +3,7 @@ from Rattle.laws.specs.Closure use Reason, close, explain, focus, support
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Input use blocked, checkable, dependencies, schedule, validInputs
 from Rattle.laws.specs.Logic use has
+from Rattle.laws.specs.Limits use bounded, completeDepth, completeProofs, exhausted
 from Rattle.laws.specs.Match use Instance, concatMap, keep, unique
 from Rattle.laws.specs.Symbolic use Schema, backwards, finite, forwards, openSlots, outlines, projected
 from Rattle.laws.specs.Model use
@@ -197,7 +198,8 @@ analysis w q i =
     query w view i
 
 abbrev pub frontier : (w : World) (q : Search w) → ℕ → Plan w q → List Data
-frontier w q zero p = [ array [ plan w q p, b true, array [] ] ]
+frontier w q zero p = [ array [ plan w q p, b (not (bounded w q 0 p)),
+    array (map (option w q) (discover w q p any)) ] ]
 frontier w q (suc fuel) p = elim (advance w q p any) [
   | [] ↦ [ array [ plan w q p, b false, array (map (option w q) (discover w q p any)) ] ]
   | x ∷ xs ↦ concatMap (frontier w q fuel) (x ∷ xs)
@@ -206,5 +208,6 @@ frontier w q (suc fuel) p = elim (advance w q p any) [
 abbrev pub diagnose : (w : World) (q : Search w) → Intent → Data
 diagnose w q i = elim (selected w q i) [
   | some p ↦ array [ array [ plan w q p, graph (schedule p.graph) ], array [] ]
-  | none ↦ array [ array [], array (concatMap (frontier w q i.depth) (family w q i)) ]
+  | none ↦ array [ array [], array (concatMap (frontier w q i.depth) (family w q i)),
+      b (completeDepth w q i), b (completeProofs w q i), b (exhausted w q i) ]
 ]

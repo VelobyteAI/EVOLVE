@@ -1,0 +1,22 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Rattle.laws.specs.Model use Atom, Graph, Nums, atom
+from std.List use List, [], map, ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, sym, ◌∙◌
+
+abbrev pub Log : Type 0
+Log = List (List Nums)
+
+abbrev pub read : ℕ → Nums → ℕ
+read n [] = n
+read n (b ∷ bs) = read (n * 256 + b) bs
+
+abbrev pub frame : List Nums → Atom
+frame (name ∷ args ∷ ports) = atom (read 0 name) args (map (read 0) ports)
+frame _ = atom 0 [] []
+
+abbrev pub Recorded : Graph → Nums → Log → Type 0
+Recorded graph visible calls = map frame calls ≡ graph ++ [ atom 0 [] visible ]
+
+pub unambiguous : (left right : Graph) (calls : Log)
+    → map frame calls ≡ left → map frame calls ≡ right → left ≡ right
+unambiguous left right calls f g = sym f ∙ g

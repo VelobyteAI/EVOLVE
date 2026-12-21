@@ -34,6 +34,7 @@ from Rattle.laws.specs.Model use Value, State, Graph, atom, All
 from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Input use local, justify, schedule
 from Rattle.laws.specs.Coverage use realized
+from Rattle.laws.specs.Execution use Log, Recorded
 ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join("\n")}
 from Rattle.evolve.specs.Session use searchFor, intent
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
@@ -72,6 +73,9 @@ Processed input result code = ((code ≡ 0) × Delivers world searchFor intent i
 abbrev scheduled : Graph
 scheduled = ${graph(schedule)}
 
+abbrev pub Executed : Log → Type 0
+Executed = Recorded (schedule (extract (selected world searchFor intent) refl).graph) searchFor.visible
+
 pub exactSchedule : scheduled ≡ schedule (extract (selected world searchFor intent) refl).graph
 exactSchedule = refl
 ${
@@ -96,31 +100,57 @@ certify ${names.join(" ")} accepted ${proofs.join(" ")} =
         (s, actual, refl, refl) refl`;
 }
 
+function code(n) {
+  const hex = BigInt(n).toString(16);
+  return [...Buffer.from(hex.padStart(hex.length + (hex.length % 2), "0"), "hex")];
+}
+
+const tape = "Vec<Vec<Vec<u64>>>";
+const wire = "(Vec<u8>, Vec<u64>)";
+
 function wrapper(name, guarded) {
+  const key = code(id(name));
   return `mod native_${name};
 ghost { from Rattle.laws.specs.Op${name} use accepts as accepts_${name}, arity as arity_${name}, law as law_${name} };
 ${guarded ? `ghost { from Rattle.laws.specs.Pre${name} use needs as needs_${name} };` : ""}
 
 #[total]
-pub fn verified_${name}(args: &[u64], inputs: &[Vec<u8>]) -> Vec<u8>
+pub fn verified_${name}(args: &[u64], inputs: &[Vec<u8>], mut ports: Vec<Vec<u64>>, mut log: ${tape}) -> (Vec<u8>, ${tape})
     requires { accepts_${name} args.now ≡ true }
     requires { length inputs.now ≡ arity_${name} }
     ${guarded ? `requires { All world (local inputs.now) (needs_${name} args.now) }` : ""}
-    ensures { law_${name} args.now (result ∷ inputs.now) }
+    ensures { law_${name} args.now (result.0 ∷ inputs.now) }
+    ensures calls { result.1 ≡ log ++ [ ${nums(key)} ∷ args.now ∷ ports ] }
 {
-    native_${name}::run(args, inputs)
+    let value = native_${name}::run(args, inputs);
+    let mut row = Vec::new();
+    row.push(digits(&[${key.join(", ")}]));
+    row.push(digits(args));
+    row.append(&mut ports);
+    log.push(row);
+    (value, log)
 }`;
 }
 
 function call([name, args, [out, ...inputs]], guarded) {
-  const sig = inputs.map((_, i) => `x${i}: &Vec<u8>`).join(", ");
-  const copied = inputs.map((_, i) => `x${i}.clone()`).join(", ");
+  const sig = inputs.map((_, i) => `x${i}: &${wire}, `).join("");
+  const values = inputs.map((_, i) => "x" + i + ".now.0");
+  const tags = inputs.map((_, i) => "x" + i + ".now.1");
+  const row = list([nums(code(id(name))), nums(args), nums(code(out)), ...tags]);
   return `#[total]
-fn wire_${out}(${sig}) -> Vec<u8>
-    ${guarded ? `requires { All world (local ${list(inputs.map((_, i) => "x" + i + ".now"))}) (needs_${name} ${nums(args)}) }` : ""}
-    ensures { world ${id(name)} ${nums(args)} ${list(["result", ...inputs.map((_, i) => "x" + i + ".now")])} }
+fn wire_${out}(${sig}log: ${tape}) -> (${wire}, ${tape})
+    ${guarded ? `requires { All world (local ${list(values)}) (needs_${name} ${nums(args)}) }` : ""}
+    ensures { world ${id(name)} ${nums(args)} ${list(["result.0.0", ...values])} }
+    ensures tag { result.0.1 ≡ ${nums(code(out))} }
+    ensures calls { result.1 ≡ log ++ [ ${row} ] }
 {
-    unit_${name}::verified_${name}(&[${args.join(", ")}], &[${copied}])
+    let tag = digits(&[${code(out).join(", ")}]);
+    let mut ports = Vec::new();
+    ports.push(tag.clone());
+    let mut values: Vec<Vec<u8>> = Vec::new();
+${inputs.map((_, i) => `    take_wire(x${i}, &mut values, &mut ports);`).join("\n")}
+    let (value, trace) = unit_${name}::verified_${name}(&[${args.join(", ")}], &values, ports, log);
+    ((value, tag), trace)
 }`;
 }
 
@@ -154,27 +184,50 @@ ${text("framework/toolchain/drive.rt")}`;
 }
 
 function assemble(schedule, output, exports) {
-  const steps = schedule.map(
-    ([, , [out, ...ins]]) => `    let v${out} = wire_${out}(${ins.map((i) => "&v" + i).join(", ")});`,
-  );
+  let last = "log0";
+  const steps = schedule.map(([, , [out, ...ins]]) => {
+    const args = [...ins.map((i) => "&v" + i), last];
+    last = "log" + out;
+    return `    let (v${out}, ${last}) = wire_${out}(${args.join(", ")});`;
+  });
   const refs = exports.map((_, i) => "x" + i);
+  const row = list(["[]", "[]", "[ 0 ]", "out.now.1", ...refs.map((x) => x + ".now.1")]);
   return `#[total]
-fn project(${refs.map((x) => x + ": &Vec<u8>").join(", ")}) -> Vec<Vec<u8>>
-    ensures { result ≡ ${list(refs.map((x) => x + ".now"))} }
+fn project(out: &${wire}, ${refs.map((x) => x + ": &" + wire + ", ").join("")}mut log: ${tape}) -> (Vec<u8>, Vec<Vec<u8>>, ${tape})
+    ensures { result.0 ≡ out.now.0 }
+    ensures exports { result.1 ≡ ${list(refs.map((x) => x + ".now.0"))} }
+    ensures calls { result.2 ≡ log ++ [ ${row} ] }
 {
+    let mut tags: Vec<Vec<u64>> = Vec::new();
+    tags.push(Vec::new());
+    tags.push(Vec::new());
+    tags.push(digits(&[0]));
+    tags.push(out.1.clone());
     let mut exported: Vec<Vec<u8>> = Vec::new();
-${refs.map((x) => "    exported.push(" + x + ".clone());").join("\n")}
-    exported
+${refs.map((x) => "    take_wire(" + x + ", &mut exported, &mut tags);").join("\n")}
+    log.push(tags);
+    (out.0.clone(), exported, log)
 }
 
 #[total]
-pub fn observe(v0: Vec<u8>) -> (Vec<u8>, Vec<Vec<u8>>)
-    requires { Accepts v0 }
-    ensures { Observed v0 result.0 result.1 }
+pub fn audit(input: Vec<u8>) -> (Vec<u8>, Vec<Vec<u8>>, ${tape})
+    requires { Accepts input }
+    ensures { Observed input result.0 result.1 }
+    ensures execution { Executed result.2 }
 {
+    let v0 = (input, digits(&[0]));
+    let log0 = Vec::new();
 ${steps.join("\n")}
-    let exported = project(${exports.map((i) => "&v" + i).join(", ")});
-    (v${output}, exported)
+    project(${["&v" + output, ...exports.map((i) => "&v" + i), last].join(", ")})
+}
+
+#[total]
+pub fn observe(input: Vec<u8>) -> (Vec<u8>, Vec<Vec<u8>>)
+    requires { Accepts input }
+    ensures { Observed input result.0 result.1 }
+{
+    let (value, exported, _) = audit(input);
+    (value, exported)
 }
 
 #[total]
@@ -187,19 +240,31 @@ pub fn assemble(v0: Vec<u8>) -> Vec<u8>
 }`;
 }
 
-function proofs(schedule, guarded) {
-  const values = ["known.args.v0", ...schedule.map(([, , [i]]) => `known.wire_${i}-v${i}.result`)];
-  const laws = schedule.map(([, , [i]]) => `known.wire_${i}-v${i}.ensures.value`);
+function proofs(schedule, guarded, output, exports) {
+  const calls = schedule.map(([, , [i]]) => `known.wire_${i}-v${i}`);
+  const values = ["known.args.input", ...calls.map((k) => k + ".result.0.0")];
+  const laws = calls.map((k) => k + ".ensures.value");
+  const observed = new Set([output, ...exports, ...schedule.flatMap(([, , ports]) => ports.slice(1))].map(String));
+  const tags = calls.flatMap((k, i) => [
+    ...(observed.has(String(schedule[i][2][0])) ? [k + ".ensures.tag"] : []),
+    k + ".ensures.calls",
+  ]).reverse();
+  tags.push("known.new-log0.ensures.value");
+  if (observed.has("0")) tags.push("known.digits.ensures.value");
   const requirements = schedule.map(([name, , [wire]], i) => {
     if (!guarded.has(name)) return "";
-    const goal = `observe-wire_${wire}-v${wire}-requires`;
+    const goal = `audit-wire_${wire}-v${wire}-requires`;
     const args = [...values.slice(0, i + 1), "known.requires", ...laws.slice(0, i)].join(" ");
     return `pub ${goal} : needs.${goal}-goal
 ${goal} known = Run.provide${wire} ${args}`;
   });
   return `${requirements.join("\n")}
-pub observe-returns : needs.observe-returns-goal
-observe-returns known = rw known.project-exported.ensures.value (Run.certify ${[...values, "known.requires", ...laws].join(" ")})`;
+pub audit-returns : needs.audit-returns-goal
+audit-returns known = rw (known.project.ensures.value, known.project.ensures.exports)
+    (Run.certify ${[...values, "known.requires", ...laws].join(" ")})
+
+pub audit-returns-clause-execution : needs.audit-returns-clause-execution-goal
+audit-returns-clause-execution known = rw (${["known.project.ensures.calls", ...tags].join(", ")}) refl`;
 }
 
 function unit(parts, name, files) {
@@ -214,7 +279,7 @@ function unit(parts, name, files) {
   );
   if (files.body) {
     save(join(dir, "src/native_" + name + ".rt"), files.body);
-    source.push(wrapper(name, files.requires));
+    source.push(text("framework/toolchain/digits.rt"), wrapper(name, files.requires));
   }
   if (files.accept) {
     save(join(dir, "src/test_" + name + ".rt"), files.accept);
@@ -259,6 +324,7 @@ export function link(work, dest, plan, output, verifyAll) {
     join(entry, "src/lib.rt"),
     [
       text("framework/toolchain/lib.rt"),
+      text("framework/toolchain/digits.rt"),
       ...[...guarded].filter((n) => used.has(n)).map(
         (n) => `ghost { from Rattle.laws.specs.Pre${n} use needs as needs_${n} };`,
       ),
@@ -269,7 +335,7 @@ export function link(work, dest, plan, output, verifyAll) {
   );
   save(
     join(entry, "proofs/Lib.antt"),
-    text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded) +
+    text("framework/toolchain/Lib.antt") + "\n" + proofs(schedule, guarded, output, work.observe) +
       (plan.callerProof ? "" : "\n" + text("framework/toolchain/Walk.antt")) + "\n",
   );
 }

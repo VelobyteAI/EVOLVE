@@ -44,6 +44,14 @@ test("denied and hypothetical work cannot authorize a launch", () => {
   assert.equal(lib.diagnose({ ...input, depth: 0 }).status, "depth-limit");
   const result = lib.diagnose(input);
   assert.equal(result.status, "unresolved");
+  assert.equal(result.completeDepth, true);
+  assert.equal(result.exhausted, true);
+  const empty = lib.diagnose({ ...input, steps: [{ rule: "Fallback" }], depth: 0 });
+  assert.equal(empty.exhausted, true);
+  assert.equal(empty.query.blocked[0].options[0].granted, false);
+  const early = lib.diagnose({ ...fixture("combined"), rounds: 0 });
+  assert.equal(early.status, "proof-limit");
+  assert.equal(early.exhausted, false);
   assert.ok(result.frontier[0].partial.pending.length);
   assert.throws(() => lib.build(input), /No runnable/);
   assert.throws(() => lib.authorize(page), /Stale/);

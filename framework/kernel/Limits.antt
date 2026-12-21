@@ -1,0 +1,90 @@
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.laws.specs.Closure use close, focus
+from Rattle.laws.specs.Coverage use In, Reaches, lowered, origin, selectable
+from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Input use expected, schedule
+from Rattle.laws.specs.Model use Graph, World
+from Rattle.laws.specs.Release use Intent, family, present, selected
+from Rattle.laws.specs.Select use
+    Plan, Request, Search, admissible, advance, any, discover, initial, realize
+from Rattle.laws.specs.Symbolic use finite
+from std.Bool use Bool, false, true, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub bounded : (w : World) (q : Search w) → ℕ → Plan w q → Bool
+bounded w q zero p = every (λ _. false) (advance w q p any)
+bounded w q (suc n) p = every (bounded w q n) (advance w q p any)
+
+pub holds : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
+    → every test xs ≡ true → In x xs → test x ≡ true
+holds test [] x all h = absurd h
+holds test (y ∷ ys) x all h =
+    elim h [ inl found ↦ grind_qf | inr later ↦ holds test ys x grind_qf later ]
+
+pub within : (w : World) (q : Search w) (n m : ℕ) (p : Plan w q) →
+    bounded w q n p ≡ true → Reaches w q m p → Reaches w q n p
+within w q zero zero p limit complete = complete
+within w q (suc n) zero p limit complete = inl complete
+within w q zero (suc m) p limit ok = elim ok [
+  | inl done ↦ done
+  | inr step ↦
+      let hit = selectable w q p any step.0 step.1 step.2 step.3 in
+      absurd (grind_qf (holds (λ _. false) (advance w q p any) step.1 limit hit))
+]
+within w q (suc n) (suc m) p limit ok = elim ok [
+  | inl done ↦ inl done
+  | inr step ↦
+      let hit = selectable w q p any step.0 step.1 step.2 step.3 in
+      let next = holds (bounded w q n) (advance w q p any) step.1 limit hit in
+      inr (step.0, step.1, step.2, step.3, within w q n m step.1 next step.4)
+]
+
+abbrev pub completeDepth : (w : World) (q : Search w) → Intent → Bool
+completeDepth w q i = every (bounded w q i.depth) (family w q i)
+
+pub noLongerRoute : (w : World) (q : Search w) (i : Intent)
+    → completeDepth w q i ≡ true
+    → present (selected w q i) ≡ false
+    → (n : ℕ) (dest : Plan w q) → ¬ (realize w q n (family w q i) ≡ some dest)
+noLongerRoute w q i boundedAll miss n dest picked =
+    let witness = (origin w q n (family w q i) dest picked).1 in
+    let limit = holds (bounded w q i.depth) (family w q i) witness.0 boundedAll witness.1 in
+    let short = within w q i.depth n witness.0 limit witness.2 in
+    let contradiction = lowered w q i.depth (family w q i) witness.0 witness.1 short in
+    absurd (grind_qf contradiction)
+
+abbrev inputs : (w : World) (q : Search w) → Graph → Graph → Bool
+inputs w q prefix [] = true
+inputs w q prefix (a ∷ rest) =
+    let needs = expected q.lib a in
+    (elim needs [
+      | [] ↦ true
+      | x ∷ xs ↦ (close w prefix (focus q.scope (x ∷ xs)) q.lib.rules q.checked).stable
+    ]) && inputs w q (a ∷ prefix) rest
+
+abbrev saturated : (w : World) (q : Search w) → Plan w q → Request → Bool
+saturated w q p req =
+    every (λ o. elim o.need [ [] ↦ true | _ ∷ _ ↦ o.saturated ]) (discover w q p req)
+
+abbrev requested : (w : World) (q : Search w) → List Request → Plan w q → Bool
+requested w q [] p = true
+requested w q (r ∷ rs) p =
+    saturated w q p r && every (requested w q rs) (advance w q p r)
+
+abbrev automatic : (w : World) (q : Search w) → ℕ → Plan w q → Bool
+automatic w q zero p = inputs w q q.domain (schedule p.graph) && saturated w q p any
+automatic w q (suc n) p =
+    inputs w q q.domain (schedule p.graph) && saturated w q p any
+    && every (automatic w q n) (advance w q p any)
+
+abbrev pub completeProofs : (w : World) (q : Search w) → Intent → Bool
+completeProofs w q i = requested w q i.actions (initial w q)
+    && every (automatic w q i.depth) (family w q i)
+
+abbrev pub exhausted : (w : World) (q : Search w) → Intent → Bool
+exhausted w q i =
+    admissible w q && not (present (selected w q i)) && every finite q.lib.rules
+    && completeDepth w q i && completeProofs w q i

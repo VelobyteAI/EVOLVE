@@ -25,9 +25,12 @@ test("a new caller obtains its first implementation using a pre-existing theorem
   }
   const unsafe = { nodes: [["Residue", [300], [1, 0]]] };
   const refusal = current.diagnose(unsafe);
+  assert.equal(refusal.completeDepth, true);
+  assert.equal(refusal.exhausted, false);
   assert.deepEqual(refusal.frontier[0].partial.unmet, [["Slot", [300, 256], [0]]]);
   assert.throws(() => current.build(unsafe), /No runnable/);
   assert.throws(() => current.build({ ...input, rounds: 0 }), /No runnable/);
+  assert.equal(current.diagnose({ ...input, rounds: 0 }).status, "proof-limit");
   const hypothetical = current.derive({ goals: [["Slot", [300, 256], [0]]] });
   assert.equal(hypothetical.goals[0].established, false);
 });

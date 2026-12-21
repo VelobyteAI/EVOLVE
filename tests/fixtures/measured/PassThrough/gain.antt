@@ -4,12 +4,18 @@ from Rattle.laws.specs.Gain use Useful, exposes
 from Rattle.laws.specs.Separation use undecomposed
 from Rattle.evolve.specs.Keys use PassThrough, Postings
 from Rattle.laws.specs.Objective use Equivalent
-from Rattle.laws.specs.Model use atom
-from std.List use [], ◌∷◌
-from std.Path use refl
+from Rattle.laws.specs.Model use atom, Nums, Value
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+same : (p : Nums) (xs : List Value) (a b : Value)
+    → world Postings p (a ∷ xs) → world PassThrough p (b ∷ xs) → a ≡ b
+same p [] a b bad h = absurd bad
+same p (x ∷ []) a b left right = left ∙ sym right
+same p (x ∷ y ∷ rest) a b bad h = absurd bad
 
 pub equivalent : Equivalent world library Postings PassThrough
-equivalent = (_, _, refl, refl, refl, refl, refl, refl, refl, refl, refl)
+equivalent = (_, _, refl, refl, refl, refl, refl, refl, refl, refl, refl, λ p _. same p)
 
 pub useful : Useful world library checked PassThrough
 useful = exposes [ atom Postings [] [ 1, 0 ] ] [ atom PassThrough [] [ 1, 0 ] ] [ 0, 1 ] [] 3

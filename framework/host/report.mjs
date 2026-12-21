@@ -167,15 +167,15 @@ export function describe(work, scope = "page") {
 }
 
 export function diagnose(work) {
-  const [[path, schedule], stopped] = read(work, "Session", "diagnosis");
+  const [[path, schedule], stopped, completeDepth, completeProofs, exhausted] = read(work, "Session", "diagnosis");
   if (path) return { status: "complete", result: { ...plan(path), schedule } };
   const query = describe(work);
   const frontier = stopped.map(([partial, limit, options]) => ({
     partial: plan(partial), limit, options: options.map(option),
   }));
   return {
-    status: !query.valid ? "invalid" : frontier.some((p) => p.limit) ? "depth-limit" : "unresolved",
-    exhausted: query.valid && query.finite && frontier.every((p) => !p.limit),
+    status: !query.valid ? "invalid" : !completeDepth ? "depth-limit" : !completeProofs ? "proof-limit" : "unresolved",
+    exhausted, completeDepth, completeProofs,
     query, frontier,
   };
 }
