@@ -1,16 +1,19 @@
-from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.laws.specs.Cut use Enabled, every, infer
+from Prim.Native.Nat use suc, zero, ℕ, max
+from Rattle.laws.specs.Cut use Agree, Enabled, Legal, cut, every, infer, same-values, under, wires
 from Rattle.laws.specs.Index use Filter
-from Rattle.laws.specs.Logic use Consequence, covers, has, rows, same
+from Rattle.laws.specs.Logic use Consequence, covers, has, identity, rows, same, transitive
 from Rattle.laws.specs.Match use
-    Instance, concatMap, empty, fit, ground, instances, keep, singleton
-from Rattle.laws.specs.Model use Atom, Entry, Graph, Nums, Rule, Sound, Verified, World, member
+    Instance, Match, allocate, concatMap, empty, fit, ground, instances, keep, matches, singleton, unique
+from Rattle.laws.specs.Model use
+    All, Atom, Entry, Graph, Nums, Pattern, Refines, Rule, Sound, State, Verified, World, instantiate,
+    lit, member, pat
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, ◌≡◌
 
 abbrev pub decide : (b : Bool) → Option (b ≡ true)
 decide true = some refl
@@ -38,8 +41,48 @@ pub record Evidence (w : World) (src : Graph) : Type 0 where
   pub used : List Instance
   pub ancestors : Atom → Nums
 
-abbrev pub premise : (w : World) (g : Graph) → Evidence w g
-premise w g = record { known = g; proof = λ _ h. h; used = []; ancestors = λ _. [] }
+pub record Context (w : World) (g : Graph) (visible : Nums) : Type 0 where
+  pub facts : Graph
+  pub justifies : Refines w visible facts g
+  pub used : List Instance
+  pub ancestors : Atom → Nums
+
+abbrev pub names : Graph → Scope → Nums
+names g scope = unique (0 ∷ wires (g ++ scope.goals))
+
+abbrev pub premise : (w : World) (g : Graph) (visible : Nums) → Context w g visible
+premise w g visible = record {
+  facts = g;
+  justifies = identity w visible g;
+  used = [];
+  ancestors = λ _. [];
+}
+
+abbrev exposed : Nums → Atom → Bool
+exposed visible a = every (λ i. member i visible) a.ports
+
+pub project : (w : World) (visible : Nums) (s t : State) (g : Graph)
+    → Agree s t visible → All w s g → All w t (keep (exposed visible) g)
+project w visible s t [] agree facts = tt
+project w visible s t (a ∷ g) agree facts =
+    let rest = project w visible s t g agree facts.1 in
+    let choices : (exposed visible a ≡ true) ⊎ (exposed visible a ≡ false) = grind_qf in
+    elim choices [
+      | inr hide ↦ rw hide rest
+      | inl keepIt ↦
+          let same = same-values s t a.ports
+            (λ i h. agree i (under (λ j. member j visible) a.ports keepIt i h)) in
+          rw keepIt (subst (w a.key a.args) same facts.0, rest)
+    ]
+
+abbrev finish : {w : World} {g : Graph} {visible : Nums} → Context w g visible → Evidence w g
+finish {w} {g} {visible} state = record {
+  known = keep (exposed visible) state.facts;
+  proof = λ s h. let valid = state.justifies s h in
+      project w visible valid.0 s state.facts valid.2 valid.1;
+  used = state.used;
+  ancestors = state.ancestors;
+}
 
 abbrev subset : Nums → List Instance → List Instance
 subset ns [] = []
@@ -48,51 +91,103 @@ subset ns (u ∷ rest) = cond (member (length rest) ns) [ u ] [] ++ subset ns re
 abbrev pub support : {w : World} {g : Graph} → Evidence w g → Graph → List Instance
 support ev goals = subset (concatMap ev.ancestors goals) ev.used
 
-abbrev pub add :
-    (w : World) (g : Graph) (r : Rule) → Sound w r → Evidence w g → Instance → Evidence w g
-add w g r sound state u =
+abbrev intern : (w : World) (visible : Nums) (g : Graph) (r : Rule) →
+    Sound w r → (u : Instance) →
+    Option (Refines w visible (rows u.bs u.p r.before ++ g) g)
+intern w visible g r sound u =
     let new = rows u.bs u.p r.before in
-    elim (decide (Enabled state.known r u.p u.bs)) [
+    cond (same r.hide [])
+      (elim (decide (Enabled g r u.p u.bs)) [
+        | none ↦ none
+        | some ok ↦ some (λ s h. (s, infer w g r u.p u.bs sound ok s h, λ _ _. refl))
+      ])
+      (elim (decide (Legal visible (new ++ g) g g r u.p u.bs)) [
+        | none ↦ none
+        | some ok ↦ some (cut w visible (new ++ g) g g r u.p u.bs sound (λ _ h. h) ok)
+      ])
+
+abbrev add : {w : World} {g : Graph} {visible : Nums}
+    → (r : Rule) → Sound w r → Context w g visible → Instance → Context w g visible
+add {w} {g} {visible} r sound state u =
+    let new = rows u.bs u.p r.before in
+    elim (intern w visible state.facts r sound u) [
       | none ↦ state
-      | some ok ↦ cond (covers state.known new) state record {
-        known = new ++ state.known;
-        proof = λ s h. infer w state.known r u.p u.bs sound ok s (state.proof s h);
+      | some ok ↦ cond (covers state.facts new) state record {
+        facts = new ++ state.facts;
+        justifies = transitive w visible (new ++ state.facts) state.facts g ok state.justifies;
         used = u ∷ state.used;
-        ancestors = λ a. cond (has new a)
+        ancestors = λ a. cond (has new a && not (has state.facts a))
           (length state.used ∷ concatMap state.ancestors (rows u.bs u.p (r.needs ++ r.after)))
           (state.ancestors a);
       }
     ]
 
-abbrev pub extend :
-    (w : World) (g : Graph) (r : Rule) → Sound w r → Evidence w g → List Instance → Evidence w g
-extend w g r sound state [] = state
-extend w g r sound state (u ∷ rest) = extend w g r sound (add w g r sound state u) rest
+abbrev high : Nums → ℕ
+high [] = 0
+high (n ∷ ns) = max n (high ns)
 
-abbrev applyStep : (w : World) (g : Graph) → Scope
-    → (es : List Entry) → Verified w es → Instance → Evidence w g → Evidence w g
-applyStep w g scope [] checked u prior = prior
-applyStep w g scope (e ∷ rest) checked u prior =
+abbrev complete : Nums → Pattern → Pattern
+complete p row = let a = instantiate p row in pat a.key (map lit a.args) a.ports
+
+abbrev outside : Rule → Instance → Match
+outside r u = record {
+  params = [];
+  links = keep (λ b. not (member b.0 r.hide)) u.bs;
+}
+
+abbrev pub witnesses : Scope → Graph → Rule → Instance → List Match
+witnesses scope g r u = matches scope.index g (map (complete u.p) r.before) (outside r u)
+
+abbrev pub existsHere : List Match → Bool
+existsHere [] = false
+existsHere (_ ∷ _) = true
+
+abbrev pub subjects : Scope → Graph → Entry → List Instance
+subjects scope g e = concatMap (ground e (g ++ scope.goals) scope.hints (allocate e.rule.hide 0))
+    (matches scope.index g (e.rule.after ++ e.rule.needs) empty)
+
+abbrev extend : {w : World} {g : Graph} {visible : Nums} → Scope →
+    (r : Rule) → Sound w r → Context w g visible → List Instance → Context w g visible
+extend scope r sound state [] = state
+extend {visible = visible} scope r sound state (u ∷ rest) =
+    let env = (outside r u).links in
+    let solved = existsHere (witnesses scope state.facts r u) in
+    let start = suc (high (visible ++ wires state.facts)) in
+    let fresh = record u { bs = allocate r.hide start ++ env } in
+    let next = cond (same r.hide []) (add r sound state u)
+        (cond solved state (add r sound state fresh)) in
+    extend scope r sound next rest
+
+abbrev applyStep : {w : World} {g : Graph} {visible : Nums} → Scope
+    → (es : List Entry) → Verified w es → Instance → Context w g visible → Context w g visible
+applyStep scope [] checked u prior = prior
+applyStep scope (e ∷ rest) checked u prior =
     cond (eqb u.id e.id && permits scope e.rule.rights)
-      (add w g e.rule checked.0 prior u)
-      (applyStep w g scope rest checked.1 u prior)
+      (add e.rule checked.0 prior u)
+      (applyStep scope rest checked.1 u prior)
+
+abbrev reconstruct : (w : World) (g : Graph) (scope : Scope)
+    → (es : List Entry) → Verified w es → List Instance → Context w g (names g scope)
+reconstruct w g scope es checked [] = premise w g (names g scope)
+reconstruct w g scope es checked (u ∷ rest) =
+    applyStep scope es checked u (reconstruct w g scope es checked rest)
 
 abbrev pub replay : (w : World) (g : Graph) → Scope
     → (es : List Entry) → Verified w es → List Instance → Evidence w g
-replay w g scope es checked [] = premise w g
-replay w g scope es checked (u ∷ rest) =
-    applyStep w g scope es checked u (replay w g scope es checked rest)
+replay w g scope es checked us = finish (reconstruct w g scope es checked us)
 
 abbrev pub sweep : (w : World) (g : Graph)
-    → Scope
+    → (scope : Scope)
     → (es : List Entry) → Verified w es
-    → Evidence w g
-    → Evidence w g
+    → Context w g (names g scope)
+    → Context w g (names g scope)
 sweep w g scope [] valid state = state
 sweep w g scope (e ∷ es) valid state =
-    let active = same e.rule.hide [] && permits scope e.rule.rights in
-    let more = cond active (instances scope.index e state.known scope.goals scope.hints) [] in
-    sweep w g scope es valid.1 (extend w g e.rule valid.0 state more)
+    let pending = cond (same e.rule.hide [])
+      (instances scope.index e state.facts scope.goals scope.hints)
+      (subjects scope state.facts e) in
+    let more = cond (permits scope e.rule.rights) pending [] in
+    sweep w g scope es valid.1 (extend scope e.rule valid.0 state more)
 
 abbrev pub settled : Graph → Entry → Instance → Bool
 settled g e u = not (Enabled g e.rule u.p u.bs) || covers g (rows u.bs u.p e.rule.before)
@@ -102,32 +197,46 @@ satisfied scope g e =
     not (same e.rule.hide [] && permits scope e.rule.rights)
     || every (settled g e) (instances scope.index e g scope.goals scope.hints)
 
-pub record Closure (w : World) (g : Graph) : Type 0 where
+abbrev pub available : Graph → Rule → Instance → Bool
+available g r u = r.guard u.p && covers g (rows u.bs u.p r.needs) && covers g (rows u.bs u.p r.after)
+
+abbrev pub witnessed : Scope → Graph → Entry → Bool
+witnessed scope g e = same e.rule.hide [] || not (permits scope e.rule.rights)
+    || every (λ u. not (available g e.rule u) || existsHere (witnesses scope g e.rule u))
+        (subjects scope g e)
+
+pub record Closure (w : World) (g : Graph) (scope : Scope) : Type 0 where
+  pub context : Context w g (names g scope)
   pub evidence : Evidence w g
   pub stable : Bool
 
 abbrev pub closeFrom : (w : World) (g : Graph)
-    → Scope
+    → (scope : Scope)
     → (es : List Entry) → Verified w es
     → ℕ
-    → Evidence w g
-    → Closure w g
-closeFrom w g scope es valid zero state = record { evidence = state; stable = false }
+    → Context w g (names g scope)
+    → Closure w g scope
+closeFrom w g scope es valid zero state = record { context = state; evidence = finish state; stable = false }
 closeFrom w g scope es valid (suc n) state =
     let next = sweep w g scope es valid state in
-    cond (eqb (length next.used) (length state.used)) record { evidence = next; stable = true }
+    cond (eqb (length next.used) (length state.used)) record {
+      context = next; evidence = finish next; stable = true }
       (closeFrom w g scope es valid n next)
 
-abbrev pub close : (w : World) (g : Graph) → Scope → (es : List Entry) → Verified w es → Closure w g
+abbrev pub close : (w : World) (g : Graph) (scope : Scope) →
+    (es : List Entry) → Verified w es → Closure w g scope
 close w g scope es valid =
-    let result = closeFrom w g scope es valid scope.rounds (premise w g) in
-    record result { stable = result.stable && every (satisfied scope result.evidence.known) es }
+    let result = closeFrom w g scope es valid scope.rounds (premise w g (names g scope)) in
+    record result { stable = result.stable
+        && every (satisfied scope result.evidence.known) es
+        && every (satisfied scope result.context.facts) es
+        && every (witnessed scope result.context.facts) es }
 
 abbrev pub establish : (w : World) (g : Graph) → Scope
     → (es : List Entry) → Verified w es → Graph → Evidence w g
 establish w g scope es checked goals =
     let facts = (close w g (focus scope goals) es checked).evidence in
-    replay w g scope es checked (support facts goals)
+    replay w g (focus scope goals) es checked (support facts goals)
 
 pub record Reason : Type 0 where
   pub instance : Instance

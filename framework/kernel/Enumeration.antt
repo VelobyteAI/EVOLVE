@@ -1,5 +1,6 @@
 from Prim.Native.Nat use ℕ
-from Rattle.laws.specs.Closure use Scope, close, permits, satisfied, settled
+from Rattle.laws.specs.Closure use
+    Scope, available, close, existsHere, permits, satisfied, settled, subjects, witnessed, witnesses
 from Rattle.laws.specs.Coverage use
     Allowed, FitsAll, In, completeMatch, completeParams, enter, image, kept, registered
 from Rattle.laws.specs.Cut use Enabled, every, wires
@@ -11,11 +12,11 @@ from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, Verified, World, mem
 from Rattle.laws.specs.Select use Plan, Request, Search, discover, inspect, wanted
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, not, true, ◌||◌
+from std.Bool use Bool, false, not, true, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
-from std.Path use subst, sym, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 pub each : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
     → every test xs ≡ true
@@ -124,3 +125,23 @@ closed w g scope es ok e m u stable listed granted fitted solved active =
     let done =
       each (settled known e) (instances scope.index e known scope.goals scope.hints) u allClosed reached in
     grind_qf
+
+pub recovered :
+    (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Verified w es)
+    (e : Entry) (u : Instance)
+    → let c = close w g scope es ok in
+      c.stable ≡ true → In e es → permits scope e.rule.rights ≡ true
+      → same e.rule.hide [] ≡ false
+      → In u (subjects scope c.context.facts e)
+      → available c.context.facts e.rule u ≡ true
+      → (m : Match) × In m (witnesses scope c.context.facts e.rule u)
+recovered w g scope es ok e u stable listed rights hidden occurs enabled =
+    let facts = (close w g scope es ok).context.facts in
+    let complete = each (witnessed scope facts) es e grind_qf listed in
+    let found = each (λ v. not (available facts e.rule v) || existsHere (witnesses scope facts e.rule v))
+          (subjects scope facts e) u grind_qf occurs in
+    witness (witnesses scope facts e.rule u) grind_qf
+  where
+    witness : (ms : List Match) → existsHere ms ≡ true → (m : Match) × In m ms
+    witness [] h = absurd grind_qf
+    witness (m ∷ ms) h = (m, inl refl)

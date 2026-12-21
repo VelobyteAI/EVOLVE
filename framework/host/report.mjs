@@ -32,7 +32,9 @@ export function read(work, file, name) {
   return result;
 }
 
-const use = ([rule, params, links]) => ({ rule, params, links });
+const use = ([rule, params, links, witnesses]) => ({
+  rule, params, links, ...(witnesses?.length ? { witnesses } : {}),
+});
 const step = ([choice, at, evidence]) => ({ ...use(choice), at, evidence: evidence.map(use) });
 const topology = ([unique, exported, typed, ordered]) => ({ unique, exported, typed, ordered });
 const option = ([

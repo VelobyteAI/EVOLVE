@@ -86,8 +86,13 @@ schema s =
 abbrev pub instance : Instance → Data
 instance u = array [ k u.id, nums u.p, bindings u.bs ]
 
-abbrev pub step : Step → Data
-step s = array [ instance s.choice, nums s.sites, array (map instance s.support) ]
+abbrev pub evidence : Library → Instance → Data
+evidence lib u =
+    let private = concatMap (λ e. cond (eqb e.id u.id) (map (resolve u.bs) e.rule.hide) []) lib.rules in
+    array [ k u.id, nums u.p, bindings u.bs, nums private ]
+
+abbrev pub step : Library → Step → Data
+step lib s = array [ instance s.choice, nums s.sites, array (map (evidence lib) s.support) ]
 
 abbrev pub rights : Library → Instance → Nums
 rights lib u = concatMap (λ e. cond (eqb u.id e.id) e.rule.rights []) lib.rules
@@ -99,21 +104,21 @@ abbrev pub plan : (w : World) (q : Search w) → Plan w q → Data
 plan w q p =
     let sorted = arrange w q p.graph in
     let inputs = dependencies w q.lib q.checked q.scope q.domain sorted in
-    array [ array (map step p.steps), graph p.graph, b (complete w q p && not q.callerProof),
+    array [ array (map (step q.lib) p.steps), graph p.graph, b (complete w q p && not q.callerProof),
       graph (keep (λ a. not (runnable q.lib q.scope a)) p.graph),
       nums (unique (
           concatMap (required q.lib) (p.graph ++ q.domain)
           ++ concatMap (rights q.lib) inputs
           ++ concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)),
       graph (blocked w q.lib q.checked q.scope q.domain sorted),
-      b (q.permitsRun sorted), array (map instance inputs),
+      b (q.permitsRun sorted), array (map (evidence q.lib) inputs),
       graph (keep (λ a. not (validInputs q.lib a)) p.graph), b q.callerProof, b (complete w q p),
       nums (outputs sorted), nums q.settings, graph q.domain ]
 
 abbrev pub sequence : (w : World) (q : Search w) → Graph → Data
 sequence w q sorted = array [ nums (outputs sorted), b (q.permitsRun sorted),
     b (permitted w q sorted), graph (blocked w q.lib q.checked q.scope q.domain sorted),
-    array (map instance (dependencies w q.lib q.checked q.scope q.domain sorted)) ]
+    array (map (evidence q.lib) (dependencies w q.lib q.checked q.scope q.domain sorted)) ]
 
 abbrev pub sequences : (w : World) (q : Search w) → Intent → Data
 sequences w q i = array [ b (admissible w q),
@@ -123,7 +128,7 @@ sequences w q i = array [ b (admissible w q),
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
 option w q o =
     let c = o.conditions in
-    array [ step o.step, graph o.produced, graph o.need, graph o.absent, b c.guard, b o.connected,
+    array [ step q.lib o.step, graph o.produced, graph o.need, graph o.absent, b c.guard, b o.connected,
       b o.granted, b o.saturated, b (present o.selected), b (o.runnableNow && not q.callerProof),
       b o.permitted, structure o.topology,
       array
@@ -140,13 +145,13 @@ why w q known trace a =
       array (map schema (concatMap (backwards a) q.lib.rules)),
       b (has known (denial a)),
       array (map reason (concatMap (explain q.scope known (denial a)) q.lib.rules)),
-      array (map instance (trace [ a ])), array (map instance (trace [ denial a ])) ]
+      array (map (evidence q.lib) (trace [ a ])), array (map (evidence q.lib) (trace [ denial a ])) ]
 
-abbrev pub joint : List Pattern → (Graph → List Instance) → Match → Data
-joint rows proof m =
+abbrev pub joint : Library → List Pattern → (Graph → List Instance) → Match → Data
+joint lib rows proof m =
     let term = value (resolve m.params) in
     let facts = map (λ r. atom (term r.head) (map term r.args) (map (resolve m.links) r.ports)) rows in
-    array [ bindings m.params, bindings m.links, graph facts, array (map instance (proof facts)) ]
+    array [ bindings m.params, bindings m.links, graph facts, array (map (evidence lib) (proof facts)) ]
 
 abbrev pub deductions : (w : World) (q : Search w) → Graph → Intent → Data
 deductions w q hypotheses i =
@@ -156,9 +161,9 @@ deductions w q hypotheses i =
       | x ∷ xs ↦ matches q.scope.index c.evidence.known (x ∷ xs) i.initialMatch
     ] in
     array [ graph hypotheses, graph c.evidence.known, b c.stable,
-      array (map instance c.evidence.used), array (map (why w q c.evidence.known (support c.evidence)) i.goals),
+      array (map (evidence q.lib) c.evidence.used), array (map (why w q c.evidence.known (support c.evidence)) i.goals),
       array (map schema (concatMap (forwards q.scope c.evidence.known) q.lib.rules)),
-      b (every finite q.lib.rules), array (map (joint i.lookFor (support c.evidence)) hits) ]
+      b (every finite q.lib.rules), array (map (joint q.lib i.lookFor (support c.evidence)) hits) ]
 
 abbrev pub patterns : (w : World) (q : Search w) → Intent → Plan w q → Data
 patterns w q i p =
