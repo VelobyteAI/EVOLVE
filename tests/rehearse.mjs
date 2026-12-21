@@ -7,6 +7,7 @@ import { route, stage } from "../framework/ci/transition.mjs";
 import { sandbox } from "../framework/ci/sandbox.mjs";
 import { identity } from "../framework/host/artifacts.mjs";
 import { fixture } from "./fixture.mjs";
+import { verifySource } from "../framework/ci/publication.mjs";
 
 const start = Date.now();
 const dir = mkdtempSync(join(tmpdir(), "evolve-integration-"));
@@ -76,6 +77,7 @@ async function submit(branch, root) {
   Object.assign(trial.receipt, {
     evidence: identity(evidence), started, ended: Date.now(), files: sources, changes: change.changes,
   });
+  verifySource(repo, trial.ticket, trial.receipt);
   const merged = await trial.attempt(Date.now());
   await assert.rejects(trial.attempt(Date.now()));
   assert.equal(trial.writes.length, 1);

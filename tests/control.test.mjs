@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { temporary } from "../framework/host/artifacts.mjs";
 import { route, stage } from "../framework/ci/transition.mjs";
-import { effective, identify } from "../framework/ci/publication.mjs";
+import { effective, enabled, identify, verifySource } from "../framework/ci/publication.mjs";
 import { text } from "../framework/host/package.mjs";
 
 const policy = JSON.parse(text("framework/ci/policy.json"));
@@ -20,6 +20,18 @@ test("only one exact squash can land", async () => {
   assert.equal(await f.attempt(), final);
   await assert.rejects(f.attempt());
   assert.equal(f.writes.length, 1);
+});
+
+test("an installation must deliberately leave the paused state", () => {
+  const env = {
+    EVOLVE_PRIVATE_PUBLISH: String(policy.repositoryId),
+    EVOLVE_STRICT_NO_BYPASS: "1",
+    EVOLVE_ADMISSION_PAUSED: "false",
+  };
+  assert.ok(enabled(policy, env));
+  for (const key of Object.keys(env)) {
+    for (const value of ["", "true", undefined, "0"]) assert.ok(!enabled(policy, { ...env, [key]: value }));
+  }
 });
 
 test("stale or unreviewed evidence cannot authorize a write", async () => {
@@ -40,6 +52,13 @@ test("stale or unreviewed evidence cannot authorize a write", async () => {
     (f) => (f.receipt.started = start - 1),
     (f) => (f.receipt.verification = "foreign"),
     (f) => (f.receipt.evidence = ""),
+    (f) => (f.receipt.changes = ""),
+    (f) => (f.receipt.files = ""),
+    (f) => (f.jobs[0].conclusion = "skipped"),
+    (f) => (f.jobs[0].head_sha = base),
+    (f) => (f.jobs[0].labels = []),
+    (f) => (f.jobs[0].name = "report"),
+    (f) => f.jobs.pop(),
     (f) => f.rules.splice(0, 1),
     (f) => (f.candidate.commit.tree.sha = base),
     (f) => (f.receipt.tree = base),
@@ -121,7 +140,11 @@ test("classify before reading proposal bytes", () =>
     const decision = route(dir, b, good);
     assert.equal(decision.lane, "library");
     const dest = join(dir, "stage");
-    stage(dir, decision, dest);
+    const files = stage(dir, decision, dest);
+    const receipt = { files, tree: decision.target, changes: decision.changes };
+    verifySource(dir, decision, receipt);
+    for (const key of Object.keys(receipt))
+      assert.throws(() => verifySource(dir, decision, { ...receipt, [key]: "" }));
     assert.equal(readFileSync(join(dest, "Next/operation.antt"), "utf8"), "content");
     assert.ok(!existsSync(join(dest, "First")));
     for (const next of [

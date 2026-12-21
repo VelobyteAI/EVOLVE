@@ -32,8 +32,11 @@ owner review and an authorized hosted trial.
 5. [Publication](../framework/ci/publication.mjs) binds the result to the
    policy, identities, trigger and controller runs, PR, base, head, tree,
    files, evidence hash and timestamps. A separate job with write access
-   revalidates the candidate tree, repository, PR, branch, both workflow
-   runs and effective protections. It asks for a squash pinned to the
+   fetches the candidate again, reconstructs the exact transition and blob
+   manifest, and revalidates the tree, repository, PR, branch, both workflow
+   runs and effective protections. The first trigger attempt must show one
+   successful job for each required check on the designated runner label,
+   for this exact head. It asks for a squash pinned to the
    expected head. It checks the resulting tree and sole parent and records
    the decision hash in the commit message.
 
@@ -70,15 +73,51 @@ Before enabling a reviewed installation, its owner needs to do the following.
   controller. The file alone cannot enforce review on all manual paths.
   The preflight checks alone cannot guarantee the trusted verification ran.
   Confirm host controls separately before authorizing autonomous use.
-- Only after that review, the two opt-in Actions variables are
+- Only after that review, the required Actions variables are
   `EVOLVE_PRIVATE_PUBLISH` set to the decimal repository ID and
-  `EVOLVE_STRICT_NO_BYPASS` set to `1`. The second variable is an operator
+  `EVOLVE_STRICT_NO_BYPASS` set to `1`, with `EVOLVE_ADMISSION_PAUSED`
+  explicitly set to `false`. Missing values stop publication. The second variable is an operator
   attestation. The controller cannot independently establish every bypass
-  configuration. Disable publication by removing the opt-in.
+  configuration. To pause, set `EVOLVE_ADMISSION_PAUSED` to `true`, remove
+  the publishing opt-in and cancel pending publisher jobs. A running job
+  may have already read its environment or submitted a merge.
 - Reusing this machinery in another project requires an owner-reviewed
   policy, repository identities, branch protections, workflow paths,
   workload definitions, tool distribution and ownership rules there.
   Copying this tree confers no publisher credentials or consent.
+
+### Reuse from another private project
+
+The [controller](../.github/workflows/admit.yml) also accepts
+`workflow_call`. Install the reviewed framework and project-specific
+policy in the other repository. Keep the triggering workflow name, check
+names and filenames consistent with the policy checks above. The caller's
+reviewed default branch supplies the tools and base library. Use
+`.github/workflows/admit.yml` as the caller, replacing `REVISION` with a
+reviewed full commit ID. Enable runner access through
+[Graphide signup](https://graphide.com/signin/?intent=start&next=/dashboard/).
+
+```yaml
+name: EVOLVE private admission
+on:
+  workflow_run:
+    workflows: ["EVOLVE checks"]
+    types: [completed]
+permissions: {}
+jobs:
+  decision:
+    if: github.repository == 'OWNER/PROJECT' && github.event.repository.private
+    uses: VelobyteAI/EVOLVE/.github/workflows/admit.yml@REVISION
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+```
+
+Install the pinned toolchain release on the caller's repository. The
+reusable workflow fixes the runner to `graphide` and narrows the verifier
+job to read access. A real cross-repository invocation needs its own
+qualification before enablement.
 
 ## What to inspect in an authorized trial
 

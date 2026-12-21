@@ -10,6 +10,20 @@ import { sandbox } from "./sandbox.mjs";
 const workflow = ".github/workflows/verify.yml";
 const controller = ".github/workflows/admit.yml";
 
+export function enabled(policy, env) {
+  return env.EVOLVE_ADMISSION_PAUSED === "false" &&
+    env.EVOLVE_PRIVATE_PUBLISH === String(policy.repositoryId) &&
+    env.EVOLVE_STRICT_NO_BYPASS === "1";
+}
+
+export function verifySource(repo, ticket, receipt) {
+  const current = route(repo, ticket.base, ticket.head);
+  requireThat(current.lane === "library" && current.target === receipt.tree &&
+    current.changes === receipt.changes, "Unverified source transition");
+  const files = temporary((dir) => stage(repo, current, join(dir, "candidate")));
+  requireThat(files === receipt.files, "Candidate bytes differ from verification");
+}
+
 export function effective(policy, rules) {
   const active = rules.filter((r) => r.ruleset_id === policy.ruleset);
   for (const name of [
@@ -132,7 +146,7 @@ function apiClient(policy, ticket, token) {
 
 export async function revalidate(policy, ticket, api, target) {
   requireThat(ticket.policy === identity(policy) && oid(target), "Changed admission policy or tree");
-  const [repo, branch, pr, trigger, current, rules, candidate] = await Promise.all([
+  const [repo, branch, pr, trigger, current, rules, candidate, jobs] = await Promise.all([
     api(""),
     api("commits/" + policy.branch),
     api("pulls/" + ticket.number),
@@ -140,6 +154,7 @@ export async function revalidate(policy, ticket, api, target) {
     api("actions/runs/" + ticket.controller),
     api("rules/branches/" + policy.branch),
     api("commits/" + ticket.head),
+    api("actions/runs/" + ticket.trigger + "/attempts/1/jobs"),
   ]);
   requireThat(
     candidate.sha === ticket.head && candidate.commit.tree.sha === target,
@@ -194,13 +209,21 @@ export async function revalidate(policy, ticket, api, target) {
     "Controller is stale",
   );
   effective(policy, rules);
+  requireThat(jobs.total_count === jobs.jobs.length && policy.checks.every((name) => {
+    const found = jobs.jobs.filter((j) => j.name === name);
+    return found.length === 1 && found[0].run_id === ticket.trigger &&
+      found[0].head_sha === ticket.head && found[0].status === "completed" &&
+      found[0].conclusion === "success" && found[0].labels.includes(policy.runner);
+  }), "Required checks did not run successfully on the reviewed runner");
 }
 
 export async function publish(policy, ticket, receipt, api, now = Date.now) {
   requireThat(
     receipt.verification === identity(ticket) &&
       oid(receipt.tree) &&
-      /^[a-f0-9]{64}$/.test(receipt.evidence) &&
+      [receipt.evidence, receipt.files, receipt.changes].every((value) =>
+        typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) &&
+      Number.isSafeInteger(receipt.started) && Number.isSafeInteger(receipt.ended) &&
       receipt.started >= ticket.start &&
       receipt.ended >= receipt.started &&
       receipt.ended <= now(),
@@ -245,11 +268,9 @@ async function main() {
     "Wrong checkout",
   );
   if (mode === "publish") {
-    requireThat(
-      env.EVOLVE_PRIVATE_PUBLISH === String(policy.repositoryId) && env.EVOLVE_STRICT_NO_BYPASS === "1",
-      "Private publisher not enabled",
-    );
+    requireThat(enabled(policy, env), "Private publisher not enabled");
     const receipt = JSON.parse(Buffer.from(env.EVOLVE_DECISION, "base64url").toString());
+    verifySource(".", ticket, receipt);
     console.log(await publish(policy, ticket, receipt, api));
     return;
   }

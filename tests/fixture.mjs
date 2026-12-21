@@ -83,18 +83,25 @@ export function fixture({
     verification: identity(ticket),
     tree,
     evidence: "e".repeat(64),
+    files: "f".repeat(64),
+    changes: "a".repeat(64),
     started: start + 500,
     ended: start + 3000,
   };
   const branch = { sha: base };
   const merged = { sha: final, commit: { tree: { sha: tree } }, parents: [{ sha: base }] };
   const candidate = { sha: head, commit: { tree: { sha: tree } } };
+  const jobs = policy.checks.map((name) => ({
+    name, run_id: trigger.id, head_sha: head, status: "completed", conclusion: "success",
+    labels: [policy.runner],
+  }));
   const replies = {
     "": repo,
     ["commits/" + policy.branch]: branch,
     "pulls/27": pr,
     "actions/runs/85": trigger,
     "actions/runs/86": controller,
+    "actions/runs/85/attempts/1/jobs": { total_count: jobs.length, jobs },
     ["rules/branches/" + policy.branch]: rules,
     ["commits/" + final]: merged,
     ["commits/" + head]: candidate,
@@ -128,6 +135,7 @@ export function fixture({
     event,
     rules,
     ticket,
+    jobs,
     receipt,
     branch,
     merged,
