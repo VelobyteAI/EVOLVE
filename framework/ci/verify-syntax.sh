@@ -116,7 +116,9 @@ done < <(find . -mindepth 1 -maxdepth 1 -print0)
 bad_type="$(find . -path './.git' -prune -o -not -type f -not -type d -print -quit)"
 [ -z "$bad_type" ] || die "disallowed non-regular/non-dir entry: $bad_type"
 
-bad_artifact="$(find .github framework library \( \
+bad_artifact="$(find .github framework library \
+  -not \( -type d -path 'library/implementations/*' -not -path 'library/implementations/*/*' \) \
+  \( \
   -name '__pycache__' -o -name 'bazel-out' -o -name 'target' \
   -o -name '*.pyc' -o -name '*.pyo' -o -name '*.o' -o -name '*.a' -o -name '*.so' -o -name '*.dylib' \
   -o -name '*.rtb' -o -name '*.rti' -o -name '*.rtc' -o -name '*.rtg' \

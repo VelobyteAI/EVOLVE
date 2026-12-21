@@ -47,7 +47,13 @@ else
 fi
 
 work="$(mktemp -d "$scratch_base/evolve-sdk.XXXXXX")"
-trap 'rm -rf -- "$work"' EXIT
+cleanup_work() {
+  if [ -d "$work" ]; then
+    find "$work" -type d -exec chmod u+rwx -- {} \; 2>/dev/null || true
+    rm -rf -- "$work"
+  fi
+}
+trap cleanup_work EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 
 if [ "$downloaded_sdk" -eq 1 ]; then
@@ -67,6 +73,7 @@ while IFS= read -r line; do [[ "$line" == [-d]* ]] || die "disallowed archive en
 
 mkdir -p -- "$work/unpack"
 tar --zstd --no-same-owner --no-same-permissions -xf "$sdk_archive" -C "$work/unpack"
+find "$work/unpack" -type d -exec chmod u+rwx -- {} \;
 [ "$downloaded_sdk" -eq 0 ] || rm -f -- "$sdk_archive"
 
 sdk_stage="$work/unpack"

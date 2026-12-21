@@ -154,6 +154,9 @@ check_candidate_envelope() {
   local ce_diff_file ce_tree_file ce_inspect_file ce_meta ce_path ce_old_mode ce_new_mode ce_old_sha ce_new_sha ce_status
   local ce_rel ce_key ce_sub ce_kind ce_size ce_total_bytes=0 ce_file_count=0 ce_src_count=0
   local ce_base_impl_info ce_base_key_info ce_entry ce_obj_type ce_obj_sha
+  local ce_base_impl_tree_oid="" ce_impl_mode ce_impl_path
+  local ce_head_key_info ce_head_pkg_mode ce_head_pkg_type ce_head_pkg_sha ce_head_pkg_path
+  local ce_base_pkgs_file ce_base_pkg_mode ce_base_pkg_type ce_base_pkg_sha ce_base_pkg_key
   local ce_has_lib_rt=0 ce_has_proof_lib=0 ce_has_specs_or_lemmas=0
   local ce_max_files ce_max_file_bytes ce_max_total_bytes ce_max_manifest_bytes
 
@@ -231,9 +234,11 @@ check_candidate_envelope() {
 
   ce_base_impl_info="$(git_io_tree_entry_info "$repo_root" "$ce_base_oid" "library/implementations")"
   if [ -n "$ce_base_impl_info" ]; then
+    ce_impl_path="${ce_base_impl_info#*$'\t'}"
     ce_base_impl_info="${ce_base_impl_info%%$'\t'*}"
-    IFS=' ' read -r _ ce_obj_type _ <<< "$ce_base_impl_info"
-    [ "$ce_obj_type" = "tree" ] || die "library/implementations in BASE is not a directory"
+    IFS=' ' read -r ce_impl_mode ce_obj_type ce_base_impl_tree_oid <<< "$ce_base_impl_info"
+    [ "$ce_impl_path" = "library/implementations" ] && [ "$ce_impl_mode" = "040000" ] && [ "$ce_obj_type" = "tree" ] || die "library/implementations in BASE is not a directory"
+    [[ "$ce_base_impl_tree_oid" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "invalid library/implementations tree oid in BASE"
   fi
 
   ce_base_key_info="$(git_io_tree_entry_info "$repo_root" "$ce_base_oid" "library/implementations/$_ce_key_out")"
@@ -268,6 +273,26 @@ check_candidate_envelope() {
     ce_total_bytes=$((ce_total_bytes + ce_size))
     [ "$ce_total_bytes" -le "$ce_max_total_bytes" ] || die "bundle exceeds total size limit ($ce_total_bytes > $ce_max_total_bytes)"
   done
+
+  if [ -n "$ce_base_impl_tree_oid" ]; then
+    ce_head_key_info="$(git_io_tree_entry_info "$repo_root" "$ce_head_oid" "library/implementations/$_ce_key_out")"
+    [ -n "$ce_head_key_info" ] || die "missing implementation KEY in HEAD: $_ce_key_out"
+    ce_head_pkg_path="${ce_head_key_info#*$'\t'}"
+    ce_head_key_info="${ce_head_key_info%%$'\t'*}"
+    IFS=' ' read -r ce_head_pkg_mode ce_head_pkg_type ce_head_pkg_sha <<< "$ce_head_key_info"
+    [ "$ce_head_pkg_path" = "library/implementations/$_ce_key_out" ] && [ "$ce_head_pkg_mode" = "040000" ] && [ "$ce_head_pkg_type" = "tree" ] || die "implementation KEY in HEAD is not a directory: $_ce_key_out"
+    [[ "$ce_head_pkg_sha" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "invalid package tree oid in HEAD: $_ce_key_out"
+    ce_base_pkgs_file="$ce_work/base-impls.tree"
+    git_io_list_tree_entries "$repo_root" "$ce_base_impl_tree_oid" "$ce_base_pkgs_file"
+    while IFS= read -r -d '' ce_entry; do
+      ce_meta="${ce_entry%%$'\t'*}"
+      ce_base_pkg_key="${ce_entry#*$'\t'}"
+      IFS=' ' read -r ce_base_pkg_mode ce_base_pkg_type ce_base_pkg_sha <<< "$ce_meta"
+      if [ "$ce_base_pkg_mode" = "040000" ] && [ "$ce_base_pkg_type" = "tree" ] && [ "$ce_base_pkg_sha" = "$ce_head_pkg_sha" ]; then
+        die "duplicate implementation package tree already exists in BASE under key: $ce_base_pkg_key"
+      fi
+    done < "$ce_base_pkgs_file"
+  fi
 
   local ce_manifest_copy=""
   for ((ce_i = 0; ce_i < ce_file_count; ce_i++)); do

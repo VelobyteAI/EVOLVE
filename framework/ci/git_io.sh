@@ -68,6 +68,11 @@ git_io_list_tree() {
   git_io_safe_git "$repo" ls-tree -r -l -z --full-tree "$tree_oid" -- "$@" > "$out_file"
 }
 
+git_io_list_tree_entries() {
+  local repo="$1" tree_oid="$2" out_file="$3"
+  git_io_safe_git "$repo" ls-tree -z -- "$tree_oid" > "$out_file"
+}
+
 git_io_tree_entry_info() {
   local repo="$1" tree_oid="$2" path="$3" entry=""
   if IFS= read -r -d '' entry < <(git_io_safe_git "$repo" ls-tree -z -- "$tree_oid" "$path"); then
