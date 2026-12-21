@@ -100,12 +100,12 @@ that checks the following AnTT witnesses against the combined candidate.
   Positive and negative cases may use different arguments. Show a point
   distinguishing the property from each peer of the same arity.
 - A new rule supplies `useful : Useful world library checked Key`. `learns`
-  needs realizable hypotheses, a stable baseline closure lacking the goal
-  and a new derivation of it. `exposes` needs a realizable replacement,
-  valid graphs and a selectable direct change absent from the comparison
-  set. The comparison removes that rule while leaving the other declarations
-  available. The admission scope includes declared rights to compare
-  possibilities. It grants no deployment permission.
+  needs realizable hypotheses and a new derivation of the goal. `exposes`
+  needs a realizable replacement, valid graphs and a selectable direct
+  change. Both require a separation proof against every other rule,
+  including any siblings in the same submission. The admission scope
+  includes declared rights to compare possibilities. It grants no deployment
+  permission.
 - A measured alternative supplies `equivalent` under
   [Objective](framework/kernel/Objective.antt) in place of `fresh`. It must
   still supply `useful` for the rule. The runner chooses both programs via
@@ -116,11 +116,23 @@ that checks the following AnTT witnesses against the combined candidate.
   percent. That is a project setting and a workload-specific measurement.
   It gives no general performance guarantee.
 
-Read [Gain](framework/kernel/Gain.antt) for the precise types.
-The tests concern scoped derivability, direct discovery or specified
-separation. They cannot decide arbitrary mathematical novelty or rule out
-every semantic duplicate. Rebase and recheck the witnesses after changes
-to the comparison set.
+Read [Gain](framework/kernel/Gain.antt) and
+[Separation](framework/kernel/Separation.antt) for the precise types.
+Supply another interpretation of the names that satisfies every other
+rule but falsifies the proposed consequence or contextual refinement.
+This is a countermodel for derivability. In this interpretation every old
+proof step, context and composition would preserve the consequence. No
+finite sequence of them could produce the witness. This is stronger than
+failing to find the result within a budget.
+
+For a new head try `unprovedHead` for facts or `undecomposed` for rewrites.
+These construct the countermodel by interpreting one name as false. The
+other rules must continue to hold, including generic rules with variable
+heads. A contributor can instead supply a richer interpretation. The real
+proof obligation still uses the actual world. This test is sufficient for
+novelty relative to the rule calculus. It can be conservative when a
+prior rule has a guard or a domain that makes some uses inaccessible.
+Recheck witnesses after changes to the comparison set.
 
 ## Verify and submit
 

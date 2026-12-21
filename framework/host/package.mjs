@@ -152,7 +152,7 @@ from Rattle.laws.specs.Hierarchy use Definitions, layer, apply
 from Rattle.laws.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
-from std.Bool use cond, true, false
+from std.Bool use cond
 from std.List use [], ◌∷◌
 ${meanings}
 

@@ -8,6 +8,7 @@ from Rattle.laws.specs.Model use
     All, Atom, Entry, Graph, Library, Nums, Operation, State, Value, Verified, World
 from Rattle.laws.specs.Network use symbol, valid, word
 from Rattle.laws.specs.Release use present
+from Rattle.laws.specs.Separation use Fact, Change
 from Rattle.laws.specs.Select use Opportunity, Search, any, discover, initial
 from native.Bool use eqb, ltb
 from native.List use length
@@ -101,28 +102,24 @@ possible w g = (s : State) × All w s g × ((i : ℕ) → every (λ v. ltb v 256
 abbrev pub newFact :
     (w : World) (lib : Library) → Verified w lib.rules → ℕ → Graph → Atom → Nums → ℕ → Bool
 newFact w lib ok id given goal hints rounds =
-    let old = without w id lib.rules ok in
     let scope = scopeFor lib hints rounds in
-    let base = close w given scope old.entries old.checked in
     let next = close w given scope lib.rules ok in
     every (validFact lib) (goal ∷ given)
-    && base.stable
-    && not (has base.evidence.known goal)
     && has next.evidence.known goal
+    && not (every (λ u. not (eqb u.id id)) next.evidence.used)
 
 abbrev pub sameGraph : Graph → Graph → Bool
 sameGraph a b = covers a b && covers b a
 
 abbrev pub offersGraph : (w : World) (q : Search w) → ℕ → Graph → Opportunity w q → Bool
-offersGraph w q skip target option =
-    not (eqb option.step.choice.id skip)
+offersGraph w q id target option =
+    eqb option.step.choice.id id
     && elim option.selected [ none ↦ false | some p ↦ sameGraph p.graph target ]
 
 abbrev pub newChoice :
     (w : World) (lib : Library) → Verified w lib.rules → ℕ → Graph → Graph → Nums → Nums → ℕ → Bool
 newChoice w lib ok id before after visible hints rounds =
     let scope = scopeFor lib hints rounds in
-    let base = without w id lib.rules ok in
     let q : Search w = record {
       lib = lib;
       checked = ok;
@@ -133,31 +130,20 @@ newChoice w lib ok id before after visible hints rounds =
       visible = visible;
       scope = scope;
     } in
-    let old : Search w = record {
-      lib = record lib { rules = base.entries };
-      checked = base.checked;
-      domain = [];
-      permitsRun = λ _. true;
-      callerProof = false;
-      root = before;
-      visible = visible;
-      scope = scope;
-    } in
-    let seen = discover w old (initial w old) any in
     let mine = discover w q (initial w q) (record any { ids = [ id ] }) in
     valid lib visible before
     && valid lib visible after
     && not (sameGraph before after)
-    && every (λ o. o.saturated) seen
-    && every (λ o. not (offersGraph w old id after o)) seen
-    && present (first (offersGraph w q 0 after) mine)
+    && present (first (offersGraph w q id after) mine)
 
-pub data Useful (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 0 where
+pub data Useful (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 1 where
   learns : (given : Graph) (goal : Atom) (hints : Nums) (rounds : ℕ)
       → possible w given
       → newFact w lib ok id given goal hints rounds ≡ true
+      → Fact (without w id lib.rules ok).entries given goal
       → Useful w lib ok id
   exposes : (before after : Graph) (visible hints : Nums) (rounds : ℕ)
       → possible w after
       → newChoice w lib ok id before after visible hints rounds ≡ true
+      → Change (without w id lib.rules ok).entries before after visible
       → Useful w lib ok id

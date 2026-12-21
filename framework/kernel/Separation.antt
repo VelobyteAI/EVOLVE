@@ -1,0 +1,132 @@
+from Prim.Native.Nat use ℕ
+from Rattle.laws.specs.Logic use Consequence
+from Rattle.laws.specs.Model use
+    All, Arg, Atom, Entry, Graph, Holds, Nums, Pattern, Refines, Rule, State, Verified, World, patch,
+    eval, instantiate, lit, var
+from native.Bool use eqb
+from std.Bool use Bool, true, false, ◌&&◌, ◌||◌, not
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+pub record Fact (old : List Entry) (given : Graph) (goal : Atom) : Type 1 where
+  pub interpretation : World
+  pub valid : Verified interpretation old
+  pub state : State
+  pub premises : All interpretation state given
+  pub refutes : ¬ Holds interpretation state goal
+
+pub record Change (old : List Entry) (before after : Graph) (visible : Nums) : Type 1 where
+  pub interpretation : World
+  pub valid : Verified interpretation old
+  pub refutes : ¬ Refines interpretation visible before after
+
+abbrev pub Previously : List Entry → Graph → Atom → Type 1
+Previously old given goal =
+    (w : World) → Verified w old → Consequence w given [ goal ]
+
+abbrev pub Obtainable : List Entry → Graph → Graph → Nums → Type 1
+Obtainable old before after visible =
+    (w : World) → Verified w old → Refines w visible before after
+
+pub newFact : (old : List Entry) (given : Graph) (goal : Atom) →
+    Fact old given goal → ¬ Previously old given goal
+newFact old given goal f derive =
+    f.refutes (derive f.interpretation f.valid f.state f.premises).0
+
+pub newChoice : (old : List Entry) (before after : Graph) (visible : Nums) →
+    Change old before after visible → ¬ Obtainable old before after visible
+newChoice old before after visible c derive = c.refutes (derive c.interpretation c.valid)
+
+abbrev pub deny : ℕ → World
+deny k key _ _ = eqb key k ≡ false
+
+abbrev same : Arg → Arg → Bool
+same (var i) (var j) = eqb i j
+same (lit i) (lit j) = eqb i j
+same _ _ = false
+
+equal : (p : Nums) (x y : Arg) → same x y ≡ true → eval p x ≡ eval p y
+equal p (var i) (var j) eq = grind_qf
+equal p (lit i) (lit j) eq = grind_qf
+equal p (var i) (lit j) eq = absurd grind_qf
+equal p (lit i) (var j) eq = absurd grind_qf
+
+abbrev uses : Arg → List Pattern → Bool
+uses x [] = false
+uses x (a ∷ rest) = same x a.head || uses x rest
+
+known : (k : ℕ) (p : Nums) (s : State) (x : Arg) (ps : List Pattern)
+    → All (deny k) s (map (instantiate p) ps)
+    → uses x ps ≡ true
+    → eqb (eval p x) k ≡ false
+known k p s x [] facts ok = absurd grind_qf
+known k p s x (a ∷ rest) facts ok =
+    let split : (same x a.head ≡ true) ⊎ (uses x rest ≡ true) = grind_qf in
+    elim split [
+      | inl h ↦ rw (equal p x a.head h) facts.0
+      | inr h ↦ known k p s x rest facts.1 h
+    ]
+
+abbrev distinct : ℕ → Arg → Bool
+distinct k (lit x) = not (eqb x k)
+distinct k (var i) = false
+
+other : (k : ℕ) (p : Nums) (a : Arg) → distinct k a ≡ true → eqb (eval p a) k ≡ false
+other k p (lit x) h = grind_qf
+other k p (var i) h = absurd grind_qf
+
+abbrev safe : ℕ → Rule → List Pattern → Bool
+safe k r [] = true
+safe k r (a ∷ ps) =
+    (distinct k a.head || uses a.head r.needs || uses a.head r.after) && safe k r ps
+
+prove : (k : ℕ) (r : Rule) (p : Nums) (s t : State) (ps : List Pattern)
+    → safe k r ps ≡ true
+    → All (deny k) s (map (instantiate p) r.needs)
+    → All (deny k) s (map (instantiate p) r.after)
+    → All (deny k) t (map (instantiate p) ps)
+prove k r p s t [] ok needs after = tt
+prove k r p s t (a ∷ rest) ok needs after =
+    let split : (distinct k a.head ≡ true)
+        ⊎ ((uses a.head r.needs ≡ true) ⊎ (uses a.head r.after ≡ true)) = grind_qf in
+    let h : eqb (eval p a.head) k ≡ false = elim split [
+      | inl diff ↦ other k p a.head diff
+      | inr seen ↦ elim seen [
+        | inl prior ↦ known k p s a.head r.needs needs prior
+        | inr provided ↦ known k p s a.head r.after after provided
+      ]
+    ] in
+    (h, prove k r p s t rest grind_qf needs after)
+
+abbrev pub excludes : ℕ → List Entry → Bool
+excludes k [] = true
+excludes k (e ∷ es) = safe k e.rule e.rule.before && excludes k es
+
+pub model : (k : ℕ) (es : List Entry) → excludes k es ≡ true → Verified (deny k) es
+model k [] ok = tt
+model k (e ∷ es) ok =
+    (λ p s guard needs after. (s, prove k e.rule p s (patch e.rule.hide s s) e.rule.before grind_qf needs after),
+      model k es grind_qf)
+
+pub unprovedHead : {old : List Entry} {given : Graph} {goal : Atom}
+    → excludes goal.key old ≡ true
+    → All (deny goal.key) (λ _. []) given
+    → Fact old given goal
+unprovedHead {old} {given} {goal} ok facts = record {
+  interpretation = deny goal.key;
+  valid = model goal.key old ok;
+  state = λ _. [];
+  premises = facts;
+  refutes = λ h. absurd grind_qf;
+}
+
+pub undecomposed : {old : List Entry} {a : Atom} {rest after : Graph} {visible : Nums}
+    → excludes a.key old ≡ true
+    → All (deny a.key) (λ _. []) after
+    → Change old (a ∷ rest) after visible
+undecomposed {old} {a} ok facts = record {
+  interpretation = deny a.key;
+  valid = model a.key old ok;
+  refutes = λ h. absurd (grind_qf (h (λ _. []) facts).1.0);
+}

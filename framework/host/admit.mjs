@@ -26,7 +26,7 @@ useful${n} = Gain${n}.useful`);
 from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Gain use NewMeaning, NewProperty, Useful
 from Rattle.laws.specs.Objective use Equivalent
-${names.map((n) => "use Rattle.laws.specs.Gain" + n + " as Gain" + n).join("\n")}
+${names.map((n) => "use Rattle.evolve.specs.Gain" + n + " as Gain" + n).join("\n")}
 
 ${checks.join("\n\n")}`,
   );
