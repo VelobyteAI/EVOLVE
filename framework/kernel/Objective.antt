@@ -1,0 +1,36 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌/◌
+from Rattle.entry.specs.Cut use every
+from Rattle.entry.specs.Model use Library, Operation, World, Nums
+from Rattle.entry.specs.Network use symbol
+from native.Bool use eqb, ltb, leb
+from native.List use get_or, length
+from std.Bool use Bool, true, cond, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub Equivalent : World → Library → ℕ → ℕ → Type 1
+Equivalent w lib prior next =
+    (a b : Operation) × (symbol lib prior ≡ some a) × (symbol lib next ≡ some b) ×
+    (a.executable ≡ true) × (b.executable ≡ true) ×
+    (a.arity ≡ b.arity) × (a.rights ≡ b.rights) ×
+    (a.accepts ≡ b.accepts) × (a.requires ≡ b.requires) × (w prior ≡ w next)
+
+abbrev pub insert : ℕ → Nums → Nums
+insert v [] = [ v ]
+insert v (x ∷ xs) = cond (leb v x) (v ∷ x ∷ xs) (x ∷ insert v xs)
+
+abbrev pub sort : Nums → Nums
+sort [] = []
+sort (x ∷ xs) = insert x (sort xs)
+
+abbrev pub median : Nums → ℕ
+median ns = get_or (sort ns) (length ns / 2) 0
+
+abbrev pub valid : ℕ → Nums → Bool
+valid count ns = eqb (length ns) count && every (ltb 0) ns
+
+abbrev pub improves : ℕ → ℕ → Nums → Nums → Bool
+improves count bps old new =
+    leb 3 count && ltb bps 10000 && valid count old && valid count new &&
+    ltb (median new) (median old) && leb (10000 * median new) ((10000 - bps) * median old)

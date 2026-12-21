@@ -139,5 +139,7 @@ test("classify before reading proposal bytes",()=>temporary(dir=>{
         [...old,[file[0],"100755","x"]], [...old,["library/First/body.rt","100644","x"]],
         [...old,["library/Next/code.js","100644","x"]], [...old,["library/Bad\nName/body.rt","100644","x"]]
     ]) assert.equal(route(dir,b,commit(next,b)).lane,"human");
-    assert.throws(()=>route(dir,b,commit([...old,file],good)));
+    assert.equal(route(dir,b,commit([...old,file],good)).lane,"library");
+    const stale=commit([...old,["library/Late/body.rt","100644","later"]],b);
+    assert.throws(()=>route(dir,stale,commit([...old,file,["library/Late/body.rt","100644","later"]],b)));
 }));

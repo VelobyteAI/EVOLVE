@@ -22,10 +22,11 @@ export function session(work, input, grants, where = "", table) {
         requireThat(Array.isArray(row) && row.length === 3 && operations.includes(row[0]), "Unknown atom " + row[0]);
     }
     function request(r) {
-        fields(r, ["rule","at","within","lock"]);
+        fields(r, ["rule","at","within","lock","bind"]);
         if (r.rule !== undefined) requireThat(rules.includes(r.rule), "Unknown rule " + r.rule);
-        const locks = Object.entries(r.lock ?? {}).map(([i,v]) => `(${nat(i)}, ${nat(v)})`);
-        return `record { ids = ${nums(r.rule ? [id(r.rule)] : [])}; sites = ${nums(r.at ?? [])}; within = ${nums(r.within ?? [])}; locks = ${list(locks)} }`;
+        const bindings = obj => list(Object.entries(obj ?? {}).map(([i,v]) => `(${nat(i)}, ${nat(v)})`));
+        return `record { ids = ${nums(r.rule ? [id(r.rule)] : [])}; sites = ${nums(r.at ?? [])};
+            within = ${nums(r.within ?? [])}; locks = ${bindings(r.lock)}; bindings = ${bindings(r.bind)} }`;
     }
     if (where) work.module("Restriction", where);
     const index = table

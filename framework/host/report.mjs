@@ -53,7 +53,7 @@ export function choose(work) {
 export function catalog(work) {
     const [operations, rules] = read(work, "Session", "inventory");
     return {
-        operations: operations.map(([key, arity, executable, rights]) => ({key, arity, executable, rights})),
+        operations: operations.map(([key, arity, executable, rights]) => ({key, id:id(key), arity, executable, rights})),
         rules: rules.map(([id, parameters, before, after, needs, hide, fresh, rights]) =>
             ({id, parameters: parameters.map(([d]) => d === undefined ? {inferred:true} :
                 Array.isArray(d) ? {choices:d} : {open:true, default:d}), before, after, needs, hide, fresh, rights}))

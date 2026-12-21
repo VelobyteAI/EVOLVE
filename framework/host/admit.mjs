@@ -1,6 +1,7 @@
 import { collect, id, invoke, requireThat, workspace } from "./package.mjs";
 import { identity, temporary } from "./artifacts.mjs";
 import { open } from "./engine.mjs";
+import { measure, objective, result } from "./measure.mjs";
 
 export function obligations(work, names) {
     const {module,library} = work;
@@ -9,7 +10,9 @@ export function obligations(work, names) {
         const files = library.files[n];
         requireThat(files.gain, "Missing gain.antt for " + n);
         module("Gain"+n, files.gain);
-        if (files.operation || files.property) checks.push(`fresh${n} : NewMeaning world library ${id(n)}
+        if (files.speed) checks.push(`equivalent${n} : Equivalent world library ${id(objective(files).operation)} ${id(n)}
+equivalent${n} = Gain${n}.equivalent`);
+        else if (files.operation || files.property) checks.push(`fresh${n} : NewMeaning world library ${id(n)}
 fresh${n} = Gain${n}.fresh`);
         if (files.rule) checks.push(`useful${n} : Useful world library checked ${id(n)}
 useful${n} = Gain${n}.useful`);
@@ -17,6 +20,7 @@ useful${n} = Gain${n}.useful`);
     module("Admission", `from Rattle.entry.specs.Catalog use world, library
 from Rattle.entry.specs.Checked use checked
 from Rattle.entry.specs.Gain use NewMeaning, Useful
+from Rattle.entry.specs.Objective use Equivalent
 ${names.map(n => "use Rattle.entry.specs.Gain"+n+" as Gain"+n).join("\n")}
 
 ${checks.join("\n\n")}`);
@@ -31,8 +35,17 @@ export function verify(folder, base=[]) {
         "Only new packages are eligible");
     temporary(dir => obligations(workspace(dir,merged),added.names));
     const engine = open({extra:[...base,folder]});
+    const measurements=[];
+    for(const name of added.names.filter(n=>added.files[n].speed)) {
+        const profile=objective(added.files[name]);
+        requireThat(existing.executable.includes(profile.operation),"Unknown baseline");
+        const samples=measure(engine,name,profile);
+        const report=temporary(dir=>result(workspace(dir,merged),profile,samples));
+        requireThat(report.passed,"No gain on the protected workload: "+JSON.stringify(report));
+        measurements.push(report);
+    }
     const current = collect(["library",...base,folder]);
     requireThat(identity(merged.files) === identity(current.files), "Submission changed");
     return {base:identity(existing.files), candidate:identity(merged.files), added:added.names,
-        state:engine.state, receipt:engine.index.receipt};
+        state:engine.state, receipt:engine.index.receipt,measurements};
 }

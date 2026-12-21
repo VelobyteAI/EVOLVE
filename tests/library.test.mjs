@@ -56,7 +56,7 @@ test("an independent theorem unlocks existing calls, with forward and backward e
 });
 
 test("a class implication travels to previously unknown operations",()=>{
-    const theory=["examples/classes/theory","examples/classes/operations"];
+    const theory=["examples/classes/operations"];
     const input=JSON.parse(text("examples/classes/program.json"));
     const root={...input,steps:[]};
     const before=open({extra:theory}).query(root).alternatives[0];

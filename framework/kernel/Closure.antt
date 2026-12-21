@@ -7,7 +7,7 @@ from Rattle.entry.specs.Match use
 from Rattle.entry.specs.Model use Atom, Entry, Graph, Nums, Rule, Sound, Verified, World, member
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
@@ -62,6 +62,13 @@ sweep w g scope (e ∷ es) valid state =
     let more = cond active (instances scope.index e state.known scope.hints) [] in
     sweep w g scope es valid.1 (extend w g e.rule valid.0 state more)
 
+abbrev pub settled : Graph → Entry → Instance → Bool
+settled g e u = not (Enabled g e.rule u.p u.bs) || covers g (rows u.bs u.p e.rule.before)
+
+abbrev pub satisfied : Scope → Graph → Entry → Bool
+satisfied scope g e = not (same e.rule.hide [] && permits scope e.rule.rights) ||
+    every (settled g e) (instances scope.index e g scope.hints)
+
 pub record Closure (w : World) (g : Graph) : Type 0 where
   pub evidence : Evidence w g
   pub stable : Bool
@@ -79,7 +86,9 @@ closeFrom w g scope es valid (suc n) state =
       (closeFrom w g scope es valid n next)
 
 abbrev pub close : (w : World) (g : Graph) → Scope → (es : List Entry) → Verified w es → Closure w g
-close w g scope es valid = closeFrom w g scope es valid scope.rounds (premise w g)
+close w g scope es valid =
+    let result = closeFrom w g scope es valid scope.rounds (premise w g) in
+    record result { stable = result.stable && every (satisfied scope result.evidence.known) es }
 
 pub record Reason : Type 0 where
   pub instance : Instance

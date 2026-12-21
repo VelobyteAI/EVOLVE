@@ -1,8 +1,9 @@
+from std.Bool use false
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.entry.specs.Closure use Scope, close, decide, missing, permits
 from Rattle.entry.specs.Cut use Legal, cut, every
 from Rattle.entry.specs.Input use ready
-from Rattle.entry.specs.Logic use Bindings, identity, rows, same, transitive
+from Rattle.entry.specs.Logic use Bindings, identity, read, rows, same, transitive
 from Rattle.entry.specs.Match use Instance, concatMap, keep, offers, singleton
 from Rattle.entry.specs.Model use
     Entry, Graph, Library, Nums, Refines, Sound, Verified, World, at, member
@@ -96,14 +97,16 @@ pub record Request : Type 0 where
   pub sites : Nums
   pub within : Nums
   pub locks : Bindings
+  pub bindings : Bindings
 
 abbrev pub any : Request
-any = record { ids = []; sites = []; within = []; locks = [] }
+any = record { ids = []; sites = []; within = []; locks = []; bindings = [] }
 
 abbrev pub wanted : Request → Entry → Instance → Bool
 wanted request e u =
     (same request.sites [] || same request.sites (endpoints e.rule u))
     && (same request.within [] || contains request.within (endpoints e.rule u))
+    && every (λ kv. elim (read u.bs kv.0) [ none ↦ false | some v ↦ eqb v kv.1 ]) request.bindings
     && every (λ item. ltb item.0 (length u.p) && eqb (at u.p item.0) item.1) request.locks
 
 abbrev pub propose : Scope → Graph → ℕ → Request → Entry → List Instance

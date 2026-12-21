@@ -5,8 +5,32 @@ import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } fr
 import { catalog, choose, describe, read } from "./report.mjs";
 import { session } from "./session.mjs";
 
+const snapshots = new WeakMap();
+
+export function extendsSnapshot(base, next) {
+    const a = snapshots.get(base);
+    const b = snapshots.get(next);
+    return Boolean(a && b && a.authority === b.authority && a.framework === b.framework &&
+        Object.keys(a.files).every(name=> b.files[name] && identity(b.files[name]) === identity(a.files[name])));
+}
+
 export function libraries(extra = []) {
     return collect(["library", ...extra]);
+}
+
+function immutable(value) {
+    if (value && typeof value === "object" && !Object.isFrozen(value)) {
+        Object.values(value).forEach(immutable);
+        Object.freeze(value);
+    }
+    return value;
+}
+
+export function pin(input, plan) {
+    const steps = plan.steps.map(({rule,at,params,links})=>({
+        rule,at,lock:Object.fromEntries(params.entries()),bind:Object.fromEntries(links)
+    }));
+    return {...structuredClone(input), steps, depth:0};
 }
 
 function snapshot(library) {
@@ -42,9 +66,10 @@ export function open({extra=[], index=[], authority}={}) {
     const roots = extra.map(x => resolve(x));
     const library = libraries(roots);
     const version = snapshot(library);
-    const engine = worker(library,version,index);
-    const state = {version, engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
-        table:identity(engine.table)};
+    const engine = immutable(worker(library,version,structuredClone(index)));
+    const state = immutable({version, engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
+        table:identity(engine.table)});
+    const issued = new WeakSet();
 
     function permissions() {
         return authority ? JSON.parse(text(authority)) : [];
@@ -71,21 +96,25 @@ export function open({extra=[], index=[], authority}={}) {
     function build(input, where="") {
         return evaluate(input,where,(work,dir,grants) => {
             const plan = choose(work);
-            const key = {state, input, grants, restriction:digest(where), plan, role:"program"};
-            return artifact(key,work,dir,plan,input.output ?? 1);
+            const key = {state, input:structuredClone(input), grants, restriction:digest(where), plan, role:"program"};
+            const record = immutable(artifact(key,work,dir,plan,input.output ?? 1));
+            issued.add(record);
+            return record;
         });
     }
 
     function authorize(record) {
-        requireThat(identity(record.receipt.key.state) === identity(state), "Stale installation");
+        requireThat(issued.has(record) && identity(record.receipt.key.state) === identity(state), "Stale installation");
         current(record.receipt.key.grants);
         return checkRecord(record);
     }
 
-    return {
+    const api = Object.freeze({
         state, catalog:engine.catalog, build, authorize,
         query:(input,where="") => evaluate(input,where,work => describe(work)),
         plan:(input,where="") => evaluate(input,where,work => choose(work)),
         index:engine.record
-    };
+    });
+    snapshots.set(api,{files:library.files,authority:authority && resolve(authority),framework:identity(tree("framework"))});
+    return api;
 }

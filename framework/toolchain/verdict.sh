@@ -25,5 +25,8 @@ run_step theorem "${args[@]}" --library-crates "$lib_crates" --output "$out.theo
     --contracts "$dep.contracts" "${specs[@]}" "${proofs[@]}" entry/src/main.rt
 run_verdict entry cli entry
 write_proof_hashes "$work/proofs.sha256" cli entry
+mkdir -p "$work/evidence/cli" "$work/evidence/entry"
+cp "$work/$bin_root"/cli/cli.{rti,rtc,contracts,rtb,theorem,rtg} "$work/evidence/cli/"
+cp "$work/$bin_root"/entry/entry.{rtb,theorem,rtg} "$work/evidence/entry/"
 cp "$work/$out.verdict" "$work/program"
 test -s "$work/program" && test -x "$work/program"

@@ -47,7 +47,8 @@ export function checkRecord(record) {
     const program = join(path, "program");
     requireThat(lstatSync(program).isFile() && hashFile(program) === receipt.image &&
         hashFile(join(path,"proofs.sha256")) === receipt.proofs &&
-        identity(tree(join(path,"entry"))) === receipt.source, "Stored artifact has changed");
+        identity(tree(join(path,"entry"))) === receipt.source &&
+        identity(tree(join(path,"evidence"))) === receipt.evidence, "Stored artifact has changed");
     requireThat(statSync(program).mode & 0o100, "Stored artifact is not executable");
     return program;
 }
@@ -70,12 +71,13 @@ export function artifact(key, work, dest, plan, output) {
         const stage = mkdtempSync(join(dir, ".stage-"));
         try {
             cpSync(join(dest,"entry"),join(stage,"entry"), {recursive:true});
+            cpSync(join(dest,"evidence"),join(stage,"evidence"), {recursive:true});
             for (const file of ["program","proofs.sha256","build-commands.txt"]) {
                 copyFileSync(join(dest,file), join(stage,file));
             }
             chmodSync(join(stage,"program"),0o500);
             const receipt = {key, image:hashFile(join(stage,"program")), proofs:hashFile(join(stage,"proofs.sha256")),
-                source:identity(tree(join(stage,"entry")))};
+                source:identity(tree(join(stage,"entry"))), evidence:identity(tree(join(stage,"evidence")))};
             save(join(stage,"receipt.json"), JSON.stringify(receipt,null,2)+"\n");
             try {
                 renameSync(stage,path);

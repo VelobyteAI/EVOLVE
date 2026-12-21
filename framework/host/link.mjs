@@ -31,7 +31,7 @@ function certificate(schedule, output, guarded) {
 from Rattle.entry.specs.Catalog use world, library
 from Rattle.entry.specs.Model use Value, State, Graph, atom, All
 from Rattle.entry.specs.Checked use checked
-from Rattle.entry.specs.Input use local, justify
+from Rattle.entry.specs.Input use local, justify, schedule
 ${[...guarded].map(n => "use Rattle.entry.specs.Pre"+n+" as Pre"+n).join("\n")}
 from Rattle.entry.specs.Session use searchFor, intent
 from Rattle.entry.specs.Release use Delivers, deliver, start, write, selected, extract
@@ -46,6 +46,9 @@ Processed input result code = (code ≡ 0) × Delivers world searchFor intent in
 
 abbrev scheduled : Graph
 scheduled = ${graph(schedule)}
+
+pub exactSchedule : scheduled ≡ schedule (extract (selected world searchFor intent) refl).graph
+exactSchedule = refl
 
 pub certify : (${names.join(" ")} : Value) →
     ${clauses.map(clause => clause + " →").join("\n    ")}

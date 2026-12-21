@@ -39,7 +39,7 @@ export function collect(roots) {
             const files = {};
             for (const leaf of readdirSync(dir).sort()) {
                 const path = join(dir, leaf);
-                requireThat(/^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt)$/.test(leaf),
+                requireThat(/^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt|speed\.json)$/.test(leaf),
                     "Unknown package file " + path);
                 regular(path);
                 const src = text(path);
@@ -51,6 +51,7 @@ export function collect(roots) {
             requireThat(!files.operation || !files.property, name + " has two meanings");
             requireThat(!!files.rule === !!files.proof, name + " needs both rule and proof");
             requireThat(!files.body || files.operation, name + " has no law");
+            requireThat(!files.speed || files.body && files.rule, "Measured contributions need a body and a rule");
             requireThat(files.body || !(files.proofs || files.invariants || files.requires), name + " has no body");
             if (contributions.has(name)) {
                 requireThat(JSON.stringify(contributions.get(name)) === JSON.stringify(files), "Conflicting package " + name);
@@ -60,7 +61,7 @@ export function collect(roots) {
     }
     const names = [...contributions.keys()].sort();
     return {
-        names, files: Object.fromEntries(contributions),
+        names, files: Object.fromEntries(names.map(n=>[n,contributions.get(n)])),
         operations: names.filter(n => contributions.get(n).operation || contributions.get(n).property),
         rules: names.filter(n => contributions.get(n).rule),
         executable: names.filter(n => contributions.get(n).body),

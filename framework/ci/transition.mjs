@@ -38,14 +38,14 @@ export function route(repo, base, head) {
     const additions = [...next].filter(([path]) => !old.has(path));
     if (!additions.length) return human("No addition");
     const folders = new Set([...old.keys()].map(p => p.split("/").slice(0,2).join("/")));
-    const pathRule = /^library\/[A-Z][A-Za-z0-9]{0,47}\/(?:operation\.antt|property\.antt|rule\.antt|proof\.antt|gain\.antt|body\.rt|proofs\.antt|invariants\.antt|requires\.antt)$/;
+    const pathRule = /^library\/[A-Z][A-Za-z0-9]{0,47}\/(?:operation\.antt|property\.antt|rule\.antt|proof\.antt|gain\.antt|body\.rt|proofs\.antt|invariants\.antt|requires\.antt|speed\.json)$/;
     for (const [path, file] of additions) {
         if (!pathRule.test(path) || file.mode !== "100644" || file.type !== "blob" ||
             folders.has(path.split("/").slice(0,2).join("/"))) return human("Outside the additive library");
     }
     requireThat(additions.length <= 256, "Too many files for one automatic submission");
-    const parents = git(repo,"show","-s","--format=%P",head).toString().trim();
-    requireThat(parents === base, "Submit one commit on the exact current base");
+    requireThat(git(repo,"merge-base",base,head).toString().trim() === base,
+        "Integrate the current base before submission");
     const target = git(repo,"rev-parse",head+"^{tree}").toString().trim();
     return {lane:"library",base,head,target,changes:identity(additions), additions};
 }
