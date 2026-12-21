@@ -26,7 +26,7 @@ function main() {
   const [command, file] = positionals;
   if (values.help || !command) {
     console.log(
-      "Usage: evolve check | list | verify PACKAGE_DIR | query|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256",
+      "Usage: evolve check | list | verify PACKAGE_DIR | patterns|query|possible|diagnose|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256",
     );
     console.log("       evolve link GRAPH.json --client CRATE --to DIR");
     console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
@@ -35,7 +35,8 @@ function main() {
     );
     return;
   }
-  const graphCommands = ["space", "query", "plan", "pin", "pack", "build", "run", "link"];
+  const questions = ["patterns", "query", "possible", "diagnose", "plan"];
+  const graphCommands = ["space", ...questions, "pin", "pack", "build", "run", "link"];
   requireThat(
     ["check", "list", "verify", "derive", "restore", ...graphCommands].includes(command),
     "Unknown command",
@@ -84,7 +85,7 @@ function main() {
   if (command === "derive") return print(engine.derive(input, dest));
   if (command === "space") return print(engine.space(input, dest, where));
   if (command === "pin") return print(pin(input, engine.plan(input, where)));
-  if (command === "query" || command === "plan") return print(engine[command](input, where));
+  if (questions.includes(command)) return print(engine[command](input, where));
   const record = engine.build(
     input,
     where,

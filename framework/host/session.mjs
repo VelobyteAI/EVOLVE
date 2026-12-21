@@ -40,6 +40,22 @@ function relations(work, rows) {
   return rows.map(([name, args, ports]) => [name, parameters(work, args), ports]);
 }
 
+function formula(data, numeric = false) {
+  if (numeric && !Array.isArray(data)) return "(constant " + nat(data) + ")";
+  requireThat(Array.isArray(data), "Expected a parameter constraint");
+  const [op, x, y] = data;
+  if (!numeric && op === "not" && data.length === 2) return "(negate " + formula(x) + ")";
+  requireThat(data.length === 3 && typeof op === "string", "Bad constraint arity");
+  if (numeric && op === "arg") return `(position ${nat(x)} ${nat(y)})`;
+  if (!numeric && ["and", "or"].includes(op))
+    return `(${op === "and" ? "both" : "either"} ${formula(x)} ${formula(y)})`;
+  const ops = numeric ? { "+": "+", "*": "*", "-": "-", "/": "/", "%": "%" }
+    : { "=": "eqb", "<=": "leb", "<": "ltb" };
+  requireThat(Object.hasOwn(ops, op), "Invalid constraint operator");
+  const fn = numeric ? `combine (λ a b. a ${ops[op]} b)` : "compare " + ops[op];
+  return `(${fn} ${formula(x, true)} ${formula(y, true)})`;
+}
+
 export function question(work, input, grants, table) {
   fields(input, ["given", "goals", "hints", "rounds"]);
   const { given = [], goals = [], hints, rounds } = input;
@@ -85,6 +101,7 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     "depth",
     "requires",
     "parameters",
+    "constraints",
     "restrictSteps",
     "interface",
   ]);
@@ -105,6 +122,12 @@ export function session(work, input, grants, where = "", table, boundary = "") {
     depth = 4,
   } = input;
   const restrictSteps = input.restrictSteps ?? steps.length;
+  const constraints = input.constraints ?? [];
+  requireThat(Array.isArray(constraints), "Expected a list of constraints");
+  const joint = constraints.length
+    ? "restrict " + list(constraints.map((p) => formula(p))) + " (prefix " + restrictSteps + " ps)"
+    : "true";
+  const accepts = where ? `(${joint}) && allowed (prefix ${restrictSteps} ps)` : joint;
   requireThat(
     Number.isSafeInteger(restrictSteps) && restrictSteps >= 0 && restrictSteps <= steps.length,
     "Invalid restriction prefix",
@@ -154,9 +177,12 @@ from Rattle.evolve.specs.Checked use checked
 from Rattle.evolve.specs.Select use Search
 from Rattle.evolve.specs.Assignments use specialize, prefix
 from Rattle.evolve.specs.Release use Intent
-from Rattle.evolve.specs.Report use Data, catalog, query, choose
+from Rattle.evolve.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose
 from std.List use [], ◌∷◌
-from std.Bool use true, false
+from std.Bool use true, false, ◌&&◌
+${constraints.length ? `from Rattle.evolve.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, leb, ltb` : ""}
 ${where ? "from Rattle.evolve.specs.Restriction use allowed" : ""}
 ${
   boundary
@@ -184,7 +210,7 @@ searchFor = record {
 abbrev pub request : Intent
 request = record {
     actions = ${list(steps.map(request))};
-    accepts = ${where ? "λ ps. allowed (prefix " + restrictSteps + " ps)" : "λ _. true"};
+    accepts = λ ps. ${accepts};
     ask = ${request(ask)}; goals = ${graph(relations(work, goals))};
     outputWire = ${nat(output)}; depth = ${nat(depth)}
 }
@@ -197,6 +223,15 @@ inventory = catalog library
 
 abbrev pub page : Data
 page = query world searchFor intent
+
+abbrev pub patterns : Data
+patterns = browse world searchFor intent
+
+abbrev pub possible : Data
+possible = analysis world searchFor intent
+
+abbrev pub diagnosis : Data
+diagnosis = diagnose world searchFor intent
 
 abbrev pub program : Data
 program = choose world searchFor intent`,

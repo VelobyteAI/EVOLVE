@@ -66,6 +66,22 @@ site lists leave that dimension unconstrained.
 
 ## Find the missing proof
 
+Use `patterns` to see the next structural matches without expanding their
+parameter products. Each path corresponds to a prefix of actual choices.
+The patterns carry the bound parameters, open slots, local-to-actual wire
+bindings, original domains and residual templates. A singleton list in a
+template parameter denotes a variable. Local wire numbers refer to the
+`links` table. A pattern still needs its guard, premises and surrounding
+context checked. `query` does this for the requested points. Its
+`implications` and each goal's `sufficient` also expose symbolic matches,
+including when a sample for an open slot is missing.
+
+`possible` runs the same query with all declared grants hypothetically
+available. The result is marked as hypothetical. It issues no executable.
+`diagnose` asks for a complete default or reports the unresolved frontier,
+including an explicit depth limit. Exhaustion of a finite set of tried
+values says nothing about other domains or future proofs.
+
 ```sh
 for variant in before after
 do
@@ -100,6 +116,30 @@ include more derived facts than a minimal proof would use. `finite` and
 `saturated` have the specific meanings in [the contract](../SPEC.md).
 
 ## Choose, branch and replay
+
+Use `explore` for immutable branches. This example narrows two choices
+together, undoes only the last change, and compares the remaining answers.
+
+```js
+import { open } from "./framework/host/engine.mjs"
+import { explore } from "./framework/host/explore.mjs"
+const engine = open({extra: ["base","library","knowledge"].map(s => "examples/letters/" + s)})
+const root = explore(engine, {nodes: [["Envelope", [], [1,0]]]})
+const exposed = root.select({rule:"Expose"})
+const x = ["arg",1,0], y = ["arg",2,0]
+const choices = exposed.select({rule:"Tune"}, {rule:"Pack"}).restrict(["<=", ["*",x,y], 32])
+const limited = choices.restrict(["<=",16,x], ["<=",2,y])
+const delta = limited.changes()
+const earlier = limited.undo().query()
+const selected = limited.pin()
+```
+
+In JSON, supply `constraints` as a list of formulas. Each `arg` indexes a
+step and parameter, both from zero. Use naturals, `+`, `-` (truncated),
+`*`, `/` or `%` (AnTT natural arithmetic), `=`, `<=`, `<`, `and`, `or`
+and `not`. Missing positions fail even inside negation. Use the same
+position in several constraints to relate choices. For arbitrary total
+predicates use `--where`. Neither form supplies a program fact.
 
 ```sh
 choices=("${full[@]}" --where examples/letters/Limit.antt)

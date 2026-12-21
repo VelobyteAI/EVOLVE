@@ -66,7 +66,15 @@ const option = ([
   linkable,
 });
 const reason = ([choice, missing, guard, granted]) => ({ ...use(choice), missing, guard, granted });
-const goal = ([row, established, reasons]) => ({ row, established, reasons: reasons.map(reason) });
+const domains = (xs) => xs.map(([d]) =>
+  d === undefined ? { inferred: true } : Array.isArray(d) ? { choices: d } : { open: true, default: d },
+);
+const schema = ([rule, at, bound, links, open, parameters, before, after, needs, rights]) => ({
+  rule, at, bound, links, open, parameters: domains(parameters), before, after, needs, rights,
+});
+const goal = ([row, established, reasons, sufficient]) => ({
+  row, established, reasons: reasons.map(reason), sufficient: sufficient.map(schema),
+});
 const plan = ([
   steps,
   nodes,
@@ -93,36 +101,58 @@ const plan = ([
   linkable,
 });
 
-const knowledge = ([given, known, saturated, evidence, goals]) => ({
+const knowledge = ([given, known, saturated, evidence, goals, implications, finite]) => ({
   given,
   known,
   saturated,
   evidence: evidence.map(use),
   goals: goals.map(goal),
+  implications: implications.map(schema),
+  finite,
 });
+
+export function patterns(work) {
+  const [valid, paths] = read(work, "Session", "patterns");
+  return { valid, paths: paths.map((xs) => xs.map(schema)) };
+}
 
 export function implications(work) {
   return knowledge(read(work, "Question", "answer"));
 }
 
-export function describe(work) {
-  const [valid, finite, alternatives, failed, shape, rejectedInputs] = read(work, "Session", "page");
+export function describe(work, scope = "page") {
+  const [valid, finite, alternatives, failed, shape, rejectedInputs] = read(work, "Session", scope);
   const blocked = failed.map(([prefix, restriction, options]) => ({
     prefix: plan(prefix),
     restriction,
     options: options.map(option),
   }));
   return {
+    scope: scope === "page" ? "current-grants" : "hypothetical-all-grants",
     valid,
     finite,
     blocked,
     topology: topology(shape),
     rejectedInputs,
-    alternatives: alternatives.map(([path, facts, options]) => ({
+    alternatives: alternatives.map(([path, facts, options, schemas]) => ({
       ...plan(path),
       ...knowledge(facts),
+      patterns: schemas.map(schema),
       options: options.map(option),
     })),
+  };
+}
+
+export function diagnose(work) {
+  const [[path, schedule], stopped] = read(work, "Session", "diagnosis");
+  if (path) return { status: "complete", result: { ...plan(path), schedule } };
+  const query = describe(work);
+  const frontier = stopped.map(([partial, limit, options]) => ({
+    partial: plan(partial), limit, options: options.map(option),
+  }));
+  return {
+    status: !query.valid ? "invalid" : frontier.some((p) => p.limit) ? "depth-limit" : "unresolved",
+    query, frontier,
   };
 }
 
@@ -148,13 +178,7 @@ export function catalog(work) {
     })),
     rules: rules.map(([id, parameters, before, after, needs, hide, fresh, rights]) => ({
       id,
-      parameters: parameters.map(([d]) =>
-        d === undefined
-          ? { inferred: true }
-          : Array.isArray(d)
-            ? { choices: d }
-            : { open: true, default: d },
-      ),
+      parameters: domains(parameters),
       before,
       after,
       needs,

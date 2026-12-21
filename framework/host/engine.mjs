@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { collect, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
-import { catalog, choose, describe, implications, read } from "./report.mjs";
+import { catalog, choose, describe, diagnose, implications, patterns, read } from "./report.mjs";
 import { question, session, space } from "./session.mjs";
 import { saveTheory } from "./theory.mjs";
 import { sourceIdentity } from "./kit.mjs";
@@ -202,6 +202,9 @@ export function open({ base = "library", extra = [], index = [], authority, boun
         return saveTheory(work, dest, state, input, "Space");
       }),
     query: (input, where = "") => evaluate(input, where, (work) => describe(work)),
+    patterns: (input, where = "") => evaluate(input, where, patterns),
+    possible: (input, where = "") => evaluate(input, where, (work) => describe(work, "possible")),
+    diagnose: (input, where = "") => evaluate(input, where, diagnose),
     plan: (input, where = "") => evaluate(input, where, (work) => choose(work)),
     index: engine.record,
   });
