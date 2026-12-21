@@ -306,3 +306,19 @@ under current authority. Retain a lease before deferring work and release
 each holder once. Running children retain their own holder until close.
 The application owns state synchronization, external resources and any
 migration. Activation is local to this process and independent of publication.
+
+An installed token pins the compiled code and checked evidence. Changing
+sources in place invalidates a search session but never silently changes
+a mounted token. Keep its private store intact. A deferred invocation checks
+the caller boundary and current grant file again. Launch hashes the opened
+file and passes that descriptor to the child through Linux procfs. Revocation
+does not cancel a process already started. Once all leases and children
+are finished, `live.retire(token)` prevents further activation of an
+inactive token. It never deletes the evidence.
+
+`live.diagnostics()` reports holder and invocation counts. Pass an optional
+third argument `{observe(event) { ... }}` to receive local preparation,
+activation, start, finish and retirement events, including the exact
+generation, token and image. A finish includes elapsed nanoseconds and
+exit status. No request payload or caller state is sent to the observer.
+Callbacks run asynchronously and callback failures are counted separately.

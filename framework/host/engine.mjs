@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execute } from "./invoke.mjs";
 import { collect, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
 import { catalog, choose, describe, diagnose, implications, patterns, read } from "./report.mjs";
@@ -89,7 +89,7 @@ function worker(library, version, config) {
     const program = checkRecord(record);
     const jobs = read(work, "Tasks", "jobs");
     const table = jobs.map(([name, request]) => {
-      const result = spawnSync(program, [], { input: Buffer.from(request), env: {}, timeout: 30000 });
+      const result = execute(program, record.receipt.image, { input: Buffer.from(request), timeout: 30000 });
       requireThat(
         result.status === 0 && result.stdout.length === request.length - 1,
         "Index worker failed",
@@ -122,17 +122,21 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     return authority ? JSON.parse(text(authority)) : [];
   }
 
-  function current(grants) {
+  function access(grants) {
     requireThat(
       !boundary || text(boundary) === contract,
       "Caller boundary changed. Reopen this session.",
     );
-    requireThat(snapshot(collect(roots)) === version, "Library changed. Reopen this session.");
     requireThat(
       identity(permissions()) === identity(grants),
       "Operator grants changed. Reopen this session.",
     );
+  }
+
+  function current(grants) {
+    requireThat(snapshot(collect(roots)) === version, "Library changed. Reopen this session.");
     checkRecord(engine.record);
+    access(grants);
   }
 
   function evaluate(input, where, action, prepare = session) {
@@ -180,11 +184,24 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     return checkRecord(record);
   }
 
+  function mount(record) {
+    authorize(record);
+    return Object.freeze({
+      check() {
+        const program = checkRecord(record);
+        access(record.receipt.key.grants);
+        return program;
+      },
+    });
+  }
+
   const api = Object.freeze({
     state,
     catalog: engine.catalog,
     build,
     authorize,
+    mount,
+    run: (record, options) => execute(authorize(record), record.receipt.image, options),
     derive: (input, dest) =>
       evaluate(
         input,

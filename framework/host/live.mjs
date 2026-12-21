@@ -1,37 +1,60 @@
-import { spawn } from "node:child_process";
 import { identity } from "./artifacts.mjs";
 import { requireThat } from "./package.mjs";
 import { extendsSnapshot } from "./engine.mjs";
+import { begin } from "./invoke.mjs";
 
-export function deployment(engine, root) {
+export function deployment(engine, root, { observe } = {}) {
   const caller = structuredClone(root);
   const prepared = new WeakMap();
   let active;
   let epoch = 0;
+  let sequence = 0;
+  const counts = { started: 0, finished: 0, failed: 0, holders: 0, observerErrors: 0 };
+
+  function event(type, token, generation, details) {
+    if (!observe) return;
+    const row = Object.freeze({ type, generation, id: token.id, image: token.image, ...details });
+    queueMicrotask(() => {
+      Promise.resolve().then(() => observe(row)).catch(() => counts.observerErrors++);
+    });
+  }
+
   function prepare(steps, where = "", installation = engine) {
     requireThat(extendsSnapshot(engine, installation), "Caller installation changed");
     const record = installation.build({ ...caller, steps }, where);
     const token = Object.freeze({ id: identity(record.receipt), image: record.receipt.image });
-    prepared.set(token, { record, installation });
+    prepared.set(token, { mount: installation.mount(record), holders: 0 });
+    event("prepared", token, epoch);
     return token;
   }
+
   function activate(token, expected) {
     requireThat(prepared.has(token), "Selection belongs to another caller");
     requireThat(expected === epoch, "Serving generation changed");
-    const { record, installation } = prepared.get(token);
-    installation.authorize(record);
+    prepared.get(token).mount.check();
     active = token;
-    return ++epoch;
+    event("activated", token, ++epoch);
+    return epoch;
   }
+
+  function retire(token) {
+    requireThat(prepared.has(token) && token !== active, "Unknown or active implementation");
+    requireThat(prepared.get(token).holders === 0, "Outstanding work");
+    prepared.delete(token);
+    event("retired", token, epoch);
+  }
+
   function acquire(state) {
     requireThat(active, "No active implementation");
     const token = active;
-    const { record, installation } = prepared.get(token);
-    installation.authorize(record);
+    const selection = prepared.get(token);
+    selection.mount.check();
     const generation = epoch;
     let holders = 0;
     function retain() {
       holders++;
+      selection.holders++;
+      counts.holders++;
       let open = true;
       function check() {
         requireThat(open, "Lease already released");
@@ -46,16 +69,28 @@ export function deployment(engine, root) {
         },
         start() {
           check();
-          const program = installation.authorize(record);
+          const program = selection.mount.check();
+          const request = ++sequence;
+          const start = process.hrtime.bigint();
+          const child = begin(program, token.image);
           const completion = retain();
-          const child = spawn(program, [], { env: {}, stdio: ["pipe", "pipe", "pipe"] });
-          child.once("close", () => completion.release());
+          counts.started++;
+          event("started", token, generation, { request });
+          child.once("close", (code, signal) => {
+            const elapsedNs = Number(process.hrtime.bigint() - start);
+            completion.release();
+            counts.finished++;
+            if (code !== 0) counts.failed++;
+            event("finished", token, generation, { request, code, signal, elapsedNs });
+          });
           return child;
         },
         release() {
           check();
           open = false;
           holders--;
+          selection.holders--;
+          counts.holders--;
         },
         outstanding() {
           return holders;
@@ -64,5 +99,9 @@ export function deployment(engine, root) {
     }
     return retain();
   }
-  return Object.freeze({ prepare, activate, acquire, generation: () => epoch });
+
+  return Object.freeze({
+    prepare, activate, acquire, retire, generation: () => epoch,
+    diagnostics: () => ({ ...counts, generation: epoch, active: active?.id }),
+  });
 }

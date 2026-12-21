@@ -74,6 +74,53 @@ test("staged activation, deferred work and rollback", async () => {
   }
 });
 
+test("in-place publication preserves mounted work and live grant checks", async () => {
+  const path = join(scratch, "published");
+  cpSync("library", path, { recursive: true });
+  const prior = open({ base: path, authority });
+  const events = [];
+  const operator = deployment(prior, root, { observe: (event) => events.push(event) });
+  const first = operator.prepare([]);
+  operator.activate(first, 0);
+  const deferred = operator.acquire({ privateState: "preserve" });
+  cpSync(extra[0], path, { recursive: true });
+  assert.throws(() => prior.plan(root), /Library changed/);
+  const second = operator.prepare(steps, "", open({ base: path, authority }));
+  assert.equal(operator.diagnostics().active, first.id);
+  operator.activate(second, 1);
+  assert.throws(() => operator.retire(first), /Outstanding/);
+  writeFileSync(authority, "[1]");
+  try {
+    assert.throws(() => deferred.start(), /grants changed/);
+  } finally {
+    writeFileSync(authority, "[]");
+  }
+  const child = deferred.start();
+  const closed = once(child, "close");
+  const bytes = [];
+  child.stdout.on("data", (b) => bytes.push(b));
+  deferred.release();
+  assert.throws(() => operator.retire(first), /Outstanding/);
+  child.stdin.end(input);
+  assert.equal((await closed)[0], 0);
+  assert.deepEqual(Buffer.concat(bytes), expected);
+  operator.retire(first);
+  assert.throws(() => operator.activate(first, 2), /another caller/);
+  assert.throws(() => operator.retire(second), /active/);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(events.filter((e) => e.request).map((e) => [e.type, e.generation, e.id]), [
+    ["started", 1, first.id], ["finished", 1, first.id],
+  ]);
+  assert.ok(!JSON.stringify(events).includes("privateState"));
+  assert.deepEqual(operator.diagnostics(), {
+    started: 1, finished: 1, failed: 0, holders: 0, observerErrors: 0, generation: 2, active: second.id,
+  });
+  const record = extended.build(root);
+  const run = extended.run(record, { input });
+  assert.equal(run.status, 0);
+  assert.deepEqual(run.stdout, expected);
+});
+
 test("an independent Rattle application calls the selected theorem twice", () => {
   const program = original.build(JSON.parse(text("examples/concatenate.json")));
   const linked = linkClient(original, program, "examples/client", join(scratch, "twice"));

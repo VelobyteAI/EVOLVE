@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -94,7 +93,7 @@ function main() {
   if (command === "link") return print(linkClient(engine, record, client, dest));
   if (dest) return print(pack(engine, record, dest));
   if (command === "build") return print(record);
-  const job = spawnSync(engine.authorize(record), [], { stdio: "inherit", env: {} });
+  const job = engine.run(record, { inherit: true });
   if (job.error) throw job.error;
   if (job.status === 2) {
     console.error("Input does not satisfy the caller's declared requirements.");

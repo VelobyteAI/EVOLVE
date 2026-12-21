@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { digest, identity } from "./artifacts.mjs";
 import { text, requireThat } from "./package.mjs";
 import { nums, nat } from "./session.mjs";
@@ -30,18 +29,9 @@ export function measure(engine, name, profile) {
   );
   requireThat(base.receipt.image !== next.receipt.image, "Identical executable");
   function once(record) {
-    const program = engine.authorize(record);
-    const start = process.hrtime.bigint();
-    const run = spawnSync(program, [], {
-      input,
-      timeout: profile.timeoutMs,
-      killSignal: "SIGKILL",
-      env: {},
-      maxBuffer: 32 << 20,
-    });
-    const time = Number(process.hrtime.bigint() - start);
+    const run = engine.run(record, { input, timeout: profile.timeoutMs });
     requireThat(run.status === 0 && !run.error && run.stderr.length === 0, "Incomplete benchmark");
-    return { output: digest(run.stdout), time };
+    return { output: digest(run.stdout), time: run.elapsedNs };
   }
   const output = once(base).output;
   requireThat(once(next).output === output, "Different benchmark observation");
