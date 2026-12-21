@@ -1,0 +1,36 @@
+name: verify
+
+on:
+  pull_request:
+    paths-ignore: ['library/**']
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  system:
+    runs-on: graphide
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned toolchain
+        if: vars.EVOLVE_SDK_DIR == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$GITHUB_REPOSITORY"
+      - name: Verify the engine and every package, then run the scenarios
+        env:
+          EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
+          EVOLVE_HOME: ${{ runner.temp }}/evolve
+        run: |
+          ./evolve check
+          bash framework/scenarios/run.sh

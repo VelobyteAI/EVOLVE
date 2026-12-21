@@ -35,6 +35,7 @@ options:
   --depth N    how many rule applications a derivation may nest (default 6)
   --budget N   how many joint parameter choices to list (default 64)
   --forms N    how many equal forms of a term the novelty check explores (default 64)
+  --eligible   make admit stop with status 3, before any proof, unless every package is eligible
 
 environment:
   EVOLVE_SDK_DIR   the pinned Rattle toolchain (default ~/.local/share/evolve/toolchain)
@@ -202,9 +203,8 @@ package_crate() {
   crate lib "$name" "$(stage_package "$name")" "${below[@]}"
 }
 
-prove_package() {
-  local name="$1" dir reply bound part
-  [ -z "${proved[$name]:-}" ] || return 0
+screen_package() {
+  local name="$1" dir reply
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
@@ -212,6 +212,12 @@ prove_package() {
   ! refused "$reply" || fail "$name: $reply"
   ask_engine canon "$name" | cmp -s - "$dir/package.evolve" \
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+}
+
+prove_package() {
+  local name="$1" bound part
+  [ -z "${proved[$name]:-}" ] || return 0
+  screen_package "$name"
   package_crate "$name"
   closure_of "$name"
   local -a crates=("${closure[@]}")
@@ -325,6 +331,7 @@ log_file=""
 depth=6
 budget=64
 forms=64
+eligible=""
 args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -333,6 +340,7 @@ while [ "$#" -gt 0 ]; do
     --depth) depth="$2"; shift 2 ;;
     --budget) budget="$2"; shift 2 ;;
     --forms) forms="$2"; shift 2 ;;
+    --eligible) eligible=1; shift ;;
     -h | --help | help) usage; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
@@ -362,10 +370,21 @@ case "${args[0]}" in
   admit)
     [ "${#args[@]}" -ge 2 ] || fail "admit needs a package"
     build_engine
+    replies=""
+    for name in "${args[@]:1}"; do
+      screen_package "$name"
+      reply="$(ask_engine admit "$name")"
+      ! refused "$reply" || fail "$name: $reply"
+      replies+="$reply"$'\n'
+    done
+    if [ -n "$eligible" ] && grep -q '(verdict review)' <<< "$replies"; then
+      printf '%s' "$replies"
+      exit 3
+    fi
     for name in "${args[@]:1}"; do
       verify_package "$name"
-      ask_engine admit "$name"
     done
+    printf '%s' "$replies"
     ;;
   check)
     build_engine
