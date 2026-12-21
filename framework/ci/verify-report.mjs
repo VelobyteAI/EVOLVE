@@ -65,6 +65,7 @@ const ISOLATED_ENV_DELETE = [
   "EVOLVE_EVIDENCE_EXPORT_DIR",
   "EVOLVE_SDK_ARCHIVE",
   "EVOLVE_TOOLCHAIN_REPO",
+  "EVOLVE_BWRAP_BIN",
 ];
 
 async function verifyCurrentPullRequest({ eventName, client, repoId, prNumber, prId, prHead, base, deadline }) {
@@ -151,6 +152,11 @@ function runIsolatedAdmission({
     const evolveEnv = { ...gateNoTokenEnv };
     for (const k of ISOLATED_ENV_DELETE) {
       delete evolveEnv[k];
+    }
+    if (sdkEnv.GITHUB_ACTIONS === "true" || sdkEnv.CI === "true") {
+      const bwrapPath = ensureRegularFileNoSymlinks(sdkDest, "bwrap");
+      fs.accessSync(bwrapPath, fs.constants.X_OK);
+      evolveEnv.EVOLVE_BWRAP_BIN = bwrapPath;
     }
     evolveEnv.EVOLVE_SDK_DIR = sdkDest;
     evolveEnv.EVOLVE_RATTLE_SOURCE = path.join(sdkDest, "source.tar.gz");

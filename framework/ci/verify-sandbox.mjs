@@ -106,10 +106,10 @@ export function differentSha256(sha256) {
   return `${head}${sha256.slice(1)}`;
 }
 
-function runSandboxCli(sandboxExecPath, args, { cwd, timeoutMs }) {
+function runSandboxCli(sandboxExecPath, args, { cwd, timeoutMs, bwrapPath = null }) {
   return spawnSync(process.execPath, [sandboxExecPath, ...args], {
     cwd,
-    env: {},
+    env: bwrapPath !== null ? { EVOLVE_BWRAP_BIN: bwrapPath } : {},
     encoding: "utf8",
     timeout: timeoutMs,
     killSignal: "SIGKILL",
@@ -126,6 +126,7 @@ export function qualifyBinaryInSandbox({
   workDir,
   timeoutSeconds = 10,
   label = "binary",
+  bwrapPath = null,
 }) {
   readRegularFileSha256(sandboxExecPath, "sandbox_exec.mjs");
   const actualSha = readRegularFileSha256(binPath, `${label} binary`);
@@ -162,7 +163,7 @@ export function qualifyBinaryInSandbox({
       "--label",
       label,
     ],
-    { cwd: workDir, timeoutMs: procTimeoutMs },
+    { cwd: workDir, timeoutMs: procTimeoutMs, bwrapPath },
   );
   if (goodRes.error) {
     throw new Error(`Sandbox execution failed for ${label}: ${goodRes.error.message}`);
@@ -200,7 +201,7 @@ export function qualifyBinaryInSandbox({
       "--label",
       `${label}-bad-digest`,
     ],
-    { cwd: workDir, timeoutMs: procTimeoutMs },
+    { cwd: workDir, timeoutMs: procTimeoutMs, bwrapPath },
   );
   if (badRes.error) {
     throw new Error(`Sandbox digest-mismatch check errored for ${label}: ${badRes.error.message}`);
@@ -230,8 +231,17 @@ export function runSandboxQualification({
   workDir,
   deadlineEpoch = null,
   nowFn = () => Math.floor(Date.now() / 1000),
+  bwrapPath = null,
 }) {
   readRegularFileSha256(sandboxExecPath, "sandbox_exec.mjs");
+  const resolvedBwrap = bwrapPath !== null ? bwrapPath : (Object.hasOwn(process.env, "EVOLVE_BWRAP_BIN") ? process.env.EVOLVE_BWRAP_BIN : null);
+  if (resolvedBwrap !== null) {
+    requireCondition(
+      typeof resolvedBwrap === "string" && path.isAbsolute(resolvedBwrap),
+      `Invalid bwrap path: ${resolvedBwrap}`,
+    );
+    readRegularFileSha256(resolvedBwrap, "bwrap");
+  }
   let stepTimeout = 10;
   if (deadlineEpoch !== null && deadlineEpoch !== undefined) {
     const dl = positiveInt(deadlineEpoch, "deadline");
@@ -243,6 +253,7 @@ export function runSandboxQualification({
   const probeRes = runSandboxCli(sandboxExecPath, ["check"], {
     cwd: workDir,
     timeoutMs: (stepTimeout + 3) * 1000,
+    bwrapPath: resolvedBwrap,
   });
   if (probeRes.error) {
     throw new Error(`Sandbox probe failed: ${probeRes.error.message}`);
@@ -261,6 +272,7 @@ export function runSandboxQualification({
     workDir,
     timeoutSeconds: stepTimeout,
     label: "ci-framework-authority",
+    bwrapPath: resolvedBwrap,
   });
 
   const objBinPath = path.join(outDir, "objective", "evolve");
@@ -274,6 +286,7 @@ export function runSandboxQualification({
     workDir,
     timeoutSeconds: stepTimeout,
     label: "ci-framework-objective",
+    bwrapPath: resolvedBwrap,
   });
 
   return { authority: authResult, objective: objResult };
@@ -301,6 +314,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       authPin: opts["auth-pin"],
       workDir: opts["work-dir"],
       deadlineEpoch: opts.deadline ? positiveInt(opts.deadline, "deadline") : null,
+      bwrapPath: Object.hasOwn(opts, "bwrap") ? opts.bwrap : null,
     });
     process.stdout.write(`${JSON.stringify(res)}\n`);
   } catch (err) {

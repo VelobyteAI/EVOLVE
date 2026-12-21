@@ -24,6 +24,8 @@ export const MAX_TIMEOUT_S = 10;
 const CHUNK_BYTES = 1_048_576;
 const REQUIRED_NAMESPACES = ['cgroup', 'ipc', 'mnt', 'net', 'pid', 'uts'];
 const TRUSTED_BWRAP_PATHS = ['/usr/bin/bwrap', '/bin/bwrap'];
+const PINNED_BWRAP_SHA256 = 'e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71';
+const BWRAP_ENV_VAR = 'EVOLVE_BWRAP_BIN';
 const TRUSTED_PRLIMIT_PATHS = ['/usr/bin/prlimit', '/bin/prlimit'];
 const TRUSTED_TRUE_PATHS = ['/usr/bin/true', '/bin/true'];
 const LIB_ROOTS = ['/usr/lib', '/usr/lib64', '/lib', '/lib64'];
@@ -277,11 +279,31 @@ function openVerifiedInput(inputPath, label) {
   }
 }
 
+function verifyPinnedBwrapPath(binPath) {
+  if (
+    typeof binPath !== 'string' ||
+    binPath.length === 0 ||
+    !path.isAbsolute(binPath) ||
+    binPath.includes('\0') ||
+    path.posix.normalize(binPath) !== binPath
+  ) {
+    throw new Error('invalid bwrap path');
+  }
+  const resolved = resolveTrustedSystemBin([binPath], 'bwrap');
+  const fd = openVerifiedBinary(resolved, { expectedSha256: PINNED_BWRAP_SHA256, label: 'bwrap' });
+  closeSync(fd);
+  return resolved;
+}
+
 function probeSandbox() {
   if (os.type() !== 'Linux' || os.machine() !== 'x86_64') {
     throw new Error(`unsupported sandbox platform: ${os.type()} ${os.machine()}`);
   }
-  const bwrapPath = resolveTrustedSystemBin(TRUSTED_BWRAP_PATHS, 'bwrap');
+  const hasCustomBwrap = Object.hasOwn(process.env, BWRAP_ENV_VAR);
+  const customBwrap = hasCustomBwrap ? process.env[BWRAP_ENV_VAR] : null;
+  const bwrapPath = hasCustomBwrap
+    ? verifyPinnedBwrapPath(customBwrap)
+    : resolveTrustedSystemBin(TRUSTED_BWRAP_PATHS, 'bwrap');
   const prlimitPath = resolveTrustedSystemBin(TRUSTED_PRLIMIT_PATHS, 'prlimit', { required: false });
   if (prlimitPath !== null) {
     const pr = spawnSync(prlimitPath, ['--core=0', `--pid=${process.pid}`], {
@@ -322,11 +344,12 @@ function probeSandbox() {
   if (exitCode !== 0 || res.status !== 0) {
     throw new Error(formatSandboxFailure('sandbox-probe', res.stderr, `probe exited ${res.status}`));
   }
-  return { bwrapPath, hostNs, libArgs };
+  return { bwrapPath, customBwrap, hostNs, libArgs };
 }
 
 export function ensureSandboxAvailable() {
-  if (cachedSandbox === null) {
+  const customBwrap = Object.hasOwn(process.env, BWRAP_ENV_VAR) ? process.env[BWRAP_ENV_VAR] : null;
+  if (cachedSandbox === null || cachedSandbox.customBwrap !== customBwrap) {
     cachedSandbox = probeSandbox();
   }
   return cachedSandbox;
@@ -342,6 +365,9 @@ export function runSandboxedBinary({
   label = 'executable',
 }) {
   const cfg = ensureSandboxAvailable();
+  if (cfg.customBwrap !== null) {
+    verifyPinnedBwrapPath(cfg.bwrapPath);
+  }
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
     throw new Error(`invalid timeout for ${label}`);
   }

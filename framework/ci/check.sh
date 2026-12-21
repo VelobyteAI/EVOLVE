@@ -204,12 +204,27 @@ done
 
 if [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${CI:-}" = "true" ] || [ "${EVOLVE_VERIFY_SANDBOX:-}" = "1" ]; then
   mkdir -m 0700 -- "$work/sandbox"
-  run_with_deadline node "$repo_root/framework/ci/verify-sandbox.mjs" \
-    --sandbox-exec "$repo_root/framework/ci/sandbox_exec.mjs" \
-    --out-dir "$out_dir" \
-    --auth-pin "$auth_pin" \
-    --work-dir "$work/sandbox" \
-    --deadline "$effective_deadline" >/dev/null
+  sandbox_args=(
+    --sandbox-exec "$repo_root/framework/ci/sandbox_exec.mjs"
+    --out-dir "$out_dir"
+    --auth-pin "$auth_pin"
+    --work-dir "$work/sandbox"
+    --deadline "$effective_deadline"
+  )
+  bwrap_bin=""
+  if [ "${EVOLVE_BWRAP_BIN+set}" = set ]; then
+    bwrap_bin="$EVOLVE_BWRAP_BIN"
+  else
+    sdk_parent="$(cd -- "$(dirname -- "$sdk_dir")" && pwd -P)"
+    if [ -e "$sdk_parent/bwrap" ] || [ -L "$sdk_parent/bwrap" ]; then
+      bwrap_bin="$sdk_parent/bwrap"
+    fi
+  fi
+  if [ -n "$bwrap_bin" ] || [ "${EVOLVE_BWRAP_BIN+set}" = set ]; then
+    [[ "$bwrap_bin" == /* ]] && not_symlink "$bwrap_bin" && [ -f "$bwrap_bin" ] && [ -x "$bwrap_bin" ] || die "invalid bwrap helper"
+    sandbox_args+=(--bwrap "$bwrap_bin")
+  fi
+  run_with_deadline node "$repo_root/framework/ci/verify-sandbox.mjs" "${sandbox_args[@]}" >/dev/null
 fi
 
 remaining_budget >/dev/null
