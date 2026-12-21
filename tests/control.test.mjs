@@ -38,9 +38,10 @@ function fixture() {
     const receipt = {verification:identity(ticket),tree,evidence:"e".repeat(64),started:start+500,ended:start+3000};
     const branch = {sha:base};
     const merged = {sha:final,commit:{tree:{sha:tree}},parents:[{sha:base}]};
+    const candidate = {sha:head,commit:{tree:{sha:tree}}};
     const replies = {"":repo,["commits/"+policy.branch]:branch,"pulls/27":pr,
         "actions/runs/85":trigger,"actions/runs/86":controller,["rules/branches/"+policy.branch]:rules,
-        ["commits/"+final]:merged};
+        ["commits/"+final]:merged,["commits/"+head]:candidate};
     const writes = [];
     async function api(path,body) {
         if (body) {
@@ -55,7 +56,7 @@ function fixture() {
         assert.ok(replies[path]);
         return replies[path];
     }
-    return {repo,pr,trigger,controller,env,event,rules,ticket,receipt,branch,merged,writes,
+    return {repo,pr,trigger,controller,env,event,rules,ticket,receipt,branch,merged,candidate,writes,
         attempt:(now=start+4000)=>publish(policy,ticket,receipt,api,()=>now)};
 }
 
@@ -73,6 +74,7 @@ test("stale or unreviewed evidence cannot authorize a write",async()=>{
         f=>f.trigger.run_attempt++,f=>f.controller.run_attempt++,f=>f.controller.status="completed",
         f=>f.trigger.conclusion="failure",f=>f.ticket.policy="other",f=>f.receipt.started=start-1,
         f=>f.receipt.verification="foreign",f=>f.receipt.evidence="",f=>f.rules.splice(0,1),
+        f=>f.candidate.commit.tree.sha=base,f=>f.receipt.tree=base,f=>f.candidate.sha=base,
         f=>f.rules[4].parameters.strict_required_status_checks_policy=false,
         f=>f.rules[4].parameters.required_status_checks[0].integration_id=0,
         f=>f.rules[3].parameters.require_code_owner_review=false

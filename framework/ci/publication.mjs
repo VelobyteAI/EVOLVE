@@ -62,7 +62,7 @@ export function budget(ticket, now) {
 
 function apiClient(policy, ticket, token) {
     return async (path, body) => {
-        const url = "https://api.github.com/repos/"+policy.repository+"/"+path;
+        const url = "https://api.github.com/repos/"+policy.repository+(path ? "/"+path : "");
         const res = await fetch(url, {method:body ? "PUT" : "GET", redirect:"error",
             headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/vnd.github+json"},
             signal:AbortSignal.timeout(Math.min(30000,budget(ticket,Date.now()))),
@@ -72,12 +72,14 @@ function apiClient(policy, ticket, token) {
     };
 }
 
-export async function revalidate(policy, ticket, api) {
-    const [repo, branch, pr, trigger, current, rules] = await Promise.all([
+export async function revalidate(policy, ticket, api, target) {
+    requireThat(ticket.policy===identity(policy) && oid(target), "Changed admission policy or tree");
+    const [repo, branch, pr, trigger, current, rules, candidate] = await Promise.all([
         api(""),api("commits/"+policy.branch),api("pulls/"+ticket.number),
         api("actions/runs/"+ticket.trigger),api("actions/runs/"+ticket.controller),
-        api("rules/branches/"+policy.branch)
+        api("rules/branches/"+policy.branch),api("commits/"+ticket.head)
     ]);
+    requireThat(candidate.sha===ticket.head && candidate.commit.tree.sha===target, "Candidate tree changed");
     requireThat(repo.id === policy.repositoryId && repo.owner.id === policy.ownerId &&
         repo.full_name === policy.repository && repo.private === true && repo.fork === false &&
         repo.default_branch === policy.branch && repo.allow_squash_merge === true &&
@@ -90,7 +92,8 @@ export async function revalidate(policy, ticket, api) {
         trigger.event === "pull_request" && trigger.head_sha === ticket.head && trigger.status === "completed" &&
         trigger.conclusion === "success" && trigger.head_repository.id === policy.repositoryId &&
         Date.parse(trigger.created_at) === ticket.start && trigger.pull_requests.length === 1 &&
-        trigger.pull_requests[0].id === ticket.pr, "Prior check is stale");
+        trigger.pull_requests[0].id === ticket.pr && trigger.pull_requests[0].base.sha===ticket.base &&
+        trigger.pull_requests[0].head.sha===ticket.head, "Prior check is stale");
     requireThat(current.id === ticket.controller && current.path === controller &&
         current.event === "workflow_run" && current.head_sha === ticket.base &&
         current.run_attempt === 1 && current.status === "in_progress", "Controller is stale");
@@ -102,7 +105,7 @@ export async function publish(policy,ticket,receipt,api,now=Date.now) {
         /^[a-f0-9]{64}$/.test(receipt.evidence) && receipt.started >= ticket.start &&
         receipt.ended >= receipt.started && receipt.ended <= now(), "Decision not bound to this attempt");
     budget(ticket,now());
-    await revalidate(policy,ticket,api);
+    await revalidate(policy,ticket,api,receipt.tree);
     requireThat(budget(ticket,now()) > 5000, "Insufficient publication time");
     const merged = await api("pulls/"+ticket.number+"/merge", {
         sha:ticket.head,merge_method:"squash",
@@ -146,7 +149,7 @@ async function main() {
         return;
     }
     requireThat(change.lane === "library","Protected or mixed changes require owner review");
-    await revalidate(policy,ticket,api);
+    await revalidate(policy,ticket,api,change.target);
     const receipt = temporary(dir => {
         const proposal = join(dir,"candidate");
         const files = stage(".",change,proposal);
