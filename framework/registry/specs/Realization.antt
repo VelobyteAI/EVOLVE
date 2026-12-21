@@ -2,9 +2,19 @@ from Rattle.registry.specs use
     Entry, Store, Key, Evidence, EvidenceHolds, Has, UniqueMembers, Admit, QuerySpec, Bind,
     MemberPresent, QueryItem, status_for, status_for-available, status_for-conditional,
     admit_preserves_unique, List, ◌∷◌, Option, some, none, Bool, true, false, ◌≡◌, ◌↔◌,
-    inl, inr, refl, subst, sym, ◌∙◌, ℕ, [], eq_key, eq_key-refl, cond, ap, some_inj,
+    inl, inr, refl, subst, sym, ◌∙◌, ℕ, [], length, ◌<◌, ◌≤◌, eq_key, eq_key-refl, cond, ap, some_inj,
     query_entries, query_entries-spec, bind_entries, bind_entries-sound-complete
 from Rattle.registry.specs.Availability use available, conditional
+
+abbrev pub Bytes : Key → Type 0
+Bytes [] = Unit
+Bytes (x ∷ xs) = (x < 256) × Bytes xs
+
+abbrev pub Digest : Key → Type 0
+Digest k = (length k ≡ 32) × Bytes k
+
+abbrev pub Encoded : Entry → Type 0
+Encoded e = Digest e.member × Digest e.law × Digest e.proof × Digest e.artifact × Digest e.requires_key
 
 pub record Observation : Type 0 where
   pub output : Key
@@ -28,21 +38,27 @@ Execute = Key → Key → Key → Key → Option Report
 pub record World : Type 1 where
   pub caller : Caller
   pub execute : Execute
+  pub transport : Entry → Key → Key → Observation → Type 0
   pub proof : Entry → Type 0
   pub supports : Key → Key → Key → Key → Type 0
   pub goal : Key → Type 0
   pub authority : Store → Entry → Type 0
 
+abbrev pub Usable : World → Entry → Key → Key → Observation → Type 0
+Usable w e site input o = Bytes site × Bytes input × Bytes o.output × (o.exit < 256) ×
+    w.transport e site input o
+
 abbrev pub Refines : World → Entry → Type 0
 Refines w e = (site input schedule : Key) → w.caller.premise e site → w.caller.input e.law site input →
     (r : Report) × (w.execute e.artifact site input schedule ≡ some r) ×
-        (r.image ≡ e.artifact) × w.caller.law e.law site input r.observation
+        (r.image ≡ e.artifact) × w.caller.law e.law site input r.observation ×
+        Usable w e site input r.observation
 
 abbrev pub Checked : World → Entry → Type 0
 Checked w e = w.proof e ×
     ((site : Key) → w.caller.premise e site → w.caller.conclusion e site) ×
     (w.caller.callable e.law → Refines w e ×
-        ((site : Key) × (input : Key) × w.caller.premise e site × w.caller.input e.law site input))
+        ((site : Key) × (input : Key) × w.caller.premise e site × w.caller.input e.law site input)) × Encoded e
 
 abbrev pub Valid : World → Store → Type 0
 Valid w s = UniqueMembers s × ((e : Entry) → Has e s → Checked w e)
@@ -243,7 +259,8 @@ pub invoked : (choose : Choose) (correct : Universal choose) →
     Legal w s now law e →
     (r : Report) × (Call choose correct w s now law e past facts req schedule ≡ some r) ×
     (w.execute e.artifact now.context req.input schedule ≡ some r) ×
-    (r.image ≡ e.artifact) × w.caller.law law now.context req.input r.observation
+    (r.image ≡ e.artifact) × w.caller.law law now.context req.input r.observation ×
+    Usable w e now.context req.input r.observation
 invoked choose correct w s now law e past facts req schedule legal =
     let checked = (checked-history w s past).1 e legal.0 in
     let eligible = subst w.caller.callable (sym legal.1) req.capability in
@@ -251,7 +268,7 @@ invoked choose correct w s now law e past facts req schedule legal =
         (subst (λ l. w.caller.input l now.context req.input) (sym legal.1) req.accepted) in
     let pin = (correct w s now law e past facts).0 legal in
     (proof.0, rw pin proof.1, proof.1, proof.2,
-     subst (λ l. w.caller.law l now.context req.input proof.0.observation) legal.1 proof.3)
+     subst (λ l. w.caller.law l now.context req.input proof.0.observation) legal.1 proof.3, proof.4)
 
 pub distinguishes : (choose : Choose) → Universal choose →
     (w : World) (s : Store) (now : Current) (a b : Entry) →
@@ -270,3 +287,14 @@ pub refused : (choose : Choose) (correct : Universal choose)
     (Plan choose s now law e ≡ none) × (Call choose correct w s now law e past facts req schedule ≡ none)
 refused choose correct w s now law e past facts req schedule blocked =
     let stop = (correct w s now law e past facts).1 blocked in (stop, rw stop refl)
+
+pub witness : (w : World) (e : Entry) → Checked w e → w.caller.callable e.law →
+    (site : Key) × (input : Key) × (r : Report) ×
+    w.caller.premise e site × w.caller.input e.law site input ×
+    (w.execute e.artifact site input [] ≡ some r) × (r.image ≡ e.artifact) ×
+    w.caller.law e.law site input r.observation × Usable w e site input r.observation
+witness w e checked callable =
+    let eligible = checked.2 callable in
+    let ex = eligible.1 in
+    let ran = eligible.0 ex.0 ex.1 [] ex.2 ex.3 in
+    (ex.0, ex.1, ran.0, ex.2, ex.3, ran.1, ran.2, ran.3, ran.4)

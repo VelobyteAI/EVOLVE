@@ -1,0 +1,176 @@
+from Rattle.registry.specs use
+    Entry, Store, Key, Has, QueryItem, QuerySpec, Bind, Admit, MemberPresent, Bool, true, false,
+    List, [], ◌∷◌, ℕ, length, ◌+◌, ap, Option, some, none, ◌≡◌, refl, sym, subst, inl, ◌∙◌
+from Rattle.registry.specs.Wire use
+    Record, rec_entry, rec_evidence, ValidEntry, ValidRecords, ValidRequest,
+    Request, req_admit, req_query, req_bind, encode_entry, encode_entries, encode_request,
+    encode_query_items, encode_bind_result, records_store, records_evidence, Response,
+    Processed, processed_ok, processed_err, bool_byte, encode_request-inj, cons-inj,
+    length-append, encode_entry-length, encode_entry-prefix-inj
+from Rattle.registry.specs.Realization use
+    World, Reviewed, Qualified, History, commit, Supported, gained, qualified-admission, immediate,
+    Current, Exact, Ready, Listed, Request as Input, Report, Usable, shown, exact-pin, invoked,
+    refused, select, arbitrates, Call, Plan, Universal, Choose, Legal
+from Rattle.registry.specs use status_for, ◌↔◌
+
+abbrev pub Encodable : Store → Type 0
+Encodable [] = Unit
+Encodable (e ∷ es) = ValidEntry e × Encodable es
+
+pub encodable : (rs : List Record) → ValidRecords rs → Encodable (records_store rs)
+encodable [] _ = tt
+encodable (rec_entry e ∷ rs) v = (v.0, encodable rs v.1)
+encodable (rec_evidence _ ∷ rs) v = encodable rs v.1
+
+pub same-snapshot : (s t : Store) → Encodable s → Encodable t →
+    encode_entries s ≡ encode_entries t → s ≡ t
+same-snapshot [] [] _ _ _ = refl
+same-snapshot [] (e ∷ es) _ good eq =
+    let n : 0 ≡ length (encode_entry e) + length (encode_entries es) =
+        ap length eq ∙ length-append (encode_entry e) (encode_entries es) in
+    absurd (omega only (n, encode_entry-length e good.0))
+same-snapshot (e ∷ es) [] good _ eq =
+    let n : 0 ≡ length (encode_entry e) + length (encode_entries es) =
+        ap length (sym eq) ∙ length-append (encode_entry e) (encode_entries es) in
+    absurd (omega only (n, encode_entry-length e good.0))
+same-snapshot (e ∷ es) (f ∷ fs) vs vt eq =
+    let same = encode_entry-prefix-inj e f (encode_entries es) (encode_entries fs) vs.0 vt.0 eq in
+    let tail = same-snapshot es fs vs.1 vt.1 same.1 in
+    λ i. same.0 i ∷ tail i
+
+pub decoded : (req : Request) (out : Key) (code : ℕ) → ValidRequest req →
+    Processed (encode_request req) out code → (code ≡ 0) × Response req out
+decoded req out _ valid (processed_ok _ actual _ other same response) =
+    (refl, subst (λ r. Response r out) (encode_request-inj actual req other valid (sym same)) response)
+decoded req out _ valid (processed_err _ _ invalid _) =
+    absurd (invalid (req, valid, refl))
+
+pub saved : (w : World) (e : Entry) (a : Option Entry) (rs : List Record)
+    (out : Key) (c : ℕ) → Reviewed w (records_store rs) e a →
+    Qualified w (records_store rs) e → (MemberPresent e.member (records_store rs) → ⊥) →
+    ValidRequest (req_admit e a rs) → Processed (encode_request (req_admit e a rs)) out c →
+    (c ≡ 0) × (out ≡ 1 ∷ encode_entries (e ∷ records_store rs))
+saved w e a rs out c review eligible fresh valid run =
+    let result = decoded (req_admit e a rs) out c valid run in
+    let accept = result.1 in
+    let yes = (qualified-admission w (records_store rs) e a accept.0 accept.1 review accept.2).1
+        (eligible, fresh) in
+    let written = accept.2.1 yes in
+    (result.0, accept.3 ∙ (λ i. bool_byte (yes i) ∷ encode_entries (written i)))
+
+pub published : (w : World) (e : Entry) (a : Option Entry) (before after : List Record) (c : ℕ) →
+    History w (records_store before) → Reviewed w (records_store before) e a →
+    ValidRequest (req_admit e a before) → ValidRecords after →
+    Processed (encode_request (req_admit e a before)) (1 ∷ encode_entries (records_store after)) c →
+    (c ≡ 0) × Admit (records_store before) e a (records_store after) true ×
+    History w (records_store after) ×
+    ((g : Key) × Supported w (records_store after) g × (Supported w (records_store before) g → ⊥))
+published w e a before after c past review valid restored run =
+    let bytes = decoded (req_admit e a before) _ c valid run in
+    let reply = bytes.1 in
+    let pair = cons-inj 1 (bool_byte reply.1) (encode_entries (records_store after))
+        (encode_entries reply.0) reply.3 in
+    let good : reply.1 ≡ true =
+        elim reply.1 as (λ ok. 1 ≡ bool_byte ok → ok ≡ true) [
+          | true ↦ λ _. refl
+          | false ↦ λ no. absurd (omega only no)
+        ] pair.0 in
+    let step : Admit (records_store before) e a reply.0 true =
+        subst (Admit (records_store before) e a reply.0) good reply.2 in
+    let domain : ValidEntry e × ValidRecords before =
+        elim a as (λ app. ValidRequest (req_admit e app before) → ValidEntry e × ValidRecords before) [
+          | none ↦ λ x. x
+          | some _ ↦ λ x. (x.0, x.1.1)
+        ] valid in
+    let legal = subst Encodable (sym (step.1 refl)) (domain.0, encodable before domain.1) in
+    let same = same-snapshot _ _ (encodable after restored) legal pair.1 in
+    let applied = subst (λ t. Admit (records_store before) e a t true) (sym same) step in
+    (bytes.0, applied, commit e a past review applied,
+     gained w (records_store before) e a (records_store after) review applied)
+
+pub registered : (w : World) (e : Entry) (a : Option Entry) (before after : List Record) (c : ℕ)
+    (out : Key) (status : ℕ) → History w (records_store before) →
+    Reviewed w (records_store before) e a → ValidRequest (req_admit e a before) →
+    ValidRequest (req_query e.law after) →
+    Processed (encode_request (req_admit e a before)) (1 ∷ encode_entries (records_store after)) c →
+    Processed (encode_request (req_query e.law after)) out status →
+    (status ≡ 0) × ((page : List QueryItem) ×
+        QuerySpec (records_store after) e.law (records_evidence after) page ×
+        (out ≡ encode_query_items page) ×
+        Has (record { entry = e; availability = status_for (records_evidence after) e }) page)
+registered w e a before after c out status past review valid requested step run =
+    let next = published w e a before after c past review valid requested.1 step in
+    let result = decoded (req_query e.law after) out status requested run in
+    let page = result.1 in
+    (result.0, (page.0, page.1, page.2,
+        immediate (records_store before) e a (records_store after) (records_evidence after)
+            page.0 next.1 page.1))
+
+pub exact-result : (e : Entry) (law : Key) (rs : List Record) (out : Key) (status : ℕ) →
+    ValidRequest (req_bind law e rs) → Processed (encode_request (req_bind law e rs)) out status →
+    (status ≡ 0) × ((pin : Option Key) × Bind (records_store rs) law e (records_evidence rs) pin ×
+        (out ≡ encode_bind_result pin))
+exact-result e law rs out status valid result = decoded (req_bind law e rs) out status valid result
+
+pub issued-pin : (choose : Choose) → Universal choose →
+    (w : World) (s : Store) (now : Current) (law : Key) (e : Entry) (pin : Option Key) →
+    History w s → Exact w s now → Bind s law e now.facts pin →
+    pin ≡ Plan choose s now law e
+issued-pin choose correct w s now law e none past facts result =
+    sym ((correct w s now law e past facts).1 (λ ready.
+        result (ready.0, ready.1, (facts e ready.0).1 ready.2)))
+issued-pin choose correct w s now law e (some image) past facts result =
+    ap some result.3 ∙ sym ((correct w s now law e past facts).0
+        (result.0, result.1, (facts e result.0).0 result.2))
+
+mod _ (w : World) (e : Entry) (a : Option Entry) (before after : List Record) (c : ℕ)
+    (past : History w (records_store before)) (review : Reviewed w (records_store before) e a)
+    (valid : ValidRequest (req_admit e a before)) (restored : ValidRecords after)
+    (step : Processed (encode_request (req_admit e a before)) (1 ∷ encode_entries (records_store after)) c)
+    (now : Current) (same : records_evidence after ≡ now.facts)
+    (facts : Exact w (records_store after) now) where
+  abbrev history : History w (records_store after)
+  history = (published w e a before after c past review valid restored step).2
+
+  abbrev present : Has e (records_store after)
+  present =
+      let accepted = (published w e a before after c past review valid restored step).1 in
+      subst (Has e) (sym (accepted.1 refl)) (inl refl)
+
+  pub route : (choose : Choose) (correct : Universal choose)
+      (query_out bind_out : Key) (q b : ℕ) →
+      ValidRequest (req_query e.law after) → ValidRequest (req_bind e.law e after) →
+      Processed (encode_request (req_query e.law after)) query_out q →
+      Processed (encode_request (req_bind e.law e after)) bind_out b →
+      let p = Plan choose (records_store after) now e.law e in
+      (q ≡ 0) × (b ≡ 0) × (bind_out ≡ encode_bind_result p) ×
+      ((page : List QueryItem) × (query_out ≡ encode_query_items page) ×
+        Has (record { entry = e; availability = status_for now.facts e }) page ×
+        (Listed page e ↔ Ready w (records_store after) now e) ×
+        (Listed page e ↔ (p ≡ some e.artifact)))
+  route choose correct qo bo q b vq vb rq rb =
+      let qr = registered w e a before after c qo q past review valid vq step rq in
+      let br = exact-result e e.law after bo b vb rb in
+      let query = subst (λ fs. QuerySpec (records_store after) e.law fs qr.1.0) same qr.1.1 in
+      let bind = subst (λ fs. Bind (records_store after) e.law e fs br.1.0) same br.1.1 in
+      let identity = issued-pin choose correct w (records_store after) now e.law e br.1.0 history facts bind in
+      let legal = shown w (records_store after) now e.law qr.1.0 e facts query in
+      let pin = exact-pin w (records_store after) now e.law qr.1.0 e br.1.0 facts query bind in
+      (qr.0, br.0, br.1.2 ∙ ap encode_bind_result identity,
+       (qr.1.0, qr.1.2, query.2 e present refl,
+        (λ hit. (legal.0 hit).2, λ ready. legal.1 (present, refl, ready)),
+        (λ hit. sym identity ∙ pin.0 hit, λ selected. pin.1 (identity ∙ selected))))
+
+  pub run : (choose : Choose) (correct : Universal choose)
+      (req : Input w now e.law) (schedule : Key) →
+      let actual = Call choose correct w (records_store after) now e.law e history facts req schedule in
+      (Ready w (records_store after) now e →
+        (r : Report) × (actual ≡ some r) × (w.execute e.artifact now.context req.input schedule ≡ some r) ×
+        (r.image ≡ e.artifact) × w.caller.law e.law now.context req.input r.observation ×
+        Usable w e now.context req.input r.observation) ×
+      ((Ready w (records_store after) now e → ⊥) → actual ≡ none)
+  run choose correct req schedule =
+      (λ ready. invoked choose correct w (records_store after) now e.law e history facts req schedule
+          (present, refl, ready),
+       λ denied. (refused choose correct w (records_store after) now e.law e history facts req schedule
+          (λ legal. denied legal.2)).1)
