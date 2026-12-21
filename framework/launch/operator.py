@@ -100,6 +100,7 @@ def _ensure_store(store_arg: str, dl_mono: float) -> tuple[str, str, bytes, bool
     check_src = os.environ.get("EVOLVE_CHECK_DIR") or os.environ.get("EVOLVE_CHECK_OUT") or ""
     if not os.path.exists(os.path.join(clean, "registry")) and check_src:
         _lstat_check(check_src, True, 0o077)
+        if os.path.lexists(os.path.join(check_src, ".evolve")): raise LauncherError("EVOLVE_CHECK_DIR contains .evolve; use that store directly instead")
         if not _verify_family(check_src, dl_mono)[2]: raise LauncherError("incomplete checked package family")
         if not os.path.exists(clean): os.mkdir(clean, 0o700)
         _lstat_check(clean, True, 0o022)

@@ -38,7 +38,7 @@ Options:
 Environment:
   EVOLVE_SDK_DIR           Path to pinned offline Rattle SDK directory.
   EVOLVE_RATTLE_SOURCE     Path to pinned offline Rattle source tarball (optional if in SDK dir).
-  EVOLVE_DEADLINE          Optional Unix epoch deadline (capped at 600s from now).
+  EVOLVE_DEADLINE          Optional Unix epoch deadline (overall for check; capped at 600s per PR).
   EVOLVE_CHECK_DIR         Optional verified package family directory used to initialize STORE.
 
 CI note:
@@ -89,16 +89,36 @@ valid_oid() {
   [[ "$1" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]
 }
 
+valid_impl_key() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && [[ "$1" != *..* ]] && [[ "$1" != *. ]]
+}
+
 sanitize_env() {
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GIT_ASKPASS SSH_ASKPASS AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
   unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONOPTIMIZE
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_GRAFT_FILE GIT_REPLACE_REFS GIT_NO_REPLACE_OBJECTS GIT_SHALLOW_FILE GIT_NAMESPACE GIT_EXTERNAL_DIFF GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_TEMPLATE_DIR
+  export GIT_NO_REPLACE_OBJECTS=1
+}
+
+overall_deadline=""
+effective_deadline=""
+
+set_step_deadline() {
+  local now_epoch
+  now_epoch="$(date +%s)"
+  effective_deadline=$((now_epoch + MAX_BUDGET_SECS))
+  if [ -n "$overall_deadline" ] && [ "$overall_deadline" -lt "$effective_deadline" ]; then
+    effective_deadline="$overall_deadline"
+  fi
+  remaining_budget >/dev/null
 }
 
 init_deadline() {
   local now_epoch
   now_epoch="$(date +%s)"
+  overall_deadline=""
   if [ "${EVOLVE_DEADLINE+set}" = set ]; then
-    [[ "$EVOLVE_DEADLINE" =~ ^[0-9]+$ ]] && [ "$EVOLVE_DEADLINE" -gt 0 ] || die "invalid EVOLVE_DEADLINE"
+    [[ "$EVOLVE_DEADLINE" =~ ^[1-9][0-9]{0,17}$ ]] || die "invalid EVOLVE_DEADLINE"
     effective_deadline="$EVOLVE_DEADLINE"
     [ "$((effective_deadline - now_epoch))" -le "$MAX_BUDGET_SECS" ] || effective_deadline=$((now_epoch + MAX_BUDGET_SECS))
   else
@@ -107,8 +127,24 @@ init_deadline() {
   remaining_budget >/dev/null
 }
 
+init_check_deadline() {
+  overall_deadline=""
+  if [ "${EVOLVE_DEADLINE+set}" = set ]; then
+    [[ "$EVOLVE_DEADLINE" =~ ^[1-9][0-9]{0,17}$ ]] || die "invalid EVOLVE_DEADLINE"
+    overall_deadline="$EVOLVE_DEADLINE"
+    unset EVOLVE_DEADLINE
+  fi
+  set_step_deadline
+}
+
 remaining_budget() {
-  local rem=$((effective_deadline - $(date +%s)))
+  local now_epoch rem
+  now_epoch="$(date +%s)"
+  if [ -n "$overall_deadline" ] && [ "$overall_deadline" -lt "$effective_deadline" ]; then
+    rem=$((overall_deadline - now_epoch))
+  else
+    rem=$((effective_deadline - now_epoch))
+  fi
   [ "$rem" -gt 0 ] || die "deadline exceeded"
   echo "$rem"
 }
@@ -119,14 +155,17 @@ run_bounded() {
   timeout --signal=TERM --kill-after=5 "$rem" "$@"
 }
 
-run_bounded_git() {
+run_bounded_git_at() {
+  local repo="$1"
+  shift
   run_bounded env \
     GIT_TERMINAL_PROMPT=0 \
     GIT_ASKPASS=/bin/false \
     GIT_CONFIG_GLOBAL=/dev/null \
     GIT_CONFIG_NOSYSTEM=1 \
-    git -C "$repo_root" \
-      -c safe.directory="$repo_root" \
+    GIT_NO_REPLACE_OBJECTS=1 \
+    git -C "$repo" \
+      -c safe.directory="$repo" \
       -c core.autocrlf=false \
       -c core.symlinks=false \
       -c core.quotePath=false \
@@ -134,12 +173,27 @@ run_bounded_git() {
       -c diff.renames=false \
       -c diff.renameLimit=0 \
       -c diff.mnemonicPrefix=false \
+      -c diff.external= \
+      -c core.hooksPath=/dev/null \
+      -c core.filemode=true \
       "$@"
+}
+
+run_bounded_git() {
+  run_bounded_git_at "$repo_root" "$@"
+}
+
+check_no_git_grafts() {
+  local repo="$1" grafts_path
+  grafts_path="$(run_bounded_git_at "$repo" rev-parse --git-path info/grafts)" || die "failed to inspect git grafts"
+  [[ "$grafts_path" == /* ]] || grafts_path="$repo/$grafts_path"
+  [ ! -L "$grafts_path" ] && { [ ! -e "$grafts_path" ] || { [ -f "$grafts_path" ] && [ ! -s "$grafts_path" ]; }; } || die "unverifiable history: git grafts present"
 }
 
 resolve_offline_sdk() {
   local sdk_env="${EVOLVE_SDK_DIR:-}"
   [ -n "$sdk_env" ] && not_symlink "$sdk_env" && [ -d "$sdk_env" ] || die "EVOLVE_SDK_DIR must point to an offline SDK directory"
+  sdk_env="$(cd -- "$sdk_env" && pwd -P)"
   if [ -e "$sdk_env/sdk" ]; then
     sdk_dir="$sdk_env/sdk"
     source_tar="${EVOLVE_RATTLE_SOURCE:-$sdk_env/source.tar.gz}"
@@ -149,15 +203,73 @@ resolve_offline_sdk() {
   fi
   not_symlink "$sdk_dir" && [ -d "$sdk_dir" ] || die "invalid Rattle SDK directory: $sdk_dir"
   not_symlink "$source_tar" && [ -f "$source_tar" ] || die "EVOLVE_RATTLE_SOURCE or SDK source.tar.gz missing"
+  sdk_dir="$(cd -- "$sdk_dir" && pwd -P)"
+  source_tar="$(cd -- "$(dirname -- "$source_tar")" && pwd -P)/$(basename -- "$source_tar")"
+  export EVOLVE_SDK_DIR="$sdk_env"
+  export EVOLVE_RATTLE_SOURCE="$source_tar"
 }
 
 cmd_check() {
   [ "$#" -eq 1 ] || usage
   sanitize_env
+  unset EVOLVE_CHECK_DIR EVOLVE_CHECK_OUT
+  init_check_deadline
   resolve_offline_sdk
-  local check_sh="$repo_root/framework/ci/check.sh"
+
+  local out_clean="$1" out_parent real_parent real_out scratch_base="${TMPDIR:-/tmp}"
+  local check_sh="$repo_root/framework/ci/check.sh" git_io_sh="$repo_root/framework/ci/git_io.sh" install_sh="$repo_root/framework/ci/install.sh"
+  while [ "${#out_clean}" -gt 1 ] && [ "${out_clean%/}" != "$out_clean" ]; do out_clean="${out_clean%/}"; done
+  [ -n "$out_clean" ] && [ "$out_clean" != "/" ] && not_symlink "$out_clean" && [ ! -e "$out_clean" ] && [ ! -L "$out_clean" ] || die "OUT already exists or is invalid"
+  out_parent="$(dirname -- "$out_clean")"
+  not_symlink "$out_parent" && [ -d "$out_parent" ] || die "invalid OUT parent directory"
+  real_parent="$(cd -- "$out_parent" && pwd -P)"
+  real_out="${real_parent%/}/$(basename -- "$out_clean")"
+  case "${real_out%/}/" in
+    "${repo_root%/}/"*) die "OUT must be outside repository" ;;
+  esac
+  not_symlink "$scratch_base" && [ -d "$scratch_base" ] || die "invalid TMPDIR"
+  scratch_base="$(cd -- "$scratch_base" && pwd -P)"
+  not_symlink "$repo_root" && [ -d "$repo_root" ] || die "invalid repository root"
   not_symlink "$check_sh" && [ -f "$check_sh" ] || die "missing framework/ci/check.sh"
-  exec bash "$check_sh" "$sdk_dir" "$source_tar" "$1"
+  not_symlink "$git_io_sh" && [ -f "$git_io_sh" ] || die "missing framework/ci/git_io.sh"
+  not_symlink "$install_sh" && [ -f "$install_sh" ] || die "missing framework/ci/install.sh"
+
+  local in_git=0 top=""
+  if [ -e "$repo_root/.git" ] || [ -L "$repo_root/.git" ]; then
+    not_symlink "$repo_root/.git" || die "invalid .git symlink"
+    top="$(run_bounded_git rev-parse --show-toplevel)" || die "not a git repository"
+    [ "$top" = "$repo_root" ] || die "repository root mismatch"
+    in_git=1
+  elif command -v git >/dev/null 2>&1 && top="$(run_bounded_git rev-parse --show-toplevel 2>/dev/null)" && [ "$top" = "$repo_root" ]; then
+    in_git=1
+  fi
+
+  (
+    work="$(mktemp -d "$scratch_base/evolve-check.XXXXXX")"
+    stage_root="$(mktemp -d "$real_parent/.evolve-check.XXXXXX")"
+    stage_out="$stage_root/out"
+    published=0
+
+    cleanup_check() {
+      rm -rf -- "$work"
+      if [ "$published" -eq 0 ]; then
+        rm -rf -- "$stage_root"
+      fi
+    }
+    trap cleanup_check EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    source "$git_io_sh"
+    source "$install_sh"
+    install_cold_replay "$work" "$stage_out" "$in_git"
+
+    remaining_budget >/dev/null
+    [ ! -e "$out_clean" ] && [ ! -L "$out_clean" ] || die "OUT already exists"
+    mv -T -- "$stage_out" "$out_clean"
+    rmdir -- "$stage_root"
+    published=1
+  )
 }
 
 cmd_preflight() {
@@ -166,7 +278,7 @@ cmd_preflight() {
   init_deadline
   valid_ref "$1" || die "invalid BASE ref"
   valid_ref "$2" || die "invalid HEAD ref"
-  local gate_sh="$repo_root/framework/ci/gate.sh" top checkout_oid base_oid head_oid lane pf_json
+  local gate_sh="$repo_root/framework/ci/gate.sh" top checkout_oid base_oid head_oid lane pf_json pf_out
   not_symlink "$repo_root" && [ -d "$repo_root" ] || die "invalid repository root"
   not_symlink "$gate_sh" && [ -f "$gate_sh" ] || die "missing framework/ci/gate.sh"
   if [ -n "${EVOLVE_SDK_DIR:-}" ]; then
@@ -174,6 +286,7 @@ cmd_preflight() {
   fi
   top="$(run_bounded_git rev-parse --show-toplevel)" || die "not a git repository"
   [ "$top" = "$repo_root" ] || die "repository root mismatch"
+  check_no_git_grafts "$repo_root"
   checkout_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options 'HEAD^{commit}')" || die "unresolved checkout HEAD"
   base_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options "$1^{commit}")" || die "unresolved BASE commit"
   head_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options "$2^{commit}")" || die "unresolved HEAD commit"
@@ -185,7 +298,7 @@ cmd_preflight() {
   lane="$(run_bounded bash "$gate_sh" classify "$base_oid" "$head_oid")"
   [ "$lane" = "implementation" ] || die "preflight failed: lane is $lane (expected implementation)"
   pf_json="$(run_bounded bash "$gate_sh" preflight "$base_oid" "$head_oid")"
-  jq -e \
+  pf_out="$(jq -e \
     --arg lane "$lane" \
     --arg base "$base_oid" \
     --arg head "$head_oid" \
@@ -197,7 +310,9 @@ cmd_preflight() {
        and (.base_crate | type == "string" and length > 0)
        and (.generator | type == "string" and length > 0)
        and (.manifest_target_field == "workload")
-     ) | . + {lane: $lane, base: $base, head: $head}' <<< "$pf_json" || die "invalid preflight metadata"
+     ) | . + {lane: $lane, base: $base, head: $head}' <<< "$pf_json")" || die "invalid preflight metadata"
+  remaining_budget >/dev/null
+  printf '%s\n' "$pf_out"
 }
 
 cmd_ci_enable() {
@@ -258,6 +373,13 @@ case "$subcmd" in
       [ "$#" -ge 3 ] && [ "$#" -le 6 ] || usage
     fi
     sanitize_env
+    if [ "$subcmd" = "admit" ]; then
+      init_deadline
+      not_symlink "$repo_root" && [ -d "$repo_root" ] || die "invalid repository root"
+      top="$(run_bounded_git rev-parse --show-toplevel)" || die "not a git repository"
+      [ "$top" = "$repo_root" ] || die "repository root mismatch"
+      check_no_git_grafts "$repo_root"
+    fi
     not_symlink "$repo_root/framework" && [ -d "$repo_root/framework" ] || die "missing framework directory"
     not_symlink "$repo_root/framework/launch" && [ -d "$repo_root/framework/launch" ] || die "missing framework/launch directory"
     not_symlink "$repo_root/framework/launch/operator.py" && [ -f "$repo_root/framework/launch/operator.py" ] || die "missing framework/launch/operator.py"

@@ -42,6 +42,25 @@ the archive lookup example, the performance rule and the authority checker.
 Each program has its own source, proof and executable identities. The
 [connector guide](framework/connector/README.md) shows how to supply a
 different caller.
+When the tree contains implementation packages, use a clean, full Git
+checkout and a new destination outside the repository. The installer uses the
+current protected framework to qualify the packages in the order they entered
+the branch. Each historical addition must contain one unchanged package.
+Framework updates between additions are allowed. Each local recheck runs
+the proof and the paired benchmark, so a noisy or slower result can stop a
+fresh installation. The destination appears only after the entire set passes.
+No member receives permission to run.
+
+Local requalification gives each package up to 600 seconds. Set
+`EVOLVE_DEADLINE` to an earlier absolute Unix time to bound the entire install.
+A PR always has one 600-second budget across its verification steps. Local
+rechecks have no publication authority.
+
+Inspect `$STORE/.evolve/lineage.json` after installing committed additions.
+It records the original source commits and the temporary replay identities.
+Later local additions extend the active state separately. Keep this store
+private, including receipts and measurements.
+
 
 ## Try a contribution
 
