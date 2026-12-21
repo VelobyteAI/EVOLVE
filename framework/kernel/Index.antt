@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
-from Rattle.laws.specs.Model use Library, Nums
+from Rattle.laws.specs.Model use Arg, Library, Nums, lit, var
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, ◌∷◌
@@ -8,21 +8,29 @@ from std.Path use refl, ◌≡◌
 pub record Filter : Type 0 where
   pub accepts : ℕ → ℕ → Bool
   pub includes : (k : ℕ) → accepts k k ≡ true
+  pub wildcard : (k : ℕ) → accepts k 0 ≡ true
 
 abbrev pub all : Filter
-all = record { accepts = λ _ _. true; includes = λ _. refl }
+all = record { accepts = λ _ _. true; includes = λ _. refl; wildcard = λ _. refl }
+
+abbrev pub column : Arg → ℕ
+column (lit k) = k
+column (var _) = 0
 
 abbrev pub Table : Type 0
 Table = List (ℕ × Nums)
 
 abbrev pub keys : Library → Nums
-keys lib = map (λ op. op.key) lib.operations
+keys lib = 0 ∷ map (λ op. op.key) lib.operations
 
 abbrev pub bucket : ℕ → ℕ
 bucket k = 1 + k % 255
 
 abbrev pub tasks : Library → Table
-tasks lib = let tags = map bucket (keys lib) in map (λ k. (k, bucket k ∷ tags)) (keys lib)
+tasks lib =
+    let subjects = map (λ op. op.key) lib.operations in
+    let tags = 0 ∷ map bucket subjects in
+    map (λ k. (k, bucket k ∷ tags)) subjects
 
 abbrev pub bit : Nums → Nums → ℕ → Bool
 bit [] bits k = true
@@ -35,11 +43,19 @@ lookup keys (r ∷ rest) i j = cond (eqb i r.0) (bit keys r.1 j) (lookup keys re
 
 abbrev pub covers : Nums → Table → Bool
 covers keys [] = true
-covers keys (r ∷ rest) = bit keys r.1 r.0 && covers keys rest
+covers keys (r ∷ rest) = bit keys r.1 r.0 && bit keys r.1 0 && covers keys rest
 
 pub diagonal : (keys : Nums) (t : Table) → covers keys t ≡ true → (k : ℕ) → lookup keys t k k ≡ true
 diagonal keys [] ok k = refl
 diagonal keys (r ∷ rest) ok k = grind_qf (diagonal keys rest grind_qf k)
 
+pub openHead : (keys : Nums) (t : Table) → covers keys t ≡ true → (k : ℕ) → lookup keys t k 0 ≡ true
+openHead keys [] ok k = refl
+openHead keys (r ∷ rest) ok k = grind_qf (openHead keys rest grind_qf k)
+
 abbrev pub checked : (lib : Library) (t : Table) → covers (keys lib) t ≡ true → Filter
-checked lib t ok = record { accepts = lookup (keys lib) t; includes = diagonal (keys lib) t ok }
+checked lib t ok = record {
+  accepts = lookup (keys lib) t;
+  includes = diagonal (keys lib) t ok;
+  wildcard = openHead (keys lib) t ok;
+}

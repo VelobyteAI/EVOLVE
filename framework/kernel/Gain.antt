@@ -1,5 +1,5 @@
 from Prim.Native.Nat use suc, ℕ
-from Rattle.laws.specs.Closure use Scope, close
+from Rattle.laws.specs.Closure use Scope, close, focus
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Index use all
 from Rattle.laws.specs.Logic use covers, has
@@ -93,6 +93,7 @@ scopeFor lib hints rounds = record {
   index = all;
   hints = hints;
   rounds = rounds;
+  goals = [];
   grants = concatMap (λ e. e.rule.rights) lib.rules ++ concatMap (λ op. op.rights) lib.operations;
 }
 
@@ -103,7 +104,7 @@ abbrev pub newFact :
     (w : World) (lib : Library) → Verified w lib.rules → ℕ → Graph → Atom → Nums → ℕ → Bool
 newFact w lib ok id given goal hints rounds =
     let scope = scopeFor lib hints rounds in
-    let next = close w given scope lib.rules ok in
+    let next = close w given (focus scope [ goal ]) lib.rules ok in
     every (validFact lib) (goal ∷ given)
     && has next.evidence.known goal
     && not (every (λ u. not (eqb u.id id)) next.evidence.used)

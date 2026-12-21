@@ -5,7 +5,7 @@ from Rattle.laws.specs.Coverage use
 from Rattle.laws.specs.Cut use Enabled, every, wires
 from Rattle.laws.specs.Logic use Bindings, covers, read, rows, same
 from Rattle.laws.specs.Match use
-    Instance, Match, allocate, concatMap, empty, extendLinks, ground, instances, locked, matches,
+    Instance, Match, allocate, concatMap, domains, empty, extendLinks, ground, instances, locked, matches,
     offers, product, unique
 from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, Verified, World, member
 from Rattle.laws.specs.Select use Plan, Request, Search, discover, inspect, wanted
@@ -54,7 +54,7 @@ abbrev pub grounded : Entry → Graph → Nums → Bindings → Match → Instan
 grounded e g hints extra m u =
     (u.id ≡ e.id)
     × Linked (visible g) (ports e) (extra ++ m.links) u.bs
-    × Allowed e.rule.params m.params hints (concatMap (λ a. a.args) g) 0 u.p
+    × Allowed (domains g m.params hints 0 e.rule.params) m.params hints (concatMap (λ a. a.args) g) 0 u.p
 
 pub reaches : (e : Entry) (g : Graph) (hints : Nums) (extra : Bindings) (m : Match) (u : Instance)
     → grounded e g hints extra m u
@@ -62,10 +62,11 @@ pub reaches : (e : Entry) (g : Graph) (hints : Nums) (extra : Bindings) (m : Mat
 reaches e g hints extra m u h =
     let links = extendLinks (visible g) (ports e) (extra ++ m.links) in
     let args = concatMap (λ a. a.args) g in
-    let params = product e.rule.params m.params hints args 0 in
+    let ds = domains g m.params hints 0 e.rule.params in
+    let params = product ds m.params hints args 0 in
     let make : Bindings → Nums → Instance = λ bs p. record { id = e.id; bs = bs; p = p } in
     let eq : make u.bs u.p ≡ u = λ i. record { id = sym h.0 i; bs = u.bs; p = u.p } in
-    let ps = completeParams e.rule.params m.params hints args 0 u.p h.2 in
+    let ps = completeParams ds m.params hints args 0 u.p h.2 in
     let values = image (make u.bs) params u.p ps in
     let wires = wired (visible g) (ports e) (extra ++ m.links) u.bs h.1 in
     subst (λ v. In v (ground e g hints extra m)) eq
@@ -106,7 +107,7 @@ pub closed :
       → In e es
       → permits scope e.rule.rights ≡ true
       → FitsAll known (e.rule.after ++ e.rule.needs) empty m
-      → grounded e known scope.hints [] m u
+      → grounded e (known ++ scope.goals) scope.hints [] m u
       → Enabled known e.rule u.p u.bs ≡ true
       → covers known (rows u.bs u.p e.rule.before) ≡ true
 closed w g scope es ok e m u stable listed granted fitted solved active =
@@ -116,10 +117,10 @@ closed w g scope es ok e m u stable listed granted fitted solved active =
     let binds = completeMatch scope.index known patterns empty m fitted in
     let all = matches scope.index known patterns empty in
     let reached =
-      enter (ground e known scope.hints []) all m u binds
-        (reaches e known scope.hints [] m u solved) in
-    let allClosed : every (settled known e) (instances scope.index e known scope.hints) ≡ true =
+      enter (ground e (known ++ scope.goals) scope.hints []) all m u binds
+        (reaches e (known ++ scope.goals) scope.hints [] m u solved) in
+    let allClosed : every (settled known e) (instances scope.index e known scope.goals scope.hints) ≡ true =
       grind_qf in
     let done =
-      each (settled known e) (instances scope.index e known scope.hints) u allClosed reached in
+      each (settled known e) (instances scope.index e known scope.goals scope.hints) u allClosed reached in
     grind_qf

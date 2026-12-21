@@ -191,6 +191,20 @@ does not accept `given`. `space` exports a checked AnTT project with
 materializing the other parameter combinations. The project contains local
 mounts to the current kit. Recreate it after moving the kit.
 
+For instance [Capacity](../examples/bounds/library/Capacity/proof.antt)
+is a proof for arbitrary positive moduli. The following asks about wire
+17, even though no facts have been supplied about it.
+
+```sh
+./evolve verify examples/bounds/library
+./evolve derive examples/bounds/question.json --library examples/bounds/library | jq '[.goals[].established]'
+```
+
+The first answer follows from the rule for any length on that wire.
+The second remains unproved. Passing a goal supplies candidate wire and
+parameter values only. Only actual hypotheses and checked consequences
+participate in the premise match.
+
 ## Use a Rattle component
 
 ```sh

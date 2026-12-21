@@ -128,7 +128,7 @@ replay and release. There is no score or performance strategy in selection.
 
 | Judgment | Actual guarantee |
 | --- | --- |
-| [Index.diagonal](framework/kernel/Index.antt) and [Match.exact](framework/kernel/Match.antt) | A checked prefilter includes equal keys. Filtering preserves the result of exact matching. Collisions are allowed. |
+| [Index.diagonal and openHead](framework/kernel/Index.antt) and [Match.sameOffers and sameInstances](framework/kernel/Match.antt) | A checked prefilter includes equal keys and wildcards. All checked filters give identical ordered lists of rewrite and proof instances. Collisions are allowed. |
 | [Coverage.completeMatch and correctMatch](framework/kernel/Coverage.antt) | Membership in pattern matching corresponds to the inductive `FitsAll` relation built from one-row `fit` and shared bindings. |
 | `Coverage.completeParams` and [Enumeration.reaches](framework/kernel/Enumeration.antt) | Vectors allowed by the declared candidate sets and assignments satisfying the link relation are enumerated. |
 | `Enumeration.advertised` | A listed rewrite with such a match, requested sites, bindings and locks appears as an inspected opportunity. It may be conditional. |
@@ -158,8 +158,13 @@ absent from the supplied theory or search outside the given scope.
 the active arguments and hints. `openFrom` supplies a default plus hints
 unless an exact value is bound. An exact nonnegative point can be proposed
 directly. The open default is not a lower bound. For the default and hints
-there is no universal enumeration of naturals. `finite` reports whether the
-installed rule domains contain any `openFrom`. `saturated` concerns only the
+there is no universal enumeration of naturals. `finite` reports whether
+no unbound open slots remain in the rewrite or deduction direction.
+`guided` supplies a total AnTT function of the match bindings and local graph
+that can propose dependent defaults. For example
+[Half](examples/families/library/Half/rule.antt) derives its candidate from
+the actual tag. An exact assignment can override the defaults. The same
+guard and obligations then apply. `saturated` concerns only the
 particular closure under the current instantiation policy. Neither flag
 implies a proof of impossibility outside that scope. Denied rights, an
 unresolved premise, a rejected guard and exhausted search have different

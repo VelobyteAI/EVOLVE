@@ -45,6 +45,28 @@ decomposition for EVOLVE's own discovery. Compare its `engine` and `table`
 digests with the first check using the same library and no `--index`. One names
 the executable, the other names the resulting index.
 
+Two more contributors can now build on that intermediate. The first
+publishes [a joint guarantee](examples/accumulate/knowledge/Normalized).
+It proves that normalization preserves length and that two comparisons
+agree on the result. The second [reuses the comparison](examples/accumulate/reuse/Recycle)
+at any site carrying that evidence.
+
+```sh
+./evolve verify examples/accumulate/knowledge "${addon[@]}"
+more=("${addon[@]}" --library examples/accumulate/knowledge)
+./evolve verify examples/accumulate/reuse "${more[@]}"
+all=("${more[@]}" --library examples/accumulate/reuse)
+./evolve query examples/contribution/program.json "${all[@]}"
+./evolve check "${all[@]}" --index examples/accumulate/steps.json
+```
+
+This selection runs `Substitute` and then `Postings`. The second step
+requires `Aligned` on its actual input. Moving the comparison to an
+unrelated wire loses that permission to substitute. The
+[Git rehearsal](tests/rehearse.mjs) applies these as separate additions
+and reopens each merged tree from a fresh store. It uses local Git,
+real verification and a simulated GitHub API.
+
 ## Accumulate knowledge across projects
 
 The letters example has three independent source directories. The first

@@ -1,15 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { route, stage } from "../framework/ci/transition.mjs";
 import { sandbox } from "../framework/ci/sandbox.mjs";
 import { identity } from "../framework/host/artifacts.mjs";
+import { fixture } from "./fixture.mjs";
 
 const start = Date.now();
 const dir = mkdtempSync(join(tmpdir(), "evolve-integration-"));
-const proposal = join(dir, "incoming");
 const repo = join(dir, "project");
 mkdirSync(repo);
 for (const name of ["framework", "library", "evolve", ".github", "LICENSE.md", "NOTICE.md"]) {
@@ -27,67 +27,111 @@ const git = (...args) => execFileSync("git", args, { cwd: repo, env: clean, enco
 git("init", "-qb", "main");
 git("add", ".");
 git("commit", "-qm", "Reviewed fixture");
-const base = git("rev-parse", "HEAD");
-git("switch", "-qc", "submission");
-cpSync("examples/contribution/library", join(repo, "library"), { recursive: true });
-git("add", "library");
-git("commit", "-qm", "Factor postings using a published intermediate");
-const head = git("rev-parse", "HEAD");
-git("switch", "-q", "main");
-const transition = route(repo, base, head);
-assert.equal(transition.lane, "library");
-const sources = stage(repo, transition, proposal);
-const receipt = sandbox(proposal, dir, start + 600000);
-assert.equal(git("rev-parse", "HEAD"), base);
-assert.equal(git("rev-parse", "submission"), head);
-git("merge", "--squash", "-q", head);
-git("commit", "-qm", "Local verified submission");
-assert.equal(git("rev-parse", "HEAD^"), base);
-assert.equal(git("rev-parse", "HEAD^{tree}"), transition.target);
 
 const env = { ...process.env, EVOLVE_HOME: join(dir, "reopened") };
-const graph = join(process.cwd(), "examples/index.json");
-const config = join(process.cwd(), "examples/contribution/steps.json");
-const cli = (...args) =>
-  JSON.parse(
-    execFileSync(process.execPath, ["framework/host/cli.mjs", ...args], {
-      cwd: repo,
-      env,
-      encoding: "utf8",
-    }),
-  );
-const before = cli("check");
-const page = cli("query", graph);
-assert.equal(before.state.engine, receipt.state.engine);
-assert.equal(before.state.table, receipt.state.table);
-assert.equal(before.state.version, receipt.state.version);
-assert.ok(page.alternatives[0].options.some((o) => o.rule === "Factor" && o.selectable));
-const active = cli("check", "--index", config);
-assert.notEqual(before.state.engine, active.state.engine);
-assert.equal(before.state.table, active.state.table);
-assert.deepEqual(page, cli("query", graph, "--index", config));
-assert.equal(active.state.steps[0].rule, "Factor");
-const tested = JSON.parse(readFileSync(join(active.index, "receipt.json"), "utf8"));
-assert.deepEqual(tested.key.plan.schedule, [
-  ["Substitute", [], [2, 0]],
-  ["Compare", [], [1, 2]],
-]);
-console.log(
-  JSON.stringify(
-    {
-      mode: "local",
-      base,
-      head,
-      tree: transition.target,
-      verified: identity(receipt),
-      sources,
-      baseline: before.state.engine,
-      selected: active.state.engine,
-      index: active.state.table,
-      query: identity(page),
-      elapsedMs: Date.now() - start,
+function cli(...args) {
+  return JSON.parse(execFileSync(process.execPath, ["framework/host/cli.mjs", ...args], {
+    cwd: repo, env, encoding: "utf8",
+  }));
+}
+function file(name, data) {
+  const output = join(dir, name);
+  writeFileSync(output, JSON.stringify(data));
+  return output;
+}
+
+const trace = [];
+async function submit(branch, root) {
+  const started = Date.now();
+  const base = git("rev-parse", "HEAD");
+  const work = mkdtempSync(join(dir, "trial-"));
+  const proposal = join(work, "incoming");
+  git("switch", "-qc", branch);
+  cpSync(root, join(repo, "library"), { recursive: true });
+  git("add", "library");
+  git("commit", "-qm", branch);
+  const head = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  const change = route(repo, base, head);
+  assert.equal(change.lane, "library");
+  const sources = stage(repo, change, proposal);
+  const previous = process.cwd();
+  process.chdir(repo);
+  let evidence;
+  try {
+    evidence = sandbox(proposal, work, started + 600000);
+  } finally {
+    process.chdir(previous);
+  }
+  const trial = fixture({
+    base, head, tree: change.target, start: started,
+    merge(body) {
+      assert.equal(git("rev-parse", branch), body.sha);
+      const next = git("commit-tree", change.target, "-p", base, "-m", body.commit_message);
+      git("update-ref", "refs/heads/main", next, base);
+      git("restore", "--source=HEAD", "--staged", "--worktree", ".");
+      return next;
     },
-    null,
-    2,
-  ),
-);
+  });
+  Object.assign(trial.receipt, {
+    evidence: identity(evidence), started, ended: Date.now(), files: sources, changes: change.changes,
+  });
+  const merged = await trial.attempt(Date.now());
+  await assert.rejects(trial.attempt(Date.now()));
+  assert.equal(trial.writes.length, 1);
+  assert.equal(git("rev-parse", "HEAD"), merged);
+  assert.equal(git("rev-parse", "HEAD^"), base);
+  assert.equal(git("rev-parse", "HEAD^{tree}"), change.target);
+  assert.equal(git("status", "--porcelain"), "");
+  env.EVOLVE_HOME = join(work, "reopen");
+  const reopened = cli("check");
+  assert.deepEqual(reopened.state, evidence.state);
+  trace.push({
+    branch, base, head, merged, tree: change.target, sources, verified: identity(evidence),
+    admissionMs: trial.receipt.ended - started, packages: evidence.added,
+    reopened: reopened.state.version,
+  });
+  return reopened;
+}
+
+const graph = resolve("examples/index.json");
+await submit("factor", "examples/contribution/library");
+const found = cli("query", graph).alternatives[0].options.find((o) => o.selectable);
+assert.ok(found && found.rule === "Factor");
+const one = [{ rule: found.rule, at: found.at }];
+const body = { nodes: [["Postings", [], [1, 0]]], steps: one };
+const intermediate = file("intermediate", body);
+const first = cli("query", intermediate).alternatives[0];
+assert.equal(first.options.some((o) => o.rule === "Recycle"), false);
+await submit("knowledge", "examples/accumulate/knowledge");
+const second = cli("query", intermediate).alternatives[0];
+assert.deepEqual(second.nodes, first.nodes);
+assert.ok(second.known.some(([key]) => key === "Aligned"));
+assert.ok(second.known.some(([key]) => key === "SameLength"));
+const before = await submit("reuse", "examples/accumulate/reuse");
+const page = cli("query", intermediate);
+const reuse = page.alternatives[0].options.find((o) => o.rule === "Recycle");
+assert.ok(reuse.selectable && reuse.evidence.some((e) => e.rule === "Normalized"));
+const wrong = file("wrong", { nodes: [["Compare", [], [1, 0]]] });
+const blocked = cli("query", wrong).alternatives[0].options.find((o) => o.rule === reuse.rule);
+assert.ok(!blocked.selectable);
+assert.deepEqual(blocked.missing, [["Aligned", [], [0]]]);
+const steps = [...one, { rule: reuse.rule, at: reuse.at }];
+const index = file("steps", steps);
+const factored = cli("check", "--index", file("factor", one));
+const active = cli("check", "--index", index);
+const workers = [before, factored, active].map((record) => record.state.engine);
+assert.equal(new Set(workers).size, 3);
+assert.equal(before.state.table, factored.state.table);
+assert.equal(before.state.table, active.state.table);
+assert.deepEqual(page, cli("query", intermediate, "--index", index));
+const schedule = JSON.parse(readFileSync(join(active.index, "receipt.json"))).key.plan.schedule;
+assert.deepEqual(schedule, [["Substitute", [], [2, 0]], ["Postings", [], [1, 2]]]);
+const output = execFileSync(process.execPath, [
+  "framework/host/cli.mjs", "run", file("run", { ...body, steps }), "--index", index,
+], { cwd: repo, env, input: Buffer.from([2, 2, 3, 0]) });
+assert.deepEqual(output, Buffer.from([1, 0, 1]));
+console.log(JSON.stringify({
+  mode: "local Git with simulated GitHub API", trace, workers, schedule, output: [...output],
+  index: active.state.table, query: identity(page), elapsedMs: Date.now() - start,
+}, null, 2));

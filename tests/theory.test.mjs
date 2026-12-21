@@ -7,6 +7,19 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { existsSync, mkdtempSync } from "node:fs";
 
+test("a requested point and wire guide instantiation but do not become facts", () => {
+  const folder = "examples/bounds/library";
+  verify(folder);
+  const theory = open({ extra: [folder] });
+  const ask = JSON.parse(text("examples/bounds/question.json"));
+  const result = theory.derive(ask);
+  assert.deepEqual(result.goals.map((g) => g.established), [true, false]);
+  assert.equal(result.finite, false);
+  assert.deepEqual(result.given, []);
+  assert.equal(result.goals[1].reasons[0].guard, false);
+  assert.equal(theory.derive({ ...ask, rounds: 0 }).goals[0].established, false);
+});
+
 test("derive joint consequences without conferring an input assumption", () => {
   const theory = open({ extra: ["examples/knowledge/library"] });
   const input = JSON.parse(text("examples/knowledge/hypotheses.json"));

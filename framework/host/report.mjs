@@ -67,7 +67,8 @@ const option = ([
 });
 const reason = ([choice, missing, guard, granted]) => ({ ...use(choice), missing, guard, granted });
 const domains = (xs) => xs.map(([d]) =>
-  d === undefined ? { inferred: true } : Array.isArray(d) ? { choices: d } : { open: true, default: d },
+  d === undefined ? { inferred: true } : Array.isArray(d) ? { choices: d }
+    : d === true ? { open: true, guided: true } : { open: true, default: d },
 );
 const schema = ([rule, at, bound, links, open, parameters, before, after, needs, rights]) => ({
   rule, at, bound, links, open, parameters: domains(parameters), before, after, needs, rights,

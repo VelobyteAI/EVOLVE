@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, suc, zero
-from Rattle.laws.specs.Closure use Reason, close, explain
+from Rattle.laws.specs.Closure use Reason, close, explain, focus
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Input use blocked, checkable, dependencies, schedule, validInputs
 from Rattle.laws.specs.Logic use has
@@ -7,7 +7,7 @@ from Rattle.laws.specs.Match use Instance, concatMap, keep, unique
 from Rattle.laws.specs.Symbolic use Schema, backwards, finite, forwards, openSlots, outlines, projected
 from Rattle.laws.specs.Model use
     Arg, Atom, Domain, Entry, Graph, Library, Nums, Operation, Pattern, World, choices, inferred,
-    lit, openFrom, var
+    guided, lit, openFrom, var
 from Rattle.laws.specs.Network use Topology, analyze, required, runnable
 from Rattle.laws.specs.Release use Intent, family, present, selected
 from Rattle.laws.specs.Select use
@@ -51,6 +51,7 @@ template p = array [ tag p.head, array (map arg p.args), nums p.ports ]
 
 abbrev pub domain : Domain → Data
 domain inferred = array []
+domain (guided _) = array [ b true ]
 domain (openFrom default) = array [ n default ]
 domain (choices ns) = array [ nums ns ]
 
@@ -122,7 +123,7 @@ why w q known a =
 
 abbrev pub deductions : (w : World) (q : Search w) → Graph → Graph → Data
 deductions w q hypotheses goals =
-    let c = close w hypotheses q.scope q.lib.rules q.checked in
+    let c = close w hypotheses (focus q.scope goals) q.lib.rules q.checked in
     array [ graph hypotheses, graph c.evidence.known, b c.stable,
       array (map instance c.evidence.used), array (map (why w q c.evidence.known) goals),
       array (map schema (concatMap (forwards q.scope c.evidence.known) q.lib.rules)),

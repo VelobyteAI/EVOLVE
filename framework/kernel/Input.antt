@@ -1,5 +1,5 @@
 from Prim.Native.Nat use suc, ℕ
-from Rattle.laws.specs.Closure use Evidence, Scope, close, missing, permits
+from Rattle.laws.specs.Closure use Evidence, Scope, close, focus, missing, permits
 from Rattle.laws.specs.Cut use every, wires
 from Rattle.laws.specs.Logic use Bindings, covers, pull, pull-all, rename, same, weaken
 from Rattle.laws.specs.Match use Instance
@@ -41,7 +41,7 @@ known w lib ok scope g = (close w g scope lib.rules ok).evidence
 abbrev pub unmet : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Atom → Graph
 unmet w lib ok scope g a =
     let required = expected lib a in
-    elim required [ [] ↦ [] | x ∷ xs ↦ missing (known w lib ok scope g).known (x ∷ xs) ]
+    elim required [ [] ↦ [] | x ∷ xs ↦ missing (known w lib ok (focus scope (x ∷ xs)) g).known (x ∷ xs) ]
 
 abbrev pub lacks :
     (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Graph
@@ -58,7 +58,7 @@ dependencies w lib ok scope prefix [] = []
 dependencies w lib ok scope prefix (a ∷ g) =
     let used : List Instance = elim (expected lib a) [
       | [] ↦ []
-      | _ ∷ _ ↦ (known w lib ok scope prefix).used
+      | _ ∷ _ ↦ (known w lib ok (focus scope (expected lib a)) prefix).used
     ] in
     used ++ dependencies w lib ok scope (a ∷ prefix) g
 
@@ -74,10 +74,10 @@ ready w lib ok scope domain g =
 
 pub justify :
     (w : World) (lib : Library) (ok : Verified w lib.rules) (scope : Scope) (g : Graph) (a : Atom)
-    → covers (known w lib ok scope g).known (expected lib a) ≡ true
+    → covers (known w lib ok (focus scope (expected lib a)) g).known (expected lib a) ≡ true
     → (s : State) → All w s g
     → All w (pull (arguments 0 (inputs a)) s) (conditions lib a)
 justify w lib ok scope g a found s h =
-    let facts = known w lib ok scope g in
+    let facts = known w lib ok (focus scope (expected lib a)) g in
     pull-all w (arguments 0 (inputs a)) s (conditions lib a)
       (weaken w facts.known (expected lib a) found s (facts.proof s h))

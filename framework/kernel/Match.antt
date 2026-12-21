@@ -1,13 +1,13 @@
 from Prim.Native.Nat use suc, ℕ
-from Rattle.laws.specs.Index use Filter
+from Rattle.laws.specs.Index use Filter, column
 from Rattle.laws.specs.Logic use Bindings, read
 from Rattle.laws.specs.Model use
-    Arg, Atom, Domain, Entry, Graph, Nums, Pattern, choices, inferred, lit, member, openFrom, var
+    Arg, Atom, Domain, Entry, Graph, Nums, Pattern, choices, guided, inferred, lit, member, openFrom, var
 from native.Bool use eqb
 from std.Bool use Bool, cond, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev pub concatMap {ℓ} : {A B : Type ℓ} → (A → List B) → List A → List B
 concatMap f [] = []
@@ -65,16 +65,13 @@ fit p a m = elim (unify m.params (p.head ∷ p.args) (a.key ∷ a.args)) [
 ]
 
 abbrev pub indexed : Filter → Pattern → Atom → Match → Option Match
-indexed index p a m = elim p.head [
-  | var _ ↦ fit p a m
-  | lit key ↦ cond (index.accepts key a.key) (fit p a m) none
-]
+indexed index p a m = cond (index.accepts a.key (column p.head)) (fit p a m) none
 
 pub exact : (index : Filter) (p : Pattern) (a : Atom) (m : Match) → indexed index p a m ≡ fit p a m
 exact index p a m = by-head p.head refl
   where
     by-head : (tag : Arg) → p.head ≡ tag → indexed index p a m ≡ fit p a m
-    by-head (var i) h = grind_qf
+    by-head (var i) h = grind_qf (index.wildcard a.key)
     by-head (lit k) h = grind_qf (index.includes k)
 
 abbrev pub matches : Filter → Graph → List Pattern → Match → List Match
@@ -86,12 +83,14 @@ matches index g (p ∷ ps) m =
 abbrev pub fits : Domain → ℕ → Bool
 fits inferred _ = true
 fits (openFrom _) _ = true
+fits (guided _) _ = true
 fits (choices ns) n = member n ns
 
 abbrev pub candidates : Domain → Nums → Nums → Option ℕ → Nums
 candidates d hints active (some v) = cond (fits d v) [ v ] []
 candidates inferred hints active none = unique (hints ++ active)
 candidates (openFrom d) hints active none = unique (d ∷ hints)
+candidates (guided _) hints active none = unique hints
 candidates (choices ns) hints active none = ns
 
 abbrev pub product : List Domain → Bindings → Nums → Nums → ℕ → List Nums
@@ -116,6 +115,19 @@ extendLinks wires (v ∷ vs) bs = elim (read bs v) [
   | none ↦ concatMap (λ i. extendLinks wires vs ((v, i) ∷ bs)) wires
 ]
 
+abbrev pub domains : Graph → Bindings → Nums → ℕ → List Domain → List Domain
+domains g bs hints i [] = []
+domains g bs hints i (d ∷ ds) =
+    let actual : Domain = elim d [
+      | guided supply ↦ elim (read bs i) [
+        | some x ↦ choices [ x ]
+        | none ↦ choices (unique (supply (read bs) g ++ hints))
+      ]
+      | choices ns ↦ choices ns
+      | inferred ↦ inferred
+      | openFrom x ↦ openFrom x
+    ] in actual ∷ domains g bs hints (suc i) ds
+
 abbrev pub ground : Entry → Graph → Nums → Bindings → Match → List Instance
 ground e g hints extra m =
     let all = e.rule.before ++ e.rule.after ++ e.rule.needs in
@@ -123,7 +135,7 @@ ground e g hints extra m =
     let wires = unique (0 ∷ concatMap (λ a. a.ports) g) in
     let args = concatMap (λ a. a.args) g in
     let links = extendLinks wires ports (extra ++ m.links) in
-    let params = product e.rule.params m.params hints args 0 in
+    let params = product (domains g m.params hints 0 e.rule.params) m.params hints args 0 in
     concatMap (λ bs. map (λ p. record { id = e.id; p = p; bs = bs }) params) links
 
 abbrev pub locked : Bindings → Match
@@ -134,6 +146,27 @@ offers index e g hints next locks =
     concatMap (ground e g hints (allocate e.rule.fresh next))
       (matches index g e.rule.before (locked locks))
 
-abbrev pub instances : Filter → Entry → Graph → Nums → List Instance
-instances index e g hints =
-    concatMap (ground e g hints []) (matches index g (e.rule.after ++ e.rule.needs) empty)
+abbrev pub instances : Filter → Entry → Graph → Graph → Nums → List Instance
+instances index e g goals hints =
+    concatMap (ground e (g ++ goals) hints []) (matches index g (e.rule.after ++ e.rule.needs) empty)
+
+pub independent : (l r : Filter) (g : Graph) (ps : List Pattern) (m : Match) →
+    matches l g ps m ≡ matches r g ps m
+independent l r g [] m = refl
+independent l r g (p ∷ ps) m =
+    let rest : matches l g ps ≡ matches r g ps = λ i a. independent l r g ps a i in
+    let at : (a : Atom) → indexed l p a m ≡ indexed r p a m = λ a.
+      exact l p a m ∙ sym (exact r p a m) in
+    λ i. concatMap (λ a. elim (at a i) [ none ↦ [] | some next ↦ rest i next ]) g
+
+pub sameOffers : (l r : Filter) (e : Entry) (g : Graph) (hints : Nums) (n : ℕ) (locks : Bindings) →
+    offers l e g hints n locks ≡ offers r e g hints n locks
+sameOffers l r e g hints n locks =
+    ap (concatMap (ground e g hints (allocate e.rule.fresh n)))
+      (independent l r g e.rule.before (locked locks))
+
+pub sameInstances : (l r : Filter) (e : Entry) (g goals : Graph) (hints : Nums) →
+    instances l e g goals hints ≡ instances r e g goals hints
+sameInstances l r e g goals hints =
+    ap (concatMap (ground e (g ++ goals) hints []))
+      (independent l r g (e.rule.after ++ e.rule.needs) empty)

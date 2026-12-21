@@ -12,6 +12,12 @@ test("two independent parameter families overlap without erasing the old one", (
   const input = JSON.parse(text("examples/families/open.json"));
   const query = engine.query(input);
   assert.equal(query.finite, false);
+  const dynamic = engine.plan({
+    nodes: [["Tag", ["18446744073709551614"], [1, 0]]],
+    steps: [{ rule: "Half" }],
+  });
+  assert.deepEqual(dynamic.steps[0].params, ["18446744073709551614", "9223372036854775807"]);
+  assert.throws(() => engine.plan({ nodes: [["Tag", [5], [1, 0]]], steps: [{ rule: "Half" }] }), /No runnable/);
   const paths = query.alternatives[0].options.filter((o) => o.selectable);
   assert.deepEqual(new Set(paths.map((p) => p.rule)), new Set(["Scale", "Offset", "Half"]));
   const odd = engine.query({ nodes: [["Tag", [5], [1, 0]]], hints: [1, 2, 3, 5] });

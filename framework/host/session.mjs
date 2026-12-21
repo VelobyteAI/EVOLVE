@@ -65,7 +65,7 @@ export function question(work, input, grants, table) {
     "Question",
     `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Closure use close
+from Rattle.laws.specs.Closure use close, focus
 from Rattle.laws.specs.Logic use Consequence
 from Rattle.laws.specs.Model use atom, Graph
 from Rattle.laws.specs.Report use Data, deductions
@@ -76,10 +76,10 @@ abbrev pub assumptions : Graph
 assumptions = ${graph(assumptions)}
 
 abbrev pub conclusions : Graph
-conclusions = (close world assumptions searchFor.scope library.rules checked).evidence.known
+conclusions = (close world assumptions (focus searchFor.scope intent.goals) library.rules checked).evidence.known
 
 pub derive : Consequence world assumptions conclusions
-derive = (close world assumptions searchFor.scope library.rules checked).evidence.proof
+derive = (close world assumptions (focus searchFor.scope intent.goals) library.rules checked).evidence.proof
 
 abbrev pub answer : Data
 answer = deductions world searchFor assumptions intent.goals
@@ -204,7 +204,7 @@ searchFor = record {
     permitsRun = ${boundary ? "Boundary.permits" : "λ _. true"};
     callerProof = ${input.interface === "component"};
     visible = ${nums([0, output, ...observe])};
-    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work, hints))}; grants = ${nums(grants)} }
+    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = [] }
 }
 
 abbrev pub request : Intent
