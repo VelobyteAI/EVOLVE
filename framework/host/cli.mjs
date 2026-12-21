@@ -42,6 +42,11 @@ function main() {
     if (command === "build") return print(record);
     const job = spawnSync(engine.authorize(record), [], {stdio:"inherit",env:{}});
     if (job.error) throw job.error;
+    if (job.status === 2) {
+        console.error("Input does not satisfy the caller's declared requirements.");
+        process.exitCode = 2;
+        return;
+    }
     requireThat(job.status === 0, "Execution failed: " + (job.signal || job.status));
 }
 try {

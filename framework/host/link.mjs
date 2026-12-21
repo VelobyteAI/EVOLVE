@@ -7,7 +7,7 @@ function hypothesis([name,args,ports]) {
     return `world ${id(name)} ${nums(args)} ${list(ports.map(w => "v" + w))}`;
 }
 
-const conjunction = xs => xs.reduceRight((tail,x) => "(" + x + ", " + tail + ")", "tt");
+const conjunction = xs => xs.reduceRight((tail,x) => "(" + x + ", " + tail + ")", "accepted");
 const stateOf = rows => rows.reduce((s,[,,[w]]) => `write ${w} v${w} (${s})`, "start v0");
 
 function applyEvidence(row, prefix) {
@@ -15,10 +15,11 @@ function applyEvidence(row, prefix) {
     const values = ["v0", ...prefix.map(([,,[w]]) => "v" + w)];
     const proofs = prefix.map((_,i) => "p"+i);
     return `pub provide${wire} : (${values.join(" ")} : Value) →
+    Accepts v0 →
     ${prefix.map(a => hypothesis(a)+" →").join("\n    ")}
     All world (local ${list(inputs.map(w=>"v"+w))}) (Pre${name}.needs ${nums(args)})
-provide${wire} ${values.join(" ")} ${proofs.join(" ")} =
-    justify world library checked searchFor.scope ${graph(prefix.toReversed())}
+provide${wire} ${values.join(" ")} accepted ${proofs.join(" ")} =
+    justify world library checked searchFor.scope (${graph(prefix.toReversed())} ++ searchFor.domain)
         (${atom(row)}) refl (${stateOf(prefix)}) ${conjunction(proofs.toReversed())}`;
 }
 
@@ -37,12 +38,20 @@ from Rattle.entry.specs.Session use searchFor, intent
 from Rattle.entry.specs.Release use Delivers, deliver, start, write, selected, extract
 from Rattle.entry.specs.Logic use weaken
 from std.Path use refl, ◌≡◌
-from std.List use [], ◌∷◌
+from std.List use [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+
+abbrev pub Accepts : Value → Type 0
+Accepts input = All world (start input) searchFor.domain
 
 ${schedule.map((a,i)=>guarded.has(a[0])?applyEvidence(a,schedule.slice(0,i)):"").join("\n")}
 
+abbrev pub Delivered : Value → Value → Type 0
+Delivered = Delivers world searchFor intent
+
 abbrev pub Processed : Value → Value → ℕ → Type 0
-Processed input result code = (code ≡ 0) × Delivers world searchFor intent input result
+Processed input result code = ((code ≡ 0) × Delivers world searchFor intent input result)
+    ⊎ ((code ≡ 2) × (result ≡ []) × ¬ Accepts input)
 
 abbrev scheduled : Graph
 scheduled = ${graph(schedule)}
@@ -51,11 +60,13 @@ pub exactSchedule : scheduled ≡ schedule (extract (selected world searchFor in
 exactSchedule = refl
 
 pub certify : (${names.join(" ")} : Value) →
+    Accepts v0 →
     ${clauses.map(clause => clause + " →").join("\n    ")}
     Delivers world searchFor intent v0 v${output}
-certify ${names.join(" ")} ${proofs.join(" ")} =
+certify ${names.join(" ")} accepted ${proofs.join(" ")} =
     let s : State = ${state} in
-    let actual = weaken world scheduled (extract (selected world searchFor intent) refl).graph
+    let actual = weaken world (scheduled ++ searchFor.domain)
+        ((extract (selected world searchFor intent) refl).graph ++ searchFor.domain)
         refl s ${conjunction(proofs)} in
     deliver world searchFor intent refl refl refl refl v0 v${output} (s, actual, refl, refl)`;
 }
@@ -88,12 +99,39 @@ fn wire_${out}(${sig}) -> Vec<u8>
 }`;
 }
 
+function decision(name) {
+    return `mod test_${name};
+ghost { from Rattle.entry.specs.Op${name} use accepts as valid_${name}, law as property_${name} };
+
+#[total]
+fn decide_${name}(args: &[u64], input: &Vec<u8>) -> bool
+    requires { valid_${name} args.now ≡ true }
+    ensures { (result ≡ true) ↔ property_${name} args.now [ input.now ] }
+{
+    test_${name}::accept(args, input)
+}`;
+}
+
+function boundary(domain) {
+    const checks=domain.map(([name,args])=>`    if !decide_${name}(&[${args.join(", ")}], &input) {
+        return (Vec::new(), 2);
+    }`);
+    return `#[total]
+fn process(input: Vec<u8>) -> (Vec<u8>, u8)
+    ensures { Processed input result.0 result.1 }
+{
+${checks.join("\n")}
+    (assemble(input), 0)
+}`;
+}
+
 function assemble(schedule, output) {
     const steps = schedule.map(([,,[out,...ins]]) =>
         `    let v${out} = wire_${out}(${ins.map(i => "&v"+i).join(", ")});`);
     return `#[total]
 fn assemble(v0: Vec<u8>) -> Vec<u8>
-    ensures { Processed v0 result 0 }
+    requires { Accepts v0 }
+    ensures { Delivered v0 result }
 {
 ${steps.join("\n")}
     v${output}
@@ -106,18 +144,18 @@ function proofs(schedule, guarded) {
     const requirements = schedule.map(([name,,[wire]], i) => {
         if (!guarded.has(name)) return "";
         const goal = `assemble-wire_${wire}-v${wire}-requires`;
-        const args = [...values.slice(0,i+1),...laws.slice(0,i)].join(" ");
+        const args = [...values.slice(0,i+1),"known.requires",...laws.slice(0,i)].join(" ");
         return `pub ${goal} : needs.${goal}-goal
 ${goal} known = Run.provide${wire} ${args}`;
     });
     return `${requirements.join("\n")}
 pub assemble-returns : needs.assemble-returns-goal
-assemble-returns known = (refl, Run.certify ${[...values, ...laws].join(" ")})`;
+assemble-returns known = Run.certify ${[...values,"known.requires", ...laws].join(" ")}`;
 }
 
 export function link(work, dest, plan, output) {
     const {schedule} = plan;
-    const {files, executable} = work.library;
+    const {files, executable, validators} = work.library;
     const guarded = new Set(executable.filter(n=>files[n].requires));
     work.module("Run", certificate(schedule, output, guarded));
     const entry = join(dest, "entry");
@@ -125,7 +163,9 @@ export function link(work, dest, plan, output) {
     mkdirSync(join(entry, "proofs"));
     cpSync(work.specs, join(entry, "specs"), {recursive:true});
     for (const n of executable) save(join(entry, "src/native_" + n + ".rt"), files[n].body);
+    for (const n of validators) save(join(entry, "src/test_" + n + ".rt"), files[n].accept);
     save(join(entry, "src/main.rt"), [text("framework/toolchain/main.rt"),
+        ...validators.map(decision),boundary(work.domain),
         ...executable.map(n=>wrapper(n,guarded.has(n))), ...schedule.map(a=>call(a,guarded.has(a[0]))), assemble(schedule,output)].join("\n\n") + "\n");
     const modules = (names, kind, prefix) => {
         const base = join(entry, "proofs", prefix);
@@ -134,9 +174,9 @@ export function link(work, dest, plan, output) {
         return names.map(n => "pub mod Native" + n + "\n").join("") +
             names.map(n => "pub from Native" + n + " use *\n").join("");
     };
-    const imports = modules(executable.filter(n => files[n].proofs), "proofs", "");
+    const imports = modules(work.library.names.filter(n => files[n].proofs), "proofs", "");
     save(join(entry, "proofs/Lib.antt"), imports + text("framework/toolchain/Entry.antt") + "\n" + proofs(schedule,guarded) + "\n");
-    const invariants = modules(executable.filter(n => files[n].invariants), "invariants", "Invariants");
+    const invariants = modules(work.library.names.filter(n => files[n].invariants), "invariants", "Invariants");
     if (invariants) save(join(entry, "proofs/Invariants.antt"), invariants);
 }
 

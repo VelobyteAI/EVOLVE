@@ -15,10 +15,11 @@ function fields(obj, allowed) {
 }
 
 export function session(work, input, grants, where = "", table) {
-    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth"]);
+    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires"]);
     const {operations,rules} = work.library;
     const {nodes,output=1,observe=[],steps=[],ask={},goals=[],hints=[],rounds=16,depth=4} = input;
-    for (const row of [...nodes,...goals]) {
+    const domain=(input.requires ?? []).map(([name,args])=>[name,args,[0]]);
+    for (const row of [...nodes,...goals,...domain]) {
         requireThat(Array.isArray(row) && row.length === 3 && operations.includes(row[0]), "Unknown atom " + row[0]);
     }
     function request(r) {
@@ -29,6 +30,7 @@ export function session(work, input, grants, where = "", table) {
             within = ${nums(r.within ?? [])}; locks = ${bindings(r.lock)}; bindings = ${bindings(r.bind)} }`;
     }
     if (where) work.module("Restriction", where);
+    work.domain=domain;
     const index = table
         ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
         : "Index.all";
@@ -47,6 +49,7 @@ abbrev pub searchFor : Search world
 searchFor = record {
     lib = library; checked = checked;
     root = ${graph(nodes)};
+    domain = ${graph(domain)};
     visible = ${nums([0,output,...observe])};
     scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(hints)}; grants = ${nums(grants)} }
 }

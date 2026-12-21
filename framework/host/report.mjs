@@ -38,8 +38,10 @@ const plan = ([steps, nodes, runnable, pending, rights, unmet]) =>
     ({steps: steps.map(step), nodes, runnable, pending, rights, unmet});
 
 export function describe(work) {
-    const [valid, finite, alternatives] = read(work, "Session", "page");
-    return {valid, finite, alternatives: alternatives.map(([path, known, saturated, evidence, options, goals]) =>
+    const [valid, finite, alternatives, failed] = read(work, "Session", "page");
+    const blocked = failed.map(([prefix, restriction, options]) =>
+        ({prefix:plan(prefix), restriction, options:options.map(option)}));
+    return {valid, finite, blocked, alternatives: alternatives.map(([path, known, saturated, evidence, options, goals]) =>
         ({...plan(path), known, saturated, evidence: evidence.map(use), options: options.map(option),
           goals: goals.map(goal)}))};
 }
@@ -53,7 +55,7 @@ export function choose(work) {
 export function catalog(work) {
     const [operations, rules] = read(work, "Session", "inventory");
     return {
-        operations: operations.map(([key, arity, executable, rights]) => ({key, id:id(key), arity, executable, rights})),
+        operations: operations.map(([key, arity, executable, rights, decidable]) => ({key, id:id(key), arity, executable, rights, decidable})),
         rules: rules.map(([id, parameters, before, after, needs, hide, fresh, rights]) =>
             ({id, parameters: parameters.map(([d]) => d === undefined ? {inferred:true} :
                 Array.isArray(d) ? {choices:d} : {open:true, default:d}), before, after, needs, hide, fresh, rights}))

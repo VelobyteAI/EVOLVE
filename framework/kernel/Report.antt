@@ -1,5 +1,8 @@
 from Prim.Native.Nat use ℕ
 from Rattle.entry.specs.Closure use Reason, close, explain
+from Rattle.entry.specs.Input use schedule
+from Rattle.entry.specs.Select use Request, initial, advance
+from std.Bool use true, false
 from Rattle.entry.specs.Cut use every
 from Rattle.entry.specs.Input use blocked
 from Rattle.entry.specs.Logic use has
@@ -9,7 +12,7 @@ from Rattle.entry.specs.Model use
     lit, openFrom, var
 from Rattle.entry.specs.Network use order, required, runnable, valid
 from Rattle.entry.specs.Release use Intent, family, present, selected
-from Rattle.entry.specs.Select use Opportunity, Plan, Search, Step, complete, discover
+from Rattle.entry.specs.Select use Opportunity, Plan, Search, Step, admissible, complete, discover
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, cond, not
@@ -58,7 +61,7 @@ rule e = array [ k e.id, array (map domain e.rule.params), array (map template e
     nums e.rule.fresh, nums e.rule.rights ]
 
 abbrev pub op : Operation → Data
-op a = array [ k a.key, n a.arity, b a.executable, nums a.rights ]
+op a = array [ k a.key, n a.arity, b a.executable, nums a.rights, b a.decidable ]
 
 abbrev pub catalog : Library → Data
 catalog lib = array [ array (map op lib.operations), array (map rule lib.rules) ]
@@ -78,7 +81,7 @@ plan w q p = array [ array (map step p.steps), graph p.graph, b (complete w q p)
     nums (unique (
         concatMap (required q.lib) p.graph
         ++ concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)),
-    graph (blocked w q.lib q.checked q.scope p.graph) ]
+    graph (blocked w q.lib q.checked q.scope q.domain p.graph) ]
 
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
 option w q o = array [ step o.step, graph o.produced, graph o.need, graph o.absent, b o.guard,
@@ -94,20 +97,30 @@ why w q known a =
 
 abbrev pub describe : (w : World) (q : Search w) → Intent → Plan w q → Data
 describe w q i p =
-    let c = close w p.graph q.scope q.lib.rules q.checked in
+    let c = close w (p.graph ++ q.domain) q.scope q.lib.rules q.checked in
     let options = discover w q p i.ask in
     array [ plan w q p, graph c.evidence.known, b c.stable, array (map instance c.evidence.used),
       array (map (option w q) options), array (map (why w q c.evidence.known) i.goals) ]
 
+abbrev pub failures : (w : World) (q : Search w) → Intent → List Request → Plan w q → List Data
+failures w q i [] p =
+    cond (i.accepts (map (λ s. s.choice.p) p.steps)) []
+        [ array [ plan w q p, b true, array [] ] ]
+failures w q i (req ∷ rest) p =
+    let choices = discover w q p req in
+    elim (advance w q p req) [
+        [] ↦ [ array [ plan w q p, b false, array (map (option w q) choices) ] ]
+      | x ∷ xs ↦ concatMap (failures w q i rest) (x ∷ xs)
+    ]
+
 abbrev pub query : (w : World) (q : Search w) → Intent → Data
-query w q i = array [ b (valid q.lib q.visible q.root),
+query w q i = array [ b (admissible w q),
     b (every (λ e. every finite e.rule.params) q.lib.rules),
-    array (map (describe w q i) (family w q i)) ]
+    array (map (describe w q i) (family w q i)),
+    array (cond (admissible w q) (failures w q i i.actions (initial w q)) []) ]
 
 abbrev pub choose : (w : World) (q : Search w) → Intent → Data
 choose w q i = elim (selected w q i) [
   | none ↦ array []
-  | some p ↦
-      array [ plan w q p,
-        graph (elim (order (length p.graph) [ 0 ] p.graph) [ none ↦ [] | some g ↦ g ]) ]
+  | some p ↦ array [ plan w q p, graph (schedule p.graph) ]
 ]

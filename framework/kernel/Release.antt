@@ -4,7 +4,7 @@ from Rattle.entry.specs.Model use All, Graph, Nums, State, Value, World, member
 from Rattle.entry.specs.Select use Plan, Request, Search, combinations, complete, realize
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, false≢true, true
-from std.List use List, [], map, ◌∷◌
+from std.List use List, [], map, ◌∷◌, ◌++◌
 from std.Option use Option, none, some
 from std.Path use ◌∙◌, ◌≡◌
 
@@ -46,8 +46,8 @@ abbrev pub Delivers : (w : World) (q : Search w) → Intent → Value → Value 
 Delivers w q intent input result =
     (ok : present (selected w q intent) ≡ true) × (complete w q (extract (selected w q intent) ok)
       ≡ true)
-    × Observes w (extract (selected w q intent) ok).graph intent.outputWire input result
-    × Observes w q.root intent.outputWire input result
+    × Observes w ((extract (selected w q intent) ok).graph ++ q.domain) intent.outputWire input result
+    × Observes w (q.root ++ q.domain) intent.outputWire input result
 
 pub deliver :
     (w : World) (q : Search w) (intent : Intent) (ok : present (selected w q intent) ≡ true)
@@ -55,7 +55,7 @@ pub deliver :
     → member 0 q.visible ≡ true
     → member intent.outputWire q.visible ≡ true
     → (input result : Value)
-    → Observes w (extract (selected w q intent) ok).graph intent.outputWire input result
+    → Observes w ((extract (selected w q intent) ok).graph ++ q.domain) intent.outputWire input result
     → Delivers w q intent input result
 deliver w q intent ok ready pin pout input result actual =
     let plan = extract (selected w q intent) ok in

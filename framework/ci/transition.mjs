@@ -38,7 +38,7 @@ export function route(repo, base, head) {
     const additions = [...next].filter(([path]) => !old.has(path));
     if (!additions.length) return human("No addition");
     const folders = new Set([...old.keys()].map(p => p.split("/").slice(0,2).join("/")));
-    const pathRule = /^library\/[A-Z][A-Za-z0-9]{0,47}\/(?:operation\.antt|property\.antt|rule\.antt|proof\.antt|gain\.antt|body\.rt|proofs\.antt|invariants\.antt|requires\.antt|speed\.json)$/;
+    const pathRule = /^library\/[A-Z][A-Za-z0-9]{0,47}\/(?:operation\.antt|property\.antt|rule\.antt|proof\.antt|gain\.antt|body\.rt|accept\.rt|proofs\.antt|invariants\.antt|requires\.antt|speed\.json)$/;
     for (const [path, file] of additions) {
         if (!pathRule.test(path) || file.mode !== "100644" || file.type !== "blob" ||
             folders.has(path.split("/").slice(0,2).join("/"))) return human("Outside the additive library");

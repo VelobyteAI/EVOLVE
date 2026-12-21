@@ -34,7 +34,7 @@ export function pack(engine, record, extra, where, dest) {
             const out=join(stage,"library",name);
             mkdirSync(out,{recursive:true});
             for (const [part,source] of Object.entries(files)) {
-                save(join(out,part+(part==="body"?".rt":part==="speed"?".json":".antt")),source);
+                save(join(out,part+(["body","accept"].includes(part)?".rt":part==="speed"?".json":".antt")),source);
             }
         }
         cpSync(record.path,join(stage,"result"),{recursive:true});

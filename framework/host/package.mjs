@@ -39,7 +39,7 @@ export function collect(roots) {
             const files = {};
             for (const leaf of readdirSync(dir).sort()) {
                 const path = join(dir, leaf);
-                requireThat(/^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt|speed\.json)$/.test(leaf),
+                requireThat(/^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|accept\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt|speed\.json)$/.test(leaf),
                     "Unknown package file " + path);
                 regular(path);
                 const src = text(path);
@@ -50,9 +50,10 @@ export function collect(roots) {
             requireThat(files.operation || files.property || files.rule, name + " needs an operation, property or rule");
             requireThat(!files.operation || !files.property, name + " has two meanings");
             requireThat(!!files.rule === !!files.proof, name + " needs both rule and proof");
-            requireThat(!files.body || files.operation, name + " has no law");
+            requireThat(!(files.body || files.accept) || files.operation, name + " has no law");
             requireThat(!files.speed || files.body && files.rule, "Measured contributions need a body and a rule");
-            requireThat(files.body || !(files.proofs || files.invariants || files.requires), name + " has no body");
+            requireThat(files.body || !files.requires, name + " needs a body to require input guarantees");
+            requireThat(files.body || files.accept || !(files.proofs || files.invariants), name + " has no code");
             if (contributions.has(name)) {
                 requireThat(JSON.stringify(contributions.get(name)) === JSON.stringify(files), "Conflicting package " + name);
             }
@@ -65,6 +66,7 @@ export function collect(roots) {
         operations: names.filter(n => contributions.get(n).operation || contributions.get(n).property),
         rules: names.filter(n => contributions.get(n).rule),
         executable: names.filter(n => contributions.get(n).body),
+        validators: names.filter(n => contributions.get(n).accept),
     };
 }
 
@@ -99,7 +101,7 @@ export function workspace(parent, library) {
     const ops = operations.map(n => `record {
         key = ${id(n)}; arity = Op${n}.arity; accepts = Op${n}.accepts;
         requires = ${files[n].requires ? "Pre"+n+".needs" : "λ _. []"};
-        executable = ${!!files[n].body}; rights = Op${n}.rights
+        executable = ${!!files[n].body}; decidable = ${!!files[n].accept}; rights = Op${n}.rights
     }`);
     const modules = ns => ns.map(n => `use Rattle.entry.specs.${n} as ${n}`).join("\n");
     module("Catalog", `from Rattle.entry.specs.Model use World, Library, member

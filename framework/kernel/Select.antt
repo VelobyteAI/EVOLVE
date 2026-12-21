@@ -2,7 +2,7 @@ from std.Bool use false
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.entry.specs.Closure use Scope, close, decide, missing, permits
 from Rattle.entry.specs.Cut use Legal, cut, every
-from Rattle.entry.specs.Input use ready
+from Rattle.entry.specs.Input use ready, checkable
 from Rattle.entry.specs.Logic use Bindings, identity, read, rows, same, transitive
 from Rattle.entry.specs.Match use Instance, concatMap, keep, offers, singleton
 from Rattle.entry.specs.Model use
@@ -20,6 +20,7 @@ pub record Search (w : World) : Type 0 where
   pub scope : Scope
   pub visible : Nums
   pub root : Graph
+  pub domain : Graph
 
 pub record Step : Type 0 where
   pub choice : Instance
@@ -30,14 +31,14 @@ pub record Plan (w : World) (q : Search w) : Type 0 where
   pub graph : Graph
   pub steps : List Step
   pub next : ℕ
-  pub preserves : Refines w q.visible q.root graph
+  pub preserves : Refines w q.visible (q.root ++ q.domain) (graph ++ q.domain)
 
 abbrev pub initial : (w : World) (q : Search w) → Plan w q
 initial w q = record {
   graph = q.root;
   steps = [];
   next = largest q.root;
-  preserves = identity w q.visible q.root;
+  preserves = identity w q.visible (q.root ++ q.domain);
 }
 
 pub record Opportunity (w : World) (q : Search w) : Type 0 where
@@ -58,13 +59,15 @@ abbrev pub inspect : (w : World) (q : Search w) (src : Plan w q) (e : Entry)
     → Opportunity w q
 inspect w q src e sound u =
     let dst = splice src.graph e.rule u in
-    let facts = close w dst q.scope q.lib.rules q.checked in
+    let prior = src.graph ++ q.domain in
+    let target = dst ++ q.domain in
+    let facts = close w target q.scope q.lib.rules q.checked in
     let ev = facts.evidence in
     let granted = permits q.scope e.rule.rights in
     let need = rows u.bs u.p e.rule.needs in
     let step : Step = record { choice = u; sites = endpoints e.rule u; support = ev.used } in
     let connected = valid q.lib q.visible dst in
-    let legal = Legal q.visible src.graph dst ev.known e.rule u.p u.bs in
+    let legal = Legal q.visible prior target ev.known e.rule u.p u.bs in
     let selection : Option (Plan w q) =
       cond (connected && granted)
         (elim (decide legal) [
@@ -74,8 +77,8 @@ inspect w q src e sound u =
             steps = src.steps ++ [ step ];
             next = src.next + length e.rule.fresh;
             preserves =
-                transitive w q.visible q.root src.graph dst src.preserves
-                  (cut w q.visible src.graph dst ev.known e.rule u.p u.bs sound ev.proof ok);
+                transitive w q.visible (q.root ++ q.domain) prior target src.preserves
+                  (cut w q.visible prior target ev.known e.rule u.p u.bs sound ev.proof ok);
           }
         ])
         none in
@@ -87,7 +90,7 @@ inspect w q src e sound u =
       guard = e.rule.guard u.p;
       connected = connected;
       granted = granted;
-      runnableNow = granted && connected && legal && ready w q.lib q.checked q.scope dst;
+      runnableNow = granted && connected && legal && ready w q.lib q.checked q.scope q.domain dst;
       saturated = facts.stable;
       selected = selection;
     }
@@ -135,12 +138,15 @@ abbrev pub replay : (w : World) (q : Search w) → List Request → Plan w q →
 replay w q [] src = [ src ]
 replay w q (req ∷ rest) src = concatMap (replay w q rest) (advance w q src req)
 
+abbrev pub admissible : (w : World) (q : Search w) → Bool
+admissible w q = valid q.lib q.visible q.root && every (checkable q.lib q.scope) q.domain
+
 abbrev pub combinations : (w : World) (q : Search w) → List Request → List (Plan w q)
 combinations w q requests =
-    cond (valid q.lib q.visible q.root) (replay w q requests (initial w q)) []
+    cond (admissible w q) (replay w q requests (initial w q)) []
 
 abbrev pub complete : (w : World) (q : Search w) → Plan w q → Bool
-complete w q plan = ready w q.lib q.checked q.scope plan.graph
+complete w q plan = ready w q.lib q.checked q.scope q.domain plan.graph
 
 abbrev pub realize : (w : World) (q : Search w) → ℕ → Plan w q → List (Plan w q)
 realize w q zero src = cond (complete w q src) [ src ] []

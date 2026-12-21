@@ -4,7 +4,7 @@ from Rattle.entry.specs.Model use Library, Operation, World, Nums
 from Rattle.entry.specs.Network use symbol
 from native.Bool use eqb, ltb, leb
 from native.List use get_or, length
-from std.Bool use Bool, true, cond, ◌&&◌
+from std.Bool use Bool, true, false, cond, ◌&&◌
 from std.List use [], ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
@@ -30,7 +30,12 @@ median ns = get_or (sort ns) (length ns / 2) 0
 abbrev pub valid : ℕ → Nums → Bool
 valid count ns = eqb (length ns) count && every (ltb 0) ns
 
+abbrev pub paired : Nums → Nums → Bool
+paired [] [] = true
+paired (x ∷ xs) (y ∷ ys) = ltb y x && paired xs ys
+paired _ _ = false
+
 abbrev pub improves : ℕ → ℕ → Nums → Nums → Bool
 improves count bps old new =
-    leb 3 count && ltb bps 10000 && valid count old && valid count new &&
+    leb 3 count && ltb bps 10000 && valid count old && valid count new && paired old new &&
     ltb (median new) (median old) && leb (10000 * median new) ((10000 - bps) * median old)

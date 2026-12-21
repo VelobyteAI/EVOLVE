@@ -1,15 +1,19 @@
 from Prim.Native.Nat use suc, ℕ
-from Rattle.entry.specs.Closure use Evidence, Scope, close, missing
+from Rattle.entry.specs.Closure use Evidence, Scope, close, missing, permits
 from Rattle.entry.specs.Cut use every, wires
-from Rattle.entry.specs.Logic use Bindings, covers, pull, pull-all, rename, weaken
+from Rattle.entry.specs.Logic use Bindings, covers, pull, pull-all, rename, same, weaken
 from Rattle.entry.specs.Model use All, Atom, Graph, Library, Nums, State, Value, Verified, World
-from Rattle.entry.specs.Network use inputs, order, runnable, symbol
+from Rattle.entry.specs.Network use inputs, order, runnable, symbol, wellFormed
 from native.Bool use eqb, ltb
 from native.List use get_or, length
-from std.Bool use Bool, true, ◌&&◌
+from std.Bool use Bool, true, false, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ◌≡◌
+
+abbrev pub checkable : Library → Scope → Atom → Bool
+checkable lib scope a = same a.ports [ 0 ] && wellFormed lib a &&
+    elim (symbol lib a.key) [ none ↦ false | some op ↦ op.decidable && permits scope op.rights ]
 
 abbrev pub arguments : ℕ → Nums → Bindings
 arguments i [] = []
@@ -45,14 +49,14 @@ lacks w lib ok scope prefix (a ∷ g) =
 abbrev pub schedule : Graph → Graph
 schedule g = elim (order (length g) [ 0 ] g) [ none ↦ [] | some sorted ↦ sorted ]
 
-abbrev pub blocked : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph
-blocked w lib ok scope g = lacks w lib ok scope [] (schedule g)
+abbrev pub blocked : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Graph
+blocked w lib ok scope domain g = lacks w lib ok scope domain (schedule g)
 
-abbrev pub ready : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Bool
-ready w lib ok scope g =
+abbrev pub ready : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Bool
+ready w lib ok scope domain g =
     every (runnable lib scope) g
     && every (validInputs lib) g
-    && eqb (length (blocked w lib ok scope g)) 0
+    && eqb (length (blocked w lib ok scope domain g)) 0
 
 pub justify :
     (w : World) (lib : Library) (ok : Verified w lib.rules) (scope : Scope) (g : Graph) (a : Atom)
