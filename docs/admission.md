@@ -10,9 +10,12 @@ what the machine does, and how another project can use the same workflow.
    then switch this repository to Graphide in its dashboard. The workflows ask for
    the runner label `graphide`. The runner needs Bubblewrap and unprivileged user
    namespaces.
-2. Protect `main`: require a pull request, require review from code owners, and
-   allow squash merges. [`CODEOWNERS`](../.github/CODEOWNERS) gives everything
-   an owner except `library/`, so only the machine lane merges without one.
+2. Protect `main`: require a pull request, require review from code owners with
+   no further approvals, and allow squash merges. [`CODEOWNERS`](../.github/CODEOWNERS)
+   gives everything an owner except `library/`, which is what lets the machine
+   merge a new package. It also means that GitHub does not hold a change to an
+   existing package for the owner: the machine never merges one, and a person
+   with write access can.
 3. Give the workflow token permission to write contents and pull requests.
 4. Optionally set the repository variable `EVOLVE_SDK_DIR` to a directory on the
    runner that holds the pinned toolchain. Without it each run downloads the
