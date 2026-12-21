@@ -30,8 +30,8 @@ export function read(work, file, name) {
 
 const use = ([rule, params, links]) => ({rule, params, links});
 const step = ([choice, at, evidence]) => ({...use(choice), at, evidence: evidence.map(use)});
-const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable]) =>
-    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable});
+const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable]) =>
+    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable});
 const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
 const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
 const plan = ([steps, nodes, runnable, pending, rights]) =>

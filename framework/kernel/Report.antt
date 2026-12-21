@@ -11,7 +11,9 @@ from Rattle.entry.specs.Release use Intent, family, present, selected
 from Rattle.entry.specs.Select use Opportunity, Plan, Search, Step, complete, discover
 from native.List use length
 from std.Bool use Bool, not
-from std.List use List, [], map, ◌∷◌
+from native.Bool use eqb
+from std.List use List, [], map, ◌∷◌, ◌++◌
+from std.Bool use cond
 from std.Option use none, some
 
 pub data Data : Type 0 where
@@ -67,14 +69,18 @@ instance u = array [ k u.id, nums u.p, array (map (λ pair. nums [ pair.0, pair.
 abbrev pub step : Step → Data
 step s = array [ instance s.choice, nums s.sites, array (map instance s.support) ]
 
+abbrev pub rights : Library → Instance → Nums
+rights lib u = concatMap (λ e. cond (eqb u.id e.id) e.rule.rights []) lib.rules
+
 abbrev pub plan : (w : World) (q : Search w) → Plan w q → Data
 plan w q p = array [ array (map step p.steps), graph p.graph, b (complete w q p),
     graph (keep (λ a. not (runnable q.lib q.scope a)) p.graph),
-    nums (unique (concatMap (required q.lib) p.graph)) ]
+    nums (unique (concatMap (required q.lib) p.graph ++
+        concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)) ]
 
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
 option w q o = array [ step o.step, graph o.produced, graph o.need, graph o.absent, b o.guard,
-    b o.connected, b o.granted, b o.saturated, b (present o.selected) ]
+    b o.connected, b o.granted, b o.saturated, b (present o.selected), b o.runnableNow ]
 
 abbrev pub reason : Reason → Data
 reason r = array [ instance r.instance, graph r.missing, b r.guarded, b r.granted ]

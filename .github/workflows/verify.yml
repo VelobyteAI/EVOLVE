@@ -1,0 +1,44 @@
+name: EVOLVE checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  framework:
+    runs-on: graphide
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: bash framework/ci/lint.sh
+      - run: node --test tests/control.test.mjs
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node framework/ci/preflight.mjs
+      - if: steps.scope.outputs.lane != 'library' && github.event.pull_request.head.repo.id == github.event.repository.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash framework/toolchain/setup.sh "$RUNNER_TEMP/tools"
+      - if: steps.scope.outputs.lane != 'library' && github.event.pull_request.head.repo.id == github.event.repository.id
+        run: |
+          source "$RUNNER_TEMP/tools/env"
+          export EVOLVE_HOME="$RUNNER_TEMP/verified"
+          bash tests/check.sh
+  report:
+    needs: framework
+    runs-on: graphide
+    timeout-minutes: 2
+    if: always()
+    steps:
+      - env:
+          RESULT: ${{ needs.framework.result }}
+        run: test "$RESULT" = success
