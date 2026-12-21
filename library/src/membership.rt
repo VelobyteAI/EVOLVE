@@ -1,0 +1,70 @@
+use std::vec::Vec;
+use crate::fact::eq_bytes;
+
+ghost { from std.Logic use ◌↔◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+
+#[derive(Clone)]
+pub struct ParsedSeal {
+    pub member: Vec<u8>,
+    pub param: Vec<u8>,
+}
+
+pub fn eq_key_list(a: &[Vec<u8>], b: &[Vec<u8>]) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ a b result. (result ≡ true) ↔ (a.now ≡ b.now))
+    }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if !eq_bytes(a[i].as_slice(), b[i].as_slice()) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn has_member(members: &[Vec<u8>], target: &[u8]) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ members target result. (result ≡ true) ↔ specs.Has target.now members.now)
+    }
+{
+    let mut i = 0;
+    while i < members.len() {
+        if eq_bytes(members[i].as_slice(), target) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn has_seal(seals: &[ParsedSeal], member: &[u8], param: &[u8]) -> bool
+    spec {
+        λ run. total (λ _ _ _ _. no_effects) (λ _ _ _ _. ⊤) run
+            (λ _ seals member param result.
+                (result ≡ true) ↔ specs.Has (record { member = member.now; param = param.now }) seals.now)
+    }
+{
+    let mut i = 0;
+    while i < seals.len() {
+        if eq_bytes(seals[i].member.as_slice(), member)
+            && eq_bytes(seals[i].param.as_slice(), param)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+impl Drop for ParsedSeal {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}

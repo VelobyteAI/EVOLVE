@@ -1,0 +1,147 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Insertion ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    insertion-admit_store-returns-else-decode_offer-goal,
+    insertion-admit_store-returns-then-not-eq_key_list-goal,
+    insertion-admit_store-returns-then-not-can_admit-goal,
+    insertion-admit_store-returns-goal
+from Rattle.cell.specs.AdmissionBody use
+    decode_offer,
+    decode_offer-eq-dec_offer,
+    admit_refuse_none,
+    admit_refuse_base,
+    admit_refuse_can_admit,
+    admit_accept_extend
+from Rattle.cell.specs.CodecBridge use dec_bytes-eq, dec_key_list-eq
+from Rattle.cell.specs.Model use Has, Key, Library, Octets
+from Rattle.cell.specs.Provider use dec_offer, can_admit as spec_can_admit
+from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow
+from RattleChecker.Goals.EachItem {0} use EachItem
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, true≢false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+dec_offer-of-slice : (xs : Key) →
+    EachItem ℕ (λ item. item < 2 ^ 8) xs →
+    length xs < U64_LIMIT →
+    decode_offer xs ≡ dec_offer xs
+dec_offer-of-slice xs items len_lt =
+    decode_offer-eq-dec_offer xs
+        (λ ys oct len. sym (dec_key_list-eq ys oct len))
+        (λ ys oct len. sym (dec_bytes-eq ys oct len))
+        (octets-of-each_item xs items) len_lt
+
+can_admit-at-members : {l1 l2 : Library} {k1 k2 : Key} {r b : Bool} →
+    l1 ≡ l2 → k1 ≡ k2 →
+    r ≡ spec_can_admit l1 k1 →
+    r ≡ b →
+    spec_can_admit l2 k2 ≡ b
+can_admit-at-members {l1 = l1} {k2 = k2} {b = b} l_eq k_eq ca_eq r_eq =
+    subst (λ m. spec_can_admit m k2 ≡ b) l_eq
+        (subst (λ k. spec_can_admit l1 k ≡ b) k_eq (sym ca_eq ∙ r_eq))
+
+pub insertion-admit_store-returns-else-decode_offer {𝓁} :
+    insertion-admit_store-returns-else-decode_offer-goal {𝓁}
+insertion-admit_store-returns-else-decode_offer known =
+    let dec_r : decode_offer known.args.contribution.now ≡ none =
+        known.decode_offer-offer.ensures.decode_none.0 known.in-None.is in
+    let dec_p : dec_offer known.args.contribution.now ≡ none =
+        sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
+            (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
+        ∙ dec_r in
+    admit_refuse_none known.args.l.members known.args.contribution.now dec_p
+
+pub insertion-admit_store-returns-then-not-eq_key_list {𝓁} :
+    insertion-admit_store-returns-then-not-eq_key_list-goal {𝓁}
+insertion-admit_store-returns-then-not-eq_key_list known =
+    let off = known.in-Some.field-0 in
+    let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some.is in
+    let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
+            (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
+        ∙ dec_r in
+    let neq : off.base ≡ known.args.l.members → ⊥ = λ eq.
+        let eq_slices : known.as_slice.result.now ≡ known.as_slice-2.result.now =
+            known.as_slice.ensures.value ∙ eq ∙ sym known.as_slice-2.ensures.value in
+        true≢false (sym (known.eq_key_list.ensures.value.1 eq_slices) ∙ known.if-not-eq_key_list.is) in
+    admit_refuse_base known.args.l.members known.args.contribution.now off.base off.member dec_p neq
+
+pub insertion-admit_store-returns-then-not-can_admit {𝓁} :
+    insertion-admit_store-returns-then-not-can_admit-goal {𝓁}
+insertion-admit_store-returns-then-not-can_admit known =
+    let off = known.in-Some.field-0 in
+    let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some.is in
+    let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
+            (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
+        ∙ dec_r in
+    let base_eq : off.base ≡ known.args.l.members =
+        sym known.as_slice.ensures.value
+        ∙ known.eq_key_list.ensures.value.0 known.if-not-eq_key_list.is
+        ∙ known.as_slice-2.ensures.value in
+    let ca_false : spec_can_admit known.args.l.members off.member ≡ false =
+        can_admit-at-members known.as_slice-3.ensures.value known.as_slice-4.ensures.value
+            known.can_admit.ensures.value known.if-not-can_admit.is in
+    admit_refuse_can_admit known.args.l.members known.args.contribution.now off.base off.member
+        dec_p base_eq ca_false
+
+pub insertion-admit_store-returns {𝓁} :
+    insertion-admit_store-returns-goal {𝓁}
+insertion-admit_store-returns known =
+    let off = known.in-Some.field-0 in
+    let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some.is in
+    let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
+            (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
+        ∙ dec_r in
+    let base_eq : off.base ≡ known.args.l.members =
+        sym known.as_slice.ensures.value
+        ∙ known.eq_key_list.ensures.value.0 known.if-not-eq_key_list.is
+        ∙ known.as_slice-2.ensures.value in
+    let ca_true : spec_can_admit known.args.l.members off.member ≡ true =
+        can_admit-at-members known.as_slice-3.ensures.value known.as_slice-4.ensures.value
+            known.can_admit.ensures.value known.if-not-can_admit.is in
+    let ext = known.extend_snapshot-next_members.ensures.value in
+    let ext_iff =
+        subst (λ b. (known.extend_snapshot-next_members.result.1 ≡ true) ↔
+                    ((b ≡ known.args.l.members) × (Has off.member known.args.l.members → ⊥)))
+            known.as_slice-5.ensures.value ext.0 in
+    (admit_accept_extend known.args.l.members known.args.contribution.now off.base off.member
+        known.extend_snapshot-next_members.result.0 known.extend_snapshot-next_members.result.1
+        dec_p base_eq ca_true ext_iff ext.1 ext.2).2

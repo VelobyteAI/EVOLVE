@@ -1,0 +1,112 @@
+use std::vec::Vec;
+use crate::fact::ParsedFact;
+use crate::membership::ParsedSeal;
+use crate::evidence::{decode_fact, decode_seal_entry};
+use crate::unsigned::decode_varint;
+
+ghost { from std.List use map };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Provider use EnvData, dec_env as spec_dec_env };
+
+pub const MAGIC_ENVIRONMENT: u8 = 0x45;
+pub use crate::validation::MAX_START;
+#[derive(Clone, Drop)]
+pub struct ParsedEnv {
+    pub max_start: usize,
+    pub facts: Vec<ParsedFact>,
+    pub seals: Vec<ParsedSeal>,
+}
+pub fn decode_env(input: &[u8]) -> Option<ParsedEnv>
+    ensures decode_none {
+        result ≡ None ↔
+        spec_dec_env input.now ≡ none
+    }
+    ensures decode_spans {
+        (env : types.environment-ParsedEnv) →
+            result ≡ Some env →
+            (e : EnvData) ×
+            (spec_dec_env input.now ≡ some e) ×
+            (env.max_start ≡ e.max_start) ×
+            (env.facts ≡ map (λ f. record {
+                producer_member = f.producer.member;
+                producer_param = f.producer.values;
+                output_port = f.output;
+                consumer_member = f.consumer.member;
+                consumer_param = f.consumer.values;
+                input_port = f.input;
+                statement = f.statement;
+                generation = f.generation;
+            }) e.facts) ×
+            (env.seals ≡ map (λ s. record {
+                member = s.member;
+                param = s.param;
+            }) e.seals)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 || input[0] != MAGIC_ENVIRONMENT {
+        return None;
+    }
+    let mut pos = 1;
+    let max_start = decode_varint(input, &mut pos)?;
+    if max_start > MAX_START {
+        return None;
+    }
+    let fact_count = decode_varint(input, &mut pos)?;
+    let facts_start = pos;
+    let mut i = 0;
+    while i < fact_count {
+        let f = decode_fact(input, &mut pos)?;
+        let ParsedFact {
+            producer_member: _,
+            producer_param: _,
+            output_port: _,
+            consumer_member: _,
+            consumer_param: _,
+            input_port: _,
+            statement: _,
+            generation: _,
+        } = f;
+        i += 1;
+    }
+    let seal_count = decode_varint(input, &mut pos)?;
+    let seals_start = pos;
+    let mut j = 0;
+    while j < seal_count {
+        let s = decode_seal_entry(input, &mut pos)?;
+        let ParsedSeal {
+            member: _,
+            param: _,
+        } = s;
+        j += 1;
+    }
+    if pos != input.len() {
+        return None;
+    }
+    let mut facts = Vec::new();
+    let mut fpos = facts_start;
+    let mut k = 0;
+    while k < fact_count {
+        if let Some(f) = decode_fact(input, &mut fpos) {
+            facts.push(f);
+        }
+        k += 1;
+    }
+    let mut seals = Vec::new();
+    let mut spos = seals_start;
+    let mut m = 0;
+    while m < seal_count {
+        if let Some(s) = decode_seal_entry(input, &mut spos) {
+            seals.push(s);
+        }
+        m += 1;
+    }
+    Some(ParsedEnv {
+        max_start,
+        facts,
+        seals,
+    })
+}

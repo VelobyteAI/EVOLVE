@@ -1,0 +1,42 @@
+from Rattle.cell.specs.Model use Key, Law, Use, Claim, Fact, Library, Has, Live, Opportunity, ◌∷◌
+from Rattle.cell.specs.Model.Claim use fact, equivalent
+from Rattle.cell.specs.Context use Frame
+from Rattle.cell.specs.Rules use Match, Derives, Gain, Admission, gained
+from Rattle.cell.specs.Rules.Derives use given, apply, identity, flip, join, plug
+
+pub record Replay (p : Law) (n l : Library) (e : Key) : Type 0 where
+  pub project : Claim → Claim
+  pub covers : (j : Claim) (g : Key) → Opportunity p e j g → Opportunity p e (project j) g
+  pub input : (f : Fact) → Has f (p.caller.given e) → p.caller.held e f → Derives p l e (project (fact f))
+  pub instance : (u : Use) → Match p n e u →
+      ((j : Claim) → Has j (p.premises e u) → Derives p l e (project j)) →
+      Derives p l e (project (p.conclusion e u))
+  pub self : (a : Use) → Has a.member n → Live p.caller e a → Derives p l e (project (equivalent a a))
+  pub reverse : (a b : Use) → Derives p l e (project (equivalent a b)) →
+      Derives p l e (project (equivalent b a))
+  pub chain : (a b c : Use) → Derives p l e (project (equivalent a b)) →
+      Derives p l e (project (equivalent b c)) → Derives p l e (project (equivalent a c))
+  pub frame : (a b x y : Use) → Has x.member n → Has y.member n → Frame p.caller e a b x y →
+      Derives p l e (project (equivalent a b)) → Derives p l e (project (equivalent x y))
+
+mod _ (p : Law) (n l : Library) (e : Key) (r : Replay p n l e) where
+  pub replay : (j : Claim) → Derives p n e j → Derives p l e (r.project j)
+  replay _ (given {f} h t) = r.input f h t
+  replay _ (apply u m sub) = r.instance u m (λ j h. replay j (sub j h))
+  replay _ (identity {a} h live) = r.self a h live
+  replay _ (flip {a} {b} h) = r.reverse a b (replay _ h)
+  replay _ (join {a} {b} {c} h t) = r.chain a b c (replay _ h) (replay _ t)
+  replay _ (plug {a} {b} {x} {y} i j f h) = r.frame a b x y i j f (replay _ h)
+
+pub no_redundancy : (p : Law) (l : Library) (k : Key) →
+    ((e : Key) → p.authorized e → Replay p (k ∷ l) l e) → Admission p l k → ⊥
+no_redundancy p l k old admission =
+    g.before (r.project h.0, replay p (k ∷ l) l g.context r h.0 h.1,
+        r.covers h.0 g.goal h.2)
+  where
+    g : Gain p l k
+    g = admission.gain
+    h : (j : Claim) × Derives p (k ∷ l) g.context j × Opportunity p g.context j g.goal
+    h = gained p l k g
+    r : Replay p (k ∷ l) l g.context
+    r = old g.context g.legal

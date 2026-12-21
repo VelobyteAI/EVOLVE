@@ -1,0 +1,154 @@
+use std::vec::Vec;
+use crate::lookup::encode_varint;
+use crate::member::{ParsedMember, TAG_CONDITIONAL};
+use crate::membership::has_member;
+use crate::region::ParsedRegion;
+
+ghost { from std.Bool use Bool, true, ◌||◌ };
+ghost { from std.List use map, ◌++◌ };
+ghost { from std.Logic use ◌⊎◌, ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Has, Use };
+ghost { from Rattle.cell.specs.Interface use Region, Within };
+ghost {
+    from Rattle.cell.specs.Provider use
+        MemberData, enc_nat_list, enc_site, enc_use, site_of_member, has_key, within_region_bool
+};
+ghost {
+    from Rattle.cell.specs.Anchors use
+        site_of_fields, use_of_fields
+};
+
+fn encode_nat_list(bs: &[u8], out: &mut Vec<u8>)
+    ensures value { out.new ≡ out.old ++ enc_nat_list bs.now }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    encode_varint(bs.len(), out);
+    let mut i = 0;
+    while i < bs.len() {
+        encode_varint(bs[i] as usize, out);
+        i += 1;
+    }
+}
+
+fn encode_member_site_into(m: &ParsedMember, out: &mut Vec<u8>)
+    ensures value {
+        out.new ≡ out.old ++ enc_site (site_of_fields m.now.kind m.now.target m.now.input_port)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    out.push(0);
+    out.push(1);
+    encode_varint(m.kind as usize, out);
+    if m.kind == TAG_CONDITIONAL {
+        out.push(1);
+        encode_nat_list(m.input_port.as_slice(), out);
+    } else {
+        out.push(0);
+    }
+    out.push(0);
+    out.push(0);
+    encode_nat_list(m.target.as_slice(), out);
+}
+
+fn encode_member_site(m: &ParsedMember) -> Vec<u8>
+    ensures value {
+        result ≡ enc_site (site_of_fields m.now.kind m.now.target m.now.input_port)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    encode_member_site_into(m, &mut out);
+    out
+}
+
+fn encode_member_use(tag: &[u8], m: &ParsedMember, param: &[u8]) -> Vec<u8>
+    ensures value {
+        result ≡ enc_use (use_of_fields tag.now m.now.kind m.now.target m.now.input_port param.now)
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    encode_nat_list(tag, &mut out);
+    encode_member_site_into(m, &mut out);
+    encode_nat_list(param, &mut out);
+    out
+}
+
+pub fn within_member(r: &ParsedRegion, tag: &[u8], m: &ParsedMember, param: &[u8]) -> bool
+    ensures match_has {
+        let md : MemberData = record {
+            kind = m.now.kind;
+            target = m.now.target;
+            producer_member = m.now.producer_member;
+            producer_param = m.now.producer_param;
+            output_port = m.now.output_port;
+            input_port = m.now.input_port;
+            statement = m.now.statement;
+            generation = m.now.generation;
+        } in
+        let s = site_of_member md in
+        let u : Use = record { member = tag.now; site = s; values = param.now } in
+        (result ≡ true) ↔ (Has (enc_site s) r.now.sites ⊎ Has (enc_use u) r.now.uses)
+    }
+    ensures match_bool {
+        let md : MemberData = record {
+            kind = m.now.kind;
+            target = m.now.target;
+            producer_member = m.now.producer_member;
+            producer_param = m.now.producer_param;
+            output_port = m.now.output_port;
+            input_port = m.now.input_port;
+            statement = m.now.statement;
+            generation = m.now.generation;
+        } in
+        let s = site_of_member md in
+        let u : Use = record { member = tag.now; site = s; values = param.now } in
+        result ≡ (has_key r.now.sites (enc_site s) || has_key r.now.uses (enc_use u))
+    }
+    ensures within_region {
+        (reg : Region) →
+            r.now.sites ≡ map enc_site reg.sites →
+            r.now.uses ≡ map enc_use reg.occurrences →
+            let md : MemberData = record {
+                kind = m.now.kind;
+                target = m.now.target;
+                producer_member = m.now.producer_member;
+                producer_param = m.now.producer_param;
+                output_port = m.now.output_port;
+                input_port = m.now.input_port;
+                statement = m.now.statement;
+                generation = m.now.generation;
+            } in
+            let s = site_of_member md in
+            let u : Use = record { member = tag.now; site = s; values = param.now } in
+            result ≡ within_region_bool reg u
+    }
+    ensures within_region_prop {
+        (reg : Region) →
+            r.now.sites ≡ map enc_site reg.sites →
+            r.now.uses ≡ map enc_use reg.occurrences →
+            let md : MemberData = record {
+                kind = m.now.kind;
+                target = m.now.target;
+                producer_member = m.now.producer_member;
+                producer_param = m.now.producer_param;
+                output_port = m.now.output_port;
+                input_port = m.now.input_port;
+                statement = m.now.statement;
+                generation = m.now.generation;
+            } in
+            let s = site_of_member md in
+            let u : Use = record { member = tag.now; site = s; values = param.now } in
+            (result ≡ true) ↔ Within reg u
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let site = encode_member_site(m);
+    if has_member(r.sites.as_slice(), site.as_slice()) {
+        return true;
+    }
+    let occurrence = encode_member_use(tag, m, param);
+    has_member(r.uses.as_slice(), occurrence.as_slice())
+}

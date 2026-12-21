@@ -1,0 +1,180 @@
+from Prim.Native.Nat use ℕ
+from Rattle.cell.specs.Binding use Option, none, some
+from Rattle.cell.specs.Model use
+    Bool, Has, Key, Law, Library, false, inl, inr, refl, subst, sym, true, [], ◌∷◌, ◌≡◌
+from Rattle.cell.specs.Registration use Corresponds, Readable, Reader, Ready, Twin
+from Rattle.cell.specs.Rules use Admission, Valid
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use cond, true≢false, ◌&&◌
+from std.Option use some-ne-none
+from std.Path use ap, ◌∙◌
+
+pub eq_key : Key → Key → Bool
+eq_key [] [] = true
+eq_key [] (_ ∷ _) = false
+eq_key (_ ∷ _) [] = false
+eq_key (x ∷ xs) (y ∷ ys) = eqb x y && eq_key xs ys
+
+pub eq_key-refl : (k : Key) → eq_key k k ≡ true
+unfolding eq_key
+eq_key-refl [] = refl
+eq_key-refl (x ∷ xs) =
+    let hx : eqb x x ≡ true = (eqb-eq-true_iff x x).1 refl in
+    let hxs : eq_key xs xs ≡ true = eq_key-refl xs in
+    go hx hxs
+  where
+    go : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+    go {a} {b} ha hb = subst (λ u. u && b ≡ true) (sym ha) (subst (λ v. true && v ≡ true) (sym hb) refl)
+
+pub eq_key-sound : (x y : Key) → eq_key x y ≡ true → x ≡ y
+unfolding eq_key
+eq_key-sound [] [] _ = refl
+eq_key-sound [] (_ ∷ _) bad = absurd (true≢false (sym bad))
+eq_key-sound (_ ∷ _) [] bad = absurd (true≢false (sym bad))
+eq_key-sound (x ∷ xs) (y ∷ ys) eq =
+    let p : (eqb x y ≡ true) × (eq_key xs ys ≡ true) = split (eqb x y) (eq_key xs ys) refl refl eq in
+    let hx : x ≡ y = (eqb-eq-true_iff x y).0 p.0 in
+    let hxs : xs ≡ ys = eq_key-sound xs ys p.1 in
+    ap (λ u. u ∷ xs) hx ∙ ap (λ us. y ∷ us) hxs
+  where
+    split : (a b : Bool) → eqb x y ≡ a → eq_key xs ys ≡ b → a && b ≡ true →
+        (eqb x y ≡ true) × (eq_key xs ys ≡ true)
+    split true true ha hb _ = (ha, hb)
+    split true false _ _ bad = absurd (true≢false (sym bad))
+    split false _ _ _ bad = absurd (true≢false (sym bad))
+
+pub mem_key : Key → Library → Bool
+mem_key _ [] = false
+mem_key k (x ∷ xs) = cond (eq_key k x) true (mem_key k xs)
+
+pub mem_key-complete : (k : Key) (l : Library) → Has k l → mem_key k l ≡ true
+unfolding mem_key
+mem_key-complete _ [] h = absurd h
+mem_key-complete k (x ∷ xs) (inl eq) =
+    ap (λ b. cond b true (mem_key k xs)) (subst (λ y. eq_key k y ≡ true) eq (eq_key-refl k))
+mem_key-complete k (x ∷ xs) (inr h) = go (eq_key k x) (mem_key-complete k xs h)
+  where
+    go : (b : Bool) → mem_key k xs ≡ true → cond b true (mem_key k xs) ≡ true
+    go true _ = refl
+    go false ih = ih
+
+pub mem_key-sound : (k : Key) (l : Library) → mem_key k l ≡ true → Has k l
+unfolding mem_key
+mem_key-sound _ [] bad = absurd (true≢false (sym bad))
+mem_key-sound k (x ∷ xs) eq = go (eq_key k x) refl (mem_key-sound k xs) eq
+  where
+    go : (b : Bool) → eq_key k x ≡ b → (mem_key k xs ≡ true → Has k xs) →
+        cond b true (mem_key k xs) ≡ true → Has k (x ∷ xs)
+    go true h _ _ = inl (eq_key-sound k x h)
+    go false _ ih rest = inr (ih rest)
+
+pub record Scheme : Type 1 where
+  pub Member : Type 0
+  pub encode : Library → Key
+  pub decode_archive : Key → Option Library
+  pub validate : Library → Bool
+  pub decode_member : Key → Option Member
+  pub twin : Member → Twin
+
+pub record Obligations (p : Law) (s : Scheme) : Type 1 where
+  pub roundtrip : (l : Library) → Valid p l → s.decode_archive (s.encode l) ≡ some l
+  pub validated : (l : Library) → Valid p l → s.validate l ≡ true
+  pub readback : (base : Library) (k : Key) → Valid p base → Admission p base k →
+      (m : s.Member) × (s.decode_member k ≡ some m)
+  pub corresponds : (base : Library) (k : Key) → Valid p base → Admission p base k →
+      (m : s.Member) → s.decode_member k ≡ some m → Corresponds p k (s.twin m)
+
+abbrev pub validated_load : Scheme → Key → Option Library
+validated_load s id = elim (s.decode_archive id) [
+  | none ↦ none
+  | some l ↦ cond (s.validate l) (some l) none
+]
+
+abbrev pub read_decoded : (s : Scheme) → Key → Option Twin
+read_decoded s k = elim (s.decode_member k) [
+  | none ↦ none
+  | some m ↦ some (s.twin m)
+]
+
+abbrev pub reader : Scheme → Reader
+reader s = record {
+  load = validated_load s;
+  fetch = λ id k. elim (validated_load s id) [
+    | none ↦ none
+    | some l ↦ cond (mem_key k l) (some k) none
+  ];
+  identity = λ content. content;
+  read = read_decoded s;
+}
+
+pub load-none : (s : Scheme) (id : Key) → s.decode_archive id ≡ none →
+    (reader s).load id ≡ none
+load-none s id eq =
+    ap (λ o. elim o [ none ↦ none | some l ↦ cond (s.validate l) (some l) none ]) eq
+
+pub load-invalid : (s : Scheme) (id : Key) (l : Library) →
+    s.decode_archive id ≡ some l → s.validate l ≡ false →
+    (reader s).load id ≡ none
+load-invalid s id l eq invalid =
+    ap (λ o. elim o [ none ↦ none | some xs ↦ cond (s.validate xs) (some xs) none ]) eq
+    ∙ ap (λ b. cond b (some l) none) invalid
+
+pub load-valid : (s : Scheme) (id : Key) (l : Library) →
+    s.decode_archive id ≡ some l → s.validate l ≡ true →
+    (reader s).load id ≡ some l
+load-valid s id l eq ok =
+    ap (λ o. elim o [ none ↦ none | some xs ↦ cond (s.validate xs) (some xs) none ]) eq
+    ∙ ap (λ b. cond b (some l) none) ok
+
+pub fetch-present : (s : Scheme) (id : Key) (l : Library) →
+    (reader s).load id ≡ some l →
+    (k : Key) → Has k l → (reader s).fetch id k ≡ some k
+fetch-present s id l loaded k hit =
+    ap (λ o. elim o [ none ↦ none | some xs ↦ cond (mem_key k xs) (some k) none ]) loaded
+    ∙ ap (λ b. cond b (some k) none) (mem_key-complete k l hit)
+
+pub fetch-only : (s : Scheme) (id : Key) (l : Library) →
+    (reader s).load id ≡ some l →
+    (k bytes : Key) → (reader s).fetch id k ≡ some bytes → Has k l
+fetch-only s id l loaded k bytes hit =
+    let step : cond (mem_key k l) (some k) none ≡ some bytes =
+        sym (ap (λ o. elim o [ none ↦ none | some xs ↦ cond (mem_key k xs) (some k) none ]) loaded)
+        ∙ hit in
+    check (mem_key k l) refl step
+  where
+    check : (b : Bool) → mem_key k l ≡ b → cond b (some k) none ≡ some bytes → Has k l
+    check true eq _ = mem_key-sound k l eq
+    check false _ bad = absurd (some-ne-none bytes (sym bad))
+
+pub admitted : (p : Law) (l : Library) → Valid p l → (k : Key) → Has k l →
+    (base : Library) × Valid p base × Admission p base k
+admitted p [] _ k h = absurd h
+admitted p (x ∷ xs) v k (inl eq) = (xs, v.0, subst (Admission p xs) (sym eq) v.1)
+admitted p (x ∷ xs) v k (inr h) = admitted p xs v.0 k h
+
+pub readable : (p : Law) (s : Scheme) (o : Obligations p s) (id : Key) (l : Library) →
+    (reader s).load id ≡ some l → Valid p l →
+    (k : Key) → Has k l → Readable p (reader s) id k
+readable p s o id l loaded v k hit =
+    let adm = admitted p l v k hit in
+    let rb = o.readback adm.0 k adm.1 adm.2 in
+    let corr = o.corresponds adm.0 k adm.1 adm.2 rb.0 rb.1 in
+    record {
+      content = k;
+      twin = s.twin rb.0;
+      present = fetch-present s id l loaded k hit;
+      pinned = refl;
+      decoded = ap (λ x. elim x [ none ↦ none | some m ↦ some (s.twin m) ]) rb.1;
+      faithful = corr;
+    }
+
+pub ready : (p : Law) (s : Scheme) (o : Obligations p s) (l : Library) →
+    Valid p l → Ready p (reader s) (s.encode l) l
+ready p s o l v =
+    let loaded = load-valid s (s.encode l) l (o.roundtrip l v) (o.validated l v) in
+    record {
+      restore = loaded;
+      valid = v;
+      all = readable p s o (s.encode l) l loaded v;
+      only_members = fetch-only s (s.encode l) l loaded;
+    }

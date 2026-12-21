@@ -1,0 +1,54 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌^◌
+from native.Bool use leb, ltb, eqb
+from native.Decide use ℕ_discrete
+from native.Nat use suc_inj, zero-lt-suc, le_refl, not-suc-le-zero
+from native.List use
+    length, take, drop, length-append, take-append-drop, length-take, length-take_of_le, length-drop
+from std.Bool use Bool, true, false, cond, not, ◌&&◌, ◌||◌, Bool-discrete, true≢false, false≢true
+from std.List use List, [], ◌∷◌, ◌++◌, map, foldr, List-discrete, append-nil, append_assoc, cons≢nil
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌, ite
+use std.Logic.Dec
+from std.Path use Path, ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Octets, Library, Site, Use, Fact, Seal, Has, Subset
+from Rattle.cell.specs.Interface use Region, Within
+
+abbrev pub U64_LIMIT : ℕ
+U64_LIMIT = 18446744073709551616
+
+pub u64_limit_pow : U64_LIMIT ≡ 2 ^ 64
+u64_limit_pow = refl
+
+abbrev pub encode_varint_go : ℕ → ℕ → Key
+encode_varint_go zero n = [ n % 128 ]
+encode_varint_go (suc fuel) n =
+    cond (ltb n 128) [ n ] ((n % 128 + 128) ∷ encode_varint_go fuel (n / 128))
+
+abbrev pub encode_varint : ℕ → Key
+encode_varint n = encode_varint_go 9 n
+
+abbrev pub decode_varint_aux : ℕ → Key → Option (ℕ × Key)
+decode_varint_aux _ [] = none
+decode_varint_aux zero (b ∷ rest) = cond (eqb b 1) (some (1, rest)) none
+decode_varint_aux (suc rem) (b ∷ rest) =
+    cond (ltb b 256)
+      (cond (ltb b 128)
+        (cond (eqb rem 8) (some (b, rest)) (cond (eqb b 0) none (some (b, rest))))
+        (elim (decode_varint_aux rem rest) [
+          | none ↦ none
+          | some p ↦ some ((b - 128) + 128 * p.0, p.1)
+        ]))
+      none
+
+abbrev pub decode_varint : Key → Option (ℕ × Key)
+decode_varint bs = decode_varint_aux 9 bs
+
+abbrev pub decode_varint_exact : Key → Option ℕ
+decode_varint_exact bs = elim (decode_varint bs) [
+  | none ↦ none
+  | some p ↦ elim p.1 [
+      | [] ↦ some p.0
+      | _ ∷ _ ↦ none
+    ]
+]
+

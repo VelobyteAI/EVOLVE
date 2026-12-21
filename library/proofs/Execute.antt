@@ -1,0 +1,114 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Execute ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    execute-run_lookup-returns-else-decode_archive-goal,
+    execute-run_lookup-returns-goal
+from Rattle.cell.specs.CodecBridge use dec_archive-eq, enc_varint-eq
+from Rattle.cell.specs.ExecutionBody use find_lookup_go-hit, find_lookup_go-miss
+from Rattle.cell.specs.Model use Has, Key, Octets
+from Rattle.cell.specs.Provider use dec_archive, enc_varint, find_lookup_go
+from Rattle.cell.specs.Restore use decode_archive
+from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint, u64_limit_pow
+from Rattle.cell.types use lookup-LookupOutcome
+from RattleChecker.Goals.EachItem {0} use EachItem
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use drop, get_elem?, length
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+dec_archive-of-slice : (xs : Key) →
+    EachItem ℕ (λ item. item < 2 ^ 8) xs →
+    length xs < U64_LIMIT →
+    dec_archive xs ≡ decode_archive xs
+dec_archive-of-slice xs items len_lt =
+    dec_archive-eq xs (octets-of-each_item xs items) len_lt
+
+pub execute-run_lookup-returns-else-decode_archive {𝓁} :
+    execute-run_lookup-returns-else-decode_archive-goal {𝓁}
+execute-run_lookup-returns-else-decode_archive known =
+    let dec_r : decode_archive known.args.input.now ≡ none =
+        known.decode_archive-members.ensures.decode_none.0 known.in-None.is in
+    let dec_p : dec_archive known.args.input.now ≡ none =
+        dec_archive-of-slice known.args.input.now known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) ∙ dec_r in
+    let out_eq : known.encode_lookup.result ≡ [ 1 ] =
+        known.encode_lookup.ensures.not_found refl in
+    out_eq ∙ sym (grind only dec_p)
+
+pub execute-run_lookup-returns {𝓁} :
+    execute-run_lookup-returns-goal {𝓁}
+execute-run_lookup-returns known =
+    let dec_r : decode_archive known.args.input.now ≡ some known.in-Some.field-0 =
+        (known.decode_archive-members.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dec_p : dec_archive known.args.input.now ≡ some known.in-Some.field-0 =
+        dec_archive-of-slice known.args.input.now known.ranges.input-items
+            (omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr)) ∙ dec_r in
+    let mem_eq : known.as_slice.result.now ≡ known.in-Some.field-0 =
+        known.as_slice.ensures.value in
+    let spec_eq : elim (dec_archive known.args.input.now) [
+            | none ↦ [ 1 ]
+            | some members ↦ find_lookup_go known.args.target.now known.args.start (drop known.args.start members)
+        ] ≡ find_lookup_go known.args.target.now known.args.start (drop known.args.start known.in-Some.field-0) =
+        grind only dec_p in
+    let res_eq : known.encode_lookup-2.result ≡
+        find_lookup_go known.args.target.now known.args.start (drop known.args.start known.in-Some.field-0) =
+        elim known.lookup_member.result as (λ o. known.lookup_member.result ≡ o → known.encode_lookup-2.result ≡ find_lookup_go known.args.target.now known.args.start (drop known.args.start known.in-Some.field-0)) [
+            | lookup-LookupOutcome.Unbound ↦ λ bad. absurd (known.lookup_member.ensures.bound refl bad)
+            | lookup-LookupOutcome.NotFound ↦ λ eq.
+                let miss = (known.lookup_member.ensures.miss refl).0 eq in
+                let miss' : (j : ℕ) → known.args.start ≤ j → j < length known.in-Some.field-0 →
+                    get_elem? known.in-Some.field-0 j ≢ some known.args.target.now =
+                    subst (λ xs. (j : ℕ) → known.args.start ≤ j → j < length xs → get_elem? xs j ≢ some known.args.target.now) mem_eq miss in
+                known.encode_lookup-2.ensures.not_found eq
+                ∙ sym (find_lookup_go-miss known.in-Some.field-0 known.args.target.now known.args.start miss')
+            | lookup-LookupOutcome.Found i ↦ λ eq.
+                let hit = (known.lookup_member.ensures.hit i).0 eq in
+                let i_lt : i < length known.in-Some.field-0 = omega only (hit.2, ap length mem_eq) in
+                let at_i : get_elem? known.in-Some.field-0 i ≡ some known.args.target.now =
+                    subst (λ xs. get_elem? xs i ≡ some known.args.target.now) mem_eq hit.3 in
+                let miss' : (j : ℕ) → known.args.start ≤ j → j < i →
+                    get_elem? known.in-Some.field-0 j ≢ some known.args.target.now =
+                    subst (λ xs. (j : ℕ) → known.args.start ≤ j → j < i → get_elem? xs j ≢ some known.args.target.now) mem_eq hit.4 in
+                let i1_lt : i + 1 < U64_LIMIT =
+                    omega only (hit.2, known.as_slice.range-length, known.target-width, u64_limit-ge-addr) in
+                let i1_suc : i + 1 ≡ suc i = omega in
+                let enc_v : encode_varint (i + 1) ≡ enc_varint (suc i) =
+                    sym (enc_varint-eq (i + 1) i1_lt) ∙ ap enc_varint i1_suc in
+                known.encode_lookup-2.ensures.found_exact i eq
+                ∙ ap (λ v. 2 ∷ v) enc_v
+                ∙ sym (find_lookup_go-hit known.in-Some.field-0 known.args.target.now known.args.start i
+                    hit.1 i_lt at_i miss')
+        ] refl in
+    res_eq ∙ sym spec_eq

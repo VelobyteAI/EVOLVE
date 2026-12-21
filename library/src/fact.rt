@@ -1,0 +1,72 @@
+use std::vec::Vec;
+
+ghost { from std.Logic use ◌↔◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+
+#[derive(Clone)]
+pub struct ParsedFact {
+    pub producer_member: Vec<u8>,
+    pub producer_param: Vec<u8>,
+    pub output_port: Vec<u8>,
+    pub consumer_member: Vec<u8>,
+    pub consumer_param: Vec<u8>,
+    pub input_port: Vec<u8>,
+    pub statement: Vec<u8>,
+    pub generation: Vec<u8>,
+}
+
+pub fn eq_bytes(a: &[u8], b: &[u8]) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ a b result. (result ≡ true) ↔ (a.now ≡ b.now))
+    }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn eq_fact(a: &ParsedFact, b: &ParsedFact) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ a b result. (result ≡ true) ↔ (a.now ≡ b.now))
+    }
+{
+    eq_bytes(a.producer_member.as_slice(), b.producer_member.as_slice())
+        && eq_bytes(a.producer_param.as_slice(), b.producer_param.as_slice())
+        && eq_bytes(a.output_port.as_slice(), b.output_port.as_slice())
+        && eq_bytes(a.consumer_member.as_slice(), b.consumer_member.as_slice())
+        && eq_bytes(a.consumer_param.as_slice(), b.consumer_param.as_slice())
+        && eq_bytes(a.input_port.as_slice(), b.input_port.as_slice())
+        && eq_bytes(a.statement.as_slice(), b.statement.as_slice())
+        && eq_bytes(a.generation.as_slice(), b.generation.as_slice())
+}
+
+pub fn has_fact(facts: &[ParsedFact], target: &ParsedFact) -> bool
+    spec {
+        λ run. total (λ _ _ _. no_effects) (λ _ _ _. ⊤) run
+            (λ _ facts target result. (result ≡ true) ↔ specs.Has target.now facts.now)
+    }
+{
+    let mut i = 0;
+    while i < facts.len() {
+        if eq_fact(&facts[i], target) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+impl Drop for ParsedFact {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}

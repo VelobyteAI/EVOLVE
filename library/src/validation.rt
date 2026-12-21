@@ -1,0 +1,204 @@
+use std::vec::Vec;
+use crate::member::{ParsedMember, decode_member, TAG_DIRECT, TAG_CONDITIONAL};
+use crate::fact::eq_bytes;
+use crate::unsigned::decode_varint_exact;
+
+pub const MAX_START: usize = 65535;
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from native.List use length, drop };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost {
+    from Rattle.cell.specs.Provider use
+        MemberData,
+        has_key as spec_has_key,
+        legal_producer_param as spec_legal_producer_param,
+        member_covers_bool as spec_member_covers_bool,
+        has_covering_member as spec_has_covering_member,
+        can_admit as spec_can_admit,
+        valid_library_bool as spec_valid_library_bool
+};
+
+pub fn legal_producer_param(m: &ParsedMember) -> bool
+    ensures {
+        result ≡ spec_legal_producer_param
+            (record {
+                kind = m.now.kind;
+                target = m.now.target;
+                producer_member = m.now.producer_member;
+                producer_param = m.now.producer_param;
+                output_port = m.now.output_port;
+                input_port = m.now.input_port;
+                statement = m.now.statement;
+                generation = m.now.generation;
+            })
+    }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    if m.kind != TAG_CONDITIONAL {
+        return true;
+    }
+    let Some(param_start) = decode_varint_exact(m.producer_param.as_slice()) else {
+        return false;
+    };
+    param_start <= MAX_START
+}
+
+pub fn member_covers(existing: &ParsedMember, candidate: &ParsedMember) -> bool
+    ensures {
+        result ≡ spec_member_covers_bool
+            (record {
+                kind = existing.now.kind;
+                target = existing.now.target;
+                producer_member = existing.now.producer_member;
+                producer_param = existing.now.producer_param;
+                output_port = existing.now.output_port;
+                input_port = existing.now.input_port;
+                statement = existing.now.statement;
+                generation = existing.now.generation;
+            })
+            (record {
+                kind = candidate.now.kind;
+                target = candidate.now.target;
+                producer_member = candidate.now.producer_member;
+                producer_param = candidate.now.producer_param;
+                output_port = candidate.now.output_port;
+                input_port = candidate.now.input_port;
+                statement = candidate.now.statement;
+                generation = candidate.now.generation;
+            })
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if !eq_bytes(existing.target.as_slice(), candidate.target.as_slice()) {
+        return false;
+    }
+    if existing.kind == TAG_DIRECT {
+        return true;
+    }
+    candidate.kind == TAG_CONDITIONAL
+        && eq_bytes(existing.producer_member.as_slice(), candidate.producer_member.as_slice())
+        && eq_bytes(existing.producer_param.as_slice(), candidate.producer_param.as_slice())
+        && eq_bytes(existing.output_port.as_slice(), candidate.output_port.as_slice())
+        && eq_bytes(existing.input_port.as_slice(), candidate.input_port.as_slice())
+        && eq_bytes(existing.statement.as_slice(), candidate.statement.as_slice())
+        && eq_bytes(existing.generation.as_slice(), candidate.generation.as_slice())
+}
+
+fn has_member_from(members: &[Vec<u8>], start: usize, target: &[u8]) -> bool
+    requires valid_start { start ≤ length members.now }
+    ensures { result ≡ spec_has_key (drop start members.now) target.now }
+    spec { λ run. total (λ _ _ _ _. no_effects) requires run ensures }
+{
+    let mut i = start;
+    while i < members.len() {
+        if eq_bytes(members[i].as_slice(), target) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn has_covering_member_from(members: &[Vec<u8>], start: usize, candidate: &ParsedMember) -> bool
+    requires valid_start { start ≤ length members.now }
+    ensures {
+        result ≡ spec_has_covering_member (drop start members.now)
+            (record {
+                kind = candidate.now.kind;
+                target = candidate.now.target;
+                producer_member = candidate.now.producer_member;
+                producer_param = candidate.now.producer_param;
+                output_port = candidate.now.output_port;
+                input_port = candidate.now.input_port;
+                statement = candidate.now.statement;
+                generation = candidate.now.generation;
+            })
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i = start;
+    while i < members.len() {
+        let Some(existing) = decode_member(members[i].as_slice()) else {
+            return true;
+        };
+        let covered = member_covers(&existing, candidate);
+        let ParsedMember {
+            kind: _,
+            target: _,
+            producer_member: _,
+            producer_param: _,
+            output_port: _,
+            input_port: _,
+            statement: _,
+            generation: _,
+        } = existing;
+        if covered {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn has_covering_member(members: &[Vec<u8>], candidate: &ParsedMember) -> bool
+    ensures {
+        result ≡ spec_has_covering_member members.now
+            (record {
+                kind = candidate.now.kind;
+                target = candidate.now.target;
+                producer_member = candidate.now.producer_member;
+                producer_param = candidate.now.producer_param;
+                output_port = candidate.now.output_port;
+                input_port = candidate.now.input_port;
+                statement = candidate.now.statement;
+                generation = candidate.now.generation;
+            })
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    has_covering_member_from(members, 0, candidate)
+}
+
+fn can_admit_from(members: &[Vec<u8>], start: usize, k: &[u8]) -> bool
+    requires valid_start { start ≤ length members.now }
+    ensures { result ≡ spec_can_admit (drop start members.now) k.now }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(m) = decode_member(k) else {
+        return false;
+    };
+    if has_covering_member_from(members, start, &m) {
+        return false;
+    }
+    if m.kind == TAG_CONDITIONAL {
+        if !legal_producer_param(&m) {
+            return false;
+        }
+        return has_member_from(members, start, m.producer_member.as_slice());
+    }
+    true
+}
+
+pub fn can_admit(members: &[Vec<u8>], k: &[u8]) -> bool
+    ensures { result ≡ spec_can_admit members.now k.now }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    can_admit_from(members, 0, k)
+}
+
+pub fn validate_library(members: &[Vec<u8>]) -> bool
+    ensures { result ≡ spec_valid_library_bool members.now }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut i = 0;
+    while i < members.len() {
+        if !can_admit_from(members, i + 1, members[i].as_slice()) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+

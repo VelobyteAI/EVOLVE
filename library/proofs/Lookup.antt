@@ -1,0 +1,292 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lookup ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, zero, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    lookup-encode_varint-loop-n-init-goal,
+    lookup-encode_varint-loop-n-preserved-goal,
+    lookup-encode_varint-returns-then-n-eq0-clause-canonical-goal,
+    lookup-encode_varint-returns-then-n-eq0-clause-exact-goal,
+    lookup-encode_varint-returns-then-n-eq0-clause-prefix-goal,
+    lookup-lookup_bytes-returns-clause-matched-goal
+from Rattle.cell.specs.Unsigned use encode_varint, encode_varint_go
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from RattleGenerated.Prelude use drop, ltb, take
+from native.Bits use bit_and-two-pow-sub-one, two-pow-le-two-pow
+from native.List use
+    drop-append_of_le, drop-length, get_or, get_or-append, get_or-append_right, length,
+    take-append-drop, take-append_of_le, take-length
+from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-lt_iff_lt-mul, mod-eq_of_lt, mod-mod, pow-add
+from std.Bool use cond, false, true
+from std.List use List, foldr, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub bit_and-127 : (n : ℕ) → bit_and n 127 ≡ n % 128
+bit_and-127 n = bit_and-two-pow-sub-one 7 n
+
+pub foldr-nil {ℓ κ} : {A : Type ℓ} {B : Type κ} (f : A → B → B) (z : B)
+    → foldr f z [] ≡ z
+unfolding foldr
+foldr-nil _ _ = refl
+
+pub foldr-snoc {ℓ κ} : {A : Type ℓ} {B : Type κ} (f : A → B → B) (z : B) (xs : List A) (x : A)
+    → foldr f z (xs ++ [ x ]) ≡ foldr f (f x z) xs
+unfolding foldr
+foldr-snoc _ _ [] _ = refl
+foldr-snoc f z (y ∷ ys) x = ap (f y) (foldr-snoc f z ys x)
+
+pub lookup-encode_varint-loop-n-init {𝓁} : lookup-encode_varint-loop-n-init-goal {𝓁}
+lookup-encode_varint-loop-n-init known =
+    grind (with_elements, drop-length, take-length, foldr-nil)
+
+pub lookup-encode_varint-loop-n-preserved {𝓁} : lookup-encode_varint-loop-n-preserved-goal {𝓁}
+lookup-encode_varint-loop-n-preserved known =
+    let base = length known.args.out.old in
+    let prev = known.loop-n.out in
+    let added = drop base prev in
+    let b = known.byte.result + 128 in
+    let step-drop : drop base known.borrow-push-2.new ≡ added ++ [ b ] =
+        grind (with_elements, known.push-2.ensures.value, drop-append_of_le, known.loop-n.invariant) in
+    let step-take : take base known.borrow-push-2.new ≡ known.args.out.old =
+        grind (with_elements, known.push-2.ensures.value, take-append_of_le, known.loop-n.invariant) in
+    let step-fold : foldr (λ x acc. x % 128 + 128 * acc) known.n.result (added ++ [ b ]) ≡ known.args.n =
+        let mod-b : (known.byte.result + 128) % 128 + 128 * known.n.result ≡ known.loop-n.n =
+            omega only (known.byte.is, known.n.is, bit_and-127 known.loop-n.n) in
+        foldr-snoc (λ x acc. x % 128 + 128 * acc) known.n.result added b
+        ∙ ap (λ acc. foldr (λ x a. x % 128 + 128 * a) acc added) mod-b
+        ∙ known.loop-n.invariant.4 in
+    let step-all : (i : ℕ) → i < length (added ++ [ b ]) → 128 ≤ get_or (added ++ [ b ]) i 0 =
+        λ i lt.
+        let cases : (i < length added) ⊎ (i ≡ length added) =
+            omega only (lt, with_elements) in
+        elim cases [
+          | inl early ↦
+              grind only (early, get_or-append added [ b ] 0 i early, known.loop-n.invariant.3 i early)
+          | inr last ↦
+              let ge : length added ≤ i = omega only last in
+              let idx-is : i - length added ≡ 0 = omega only last in
+              let at-last : get_or (added ++ [ b ]) i 0 ≡ b =
+                  get_or-append_right added [ b ] 0 i ge ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+              omega only (at-last)
+        ] in
+    let step-lt256 : (i : ℕ) → i < length (added ++ [ b ]) → get_or (added ++ [ b ]) i 0 < 256 =
+        λ i lt.
+        let cases : (i < length added) ⊎ (i ≡ length added) =
+            omega only (lt, with_elements) in
+        elim cases [
+          | inl early ↦
+              grind only (early, get_or-append added [ b ] 0 i early, known.loop-n.invariant.5 i early)
+          | inr last ↦
+              let ge : length added ≤ i = omega only last in
+              let idx-is : i - length added ≡ 0 = omega only last in
+              let at-last : get_or (added ++ [ b ]) i 0 ≡ b =
+                  get_or-append_right added [ b ] 0 i ge ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+              omega only (at-last, known.byte.is, bit_and-127 known.loop-n.n)
+        ] in
+    (grind only (known.push-2.ensures.value, known.loop-n.invariant, with_elements),
+     step-take,
+     (λ _. omega only (known.n.is, known.if-n-eq0.is)),
+     (λ i lt. grind only (step-drop, step-all i (grind only (step-drop, lt)))),
+     grind only (step-drop, step-fold),
+     (λ i lt. grind only (step-drop, step-lt256 i (grind only (step-drop, lt)))))
+
+pub lookup-encode_varint-returns-then-n-eq0-clause-prefix {𝓁} :
+    lookup-encode_varint-returns-then-n-eq0-clause-prefix-goal {𝓁}
+lookup-encode_varint-returns-then-n-eq0-clause-prefix known =
+    grind (with_elements, known.push.ensures.value, take-append_of_le, known.loop-n.invariant)
+
+pub lookup-encode_varint-returns-then-n-eq0-clause-canonical {𝓁} :
+    lookup-encode_varint-returns-then-n-eq0-clause-canonical-goal {𝓁}
+lookup-encode_varint-returns-then-n-eq0-clause-canonical known =
+    let base = length known.args.out.old in
+    let prev = known.loop-n.out in
+    let added = drop base prev in
+    let b = known.byte.result in
+    let step-drop : drop base known.args.out.new ≡ added ++ [ b ] =
+        grind (with_elements, known.push.ensures.value, drop-append_of_le, known.loop-n.invariant) in
+    let step-fold : foldr (λ x acc. x % 128 + 128 * acc) 0 (added ++ [ b ]) ≡ known.args.n =
+        let mod-b : b % 128 + 128 * 0 ≡ known.loop-n.n =
+            omega only (known.byte.is, known.n.is, known.if-n-eq0.is, bit_and-127 known.loop-n.n) in
+        foldr-snoc (λ x acc. x % 128 + 128 * acc) 0 added b
+        ∙ ap (λ acc. foldr (λ x a. x % 128 + 128 * a) acc added) mod-b
+        ∙ known.loop-n.invariant.4 in
+    let last-at : get_or (added ++ [ b ]) (length (added ++ [ b ]) - 1) 0 ≡ b =
+        let len-is : length (added ++ [ b ]) ≡ length added + 1 = grind only with_elements in
+        let ge : length added ≤ length (added ++ [ b ]) - 1 = omega only len-is in
+        let idx-is : length (added ++ [ b ]) - 1 - length added ≡ 0 = omega only len-is in
+        get_or-append_right added [ b ] 0 (length (added ++ [ b ]) - 1) ge
+        ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+    let step-all : (i : ℕ) → i + 1 < length (added ++ [ b ]) → 128 ≤ get_or (added ++ [ b ]) i 0 =
+        λ i lt.
+        let early : i < length added = grind only (lt, with_elements) in
+        grind only (early, get_or-append added [ b ] 0 i early, known.loop-n.invariant.3 i early) in
+    grind only (
+        step-drop, step-fold, last-at, step-all,
+        known.loop-n.invariant, known.byte.is, known.n.is, known.if-n-eq0.is,
+        bit_and-127 known.loop-n.n, with_elements)
+
+foldr-varint-pos : (xs : List ℕ)
+    → 1 ≤ length xs
+    → 1 ≤ get_or xs (length xs - 1) 0
+    → get_or xs (length xs - 1) 0 < 128
+    → 1 ≤ foldr (λ b acc. b % 128 + 128 * acc) 0 xs
+unfolding foldr
+foldr-varint-pos [] ne _ _ = absurd (omega only (ne, with_elements))
+foldr-varint-pos (x ∷ []) _ lo hi =
+    let m : x % 128 ≡ x = mod-eq_of_lt (omega only hi) in
+    omega only (lo, m)
+foldr-varint-pos (x ∷ y ∷ ys) _ lo hi =
+    let idx : length (x ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega only with_elements in
+    let lo' : 1 ≤ get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 =
+        subst (λ k. 1 ≤ get_or (x ∷ y ∷ ys) k 0) idx lo in
+    let hi' : get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 < 128 =
+        subst (λ k. get_or (x ∷ y ∷ ys) k 0 < 128) idx hi in
+    let ih : 1 ≤ foldr (λ b acc. b % 128 + 128 * acc) 0 (y ∷ ys) =
+        foldr-varint-pos (y ∷ ys) (omega only with_elements) lo' hi' in
+    omega only ih
+
+varint-canonical-unique : (fuel n : ℕ) (xs : List ℕ)
+    → n < 2 ^ (7 * fuel + 1)
+    → 1 ≤ length xs
+    → (1 < length xs → 1 ≤ get_or xs (length xs - 1) 0)
+    → get_or xs (length xs - 1) 0 < 128
+    → ((i : ℕ) → i + 1 < length xs → 128 ≤ get_or xs i 0)
+    → ((i : ℕ) → i < length xs → get_or xs i 0 < 256)
+    → foldr (λ b acc. b % 128 + 128 * acc) 0 xs ≡ n
+    → xs ≡ encode_varint_go fuel n
+unfolding foldr encode_varint_go
+varint-canonical-unique zero n [] _ ne _ _ _ _ _ =
+    absurd (omega only (ne, with_elements))
+varint-canonical-unique zero n (b ∷ []) bound _ _ last_lt _ _ fold_eq =
+    let b_lt : b < 128 = omega only (last_lt, with_elements) in
+    let b_eq_n : b ≡ n = sym (mod-eq_of_lt b_lt) ∙ omega only fold_eq in
+    let n_mod : n % 128 ≡ n = mod-eq_of_lt (omega only (bound, b_lt, b_eq_n)) in
+    ap (λ v. [ v ]) (b_eq_n ∙ sym n_mod)
+varint-canonical-unique zero n (b ∷ y ∷ ys) bound _ last_nz last_lt _ _ fold_eq =
+    let idx : length (b ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega only with_elements in
+    let lo' : 1 ≤ get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 =
+        subst (λ k. 1 ≤ get_or (b ∷ y ∷ ys) k 0) idx (last_nz (omega only with_elements)) in
+    let hi' : get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 < 128 =
+        subst (λ k. get_or (b ∷ y ∷ ys) k 0 < 128) idx last_lt in
+    let pos_rest : 1 ≤ foldr (λ c acc. c % 128 + 128 * acc) 0 (y ∷ ys) =
+        foldr-varint-pos (y ∷ ys) (omega only with_elements) lo' hi' in
+    absurd (omega only (bound, fold_eq, pos_rest))
+varint-canonical-unique (suc f) n [] _ ne _ _ _ _ _ =
+    absurd (omega only (ne, with_elements))
+varint-canonical-unique (suc f) n (b ∷ []) _ _ _ last_lt _ _ fold_eq =
+    let b_lt : b < 128 = omega only (last_lt, with_elements) in
+    let b_eq_n : b ≡ n = sym (mod-eq_of_lt b_lt) ∙ omega only fold_eq in
+    let n_lt : n < 128 = omega only (b_lt, b_eq_n) in
+    let cond_eq : cond (ltb n 128) [ n ] ((n % 128 + 128) ∷ encode_varint_go f (n / 128)) ≡ [ n ] =
+        grind only n_lt in
+    ap (λ v. [ v ]) b_eq_n ∙ sym cond_eq
+varint-canonical-unique (suc f) n (b ∷ y ∷ ys) bound _ last_nz last_lt cont_ge lt_256 fold_eq =
+    let rest = foldr (λ c acc. c % 128 + 128 * acc) 0 (y ∷ ys) in
+    let b_ge : 128 ≤ b = cont_ge 0 (omega only with_elements) in
+    let b_lt256 : b < 256 = lt_256 0 (omega only with_elements) in
+    let b_sub_lt : b - 128 < 128 = omega only (b_ge, b_lt256) in
+    let b_mod : b % 128 ≡ b - 128 =
+        let b_split : b ≡ (b - 128) + 1 * 128 = omega only b_ge in
+        let m : ((b - 128) + 1 * 128) % 128 ≡ (b - 128) % 128 = add-mul-mod_self_left (b - 128) 128 1 in
+        ap (λ v. v % 128) b_split ∙ m ∙ mod-eq_of_lt b_sub_lt in
+    let b_mod_lt : b % 128 < 128 = omega only (b_mod, b_sub_lt) in
+    let idx : length (b ∷ y ∷ ys) - 1 ≡ suc (length (y ∷ ys) - 1) = omega only with_elements in
+    let lo' : 1 ≤ get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 =
+        subst (λ k. 1 ≤ get_or (b ∷ y ∷ ys) k 0) idx (last_nz (omega only with_elements)) in
+    let hi' : get_or (y ∷ ys) (length (y ∷ ys) - 1) 0 < 128 =
+        subst (λ k. get_or (b ∷ y ∷ ys) k 0 < 128) idx last_lt in
+    let pos_rest : 1 ≤ rest =
+        foldr-varint-pos (y ∷ ys) (omega only with_elements) lo' hi' in
+    let n_ge : 128 ≤ n = omega only (fold_eq, pos_rest) in
+    let exp_eq : 7 * suc f + 1 ≡ (7 * f + 1) + 7 = omega in
+    let pow_split : 2 ^ (7 * suc f + 1) ≡ 2 ^ (7 * f + 1) * 128 =
+        ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 (7 * f + 1) 7 in
+    let pos_128 : 0 < 128 = omega in
+    let div_n : n / 128 ≡ rest =
+        ap (λ v. v / 128) (sym fold_eq)
+        ∙ add-mul-div_left (b % 128) rest pos_128
+        ∙ grind only b_mod_lt in
+    let rest_lt : n / 128 < 2 ^ (7 * f + 1) =
+        (div-lt_iff_lt-mul pos_128).1 (omega only (bound, pow_split)) in
+    let rest_bound : rest < 2 ^ (7 * f + 1) =
+        subst (λ r. r < 2 ^ (7 * f + 1)) div_n rest_lt in
+    let mod_n : n % 128 ≡ b % 128 =
+        ap (λ v. v % 128) (sym fold_eq)
+        ∙ add-mul-mod_self_left (b % 128) 128 rest
+        ∙ mod-mod b 128 in
+    let b_eq : b ≡ n % 128 + 128 = omega only (b_ge, b_mod, mod_n) in
+    let ih_rest : y ∷ ys ≡ encode_varint_go f rest =
+        varint-canonical-unique f rest (y ∷ ys) rest_bound
+            (omega only with_elements)
+            (λ _. lo')
+            hi'
+            (λ i lt. cont_ge (suc i) (omega only (lt, with_elements)))
+            (λ i lt. lt_256 (suc i) (omega only (lt, with_elements)))
+            refl in
+    let ih : y ∷ ys ≡ encode_varint_go f (n / 128) =
+        ih_rest ∙ sym (ap (encode_varint_go f) div_n) in
+    let cond_eq : cond (ltb n 128) [ n ] ((n % 128 + 128) ∷ encode_varint_go f (n / 128))
+        ≡ (n % 128 + 128) ∷ encode_varint_go f (n / 128) =
+        grind only n_ge in
+    ap2_cons b (y ∷ ys) (n % 128 + 128) (encode_varint_go f (n / 128)) b_eq ih ∙ sym cond_eq
+  where
+    ap2_cons : {A : Type 0} (x : A) (xs : List A) (y : A) (ys : List A) → x ≡ y → xs ≡ ys → x ∷ xs ≡ y ∷ ys
+    ap2_cons _ _ _ _ p q = ap (λ h. h ∷ _) p ∙ ap (λ t. _ ∷ t) q
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+pub lookup-encode_varint-returns-then-n-eq0-clause-exact {𝓁} :
+    lookup-encode_varint-returns-then-n-eq0-clause-exact-goal {𝓁}
+lookup-encode_varint-returns-then-n-eq0-clause-exact known =
+    let base = length known.args.out.old in
+    let prev = known.loop-n.out in
+    let added_prev = drop base prev in
+    let b = known.byte.result in
+    let added = drop base known.args.out.new in
+    let step-drop : added ≡ added_prev ++ [ b ] =
+        grind (with_elements, known.push.ensures.value, drop-append_of_le, known.loop-n.invariant) in
+    let canon = lookup-encode_varint-returns-then-n-eq0-clause-canonical known in
+    let step-lt256 : (i : ℕ) → i < length (added_prev ++ [ b ]) → get_or (added_prev ++ [ b ]) i 0 < 256 =
+        λ i lt.
+        let cases : (i < length added_prev) ⊎ (i ≡ length added_prev) =
+            omega only (lt, with_elements) in
+        elim cases [
+          | inl early ↦
+              grind only (early, get_or-append added_prev [ b ] 0 i early, known.loop-n.invariant.5 i early)
+          | inr last ↦
+              let ge : length added_prev ≤ i = omega only last in
+              let idx-is : i - length added_prev ≡ 0 = omega only last in
+              let at-last : get_or (added_prev ++ [ b ]) i 0 ≡ b =
+                  get_or-append_right added_prev [ b ] 0 i ge ∙ ap (λ k. get_or [ b ] k 0) idx-is in
+              omega only (at-last, known.byte.is, bit_and-127 known.loop-n.n)
+        ] in
+    let added-lt256 : (i : ℕ) → i < length added → get_or added i 0 < 256 =
+        λ i lt. grind only (step-drop, step-lt256 i (grind only (step-drop, lt))) in
+    let pow-le : 2 ^ usize_bits ≤ 2 ^ 64 = two-pow-le-two-pow usize_bits 64 usize_bits-le-64 in
+    let n-bound : known.args.n < 2 ^ (7 * 9 + 1) =
+        omega only (known.ranges.n, known.target-width, pow-le) in
+    let added_eq : added ≡ encode_varint known.args.n =
+        varint-canonical-unique 9 known.args.n added n-bound
+            (grind only (step-drop, with_elements))
+            canon.0 canon.1 canon.2 added-lt256 canon.3 in
+    let pref = lookup-encode_varint-returns-then-n-eq0-clause-prefix known in
+    sym (take-append-drop base known.args.out.new)
+    ∙ ap (λ t. t ++ added) pref
+    ∙ ap (λ t. known.args.out.old ++ t) added_eq
+
+pub lookup-lookup_bytes-returns-clause-matched {𝓁} :
+    lookup-lookup_bytes-returns-clause-matched-goal {𝓁}
+lookup-lookup_bytes-returns-clause-matched known =
+    λ i conds.
+    let is_found = (known.lookup_member.ensures.hit i).1 conds in
+    let enc = known.encode_lookup.ensures.found i is_found in
+    (enc.0, enc.1, enc.2.3)

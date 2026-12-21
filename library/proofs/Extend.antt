@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Extend ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    extend-copy_bytes-loop-i-preserved-goal,
+    extend-copy_bytes-returns-goal,
+    extend-extend_snapshot-loop-i-preserved-goal,
+    extend-extend_snapshot-returns-goal
+from Rattle.cell.specs.Model use Has
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length, take, take-length
+from std.Bool use true≢false
+from std.List use ◌++◌, ◌∷◌, []
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub extend-copy_bytes-loop-i-preserved {𝓁} : extend-copy_bytes-loop-i-preserved-goal {𝓁}
+extend-copy_bytes-loop-i-preserved known =
+    let step-take : take (known.loop-i.i + 1) known.args.src.now ≡
+        take known.loop-i.i known.args.src.now ++ [ known.element-src.value ] =
+        take_next known.args.src.now known.loop-i.i known.element-src.is in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     known.push.ensures.value
+     ∙ ap (λ xs. xs ++ [ known.element-src.value ]) known.loop-i.invariant.1
+     ∙ sym step-take
+     ∙ ap (λ n. take n known.args.src.now) (sym known.i.is))
+
+pub extend-copy_bytes-returns {𝓁} : extend-copy_bytes-returns-goal {𝓁}
+extend-copy_bytes-returns known =
+    let len-eq : known.loop-i.i ≡ length known.args.src.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    known.loop-i.invariant.1
+    ∙ ap (λ n. take n known.args.src.now) len-eq
+    ∙ take-length known.args.src.now
+
+pub extend-extend_snapshot-loop-i-preserved {𝓁} : extend-extend_snapshot-loop-i-preserved-goal {𝓁}
+extend-extend_snapshot-loop-i-preserved known =
+    let elem-at : get_elem? known.args.old known.loop-i.i ≡ Some known.element-value.value =
+        subst (λ xs. get_elem? xs known.loop-i.i ≡ Some known.element-value.value) known.deref.ensures.value known.element-value.is in
+    let step-take : take (known.loop-i.i + 1) known.args.old ≡
+        take known.loop-i.i known.args.old ++ [ known.element-value.value ] =
+        take_next known.args.old known.loop-i.i elem-at in
+    let copied-eq : known.copy_bytes.result ≡ known.element-value.value =
+        known.copy_bytes.ensures.value ∙ known.as_slice-4.ensures.value in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     known.push-2.ensures.value
+     ∙ ap (λ xs. xs ++ [ known.copy_bytes.result ]) known.loop-i.invariant.1
+     ∙ ap (λ v. (known.args.member ∷ take known.loop-i.i known.args.old) ++ [ v ]) copied-eq
+     ∙ ap (λ ts. known.args.member ∷ ts) (sym step-take ∙ ap (λ n. take n known.args.old) (sym known.i.is)))
+
+pub extend-extend_snapshot-returns {𝓁} : extend-extend_snapshot-returns-goal {𝓁}
+extend-extend_snapshot-returns known =
+    let base-eq : known.args.base.now ≡ known.args.old =
+        (known.eq_key_list.ensures.value.0 known.if-not-eq_key_list.is)
+        ∙ known.as_slice.ensures.value in
+    let fresh : Has known.args.member known.args.old → ⊥ = λ has.
+        let has-sliced : Has known.as_slice-3.result.now known.as_slice-2.result.now =
+            subst (Has known.as_slice-3.result.now) (sym known.as_slice-2.ensures.value)
+                (subst (λ m. Has m known.args.old) (sym known.as_slice-3.ensures.value) has) in
+        true≢false (sym (known.has_member.ensures.value.1 has-sliced) ∙ known.if-has_member.is) in
+    let len-eq : known.loop-i.i ≡ length known.args.old =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    let list-eq : known.loop-i.next_members ≡ known.args.member ∷ known.args.old =
+        known.loop-i.invariant.1
+        ∙ ap (λ n. known.args.member ∷ take n known.args.old) len-eq
+        ∙ ap (λ xs. known.args.member ∷ xs) (take-length known.args.old) in
+    ((λ _. (base-eq, fresh), λ _. refl),
+     (λ _. list-eq),
+     (λ bad. absurd (true≢false bad)))

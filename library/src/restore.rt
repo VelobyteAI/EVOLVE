@@ -1,0 +1,96 @@
+use std::vec::Vec;
+use crate::unsigned::decode_varint;
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from native.List use length, drop };
+ghost { from std.List use List };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost {
+    from Rattle.cell.specs.Restore use
+        decode_bytes as spec_decode_bytes,
+        decode_key_list as spec_decode_key_list,
+        decode_archive as spec_decode_archive
+};
+
+const MAGIC_ARCHIVE: u8 = 0x41;
+
+pub fn decode_bytes(input: &[u8], pos: &mut usize) -> Option<Vec<u8>>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        spec_decode_bytes (drop pos.old input.now) ≡ none
+    }
+    ensures decode_some {
+        (bs : List ℕ) →
+            (result ≡ Some bs) ↔
+            (spec_decode_bytes (drop pos.old input.now) ≡ some (bs, drop pos.new input.now))
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let len = decode_varint(input, pos)?;
+    if len > input.len() - *pos {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < len {
+        out.push(input[*pos + i]);
+        i += 1;
+    }
+    *pos += len;
+    Some(out)
+}
+
+pub fn decode_key_list(input: &[u8], pos: &mut usize) -> Option<Vec<Vec<u8>>>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        spec_decode_key_list (drop pos.old input.now) ≡ none
+    }
+    ensures decode_some {
+        (xs : List (List ℕ)) →
+            (result ≡ Some xs) ↔
+            (spec_decode_key_list (drop pos.old input.now) ≡ some (xs, drop pos.new input.now))
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let count = decode_varint(input, pos)?;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < count {
+        let item = decode_bytes(input, pos)?;
+        out.push(item);
+        i += 1;
+    }
+    Some(out)
+}
+
+pub fn decode_archive(input: &[u8]) -> Option<Vec<Vec<u8>>>
+    ensures decode_none {
+        result ≡ None ↔
+        spec_decode_archive input.now ≡ none
+    }
+    ensures decode_some {
+        (xs : List (List ℕ)) →
+            (result ≡ Some xs) ↔
+            (spec_decode_archive input.now ≡ some xs)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 || input[0] != MAGIC_ARCHIVE {
+        return None;
+    }
+    let mut pos = 1;
+    let members = decode_key_list(input, &mut pos)?;
+    if pos != input.len() {
+        return None;
+    }
+    Some(members)
+}

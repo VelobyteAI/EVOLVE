@@ -1,0 +1,84 @@
+from Rattle.cell.specs.Model use
+    Key, Library, Use, Claim, Law, Has, Bool, true, false, ◌≡◌, ◌↔◌, ◌⊎◌, inl, inr, refl, sym, subst
+from Rattle.cell.specs.Rules use Match, Closed, Derives
+from Rattle.cell.specs.Search use Question, Page, Query, Active, Cold, Response, Detail, Relevant
+from Rattle.cell.specs.Search.Question use offers, selected, known, missing, established
+
+abbrev Need : Law → Query → Use → Claim → Type 0
+Need p q u j = Has j (p.premises q.context u)
+
+pub record Stable (p : Law) (l n : Library) (q r : Query) (v u : Use) (rename : Claim → Claim) : Type 0 where
+  pub active : Active p l q v ↔ Active p n r u
+  pub result : (j : Claim) → (p.conclusion q.context v ≡ rename j) ↔ (p.conclusion r.context u ≡ j)
+  pub needs : (j : Claim) → Need p q v (rename j) ↔ Need p r u j
+  pub all : (i : Claim) → Need p q v i → (j : Claim) × (rename j ≡ i)
+  pub related : (j : Claim) → Relevant v (rename j) ↔ Relevant u j
+  pub evidence : (j : Claim) → (Need p r u j ⊎ Relevant u j) →
+      Derives p l q.context (rename j) ↔ Derives p n r.context j
+
+abbrev change : (Claim → Claim) → Question → Question
+change f (offers j) = offers (f j)
+change f selected = selected
+change f (known j) = known (f j)
+change f (missing j) = missing (f j)
+change f (established j) = established (f j)
+
+mod _ (p : Law) (l n : Library) (q r : Query) (v u : Use)
+      (f : Claim → Claim) (h : Stable p l n q r v u f) where
+  back : Closed p n r.context u → (i : Claim) → Need p q v i → Derives p l q.context i
+  back ready i needed =
+      subst (Derives p l q.context) old.1
+        ((h.evidence old.0 (inl fresh)).1 (ready.1 old.0 fresh))
+    where
+      old : (j : Claim) × (f j ≡ i)
+      old = h.all i needed
+      fresh : Need p r u old.0
+      fresh = (h.needs old.0).0 (subst (Need p q v) (sym old.1) needed)
+
+  pub unchanged : (x : Question) → Cold p l q v (change f x) ↔ Cold p n r u x
+  unchanged (offers j) =
+      (λ a. (h.active.0 a.0, (h.result j).0 a.1), λ b. (h.active.1 b.0, (h.result j).1 b.1))
+  unchanged selected =
+      (λ a. (h.active.0 a.0, ((h.active.0 a.0).1, λ j m.
+          (h.evidence j (inl m)).0 (a.1.1 (f j) ((h.needs j).1 m)))),
+       λ b. (h.active.1 b.0, ((h.active.1 b.0).1, back b.1)))
+  unchanged (known j) =
+      (λ a. (h.active.0 a.0, ((h.needs j).0 a.1.0, (h.evidence j (inl ((h.needs j).0 a.1.0))).0 a.1.1)),
+       λ b. (h.active.1 b.0, ((h.needs j).1 b.1.0, (h.evidence j (inl b.1.0)).1 b.1.1)))
+  unchanged (missing j) =
+      (λ a. (h.active.0 a.0, ((h.needs j).0 a.1.0, λ d. a.1.1 ((h.evidence j (inl ((h.needs j).0 a.1.0))).1 d))),
+       λ b. (h.active.1 b.0, ((h.needs j).1 b.1.0, λ d. b.1.1 ((h.evidence j (inl b.1.0)).0 d))))
+  unchanged (established j) =
+      (λ a. (h.active.0 a.0, ((h.related j).0 a.1.0, (h.evidence j (inr ((h.related j).0 a.1.0))).0 a.1.1)),
+       λ b. (h.active.1 b.0, ((h.related j).1 b.1.0, (h.evidence j (inr b.1.0)).1 b.1.1)))
+
+pub record Delta (p : Law) (l n : Library) (q r : Query) : Type 0 where
+  pub affected : Use → Bool
+  pub previous : Use → Use
+  pub rename : Use → Claim → Claim
+  pub certificate : (u : Use) → affected u ≡ false → Stable p l n q r (previous u) u (rename u)
+
+abbrev Merge : Bool → Type 0 → Type 0 → Type 0
+Merge true old new = new
+Merge false old new = old
+
+select : (b : Bool) (a c : Type 0) → (b ≡ false → a ↔ c) → Merge b a c ↔ c
+select true _ _ _ = (λ h. h, λ h. h)
+select false _ _ h = h refl
+
+mod _ (p : Law) (l n : Library) (q r : Query) (d : Delta p l n q r) (prior : Page) where
+  abbrev pub Patch : Page
+  Patch u x = Merge (d.affected u) (prior (d.previous u) (change (d.rename u) x)) (Cold p n r u x)
+
+  pub incremental : (b : Bool) → Response p l q prior b → Response p n r Patch r.full
+  incremental b old = (refl, λ u x. select (d.affected u) _ _ (proof u x))
+    where
+      proof : (u : Use) (x : Question) → d.affected u ≡ false →
+          prior (d.previous u) (change (d.rename u) x) ↔ Cold p n r u x
+      proof u x clean =
+          (λ a. next.0 (before.0 a), λ c. before.1 (next.1 c))
+        where
+          before : prior (d.previous u) (change (d.rename u) x) ↔ Cold p l q (d.previous u) (change (d.rename u) x)
+          before = old.1 (d.previous u) (change (d.rename u) x)
+          next : Cold p l q (d.previous u) (change (d.rename u) x) ↔ Cold p n r u x
+          next = unchanged p l n q r (d.previous u) u (d.rename u) (d.certificate u clean) x

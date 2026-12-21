@@ -1,0 +1,94 @@
+use std::vec::Vec;
+
+ghost { from native.List use length };
+ghost { from std.List use [], ◌++◌, foldr };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Key, Has };
+ghost { from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint };
+ghost { from Rattle.cell.specs.Provider use enc_bytes, enc_key_list, enc_archive };
+
+const MAGIC_ARCHIVE: u8 = 0x41;
+
+#[derive(Clone)]
+pub struct GreedyStore {
+    pub members: Vec<Vec<u8>>,
+}
+
+impl Drop for GreedyStore {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}
+
+#[derive(Clone, Drop)]
+pub struct GreedyArchive {
+    pub bytes: Vec<u8>,
+}
+
+pub fn encode_bytes(bs: &[u8], out: &mut Vec<u8>)
+    ensures value { out.new ≡ out.old ++ encode_varint (length bs.now) ++ bs.now }
+    ensures fit { length bs.now < U64_LIMIT }
+    ensures provider { out.new ≡ out.old ++ enc_bytes bs.now }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    crate::lookup::encode_varint(bs.len(), out);
+    let mut i = 0;
+    while i < bs.len() {
+        out.push(bs[i]);
+        i += 1;
+    }
+}
+
+pub fn encode_key_list(xs: &[Vec<u8>], out: &mut Vec<u8>)
+    ensures value {
+        out.new ≡ out.old ++ encode_varint (length xs.now)
+            ++ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] xs.now
+    }
+    ensures fit {
+        (length xs.now < U64_LIMIT) × ((k : Key) → Has k xs.now → length k < U64_LIMIT)
+    }
+    ensures provider {
+        out.new ≡ out.old ++ enc_key_list xs.now
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    crate::lookup::encode_varint(xs.len(), out);
+    let mut i = 0;
+    while i < xs.len() {
+        encode_bytes(xs[i].as_slice(), out);
+        i += 1;
+    }
+}
+
+pub fn encode_archive(members: &[Vec<u8>]) -> Vec<u8>
+    ensures value {
+        result ≡ [ 65 ] ++ encode_varint (length members.now)
+            ++ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] members.now
+    }
+    ensures fit {
+        (length members.now < U64_LIMIT) × ((k : Key) → Has k members.now → length k < U64_LIMIT)
+    }
+    ensures provider {
+        result ≡ enc_archive members.now
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    out.push(MAGIC_ARCHIVE);
+    encode_key_list(members, &mut out);
+    out
+}
+
+pub fn freeze(store: &GreedyStore) -> GreedyArchive
+    ensures value {
+        result.bytes ≡ [ 65 ] ++ encode_varint (length store.now.members)
+            ++ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] store.now.members
+    }
+    ensures provider {
+        result.bytes ≡ enc_archive store.now.members
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    GreedyArchive {
+        bytes: encode_archive(store.members.as_slice()),
+    }
+}

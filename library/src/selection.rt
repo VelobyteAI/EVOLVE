@@ -1,0 +1,113 @@
+use std::vec::Vec;
+use crate::restore::{decode_bytes, decode_key_list};
+use crate::member::{ParsedMember, decode_member, check_member_depth, is_canonical_varint};
+use crate::request::{ParsedQuery, decode_query};
+use crate::environment::ParsedEnv;
+use crate::region::ParsedRegion;
+use crate::anchors::within_member;
+
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Provider use SelectionData, dec_selection as spec_dec_selection };
+
+pub const MAGIC_SELECTION_POINT: u8 = 0x59;
+
+#[derive(Clone, Drop)]
+pub struct ParsedSelection {
+    pub snapshot: Vec<Vec<u8>>,
+    pub root_member: Vec<u8>,
+    pub root_param: Vec<u8>,
+    pub artifact_member: Vec<u8>,
+    pub artifact_param: Vec<u8>,
+    pub request: Vec<u8>,
+    pub query_env_bytes: Vec<u8>,
+}
+
+pub fn decode_selection(input: &[u8]) -> Option<ParsedSelection>
+    ensures decode_none {
+        result ≡ None ↔
+        spec_dec_selection input.now ≡ none
+    }
+    ensures decode_spans {
+        (sd : types.selection-ParsedSelection) →
+            result ≡ Some sd →
+            (s : SelectionData) ×
+            (spec_dec_selection input.now ≡ some s) ×
+            (sd.snapshot ≡ s.snapshot) ×
+            (sd.root_member ≡ s.root_member) ×
+            (sd.root_param ≡ s.root_param) ×
+            (sd.artifact_member ≡ s.artifact_member) ×
+            (sd.artifact_param ≡ s.artifact_param) ×
+            (sd.request ≡ s.request) ×
+            (sd.query_env_bytes ≡ s.query_data.env_bytes)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 || input[0] != MAGIC_SELECTION_POINT {
+        return None;
+    }
+    let mut pos = 1;
+    let snapshot = decode_key_list(input, &mut pos)?;
+    let root_member = decode_bytes(input, &mut pos)?;
+    let root_param = decode_bytes(input, &mut pos)?;
+    let artifact_member = decode_bytes(input, &mut pos)?;
+    let artifact_param = decode_bytes(input, &mut pos)?;
+    let request = decode_bytes(input, &mut pos)?;
+    if pos != input.len() {
+        return None;
+    }
+    if !is_canonical_varint(root_param.as_slice()) {
+        return None;
+    }
+    if !check_member_depth(artifact_member.as_slice(), artifact_member.len()) {
+        return None;
+    }
+    if !is_canonical_varint(artifact_param.as_slice()) {
+        return None;
+    }
+    let q = decode_query(request.as_slice())?;
+    let ParsedQuery {
+        env_bytes,
+        env,
+        full: _,
+        universal,
+        scope,
+        window,
+    } = q;
+    let ParsedRegion { sites: _, uses: _ } = window;
+    let ParsedEnv { max_start: _, facts: _, seals: _ } = env;
+    let Some(root_m) = decode_member(root_member.as_slice()) else {
+        let ParsedRegion { sites: _, uses: _ } = scope;
+        return None;
+    };
+    let scope_ok = if universal {
+        true
+    } else {
+        within_member(&scope, root_member.as_slice(), &root_m, root_param.as_slice())
+    };
+    let ParsedMember {
+        kind: _,
+        target: _,
+        producer_member: _,
+        producer_param: _,
+        output_port: _,
+        input_port: _,
+        statement: _,
+        generation: _,
+    } = root_m;
+    let ParsedRegion { sites: _, uses: _ } = scope;
+    if !scope_ok {
+        return None;
+    }
+    Some(ParsedSelection {
+        snapshot,
+        root_member,
+        root_param,
+        artifact_member,
+        artifact_param,
+        request,
+        query_env_bytes: env_bytes,
+    })
+}

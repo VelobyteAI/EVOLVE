@@ -1,0 +1,73 @@
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+pub trait Origin {
+    type Store;
+    type Page;
+    type Archive;
+    type Pin;
+    ghost law: { specs.Law };
+    ghost model: { Self-Store → specs.Library };
+    ghost genesis: { (s : Self-Store) × (model s ≡ []) };
+    ghost codec: { specs.Codec law };
+    ghost report: { Self-Page → specs.Page };
+    ghost read: { Self-Pin → specs.Option specs.Seal };
+    ghost view: { specs.Program law codec };
+    ghost identity: { Self-Store → specs.Key };
+    ghost archived: { Self-Archive → specs.Key };
+    ghost payload: { Self-Page → specs.Key };
+    ghost renders: { specs.Library → specs.Key → specs.Key → Type 0 };
+    ghost registered: {
+        (s : Self-Store) → specs.Valid law (model s) →
+            specs.Ready law (view.reader) (identity s) (model s)
+    };
+
+    fn freeze(store: &Self::Store) -> Self::Archive
+        spec {
+            λ run. total (λ _ _. IsWithin allocations)
+                (λ _ store. specs.Valid Self-Origin.law (Self-Origin.model store.now)) run
+                (λ _ store result. Self-Origin.archived result ≡ Self-Origin.identity store.now)
+        };
+
+    fn restore(snapshot: &Self::Archive) -> Option<Self::Store>
+        spec {
+            λ run. total (λ _ _. IsWithin allocations) (λ _ _. ⊤) run
+                (λ _ snapshot result. specs.Loaded Self-Origin.law Self-Origin.model (Self-Origin.view).reader
+                    (Self-Origin.archived snapshot.now) result)
+        };
+
+    fn descriptor(page: &Self::Page) -> &[u8]
+        spec {
+            λ run. total (λ _ _. no_effects) (λ _ _. ⊤) run
+                (λ _ page result. result.now ≡ Self-Origin.payload page.now)
+        };
+}
+
+pub trait Cell<P: Origin> {
+    fn admit(l: P::Store, contribution: &[u8]) -> (P::Store, bool)
+        spec {
+            λ run. total (λ _ _ _. IsWithin allocations)
+                (λ _ l _. specs.Valid P-Origin.law (P-Origin.model l)) run
+                (λ _ l contribution result.
+                    specs.Admit P-Origin.law (P-Origin.model l)
+                        ((P-Origin.codec).offer contribution.now) (P-Origin.model result.0) result.1)
+        };
+
+    fn query(l: &P::Store, requirement: &[u8]) -> (P::Page, bool)
+        spec {
+            λ run. total (λ _ _ _. IsWithin allocations)
+                (λ _ l _. specs.Valid P-Origin.law (P-Origin.model l.now)) run
+                (λ _ l requirement result.
+                    specs.Shown P-Origin.law P-Origin.codec P-Origin.view
+                        (P-Origin.model l.now) requirement.now ((P-Origin.codec).query requirement.now)
+                        (P-Origin.report result.0) (P-Origin.payload result.0) result.1
+                    × P-Origin.renders (P-Origin.model l.now) requirement.now (P-Origin.payload result.0))
+        };
+
+    fn bind(l: &P::Store, selection: &[u8], environment: &[u8]) -> P::Pin
+        spec {
+            λ run. total (λ _ _ _ _. IsWithin allocations)
+                (λ _ l _ _. specs.Valid P-Origin.law (P-Origin.model l.now)) run
+                (λ _ l selection environment result.
+                    specs.Bind P-Origin.law (P-Origin.model l.now)
+                        ((P-Origin.codec).select selection.now) environment.now (P-Origin.read result))
+        };
+}

@@ -1,0 +1,110 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length, drop, get_elem?, length-drop, length-eq-zero_iff
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Use
+from Rattle.cell.specs.Provider use
+    MemberData, dec_member, dec_varint_exact, dec_archive, enc_varint, eq_key, eq_key-iff, eq_key-refl,
+    find_lookup_go, eval_matcher
+
+eq_key-false-of-ne : (a b : Key) → a ≢ b → eq_key a b ≡ false
+eq_key-false-of-ne a b ne =
+    elim (eq_key a b) as (λ r. eq_key a b ≡ r → eq_key a b ≡ false) [
+        | true ↦ λ eqb. absurd (ne ((eq_key-iff a b).0 eqb))
+        | false ↦ λ eqb. eqb
+    ] refl
+
+abbrev pub run_lookup_target : Key → ℕ → Key → Key
+run_lookup_target target start input =
+    elim (dec_archive input) [
+        | none ↦ 1 ∷ []
+        | some members ↦ find_lookup_go target start (drop start members)
+    ]
+
+pub eval_matcher_decoded : (u : Use) (m : MemberData) (st : ℕ) (input : Key) →
+    dec_member u.member ≡ some m →
+    dec_varint_exact u.values ≡ some st →
+    eval_matcher u input ≡ run_lookup_target m.target st input
+unfolding eval_matcher run_lookup_target
+eval_matcher_decoded u m st input hm hst =
+    grind only (hm, hst)
+
+drop-cons : {A : Type 0} (xs : List A) (idx : ℕ) (x : A) →
+    get_elem? xs idx ≡ some x →
+    drop idx xs ≡ x ∷ drop (suc idx) xs
+drop-cons [] _ _ h = absurd (some-ne-none _ (sym h))
+drop-cons (_ ∷ ys) zero x h = ap (λ v. v ∷ ys) (some_inj.0 h)
+drop-cons (_ ∷ ys) (suc idx) x h = drop-cons ys idx x h
+
+elem-at-lt : {A : Type 0} (xs : List A) (idx : ℕ) →
+    idx < length xs →
+    (x : A) × (get_elem? xs idx ≡ some x)
+elem-at-lt [] _ h = absurd (omega only h)
+elem-at-lt (y ∷ _) zero _ = (y, refl)
+elem-at-lt (_ ∷ ys) (suc idx) h = elem-at-lt ys idx (omega only h)
+
+find_lookup_go-miss-go : (k : ℕ) (members : Library) (target : Key) (idx : ℕ) →
+    length members - idx ≡ k →
+    ((j : ℕ) → idx ≤ j → j < length members → get_elem? members j ≢ some target) →
+    find_lookup_go target idx (drop idx members) ≡ 1 ∷ []
+find_lookup_go-miss-go zero members target idx k_eq _ =
+    let ge : length members ≤ idx = omega only k_eq in
+    let drop_nil : drop idx members ≡ [] =
+        (length-eq-zero_iff (drop idx members)).0 (omega only (ge, length-drop idx members)) in
+    ap (find_lookup_go target idx) drop_nil
+find_lookup_go-miss-go (suc k) members target idx k_eq miss =
+    let lt : idx < length members = omega only k_eq in
+    let el = elem-at-lt members idx lt in
+    let dc : drop idx members ≡ el.0 ∷ drop (suc idx) members = drop-cons members idx el.0 el.1 in
+    let ne : el.0 ≢ target = λ eq. miss idx omega lt (el.1 ∙ ap some eq) in
+    let eq_false : eq_key el.0 target ≡ false = eq_key-false-of-ne el.0 target ne in
+    let ih : find_lookup_go target (suc idx) (drop (suc idx) members) ≡ 1 ∷ [] =
+        find_lookup_go-miss-go k members target (suc idx) (omega only k_eq)
+            (λ j j_ge j_lt. miss j (omega only j_ge) j_lt) in
+    ap (find_lookup_go target idx) dc ∙ grind only (eq_false, ih)
+
+pub find_lookup_go-miss : (members : Library) (target : Key) (start : ℕ) →
+    ((j : ℕ) → start ≤ j → j < length members → get_elem? members j ≢ some target) →
+    find_lookup_go target start (drop start members) ≡ 1 ∷ []
+find_lookup_go-miss members target start miss =
+    find_lookup_go-miss-go (length members - start) members target start refl miss
+
+find_lookup_go-hit-go : (k : ℕ) (members : Library) (target : Key) (idx i : ℕ) →
+    i - idx ≡ k →
+    idx ≤ i →
+    i < length members →
+    get_elem? members i ≡ some target →
+    ((j : ℕ) → idx ≤ j → j < i → get_elem? members j ≢ some target) →
+    find_lookup_go target idx (drop idx members) ≡ 2 ∷ enc_varint (suc i)
+find_lookup_go-hit-go zero members target idx i k_eq idx_le _ at_i _ =
+    let idx_eq : idx ≡ i = omega only (k_eq, idx_le) in
+    let at_idx : get_elem? members idx ≡ some target =
+        subst (λ n. get_elem? members n ≡ some target) (sym idx_eq) at_i in
+    let dc : drop idx members ≡ target ∷ drop (suc idx) members =
+        drop-cons members idx target at_idx in
+    let eq_true : eq_key target target ≡ true = eq_key-refl target in
+    ap (find_lookup_go target idx) dc ∙ grind only (eq_true, idx_eq)
+find_lookup_go-hit-go (suc k) members target idx i k_eq idx_le i_lt at_i miss =
+    let idx_lt_i : idx < i = omega only (k_eq, idx_le) in
+    let idx_lt : idx < length members = omega only (idx_lt_i, i_lt) in
+    let el = elem-at-lt members idx idx_lt in
+    let dc : drop idx members ≡ el.0 ∷ drop (suc idx) members = drop-cons members idx el.0 el.1 in
+    let ne : el.0 ≢ target = λ eq. miss idx omega idx_lt_i (el.1 ∙ ap some eq) in
+    let eq_false : eq_key el.0 target ≡ false = eq_key-false-of-ne el.0 target ne in
+    let ih : find_lookup_go target (suc idx) (drop (suc idx) members) ≡ 2 ∷ enc_varint (suc i) =
+        find_lookup_go-hit-go k members target (suc idx) i (omega only (k_eq, idx_lt_i))
+            (omega only idx_lt_i) i_lt at_i
+            (λ j j_ge j_lt. miss j (omega only j_ge) j_lt) in
+    ap (find_lookup_go target idx) dc ∙ grind only (eq_false, ih)
+
+pub find_lookup_go-hit : (members : Library) (target : Key) (start i : ℕ) →
+    start ≤ i →
+    i < length members →
+    get_elem? members i ≡ some target →
+    ((j : ℕ) → start ≤ j → j < i → get_elem? members j ≢ some target) →
+    find_lookup_go target start (drop start members) ≡ 2 ∷ enc_varint (suc i)
+find_lookup_go-hit members target start i start_le i_lt at_i miss =
+    find_lookup_go-hit-go (i - start) members target start i refl start_le i_lt at_i miss

@@ -1,0 +1,468 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Bits use two-pow-le-two-pow
+from native.List use length, drop
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Fact
+from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow, decode_varint as unsigned_decode_varint
+from Rattle.cell.specs.CodecBridge use
+    dec_varint-length-lt, dec_varint-to-decode_varint, dec_bytes-length-lt
+from Rattle.cell.specs.Provider use
+    MAX_START, RawSeal, EnvData,
+    dec_varint, dec_bytes, dec_member, dec_varint_exact,
+    dec_fact_step, dec_fact_items, dec_seal_step, dec_seal_items, dec_env
+from Rattle.cell.specs.RegionBody use dec_varint-overlarge-fails
+from Rattle.cell.types use fact-ParsedFact, membership-ParsedSeal
+
+abbrev pub project_fact : Fact → fact-ParsedFact
+project_fact f = record {
+  producer_member = f.producer.member;
+  producer_param = f.producer.values;
+  output_port = f.output;
+  consumer_member = f.consumer.member;
+  consumer_param = f.consumer.values;
+  input_port = f.input;
+  statement = f.statement;
+  generation = f.generation;
+}
+
+abbrev pub project_seal : RawSeal → membership-ParsedSeal
+project_seal s = record {
+  member = s.member;
+  param = s.param;
+}
+
+dec_bytes_step-lt : {A : Type 0} (xs : Key) (k : Key → Key → Option (A × Key)) (a : A) (rest : Key) →
+    ((bs tail : Key) → k bs tail ≡ some (a, rest) → length rest ≤ length tail) →
+    elim (dec_bytes xs) [ | none ↦ none | some p ↦ k p.0 p.1 ] ≡ some (a, rest) →
+    length rest < length xs
+dec_bytes_step-lt xs k a rest cont h =
+    elim (dec_bytes xs) as (λ o. dec_bytes xs ≡ o → elim o [ | none ↦ none | some p ↦ k p.0 p.1 ] ≡ some (a, rest) → length rest < length xs) [
+      | none ↦ λ _ h2. absurd (some-ne-none _ (sym h2))
+      | some p ↦ λ eq h2.
+          let l1 = dec_bytes-length-lt xs p.0 p.1 eq in
+          let l2 = cont p.0 p.1 h2 in
+          omega only (l1, l2)
+    ] refl h
+
+dec_bytes_step-le : {A : Type 0} (xs : Key) (k : Key → Key → Option (A × Key)) (a : A) (rest : Key) →
+    ((bs tail : Key) → k bs tail ≡ some (a, rest) → length rest ≤ length tail) →
+    elim (dec_bytes xs) [ | none ↦ none | some p ↦ k p.0 p.1 ] ≡ some (a, rest) →
+    length rest ≤ length xs
+dec_bytes_step-le xs k a rest cont h = omega only (dec_bytes_step-lt xs k a rest cont h)
+
+check_opt-tail : {A B : Type 0} (o : Option A) (k : A → Option (B × Key)) (b : B) (rest r : Key) →
+    ((x : A) → k x ≡ some (b, rest) → length rest ≤ length r) →
+    elim o [ | none ↦ none | some x ↦ k x ] ≡ some (b, rest) →
+    length rest ≤ length r
+check_opt-tail o k b rest r cont h =
+    elim o as (λ v. elim v [ | none ↦ none | some x ↦ k x ] ≡ some (b, rest) → length rest ≤ length r) [
+      | none ↦ λ h2. absurd (some-ne-none _ (sym h2))
+      | some x ↦ λ h2. cont x h2
+    ] h
+
+pub dec_fact_step-length-lt : (xs : Key) (f : Fact) (rest : Key) →
+    dec_fact_step xs ≡ some (f, rest) → length rest < length xs
+unfolding dec_fact_step
+dec_fact_step-length-lt xs f rest h =
+    dec_bytes_step-lt xs _ f rest (λ b1 t1 h1.
+    dec_bytes_step-le t1 _ f rest (λ b2 t2 h2.
+    dec_bytes_step-le t2 _ f rest (λ b3 t3 h3.
+    dec_bytes_step-le t3 _ f rest (λ b4 t4 h4.
+    dec_bytes_step-le t4 _ f rest (λ b5 t5 h5.
+    dec_bytes_step-le t5 _ f rest (λ b6 t6 h6.
+    dec_bytes_step-le t6 _ f rest (λ b7 t7 h7.
+    dec_bytes_step-le t7 _ f rest (λ _ t8 h8.
+    check_opt-tail (dec_member b1) _ f rest t8 (λ _ hm1.
+    check_opt-tail (dec_varint_exact b2) _ f rest t8 (λ _ hv2.
+    check_opt-tail (dec_member b4) _ f rest t8 (λ _ hm4.
+    check_opt-tail (dec_varint_exact b5) _ f rest t8 (λ _ hv5.
+        let r_eq : t8 ≡ rest = ap (λ p. p.1) (some_inj.0 hv5) in
+        omega only (ap length r_eq)
+    ) hm4) hv2) hm1) h8) h7) h6) h5) h4) h3) h2) h1) h
+
+pub dec_seal_step-length-lt : (xs : Key) (s : RawSeal) (rest : Key) →
+    dec_seal_step xs ≡ some (s, rest) → length rest < length xs
+unfolding dec_seal_step
+dec_seal_step-length-lt xs s rest h =
+    dec_bytes_step-lt xs _ s rest (λ b1 t1 h1.
+    dec_bytes_step-le t1 _ s rest (λ b2 t2 h2.
+    check_opt-tail (dec_member b1) _ s rest t2 (λ _ hm1.
+    check_opt-tail (dec_varint_exact b2) _ s rest t2 (λ _ hv2.
+        let r_eq : t2 ≡ rest = ap (λ p. p.1) (some_inj.0 hv2) in
+        omega only (ap length r_eq)
+    ) hm1) h2) h1) h
+
+items-length-le : {A : Type 0}
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key)) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    ((xs : Key) (a : A) (rest : Key) → step_fn xs ≡ some (a, rest) → length rest < length xs) →
+    (n : ℕ) (xs : Key) (items : List A) (rest : Key) →
+    items_fn n xs ≡ some (items, rest) → n ≤ length xs
+items-length-le _ _ _ _ zero _ _ _ _ = omega
+items-length-le {A} items_fn step_fn unfold_eq step_lt (suc n) xs items rest h =
+    let h' = sym (unfold_eq n xs) ∙ h in
+    elim (step_fn xs) as (λ o. step_fn xs ≡ o → ◌≡◌ {A = Option (List A × Key)} (elim o [ | none ↦ none | some p ↦ elim (items_fn n p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ] ]) (some (items, rest)) → suc n ≤ length xs) [
+      | none ↦ λ _ h2. absurd (some-ne-none _ (sym h2))
+      | some p ↦ λ eq h2.
+          elim (items_fn n p.1) as (λ o2. items_fn n p.1 ≡ o2 → ◌≡◌ {A = Option (List A × Key)} (elim o2 [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]) (some (items, rest)) → suc n ≤ length xs) [
+            | none ↦ λ _ h3. absurd (some-ne-none _ (sym h3))
+            | some q ↦ λ eq2 _.
+                let sl = step_lt xs p.0 p.1 eq in
+                let ih = items-length-le items_fn step_fn unfold_eq step_lt n p.1 q.0 q.1 eq2 in
+                omega only (sl, ih)
+          ] refl h2
+    ] refl h'
+
+items-overlong : {A : Type 0}
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key)) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    ((xs : Key) (a : A) (rest : Key) → step_fn xs ≡ some (a, rest) → length rest < length xs) →
+    (n : ℕ) (xs : Key) → length xs < n → items_fn n xs ≡ none
+items-overlong items_fn step_fn unfold_eq step_lt n xs lt =
+    elim (items_fn n xs) as (λ o. items_fn n xs ≡ o → items_fn n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = items-length-le items_fn step_fn unfold_eq step_lt n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_fact_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_fact_items n xs ≡ none
+dec_fact_items-overlong =
+    items-overlong dec_fact_items dec_fact_step
+        (λ _ _. unfold dec_fact_items in refl) dec_fact_step-length-lt
+
+pub dec_seal_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_seal_items n xs ≡ none
+dec_seal_items-overlong =
+    items-overlong dec_seal_items dec_seal_step
+        (λ _ _. unfold dec_seal_items in refl) dec_seal_step-length-lt
+
+max_start-lt-u64 : MAX_START < U64_LIMIT
+max_start-lt-u64 =
+    let p16 : 2 ^ 16 ≤ 2 ^ 64 = two-pow-le-two-pow 16 64 omega in
+    let u64_eq : 2 ^ 64 ≡ U64_LIMIT = sym u64_limit_pow in
+    unfold MAX_START in omega only (p16, u64_eq)
+
+pub env_max_start_varint_none-fails : (xs : Key) →
+    unsigned_decode_varint xs ≡ none →
+    dec_env (69 ∷ xs) ≡ none
+env_max_start_varint_none-fails xs uv_none =
+    elim (dec_varint xs) as (λ o. dec_varint xs ≡ o → dec_env (69 ∷ xs) ≡ none) [
+      | none ↦ λ eq. unfold dec_env in grind only eq
+      | some p ↦ λ eq.
+          let u64_cases : (p.0 < U64_LIMIT) ⊎ (U64_LIMIT ≤ p.0) = omega in
+          elim u64_cases [
+            | inl small ↦
+                absurd (some-ne-none _ (sym (dec_varint-to-decode_varint xs p.0 p.1 small eq) ∙ uv_none))
+            | inr over ↦
+                let ms_gt : MAX_START < p.0 = omega only (max_start-lt-u64, over) in
+                unfold dec_env in grind only (eq, ms_gt)
+          ]
+    ] refl
+
+pub env_max_start_gt-fails : (xs : Key) (ms : ℕ) (rest : Key) →
+    dec_varint xs ≡ some (ms, rest) →
+    MAX_START < ms →
+    dec_env (69 ∷ xs) ≡ none
+env_max_start_gt-fails xs ms rest dv gt =
+    unfold dec_env in grind only (dv, gt)
+
+abbrev pub items_tail_ok : {A : Type 0} →
+    (ℕ → Key → Option (List A × Key)) → ℕ → Key → ℕ → Key → Type 0
+items_tail_ok {A} items_fn total_n start_xs rem cur_xs =
+    ((items_fn total_n start_xs ≡ none) ↔ (items_fn rem cur_xs ≡ none))
+    ×
+    ((rest : Key) →
+     ((xs : List A) × (items_fn total_n start_xs ≡ some (xs, rest))) ↔
+     ((tail : List A) × (items_fn rem cur_xs ≡ some (tail, rest))))
+
+pub items_tail_ok-init : {A : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key)) (total_n : ℕ) (start_xs : Key) →
+    items_tail_ok items_fn total_n start_xs total_n start_xs
+items_tail_ok-init _ _ _ =
+    (((λ h. h), (λ h. h)),
+     (λ _. ((λ p. p), (λ p. p))))
+
+pub items_tail_ok-step : {A : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key))
+    (total_n : ℕ) (start_xs cur_xs next_xs : Key) (rem : ℕ) (a : A) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    step_fn cur_xs ≡ some (a, next_xs) →
+    items_tail_ok items_fn total_n start_xs (suc rem) cur_xs →
+    items_tail_ok items_fn total_n start_xs rem next_xs
+items_tail_ok-step {A} items_fn step_fn total_n start_xs cur_xs next_xs rem a unfold_eq step_eq inv =
+    (left_iff, right_iff)
+  where
+    step_none : items_fn rem next_xs ≡ none → items_fn (suc rem) cur_xs ≡ none
+    step_none h = unfold_eq rem cur_xs ∙ grind only (step_eq, h)
+
+    step_some : (tail : List A) (rest : Key) →
+        items_fn rem next_xs ≡ some (tail, rest) →
+        items_fn (suc rem) cur_xs ≡ some (a ∷ tail, rest)
+    step_some tail rest h = unfold_eq rem cur_xs ∙ grind only (step_eq, h)
+
+    left_iff : (items_fn total_n start_xs ≡ none) ↔ (items_fn rem next_xs ≡ none)
+    left_iff =
+        ((λ h.
+            let c_none = inv.0.0 h in
+            elim (items_fn rem next_xs) as (λ o. items_fn rem next_xs ≡ o → items_fn rem next_xs ≡ none) [
+              | none ↦ λ eq. eq
+              | some q ↦ λ eq. absurd (some-ne-none _ (sym (step_some q.0 q.1 eq) ∙ c_none))
+            ] refl),
+         (λ h. inv.0.1 (step_none h)))
+
+    right_iff : (rest : Key) →
+        ((xs : List A) × (items_fn total_n start_xs ≡ some (xs, rest))) ↔
+        ((tail : List A) × (items_fn rem next_xs ≡ some (tail, rest)))
+    right_iff rest =
+        ((λ h.
+            let p = (inv.1 rest).0 h in
+            elim (items_fn rem next_xs) as (λ o. items_fn rem next_xs ≡ o → (tail : List A) × (items_fn rem next_xs ≡ some (tail, rest))) [
+              | none ↦ λ eq. absurd (some-ne-none _ (sym p.1 ∙ step_none eq))
+              | some q ↦ λ eq.
+                  let qr : q.1 ≡ rest = ap (λ z. z.1) (some_inj.0 (sym (step_some q.0 q.1 eq) ∙ p.1)) in
+                  (q.0, eq ∙ ap (λ r. some (q.0, r)) qr)
+            ] refl),
+         (λ h. (inv.1 rest).1 (a ∷ h.0, step_some h.0 rest h.1)))
+
+pub items_tail_ok-fail : {A : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key))
+    (total_n : ℕ) (start_xs cur_xs : Key) (rem : ℕ) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    step_fn cur_xs ≡ none →
+    items_tail_ok items_fn total_n start_xs (suc rem) cur_xs →
+    items_fn total_n start_xs ≡ none
+items_tail_ok-fail items_fn step_fn total_n start_xs cur_xs rem unfold_eq step_none inv =
+    inv.0.1 (unfold_eq rem cur_xs ∙ grind only step_none)
+
+pub items_tail_ok-done : {A : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (total_n : ℕ) (start_xs cur_xs : Key) →
+    items_fn 0 cur_xs ≡ some ([], cur_xs) →
+    items_tail_ok items_fn total_n start_xs 0 cur_xs →
+    (xs : List A) × (items_fn total_n start_xs ≡ some (xs, cur_xs))
+items_tail_ok-done items_fn total_n start_xs cur_xs base_eq inv =
+    (inv.1 cur_xs).1 ([], base_eq)
+
+abbrev pub facts_tail_ok : ℕ → Key → ℕ → Key → Type 0
+facts_tail_ok = items_tail_ok dec_fact_items
+
+abbrev pub seals_tail_ok : ℕ → Key → ℕ → Key → Type 0
+seals_tail_ok = items_tail_ok dec_seal_items
+
+pub facts_tail_ok-step : (total_n : ℕ) (start_xs cur_xs next_xs : Key) (rem : ℕ) (f : Fact) →
+    dec_fact_step cur_xs ≡ some (f, next_xs) →
+    facts_tail_ok total_n start_xs (suc rem) cur_xs →
+    facts_tail_ok total_n start_xs rem next_xs
+facts_tail_ok-step total_n start_xs cur_xs next_xs rem f =
+    items_tail_ok-step dec_fact_items dec_fact_step total_n start_xs cur_xs next_xs rem f
+        (λ _ _. unfold dec_fact_items in refl)
+
+pub facts_tail_ok-fail : (total_n : ℕ) (start_xs cur_xs : Key) (rem : ℕ) →
+    dec_fact_step cur_xs ≡ none →
+    facts_tail_ok total_n start_xs (suc rem) cur_xs →
+    dec_fact_items total_n start_xs ≡ none
+facts_tail_ok-fail total_n start_xs cur_xs rem =
+    items_tail_ok-fail dec_fact_items dec_fact_step total_n start_xs cur_xs rem
+        (λ _ _. unfold dec_fact_items in refl)
+
+pub seals_tail_ok-step : (total_n : ℕ) (start_xs cur_xs next_xs : Key) (rem : ℕ) (s : RawSeal) →
+    dec_seal_step cur_xs ≡ some (s, next_xs) →
+    seals_tail_ok total_n start_xs (suc rem) cur_xs →
+    seals_tail_ok total_n start_xs rem next_xs
+seals_tail_ok-step total_n start_xs cur_xs next_xs rem s =
+    items_tail_ok-step dec_seal_items dec_seal_step total_n start_xs cur_xs next_xs rem s
+        (λ _ _. unfold dec_seal_items in refl)
+
+pub seals_tail_ok-fail : (total_n : ℕ) (start_xs cur_xs : Key) (rem : ℕ) →
+    dec_seal_step cur_xs ≡ none →
+    seals_tail_ok total_n start_xs (suc rem) cur_xs →
+    dec_seal_items total_n start_xs ≡ none
+seals_tail_ok-fail total_n start_xs cur_xs rem =
+    items_tail_ok-fail dec_seal_items dec_seal_step total_n start_xs cur_xs rem
+        (λ _ _. unfold dec_seal_items in refl)
+
+abbrev pub collect_ok : {A B : Type 0} →
+    (ℕ → Key → Option (List A × Key)) → (A → B) →
+    List A → Key → ℕ → Key → List B → Type 0
+collect_ok {A} items_fn proj all_items end_xs rem cur_xs acc =
+    (rem_items : List A) ×
+    (items_fn rem cur_xs ≡ some (rem_items, end_xs)) ×
+    (acc ++ map proj rem_items ≡ map proj all_items)
+
+pub collect_ok-init : {A B : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key)) (proj : A → B)
+    (all_items : List A) (total_n : ℕ) (start_xs end_xs : Key) →
+    items_fn total_n start_xs ≡ some (all_items, end_xs) →
+    collect_ok items_fn proj all_items end_xs total_n start_xs []
+collect_ok-init _ _ all_items _ _ _ eq = (all_items, eq, refl)
+
+pub collect_ok-fail-absurd : {A B : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key))
+    (proj : A → B) (all_items : List A) (end_xs cur_xs : Key) (rem : ℕ) (acc : List B) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    step_fn cur_xs ≡ none →
+    collect_ok items_fn proj all_items end_xs (suc rem) cur_xs acc →
+    ⊥
+collect_ok-fail-absurd items_fn step_fn _ _ end_xs cur_xs rem _ unfold_eq step_none inv =
+    let step_eq = unfold_eq rem cur_xs ∙ grind only step_none in
+    some-ne-none _ (sym inv.1 ∙ step_eq)
+
+pub collect_ok-step : {A B : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key))
+    (proj : A → B) (all_items : List A) (end_xs cur_xs next_xs : Key) (rem : ℕ)
+    (a : A) (b : B) (acc : List B) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    step_fn cur_xs ≡ some (a, next_xs) →
+    b ≡ proj a →
+    collect_ok items_fn proj all_items end_xs (suc rem) cur_xs acc →
+    collect_ok items_fn proj all_items end_xs rem next_xs (acc ++ [ b ])
+collect_ok-step items_fn step_fn proj all_items end_xs cur_xs next_xs rem a b acc unfold_eq step_eq b_eq inv =
+    elim (items_fn rem next_xs) as (λ o. items_fn rem next_xs ≡ o → collect_ok items_fn proj all_items end_xs rem next_xs (acc ++ [ b ])) [
+      | none ↦ λ eq.
+          let bad = sym inv.1 ∙ unfold_eq rem cur_xs ∙ grind only (step_eq, eq) in
+          absurd (some-ne-none _ bad)
+      | some q ↦ λ eq.
+          let step_some = unfold_eq rem cur_xs ∙ grind only (step_eq, eq) in
+          let eqp = some_inj.0 (sym step_some ∙ inv.1) in
+          let h_rem : a ∷ q.0 ≡ inv.0 = ap (λ z. z.0) eqp in
+          let h_end : q.1 ≡ end_xs = ap (λ z. z.1) eqp in
+          let acc_eq : (acc ++ [ b ]) ++ map proj q.0 ≡ map proj all_items =
+              append_assoc acc [ b ] (map proj q.0)
+              ∙ ap (λ x. acc ++ (x ∷ map proj q.0)) b_eq
+              ∙ ap (λ l. acc ++ map proj l) h_rem
+              ∙ inv.2 in
+          (q.0, eq ∙ ap (λ r. some (q.0, r)) h_end, acc_eq)
+    ] refl
+
+pub collect_ok-done : {A B : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key)) (proj : A → B)
+    (all_items : List A) (end_xs cur_xs : Key) (acc : List B) →
+    items_fn 0 cur_xs ≡ some ([], cur_xs) →
+    collect_ok items_fn proj all_items end_xs 0 cur_xs acc →
+    acc ≡ map proj all_items
+collect_ok-done items_fn proj all_items end_xs cur_xs acc base_eq inv =
+    let eqp = some_inj.0 (sym inv.1 ∙ base_eq) in
+    let h_nil : inv.0 ≡ [] = ap (λ z. z.0) eqp in
+    sym (append-nil acc)
+    ∙ ap (λ l. acc ++ map proj l) (sym h_nil)
+    ∙ inv.2
+
+pub env_fact_count_varint_none-fails : (input_xs ms_tail : Key) (max_start : ℕ) →
+    input_xs ≡ 69 ∷ drop 1 input_xs →
+    dec_varint (drop 1 input_xs) ≡ some (max_start, ms_tail) →
+    max_start ≤ MAX_START →
+    length ms_tail < U64_LIMIT →
+    unsigned_decode_varint ms_tail ≡ none →
+    dec_env input_xs ≡ none
+env_fact_count_varint_none-fails input_xs ms_tail max_start eq_hd dv_ms le_ms len_bound uv_none =
+    let df_none = dec_varint-overlarge-fails dec_fact_items dec_fact_items-overlong ms_tail len_bound uv_none in
+    elim (dec_varint ms_tail) as (λ o. dec_varint ms_tail ≡ o → elim o [ | none ↦ none | some p ↦ dec_fact_items p.0 p.1 ] ≡ none → dec_env input_xs ≡ none) [
+      | none ↦ λ eq _. ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, eq)
+      | some p_fc ↦ λ eq dfi_none.
+          ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, eq, dfi_none)
+    ] refl df_none
+
+pub env_facts_fail : (input_xs ms_tail facts_xs : Key) (max_start fact_count : ℕ) →
+    input_xs ≡ 69 ∷ drop 1 input_xs →
+    dec_varint (drop 1 input_xs) ≡ some (max_start, ms_tail) →
+    max_start ≤ MAX_START →
+    dec_varint ms_tail ≡ some (fact_count, facts_xs) →
+    dec_fact_items fact_count facts_xs ≡ none →
+    dec_env input_xs ≡ none
+env_facts_fail input_xs ms_tail facts_xs max_start fact_count eq_hd dv_ms le_ms dv_fc dfi_none =
+    ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, dv_fc, dfi_none)
+
+pub env_seal_count_varint_none-fails : (input_xs ms_tail facts_xs mid_xs : Key)
+    (max_start fact_count : ℕ) (fs : List Fact) →
+    input_xs ≡ 69 ∷ drop 1 input_xs →
+    dec_varint (drop 1 input_xs) ≡ some (max_start, ms_tail) →
+    max_start ≤ MAX_START →
+    dec_varint ms_tail ≡ some (fact_count, facts_xs) →
+    dec_fact_items fact_count facts_xs ≡ some (fs, mid_xs) →
+    length mid_xs < U64_LIMIT →
+    unsigned_decode_varint mid_xs ≡ none →
+    dec_env input_xs ≡ none
+env_seal_count_varint_none-fails input_xs ms_tail facts_xs mid_xs max_start fact_count fs eq_hd dv_ms le_ms dv_fc dfi_some len_bound uv_none =
+    let ds_none = dec_varint-overlarge-fails dec_seal_items dec_seal_items-overlong mid_xs len_bound uv_none in
+    elim (dec_varint mid_xs) as (λ o. dec_varint mid_xs ≡ o → elim o [ | none ↦ none | some p ↦ dec_seal_items p.0 p.1 ] ≡ none → dec_env input_xs ≡ none) [
+      | none ↦ λ eq _. ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, dv_fc, dfi_some, eq)
+      | some p_sc ↦ λ eq dsi_none.
+          ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, dv_fc, dfi_some, eq, dsi_none)
+    ] refl ds_none
+
+pub env_seals_fail : (input_xs ms_tail facts_xs mid_xs seals_xs : Key)
+    (max_start fact_count seal_count : ℕ) (fs : List Fact) →
+    input_xs ≡ 69 ∷ drop 1 input_xs →
+    dec_varint (drop 1 input_xs) ≡ some (max_start, ms_tail) →
+    max_start ≤ MAX_START →
+    dec_varint ms_tail ≡ some (fact_count, facts_xs) →
+    dec_fact_items fact_count facts_xs ≡ some (fs, mid_xs) →
+    dec_varint mid_xs ≡ some (seal_count, seals_xs) →
+    dec_seal_items seal_count seals_xs ≡ none →
+    dec_env input_xs ≡ none
+env_seals_fail input_xs ms_tail facts_xs mid_xs seals_xs max_start fact_count seal_count fs eq_hd dv_ms le_ms dv_fc dfi_some dv_sc dsi_none =
+    ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, dv_fc, dfi_some, dv_sc, dsi_none)
+
+pub env_tail_fail : (input_xs ms_tail facts_xs mid_xs seals_xs end_xs : Key)
+    (max_start fact_count seal_count : ℕ) (fs : List Fact) (ss : List RawSeal) →
+    input_xs ≡ 69 ∷ drop 1 input_xs →
+    dec_varint (drop 1 input_xs) ≡ some (max_start, ms_tail) →
+    max_start ≤ MAX_START →
+    dec_varint ms_tail ≡ some (fact_count, facts_xs) →
+    dec_fact_items fact_count facts_xs ≡ some (fs, mid_xs) →
+    dec_varint mid_xs ≡ some (seal_count, seals_xs) →
+    dec_seal_items seal_count seals_xs ≡ some (ss, end_xs) →
+    0 < length end_xs →
+    dec_env input_xs ≡ none
+env_tail_fail _ _ _ _ _ [] _ _ _ _ _ _ _ _ _ _ _ _ pos_len = absurd (omega only pos_len)
+env_tail_fail input_xs ms_tail facts_xs mid_xs seals_xs (_ ∷ _) max_start fact_count seal_count fs ss eq_hd dv_ms le_ms dv_fc dfi_some dv_sc dsi_some _ =
+    ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, dv_fc, dfi_some, dv_sc, dsi_some)
+
+pub env_decode_ok : (input_xs ms_tail facts_xs mid_xs seals_xs : Key)
+    (max_start fact_count seal_count : ℕ) (fs : List Fact) (ss : List RawSeal) →
+    input_xs ≡ 69 ∷ drop 1 input_xs →
+    dec_varint (drop 1 input_xs) ≡ some (max_start, ms_tail) →
+    max_start ≤ MAX_START →
+    dec_varint ms_tail ≡ some (fact_count, facts_xs) →
+    dec_fact_items fact_count facts_xs ≡ some (fs, mid_xs) →
+    dec_varint mid_xs ≡ some (seal_count, seals_xs) →
+    dec_seal_items seal_count seals_xs ≡ some (ss, []) →
+    dec_env input_xs ≡ some (record { max_start = max_start; facts = fs; seals = ss })
+env_decode_ok input_xs ms_tail facts_xs mid_xs seals_xs max_start fact_count seal_count fs ss eq_hd dv_ms le_ms dv_fc dfi_some dv_sc dsi_some =
+    ap dec_env eq_hd ∙ unfold dec_env in grind only (dv_ms, le_ms, dv_fc, dfi_some, dv_sc, dsi_some)

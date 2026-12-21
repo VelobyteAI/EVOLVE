@@ -1,0 +1,177 @@
+from Rattle.cell.specs.Model use
+    Key, Library, Law, Use, Site, Claim, List, Has, Live, Same, Sees, ◌↔◌, [], ◌∷◌, ◌⊎◌, inl, inr, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Model.Claim use equivalent, fact
+from Rattle.cell.specs.Rules use Valid, Derives, sound
+from Rattle.cell.specs.Rules.Derives use given, apply, identity, flip, join, plug
+from Rattle.cell.specs.Context use Frame, congruent, transitive
+from std.Option use Option, some, none, some-ne-none
+from std.Path use fun_ext, ap, ◌∙◌
+
+abbrev pub Revision : Type 0
+Revision = Key → Key
+
+pub record Edit : Type 0 where
+  pub source : Use
+  pub replacement : Use
+  pub reads : List Key
+  pub writes : Key → Option Key
+
+abbrev pub pick : Option Key → Key → Key
+pick none x = x
+pick (some y) _ = y
+
+abbrev pub install : Edit → Revision → Revision
+install a g k = pick (a.writes k) (g k)
+
+abbrev pub Agrees : Edit → Revision → Revision → Type 0
+Agrees a base g = (k : Key) → Has k a.reads → g k ≡ base k
+
+abbrev pub Separate : Edit → Edit → Type 0
+Separate a b = (k : Key) → Has k a.reads → b.writes k ≡ none
+
+abbrev pub Independent : Edit → Edit → Type 0
+Independent a b = Separate a b × Separate b a ×
+    ((k : Key) → (a.writes k ≡ none) ⊎ (b.writes k ≡ none))
+
+pub stable : (a b : Edit) (base g : Revision) → Separate b a →
+    Agrees b base g → Agrees b base (install a g)
+stable a b base g safe ok k h = ap (λ w. pick w (g k)) (safe k h) ∙ ok k h
+
+commuting : (x y : Option Key) (z : Key) → ((x ≡ none) ⊎ (y ≡ none)) →
+    pick x (pick y z) ≡ pick y (pick x z)
+commuting x y z (inl e) =
+    subst (λ t. pick t (pick y z) ≡ pick y (pick t z)) (sym e) refl
+commuting x y z (inr e) =
+    subst (λ t. pick x (pick t z) ≡ pick t (pick x z)) (sym e) refl
+
+pub commute : (a b : Edit) (g : Revision) → Independent a b →
+    install a (install b g) ≡ install b (install a g)
+commute a b g ok = fun_ext λ k. commuting (a.writes k) (b.writes k) (g k) (ok.2 k)
+
+abbrev pub apply_layer : List Edit → Revision → Revision
+apply_layer [] g = g
+apply_layer (a ∷ xs) g = apply_layer xs (install a g)
+
+abbrev pub replay : List (List Edit) → Revision → Revision
+replay [] g = g
+replay (xs ∷ rest) g = replay rest (apply_layer xs g)
+
+abbrev pub Apart : Edit → List Edit → Type 0
+Apart a xs = (b : Edit) → Has b xs → Independent a b
+
+pub move : (a : Edit) (xs : List Edit) (g : Revision) → Apart a xs →
+    apply_layer (a ∷ xs) g ≡ install a (apply_layer xs g)
+move a [] g all = refl
+move a (b ∷ xs) g all =
+    ap (apply_layer xs) (sym (commute a b g (all b (inl refl)))) ∙
+    move a xs (install b g) (λ c h. all c (inr h))
+
+abbrev pub Written : Edit → Key → Type 0
+Written a k = (v : Key) × (a.writes k ≡ some v)
+
+pub conflict : (a b : Edit) (k : Key) → Written a k → Written b k → Independent a b → ⊥
+conflict a b k x y ok = reject (ok.2 k)
+  where
+    reject : (a.writes k ≡ none) ⊎ (b.writes k ≡ none) → ⊥
+    reject (inl h) = some-ne-none x.0 (sym x.1 ∙ h)
+    reject (inr h) = some-ne-none y.0 (sym y.1 ∙ h)
+
+pub depends : (a b : Edit) (k : Key) → Written a k → Has k b.reads → Independent a b → ⊥
+depends a b k x h ok = some-ne-none x.0 (sym x.1 ∙ ok.1 k h)
+
+pub record View : Type 1 where
+  pub root : Revision → Use
+  pub scope : Revision → Key
+  pub slot : Site → Key
+  pub focus : Site → Key → Use
+  pub stamp : Claim → Key
+  pub reads : Revision → Edit → Key → Type 0
+  pub writes : Revision → Edit → Key → Type 0
+
+abbrev pub current : View → Revision → Site → Use
+current v g s = v.focus s (g (v.slot s))
+
+abbrev pub Tracked : (v : View) (a : Edit) (p : Law) (l : Library) (e : Key)
+    (j : Claim) → Derives p l e j → Type 0
+Tracked v a p l e _ (given {f} _ _) = Has (v.stamp (fact f)) a.reads
+Tracked v a p l e _ (apply u _ h) =
+    (j : Claim) (x : Has j (p.premises e u)) → Has (v.stamp j) a.reads × Tracked v a p l e j (h j x)
+Tracked v a p l e _ (identity _ _) = Unit
+Tracked v a p l e _ (flip h) = Tracked v a p l e _ h
+Tracked v a p l e _ (join h i) = Tracked v a p l e _ h × Tracked v a p l e _ i
+Tracked v a p l e _ (plug _ _ _ h) = Tracked v a p l e _ h
+
+abbrev pub Projects : Law → Key → Key → Use → Type 0
+Projects p e t u = Live p.caller e u × ((c o : Key) → Sees p.caller e u c o ↔ Sees p.caller t u c o)
+
+pub lift : (p : Law) (e t : Key) (x y : Use) → Projects p e t x → Projects p e t y →
+    Same p.caller t x y → Same p.caller e x y
+lift p e t x y a b h = (h.0, (λ c o.
+    (λ z. (b.1 c o).1 ((h.1 c o).0 ((a.1 c o).0 z)),
+     λ z. (a.1 c o).1 ((h.1 c o).1 ((b.1 c o).0 z)))), a.0, b.0)
+
+mod _ (p : Law) (l : Library) (e : Key) (v : View) where
+  pub record At (g : Revision) (a : Edit) : Type 0 where
+    pub authorized : p.authorized (v.scope g)
+    pub cut : current v g a.source.site ≡ a.source
+    pub installed : current v (install a g) a.source.site ≡ a.replacement
+    pub inputs : (k : Key) → v.reads g a k ↔ Has k a.reads
+    pub outputs : (k : Key) → v.writes g a k ↔ Written a k
+    pub proved : (h : Derives p l (v.scope g) (equivalent a.source a.replacement)) ×
+        Tracked v a p l (v.scope g) _ h
+    pub frame : Frame p.caller (v.scope g) a.source a.replacement (v.root g) (v.root (install a g))
+    pub before : Projects p e (v.scope g) (v.root g)
+    pub after : Projects p e (v.scope g) (v.root (install a g))
+
+  pub record Placement (base : Revision) (a : Edit) : Type 0 where
+    pub read : Has (v.slot a.source.site) a.reads
+    pub exclusive : Written a (v.slot a.source.site)
+    pub finite : (keys : List Key) × ((k : Key) → Written a k → Has k keys)
+    pub local : (g : Revision) → Live p.caller e (v.root g) → Agrees a base g → At g a
+
+  pub exclusive : (g : Revision) (a b : Edit) → Placement g a → Placement g b →
+      a.source.site ≡ b.source.site → Independent a b → ⊥
+  exclusive g a b x y eq = conflict a b _ x.exclusive
+      (subst (λ site. Written b (v.slot site)) (sym eq) y.exclusive)
+
+  abbrev pub Layer : Revision → List Edit → Type 0
+  Layer base [] = Unit
+  Layer base (a ∷ xs) = Placement base a × Apart a xs × Layer base xs
+
+  abbrev pub Checked : Revision → List (List Edit) → Revision → Type 0
+  Checked g [] t = g ≡ t
+  Checked g (xs ∷ rest) t = Layer g xs × Checked (apply_layer xs g) rest t
+
+  pub exact : (g t : Revision) (steps : List (List Edit)) → Checked g steps t →
+      replay steps g ≡ t
+  exact g t [] h = h
+  exact g t (xs ∷ rest) h = exact (apply_layer xs g) t rest h.1
+
+  mod _ (valid : Valid p l) where
+    pub parallel : (base g : Revision) (xs : List Edit) → Live p.caller e (v.root g) →
+        Layer base xs → ((a : Edit) → Has a xs → Agrees a base g) →
+        Same p.caller e (v.root g) (v.root (apply_layer xs g))
+    parallel base g [] live _ _ = (refl, (λ _ _. (λ h. h, λ h. h)), live, live)
+    parallel base g (a ∷ xs) live layer read =
+        transitive p.caller e _ _ _ first
+          (parallel base (install a g) xs first.3 layer.2
+            (λ b h. stable a b base g (layer.1 b h).1 (read b (inr h))))
+      where
+        first : Same p.caller e (v.root g) (v.root (install a g))
+        first = lift p e (v.scope g) _ _ here.before here.after
+            (congruent p.caller (v.scope g) _ _ _ _ here.frame
+              (sound p l (v.scope g) valid _ here.proved.0))
+          where
+            here : At g a
+            here = layer.0.local g live (read a (inl refl))
+
+    pub preserves : (g t : Revision) (steps : List (List Edit)) → Live p.caller e (v.root g) →
+        Checked g steps t → Same p.caller e (v.root g) (v.root t)
+    preserves g t [] live finish =
+        subst (λ z. Same p.caller e (v.root g) (v.root z)) finish
+          (refl, (λ _ _. (λ h. h, λ h. h)), live, live)
+    preserves g t (xs ∷ rest) live h =
+        transitive p.caller e _ _ _ first (preserves (apply_layer xs g) t rest first.3 h.1)
+      where
+        first : Same p.caller e (v.root g) (v.root (apply_layer xs g))
+        first = parallel g g xs live h.0 (λ _ _ _ _. refl)

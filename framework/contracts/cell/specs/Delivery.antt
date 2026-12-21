@@ -1,0 +1,67 @@
+from Rattle.cell.specs.Model use
+    Key, Octets, ℕ, List, Has, [], ◌∷◌, ◌≡◌, refl, sym, subst, ◌⊎◌, inl, inr, ◌↔◌, ◌≤◌
+from Rattle.cell.specs.Joint use Region
+from native.List use length
+from std.Option use Option, some, none, some-ne-none, some_inj
+from std.Path use ap, ◌∙◌
+
+pub record Encoding (A : Type 0) : Type 0 where
+  pub write : A → Key
+  pub read : Key → Option A
+  pub bytes : (x : A) → Octets (write x)
+  pub roundtrip : (x : A) → read (write x) ≡ some x
+
+pub injective : {A : Type 0} (f : Encoding A) (x y : A) → f.write x ≡ f.write y → x ≡ y
+injective f x y same = some_inj.0 (sym (f.roundtrip x) ∙ ap f.read same ∙ f.roundtrip y)
+
+pub record Step (A : Type 0) : Type 0 where
+  pub rows : Key → List A
+  pub next : Key → Option Key
+  pub capacity : Key → ℕ
+  pub bounded : (k : Key) → Octets k → length (rows k) ≤ capacity k
+  pub resumes : (k j : Key) → Octets k → next k ≡ some j → Octets j
+
+pub data Emits {A : Type 0} (d : Step A) (x : A) : Key → Type 0 where
+  here : {k : Key} → Has x (d.rows k) → Emits d x k
+  later : {k j : Key} → d.next k ≡ some j → Emits d x j → Emits d x k
+
+pub record Scan {A : Type 0} (wanted : Region A) : Type 0 where
+  pub step : Step A
+  pub first : Key
+  pub ready : Octets first
+  pub exact : (x : A) → Emits step x first ↔ wanted x
+
+pub data Finished {A : Type 0} (d : Step A) : Key → List (List A) → Type 0 where
+  end : {k : Key} → d.next k ≡ none → Finished d k (d.rows k ∷ [])
+  more : {k j : Key} {tail : List (List A)} →
+      d.next k ≡ some j → Finished d j tail → Finished d k (d.rows k ∷ tail)
+
+abbrev pub Seen : {A : Type 0} → A → List (List A) → Type 0
+Seen x [] = ⊥
+Seen x (xs ∷ rest) = Has x xs ⊎ Seen x rest
+
+mod _ {A : Type 0} (d : Step A) (x : A) where
+  gathered : (k : Key) (chunks : List (List A)) → Finished d k chunks →
+      Seen x chunks → Emits d x k
+  gathered k _ (end _) (inl hit) = here hit
+  gathered k _ (end _) (inr empty) = absurd empty
+  gathered k _ (more _ _) (inl hit) = here hit
+  gathered k _ (more advance rest) (inr later_hit) =
+      later advance (gathered _ _ rest later_hit)
+
+  delivered : (k : Key) (chunks : List (List A)) → Finished d k chunks →
+      Emits d x k → Seen x chunks
+  delivered k _ (end _) (here hit) = inl hit
+  delivered k _ (end last) (later advance _) =
+      absurd (some-ne-none _ (sym advance ∙ last))
+  delivered k _ (more _ _) (here hit) = inl hit
+  delivered k _ (more advance rest) (later resume hit) =
+      inr (delivered _ _ rest (subst (Emits d x) (some_inj.0 (sym resume ∙ advance)) hit))
+
+pub complete : {A : Type 0} {wanted : Region A} (s : Scan wanted)
+    (chunks : List (List A)) → Finished s.step s.first chunks →
+    (x : A) → Seen x chunks ↔ wanted x
+complete s chunks done x =
+    ( λ hit. (s.exact x).0 (gathered s.step x s.first chunks done hit)
+    , λ legal. delivered s.step x s.first chunks done ((s.exact x).1 legal)
+    )

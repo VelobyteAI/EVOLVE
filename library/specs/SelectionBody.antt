@@ -1,0 +1,274 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.List use drop, drop-length, get_elem?, length, length-drop
+from std.Bool use Bool, cond, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Octets
+from Rattle.cell.specs.Unsigned use U64_LIMIT
+from Rattle.cell.specs.Restore use
+    decode_key_list as restore_decode_key_list
+from Rattle.cell.specs.CodecBridge use
+    dec_key_list-eq, decode_key_list-to-dec_key_list
+from Rattle.cell.specs.EvidenceBody use
+    octets-drop, bridge-dec_bytes-none, bridge-dec_bytes-some
+from Rattle.cell.specs.Provider use
+    SelectionData, QueryData, dec_bytes as provider_dec_bytes,
+    dec_key_list as provider_dec_key_list,
+    dec_member, dec_varint_exact, dec_query, make_use, within_region_bool, dec_selection
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+
+nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+pub bridge-dec_key_list-none : (xs : Key) (pos : ℕ) →
+    Octets xs → length xs < U64_LIMIT →
+    restore_decode_key_list (drop pos xs) ≡ none →
+    provider_dec_key_list (drop pos xs) ≡ none
+bridge-dec_key_list-none xs pos ok len_lt h =
+    let eq = dec_key_list-eq (drop pos xs) (octets-drop xs pos ok)
+        (omega only (len_lt, length-drop pos xs)) in
+    eq ∙ h
+
+pub bridge-dec_key_list-some : (xs : Key) (pos0 pos1 : ℕ) (ks : Library) →
+    Octets xs →
+    restore_decode_key_list (drop pos0 xs) ≡ some (ks, drop pos1 xs) →
+    provider_dec_key_list (drop pos0 xs) ≡ some (ks, drop pos1 xs)
+bridge-dec_key_list-some xs pos0 pos1 ks ok h =
+    decode_key_list-to-dec_key_list (drop pos0 xs) ks (drop pos1 xs) (octets-drop xs pos0 ok) h
+
+pub dec_selection-fail-snapshot : (xs : Key) →
+    get_elem? xs 0 ≡ some 89 →
+    provider_dec_key_list (drop 1 xs) ≡ none →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-snapshot xs at d1 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    ap dec_selection xs_eq ∙ grind only d1
+
+pub dec_selection-fail-rm : (xs r1 : Key) (snap : Library) →
+    get_elem? xs 0 ≡ some 89 →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ none →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-rm xs _ _ at d1 d2 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    ap dec_selection xs_eq ∙ grind only (d1, d2)
+
+pub dec_selection-fail-rp : (xs rm r1 r2 : Key) (snap : Library) →
+    get_elem? xs 0 ≡ some 89 →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ none →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-rp xs _ _ _ _ at d1 d2 d3 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    ap dec_selection xs_eq ∙ grind only (d1, d2, d3)
+
+pub dec_selection-fail-am : (xs rm rp r1 r2 r3 : Key) (snap : Library) →
+    get_elem? xs 0 ≡ some 89 →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ none →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-am xs _ _ _ _ _ _ at d1 d2 d3 d4 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    ap dec_selection xs_eq ∙ grind only (d1, d2, d3, d4)
+
+pub dec_selection-fail-ap : (xs rm rp am r1 r2 r3 r4 : Key) (snap : Library) →
+    get_elem? xs 0 ≡ some 89 →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ none →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-ap xs _ _ _ _ _ _ _ _ at d1 d2 d3 d4 d5 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    ap dec_selection xs_eq ∙ grind only (d1, d2, d3, d4, d5)
+
+pub dec_selection-fail-req : (xs rm rp am ap_k r1 r2 r3 r4 r5 : Key) (snap : Library) →
+    get_elem? xs 0 ≡ some 89 →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ none →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-req xs _ _ _ _ _ _ _ _ _ _ at d1 d2 d3 d4 d5 d6 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    ap dec_selection xs_eq ∙ grind only (d1, d2, d3, d4, d5, d6)
+
+pub dec_selection-fail-tail : (xs rm rp am ap_k req r1 r2 r3 r4 r5 : Key)
+    (snap : Library) (pos6 : ℕ) →
+    get_elem? xs 0 ≡ some 89 →
+    pos6 ≤ length xs →
+    pos6 ≢ length xs →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ some (req, drop pos6 xs) →
+    dec_selection xs ≡ none
+unfolding dec_selection
+dec_selection-fail-tail xs _ _ _ _ req _ _ _ _ r5 _ pos6 at le ne d1 d2 d3 d4 d5 d6 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    let rem_pos : 0 < length (drop pos6 xs) = omega only (le, ne, length-drop pos6 xs) in
+    let parts = nonempty-of-pos-len (drop pos6 xs) rem_pos in
+    let d6_cons : provider_dec_bytes r5 ≡ some (req, parts.0 ∷ parts.1) =
+        subst (λ r. provider_dec_bytes r5 ≡ some (req, r)) parts.2 d6 in
+    ap dec_selection xs_eq ∙ grind only (d1, d2, d3, d4, d5, d6_cons)
+
+abbrev dec_selection_inner : Library → Key → Key → Key → Key → Key → Option SelectionData
+dec_selection_inner snap rm rp am ap_k req =
+    elim (dec_member rm) [
+        | none ↦ none
+        | some _ ↦ elim (dec_varint_exact rp) [
+            | none ↦ none
+            | some _ ↦ elim (dec_member am) [
+                | none ↦ none
+                | some _ ↦ elim (dec_varint_exact ap_k) [
+                    | none ↦ none
+                    | some _ ↦ elim (dec_query req) [
+                        | none ↦ none
+                        | some qd ↦
+                            let root = make_use rm rp in
+                            cond (qd.universal || within_region_bool qd.scope root)
+                                (some (record {
+                                    snapshot = snap;
+                                    root_member = rm;
+                                    root_param = rp;
+                                    artifact_member = am;
+                                    artifact_param = ap_k;
+                                    request = req;
+                                    query_data = qd;
+                                }))
+                                none
+                    ]
+                ]
+            ]
+        ]
+    ]
+
+pub dec_selection-prefix-eq : (xs rm rp am ap_k req r1 r2 r3 r4 r5 : Key)
+    (snap : Library) (pos6 : ℕ) →
+    get_elem? xs 0 ≡ some 89 →
+    pos6 ≡ length xs →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ some (req, drop pos6 xs) →
+    dec_selection xs ≡ dec_selection_inner snap rm rp am ap_k req
+unfolding dec_selection
+dec_selection-prefix-eq xs _ _ _ _ req _ _ _ _ r5 _ pos6 at peq d1 d2 d3 d4 d5 d6 =
+    let xs_eq : xs ≡ 89 ∷ drop 1 xs = drop_next xs 0 at in
+    let rem_nil : drop pos6 xs ≡ [] = ap (λ k. drop k xs) peq ∙ drop-length xs in
+    let d6_nil : provider_dec_bytes r5 ≡ some (req, []) =
+        subst (λ r. provider_dec_bytes r5 ≡ some (req, r)) rem_nil d6 in
+    ap dec_selection xs_eq ∙ grind only (d1, d2, d3, d4, d5, d6_nil)
+
+pub dec_selection-fail-rp-val : (xs rm rp am ap_k req r1 r2 r3 r4 r5 : Key)
+    (snap : Library) (pos6 : ℕ) →
+    get_elem? xs 0 ≡ some 89 →
+    pos6 ≡ length xs →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ some (req, drop pos6 xs) →
+    dec_varint_exact rp ≡ none →
+    dec_selection xs ≡ none
+dec_selection-fail-rp-val xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 h_rp =
+    let pfx = dec_selection-prefix-eq xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 in
+    pfx ∙ elim (dec_member rm) as (λ o. dec_member rm ≡ o → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+        | none ↦ λ eq. grind only eq
+        | some _ ↦ λ eq. grind only (eq, h_rp)
+    ] refl
+
+pub dec_selection-fail-am-val : (xs rm rp am ap_k req r1 r2 r3 r4 r5 : Key)
+    (snap : Library) (pos6 : ℕ) →
+    get_elem? xs 0 ≡ some 89 →
+    pos6 ≡ length xs →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ some (req, drop pos6 xs) →
+    dec_member am ≡ none →
+    dec_selection xs ≡ none
+dec_selection-fail-am-val xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 h_am =
+    let pfx = dec_selection-prefix-eq xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 in
+    pfx ∙ elim (dec_member rm) as (λ o. dec_member rm ≡ o → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+        | none ↦ λ eq1. grind only eq1
+        | some _ ↦ λ eq1. elim (dec_varint_exact rp) as (λ o2. dec_varint_exact rp ≡ o2 → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+            | none ↦ λ eq2. grind only (eq1, eq2)
+            | some _ ↦ λ eq2. grind only (eq1, eq2, h_am)
+        ] refl
+    ] refl
+
+pub dec_selection-fail-ap-val : (xs rm rp am ap_k req r1 r2 r3 r4 r5 : Key)
+    (snap : Library) (pos6 : ℕ) →
+    get_elem? xs 0 ≡ some 89 →
+    pos6 ≡ length xs →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ some (req, drop pos6 xs) →
+    dec_varint_exact ap_k ≡ none →
+    dec_selection xs ≡ none
+dec_selection-fail-ap-val xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 h_ap =
+    let pfx = dec_selection-prefix-eq xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 in
+    pfx ∙ elim (dec_member rm) as (λ o. dec_member rm ≡ o → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+        | none ↦ λ eq1. grind only eq1
+        | some _ ↦ λ eq1. elim (dec_varint_exact rp) as (λ o2. dec_varint_exact rp ≡ o2 → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+            | none ↦ λ eq2. grind only (eq1, eq2)
+            | some _ ↦ λ eq2. elim (dec_member am) as (λ o3. dec_member am ≡ o3 → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+                | none ↦ λ eq3. grind only (eq1, eq2, eq3)
+                | some _ ↦ λ eq3. grind only (eq1, eq2, eq3, h_ap)
+            ] refl
+        ] refl
+    ] refl
+
+pub dec_selection-fail-req-val : (xs rm rp am ap_k req r1 r2 r3 r4 r5 : Key)
+    (snap : Library) (pos6 : ℕ) →
+    get_elem? xs 0 ≡ some 89 →
+    pos6 ≡ length xs →
+    provider_dec_key_list (drop 1 xs) ≡ some (snap, r1) →
+    provider_dec_bytes r1 ≡ some (rm, r2) →
+    provider_dec_bytes r2 ≡ some (rp, r3) →
+    provider_dec_bytes r3 ≡ some (am, r4) →
+    provider_dec_bytes r4 ≡ some (ap_k, r5) →
+    provider_dec_bytes r5 ≡ some (req, drop pos6 xs) →
+    dec_query req ≡ none →
+    dec_selection xs ≡ none
+dec_selection-fail-req-val xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 h_req =
+    let pfx = dec_selection-prefix-eq xs rm rp am ap_k req r1 r2 r3 r4 r5 snap pos6 at peq d1 d2 d3 d4 d5 d6 in
+    pfx ∙ elim (dec_member rm) as (λ o. dec_member rm ≡ o → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+        | none ↦ λ eq1. grind only eq1
+        | some _ ↦ λ eq1. elim (dec_varint_exact rp) as (λ o2. dec_varint_exact rp ≡ o2 → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+            | none ↦ λ eq2. grind only (eq1, eq2)
+            | some _ ↦ λ eq2. elim (dec_member am) as (λ o3. dec_member am ≡ o3 → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+                | none ↦ λ eq3. grind only (eq1, eq2, eq3)
+                | some _ ↦ λ eq3. elim (dec_varint_exact ap_k) as (λ o4. dec_varint_exact ap_k ≡ o4 → dec_selection_inner snap rm rp am ap_k req ≡ none) [
+                    | none ↦ λ eq4. grind only (eq1, eq2, eq3, eq4)
+                    | some _ ↦ λ eq4. grind only (eq1, eq2, eq3, eq4, h_req)
+                ] refl
+            ] refl
+        ] refl
+    ] refl

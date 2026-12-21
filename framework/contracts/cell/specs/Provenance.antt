@@ -1,0 +1,112 @@
+from Rattle.cell.specs.Model use
+    Key, List, Law, Library, Has, [], ◌∷◌, ◌⊎◌, inl, inr, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Layers use
+    pick, Revision, View, Edit, Layer, Checked, install, apply_layer, replay, Written, conflict, exact
+from std.Option use Option, some, none, some-ne-none
+from std.Path use ap, ◌∙◌
+
+abbrev pub Log : Type 0
+Log = List (List Edit)
+
+abbrev Quiet : Key → List Edit → Type 0
+Quiet k xs = (a : Edit) → Has a xs → a.writes k ≡ none
+
+abbrev pub Unwritten : Key → Log → Type 0
+Unwritten k steps = (xs : List Edit) → Has xs steps → Quiet k xs
+
+abbrev Updater : Key → List Edit → Key → Type 0
+Updater k xs v = (a : Edit) × Has a xs × (a.writes k ≡ some v)
+
+inspect : (k : Key) (a : Edit) (g : Revision) →
+    ((a.writes k ≡ none) × (install a g k ≡ g k)) ⊎ (a.writes k ≡ some (install a g k))
+inspect k a g = check (a.writes k) refl
+  where
+    check : (w : Option Key) → a.writes k ≡ w →
+        ((a.writes k ≡ none) × (install a g k ≡ g k)) ⊎ (a.writes k ≡ some (install a g k))
+    check none eq = inl (eq, ap (λ o. pick o (g k)) eq)
+    check (some v) eq = inr (eq ∙ ap some (sym (ap (λ o. pick o (g k)) eq)))
+
+writer : (k : Key) (xs : List Edit) (g : Revision) →
+    (Quiet k xs × (apply_layer xs g k ≡ g k)) ⊎ Updater k xs (apply_layer xs g k)
+writer k [] g = inl ((λ _ h. absurd h), refl)
+writer k (a ∷ xs) g = finish (writer k xs (install a g))
+  where
+    result : Type 0
+    result = (Quiet k (a ∷ xs) × (apply_layer (a ∷ xs) g k ≡ g k)) ⊎
+        Updater k (a ∷ xs) (apply_layer (a ∷ xs) g k)
+    skip : Quiet k xs → a.writes k ≡ none → Quiet k (a ∷ xs)
+    skip h z b (inl eq) = subst (λ t. t.writes k ≡ none) (sym eq) z
+    skip h z b (inr b_in) = h b b_in
+    first : Quiet k xs → apply_layer xs (install a g) k ≡ install a g k →
+        (((a.writes k ≡ none) × (install a g k ≡ g k)) ⊎ (a.writes k ≡ some (install a g k))) → result
+    first h eq (inl z) = inl (skip h z.0, eq ∙ z.1)
+    first h eq (inr z) = inr (a, inl refl, z ∙ ap some (sym eq))
+    finish : (Quiet k xs × (apply_layer xs (install a g) k ≡ install a g k)) ⊎
+        Updater k xs (apply_layer xs (install a g) k) → result
+    finish (inl h) = first h.0 h.1 (inspect k a g)
+    finish (inr r) = inr (r.0, inr r.1, r.2)
+
+pub data Latest (k : Key) : Log → Log → Edit → Key → Type 0 where
+  last : {xs : List Edit} {rest : Log} {a : Edit} {v : Key} →
+      Has a xs → a.writes k ≡ some v → Unwritten k rest → Latest k (xs ∷ rest) rest a v
+  later : {xs : List Edit} {rest suffix : Log} {a : Edit} {v : Key} →
+      Latest k rest suffix a v → Latest k (xs ∷ rest) suffix a v
+
+abbrev pub Source : Key → Log → Key → Key → Type 0
+Source k steps before after = (Unwritten k steps × (after ≡ before)) ⊎
+    ((suffix : Log) × (a : Edit) × Latest k steps suffix a after)
+
+pub origin : (k : Key) (steps : Log) (g : Revision) → Source k steps (g k) (replay steps g k)
+origin k [] g = inl ((λ _ h. absurd h), refl)
+origin k (xs ∷ rest) g = finish (origin k rest (apply_layer xs g))
+  where
+    all : Quiet k xs → Unwritten k rest → Unwritten k (xs ∷ rest)
+    all q t ys (inl eq) = subst (Quiet k) (sym eq) q
+    all q t ys (inr h) = t ys h
+    first : Unwritten k rest → replay (xs ∷ rest) g k ≡ apply_layer xs g k →
+        ((Quiet k xs × (apply_layer xs g k ≡ g k)) ⊎ Updater k xs (apply_layer xs g k)) →
+        Source k (xs ∷ rest) (g k) (replay (xs ∷ rest) g k)
+    first q eq (inl h) = inl (all h.0 q, eq ∙ h.1)
+    first q eq (inr w) = inr (rest, w.0, last w.1 (w.2 ∙ ap some (sym eq)) q)
+    finish : Source k rest (apply_layer xs g k) (replay rest (apply_layer xs g) k) →
+        Source k (xs ∷ rest) (g k) (replay (xs ∷ rest) g k)
+    finish (inl h) = first h.0 h.1 (writer k xs g)
+    finish (inr w) = inr (w.0, w.1, later w.2)
+
+pub quiet : (k : Key) (steps suffix : Log) (a : Edit) (z : Key) →
+    Unwritten k steps → Latest k steps suffix a z → ⊥
+quiet k [] suffix a z h impossible = elim impossible [ ]
+quiet k (xs ∷ rest) _ a z h (last one stamp _) =
+    some-ne-none z (sym stamp ∙ h xs (inl refl) a one)
+quiet k (xs ∷ rest) suffix a z h (later w) =
+    quiet k rest suffix a z (λ ys m. h ys (inr m)) w
+
+mod _ (p : Law) (l : Library) (e : Key) (v : View) where
+  one_writer : (k : Key) (g : Revision) (xs : List Edit) → Layer p l e v g xs →
+      (a b : Edit) → Has a xs → Has b xs → Written a k → Written b k → a ≡ b
+  one_writer k g [] layer a b ha hb x y = absurd ha
+  one_writer k g (c ∷ xs) layer a b (inl i) (inl j) x y = i ∙ sym j
+  one_writer k g (c ∷ xs) layer a b (inl i) (inr j) x y =
+      absurd (conflict c b k (subst (λ z. Written z k) i x) y (layer.1 b j))
+  one_writer k g (c ∷ xs) layer a b (inr i) (inl j) x y =
+      absurd (conflict c a k (subst (λ z. Written z k) j y) x (layer.1 a i))
+  one_writer k g (c ∷ xs) layer a b (inr i) (inr j) x y =
+      one_writer k g xs layer.2 a b i j x y
+
+  pub unique : (k : Key) (g t : Revision) (steps : Log) → Checked p l e v g steps t →
+      (s r : Log) (a b : Edit) (z : Key) → Latest k steps s a z → Latest k steps r b z →
+      (s ≡ r) × (a ≡ b)
+  unique k g t [] h s r a b z impossible _ = elim impossible [ ]
+  unique k g t (xs ∷ rest) h _ _ a b z (last i x _) (last j y _) =
+      (refl, one_writer k g xs h.0 a b i j (z, x) (z, y))
+  unique k g t (xs ∷ rest) h _ r a b z (last _ _ none_after) (later w) =
+      absurd (quiet k rest r b z none_after w)
+  unique k g t (xs ∷ rest) h s _ a b z (later w) (last _ _ none_after) =
+      absurd (quiet k rest s a z none_after w)
+  unique k g t (xs ∷ rest) h s r a b z (later i) (later j) =
+      unique k (apply_layer xs g) t rest h.1 s r a b z i j
+
+  pub installed : (k : Key) (g t : Revision) (steps : Log) → Checked p l e v g steps t →
+      Source k steps (g k) (t k)
+  installed k g t steps h = subst (λ u. Source k steps (g k) (u k))
+      (exact p l e v g t steps h) (origin k steps g)

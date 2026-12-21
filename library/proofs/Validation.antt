@@ -1,0 +1,417 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Validation ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    validation-legal_producer_param-returns-else-decode_varint_exact-goal,
+    validation-legal_producer_param-returns-goal,
+    validation-can_admit_from-returns-goal,
+    validation-can_admit_from-returns-then-has_covering_member_from-goal,
+    validation-can_admit_from-returns-then-kind-eq2-goal,
+    validation-can_admit_from-returns-then-not-legal_producer_param-goal,
+    validation-has_covering_member_from-loop-i-preserved-goal,
+    validation-has_covering_member_from-returns-else-decode_member-goal,
+    validation-has_covering_member_from-returns-then-covered-goal,
+    validation-has_member_from-loop-i-preserved-goal,
+    validation-has_member_from-returns-then-eq_bytes-goal,
+    validation-member_covers-returns-goal,
+    validation-member_covers-returns-then-kind-eq1-goal,
+    validation-member_covers-returns-then-not-eq_bytes-goal,
+    validation-validate_library-loop-i-preserved-goal,
+    validation-validate_library-returns-then-not-can_admit_from-goal
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.types use member-ParsedMember
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint_exact as unsigned_decode_varint_exact
+from Rattle.cell.specs.CodecBridge use
+    decode_varint_exact-to-dec_varint_exact,
+    dec_varint_exact-to-decode_varint_exact
+from Rattle.cell.specs.Provider use
+    MAX_START, MemberData, can_admit, dec_member, dec_varint_exact, eq_key, has_covering_member,
+    has_key, legal_producer_param, member_covers_bool, valid_library_bool
+from Rattle.cell.specs.ValidationBody use
+    drop-cons, eq_key-of-iff, eqb-false, eqb-true,
+    has_covering_member-none, has_covering_member-some-hit, has_covering_member-some-miss,
+    has_key-cons-eq, has_key-cons-ne, valid_library_bool-step
+from native.List use drop, length
+from std.Bool use Bool, false, true
+from std.List use ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌
+from std.Option use none, some, some-ne-none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+eq_key-of-slices : (a b s1 s2 : Key) (r : Bool) →
+    s1 ≡ a → s2 ≡ b → ((r ≡ true) ↔ (s1 ≡ s2)) → r ≡ eq_key a b
+eq_key-of-slices a b s1 s2 r h1 h2 iff =
+    eq_key-of-iff a b r
+        (subst (λ z. (r ≡ true) ↔ (z ≡ b)) h1
+            (subst (λ z. (r ≡ true) ↔ (s1 ≡ z)) h2 iff))
+
+eq_key-of-slice-target : (target elem s : Key) (r : Bool) →
+    s ≡ elem → ((r ≡ true) ↔ (s ≡ target)) → r ≡ eq_key target elem
+eq_key-of-slice-target target elem s r hs iff =
+    eq_key-of-iff target elem r
+        ((λ eq. sym (sym hs ∙ iff.0 eq)), (λ eq. iff.1 (hs ∙ sym eq)))
+
+abbrev to_member_data : member-ParsedMember → MemberData
+to_member_data pm = record {
+    kind = pm.kind;
+    target = pm.target;
+    producer_member = pm.producer_member;
+    producer_param = pm.producer_param;
+    output_port = pm.output_port;
+    input_port = pm.input_port;
+    statement = pm.statement;
+    generation = pm.generation;
+}
+
+pub validation-member_covers-returns-then-not-eq_bytes {𝓁} :
+    validation-member_covers-returns-then-not-eq_bytes-goal {𝓁}
+validation-member_covers-returns-then-not-eq_bytes known =
+    let eq_t : eq_key known.args.existing.now.target known.args.candidate.now.target ≡ false =
+        sym (eq_key-of-slices known.args.existing.now.target known.args.candidate.now.target
+                known.as_slice.result.now known.as_slice-2.result.now known.eq_bytes.result
+                known.as_slice.ensures.value known.as_slice-2.ensures.value known.eq_bytes.ensures.value)
+        ∙ known.if-not-eq_bytes.is in
+    sym (grind only eq_t)
+
+pub validation-member_covers-returns-then-kind-eq1 {𝓁} :
+    validation-member_covers-returns-then-kind-eq1-goal {𝓁}
+validation-member_covers-returns-then-kind-eq1 known =
+    let eq_t : eq_key known.args.existing.now.target known.args.candidate.now.target ≡ true =
+        sym (eq_key-of-slices known.args.existing.now.target known.args.candidate.now.target
+                known.as_slice.result.now known.as_slice-2.result.now known.eq_bytes.result
+                known.as_slice.ensures.value known.as_slice-2.ensures.value known.eq_bytes.ensures.value)
+        ∙ known.if-not-eq_bytes.is in
+    let k1 : known.args.existing.now.kind ≡ 1 = known.if-kind-eq1.is in
+    sym (grind only (eq_t, k1))
+
+pub validation-member_covers-returns {𝓁} :
+    validation-member_covers-returns-goal {𝓁}
+validation-member_covers-returns known =
+    let ex = known.args.existing.now in
+    let ca = known.args.candidate.now in
+    let eq_t : eq_key ex.target ca.target ≡ true =
+        sym (eq_key-of-slices ex.target ca.target
+                known.as_slice.result.now known.as_slice-2.result.now known.eq_bytes.result
+                known.as_slice.ensures.value known.as_slice-2.ensures.value known.eq_bytes.ensures.value)
+        ∙ known.if-not-eq_bytes.is in
+    let k1_f = eqb-false ex.kind 1 known.if-kind-eq1.is in
+    elim known.after-if-kind-eq2.branch [
+      | inl way ↦
+          let k2_t = eqb-true ca.kind 2 way.if-kind-eq2.is in
+          let p1 = sym (eq_key-of-slices ex.producer_member ca.producer_member
+              way.as_slice-then-kind-eq2.result.now way.as_slice-then-kind-eq2-2.result.now
+              way.eq_bytes-then-kind-eq2.result
+              way.as_slice-then-kind-eq2.ensures.value way.as_slice-then-kind-eq2-2.ensures.value
+              way.eq_bytes-then-kind-eq2.ensures.value) ∙ way.if-eq_bytes.is in
+          let p2 = sym (eq_key-of-slices ex.producer_param ca.producer_param
+              way.as_slice-then-eq_bytes.result.now way.as_slice-then-eq_bytes-2.result.now
+              way.eq_bytes-then-eq_bytes.result
+              way.as_slice-then-eq_bytes.ensures.value way.as_slice-then-eq_bytes-2.ensures.value
+              way.eq_bytes-then-eq_bytes.ensures.value) ∙ way.if-eq_bytes-then-eq_bytes.is in
+          let p3 = sym (eq_key-of-slices ex.output_port ca.output_port
+              way.as_slice-then-eq_bytes-3.result.now way.as_slice-then-eq_bytes-4.result.now
+              way.eq_bytes-then-eq_bytes-2.result
+              way.as_slice-then-eq_bytes-3.ensures.value way.as_slice-then-eq_bytes-4.ensures.value
+              way.eq_bytes-then-eq_bytes-2.ensures.value) ∙ way.if-eq_bytes-then-eq_bytes-2.is in
+          let p4 = sym (eq_key-of-slices ex.input_port ca.input_port
+              way.as_slice-then-eq_bytes-5.result.now way.as_slice-then-eq_bytes-6.result.now
+              way.eq_bytes-then-eq_bytes-3.result
+              way.as_slice-then-eq_bytes-5.ensures.value way.as_slice-then-eq_bytes-6.ensures.value
+              way.eq_bytes-then-eq_bytes-3.ensures.value) ∙ way.if-eq_bytes-then-eq_bytes-3.is in
+          let p5 = sym (eq_key-of-slices ex.statement ca.statement
+              way.as_slice-then-eq_bytes-7.result.now way.as_slice-then-eq_bytes-8.result.now
+              way.eq_bytes-then-eq_bytes-4.result
+              way.as_slice-then-eq_bytes-7.ensures.value way.as_slice-then-eq_bytes-8.ensures.value
+              way.eq_bytes-then-eq_bytes-4.ensures.value) ∙ way.if-eq_bytes-then-eq_bytes-4.is in
+          let p6 = sym (eq_key-of-slices ex.generation ca.generation
+              way.as_slice-then-eq_bytes-9.result.now way.as_slice-then-eq_bytes-10.result.now
+              way.eq_bytes-then-eq_bytes-5.result
+              way.as_slice-then-eq_bytes-9.ensures.value way.as_slice-then-eq_bytes-10.ensures.value
+              way.eq_bytes-then-eq_bytes-5.ensures.value) ∙ way.if-eq_bytes-then-eq_bytes-5.is in
+          way.value-is ∙ sym (grind only (eq_t, k1_f, k2_t, p1, p2, p3, p4, p5, p6))
+      | inr way ↦
+          way.value-is ∙ sym (elim way.not-then-kind-eq2.branch [
+            | inl w ↦
+                let k2_f = eqb-false ca.kind 2 w.if-kind-eq2.is in
+                grind only (eq_t, k1_f, k2_f)
+            | inr (inl w) ↦
+                let p1 = sym (eq_key-of-slices ex.producer_member ca.producer_member
+                    w.as_slice-then-kind-eq2.result.now w.as_slice-then-kind-eq2-2.result.now
+                    w.eq_bytes-then-kind-eq2.result
+                    w.as_slice-then-kind-eq2.ensures.value w.as_slice-then-kind-eq2-2.ensures.value
+                    w.eq_bytes-then-kind-eq2.ensures.value) ∙ w.if-eq_bytes.is in
+                grind only (eq_t, k1_f, p1)
+            | inr (inr (inl w)) ↦
+                let p2 = sym (eq_key-of-slices ex.producer_param ca.producer_param
+                    w.as_slice-then-eq_bytes.result.now w.as_slice-then-eq_bytes-2.result.now
+                    w.eq_bytes-then-eq_bytes.result
+                    w.as_slice-then-eq_bytes.ensures.value w.as_slice-then-eq_bytes-2.ensures.value
+                    w.eq_bytes-then-eq_bytes.ensures.value) ∙ w.if-eq_bytes-then-eq_bytes.is in
+                grind only (eq_t, k1_f, p2)
+            | inr (inr (inr (inl w))) ↦
+                let p3 = sym (eq_key-of-slices ex.output_port ca.output_port
+                    w.as_slice-then-eq_bytes-3.result.now w.as_slice-then-eq_bytes-4.result.now
+                    w.eq_bytes-then-eq_bytes-2.result
+                    w.as_slice-then-eq_bytes-3.ensures.value w.as_slice-then-eq_bytes-4.ensures.value
+                    w.eq_bytes-then-eq_bytes-2.ensures.value) ∙ w.if-eq_bytes-then-eq_bytes-2.is in
+                grind only (eq_t, k1_f, p3)
+            | inr (inr (inr (inr (inl w)))) ↦
+                let p4 = sym (eq_key-of-slices ex.input_port ca.input_port
+                    w.as_slice-then-eq_bytes-5.result.now w.as_slice-then-eq_bytes-6.result.now
+                    w.eq_bytes-then-eq_bytes-3.result
+                    w.as_slice-then-eq_bytes-5.ensures.value w.as_slice-then-eq_bytes-6.ensures.value
+                    w.eq_bytes-then-eq_bytes-3.ensures.value) ∙ w.if-eq_bytes-then-eq_bytes-3.is in
+                grind only (eq_t, k1_f, p4)
+            | inr (inr (inr (inr (inr (inl w))))) ↦
+                let p5 = sym (eq_key-of-slices ex.statement ca.statement
+                    w.as_slice-then-eq_bytes-7.result.now w.as_slice-then-eq_bytes-8.result.now
+                    w.eq_bytes-then-eq_bytes-4.result
+                    w.as_slice-then-eq_bytes-7.ensures.value w.as_slice-then-eq_bytes-8.ensures.value
+                    w.eq_bytes-then-eq_bytes-4.ensures.value) ∙ w.if-eq_bytes-then-eq_bytes-4.is in
+                grind only (eq_t, k1_f, p5)
+            | inr (inr (inr (inr (inr (inr w))))) ↦
+                let p6 = sym (eq_key-of-slices ex.generation ca.generation
+                    w.as_slice-then-eq_bytes-9.result.now w.as_slice-then-eq_bytes-10.result.now
+                    w.eq_bytes-then-eq_bytes-5.result
+                    w.as_slice-then-eq_bytes-9.ensures.value w.as_slice-then-eq_bytes-10.ensures.value
+                    w.eq_bytes-then-eq_bytes-5.ensures.value) ∙ w.if-eq_bytes-then-eq_bytes-5.is in
+                grind only (eq_t, k1_f, p6)
+          ])
+    ]
+
+pub validation-has_member_from-returns-then-eq_bytes {𝓁} :
+    validation-has_member_from-returns-then-eq_bytes-goal {𝓁}
+validation-has_member_from-returns-then-eq_bytes known =
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let eqk : eq_key known.args.target.now known.element-members.value ≡ true =
+        sym (eq_key-of-slice-target known.args.target.now known.element-members.value
+                known.as_slice.result.now known.eq_bytes.result
+                known.as_slice.ensures.value known.eq_bytes.ensures.value)
+        ∙ known.if-eq_bytes.is in
+    let step : has_key (drop known.loop-i.i known.args.members.now) known.args.target.now ≡ true =
+        ap (λ xs. has_key xs known.args.target.now) dc
+        ∙ has_key-cons-eq known.element-members.value (drop (suc known.loop-i.i) known.args.members.now)
+            known.args.target.now eqk in
+    sym (known.loop-i.invariant.2 ∙ step)
+
+pub validation-has_member_from-loop-i-preserved {𝓁} :
+    validation-has_member_from-loop-i-preserved-goal {𝓁}
+validation-has_member_from-loop-i-preserved known =
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let eqk : eq_key known.args.target.now known.element-members.value ≡ false =
+        sym (eq_key-of-slice-target known.args.target.now known.element-members.value
+                known.as_slice.result.now known.eq_bytes.result
+                known.as_slice.ensures.value known.eq_bytes.ensures.value)
+        ∙ known.if-eq_bytes.is in
+    let idx_eq : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
+    let step : has_key (drop known.loop-i.i known.args.members.now) known.args.target.now ≡
+        has_key (drop known.i.result known.args.members.now) known.args.target.now =
+        ap (λ xs. has_key xs known.args.target.now) dc
+        ∙ has_key-cons-ne known.element-members.value (drop (suc known.loop-i.i) known.args.members.now)
+            known.args.target.now eqk
+        ∙ ap (λ idx. has_key (drop idx known.args.members.now) known.args.target.now) idx_eq in
+    (omega only (known.loop-i.invariant.0, known.i.is),
+     omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+     known.loop-i.invariant.2 ∙ step)
+
+pub validation-has_covering_member_from-returns-else-decode_member {𝓁} :
+    validation-has_covering_member_from-returns-else-decode_member-goal {𝓁}
+validation-has_covering_member_from-returns-else-decode_member known =
+    let cand = to_member_data known.args.candidate.now in
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let dm : dec_member known.element-members.value ≡ none =
+        subst (λ s. dec_member s ≡ none) known.as_slice.ensures.value
+            (known.decode_member-existing.ensures.decode_none.0 known.in-None.is) in
+    let step : has_covering_member (drop known.loop-i.i known.args.members.now) cand ≡ true =
+        ap (λ xs. has_covering_member xs cand) dc
+        ∙ has_covering_member-none known.element-members.value (drop (suc known.loop-i.i) known.args.members.now) cand dm in
+    sym (known.loop-i.invariant.2 ∙ step)
+
+pub validation-has_covering_member_from-returns-then-covered {𝓁} :
+    validation-has_covering_member_from-returns-then-covered-goal {𝓁}
+validation-has_covering_member_from-returns-then-covered known =
+    let cand = to_member_data known.args.candidate.now in
+    let ex_pm = known.in-Some.field-0 in
+    let ex = to_member_data ex_pm in
+    let dm : dec_member known.element-members.value ≡ some ex =
+        subst (λ s. dec_member s ≡ some ex) known.as_slice.ensures.value
+            ((known.decode_member-existing.ensures.decode_some ex).0
+                (ex_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl)) in
+    let hcov : member_covers_bool ex cand ≡ true =
+        sym known.member_covers-covered.ensures.value ∙ known.if-covered.is in
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let step : has_covering_member (drop known.loop-i.i known.args.members.now) cand ≡ true =
+        ap (λ xs. has_covering_member xs cand) dc
+        ∙ has_covering_member-some-hit known.element-members.value
+            (drop (suc known.loop-i.i) known.args.members.now) cand ex dm hcov in
+    sym (known.loop-i.invariant.2 ∙ step)
+
+pub validation-has_covering_member_from-loop-i-preserved {𝓁} :
+    validation-has_covering_member_from-loop-i-preserved-goal {𝓁}
+validation-has_covering_member_from-loop-i-preserved known =
+    let cand = to_member_data known.args.candidate.now in
+    let ex_pm = known.in-Some.field-0 in
+    let ex = to_member_data ex_pm in
+    let dm : dec_member known.element-members.value ≡ some ex =
+        subst (λ s. dec_member s ≡ some ex) known.as_slice.ensures.value
+            ((known.decode_member-existing.ensures.decode_some ex).0
+                (ex_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl)) in
+    let ncov : member_covers_bool ex cand ≡ false =
+        sym known.member_covers-covered.ensures.value ∙ known.if-covered.is in
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let idx_eq : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
+    let step : has_covering_member (drop known.loop-i.i known.args.members.now) cand ≡
+        has_covering_member (drop known.i.result known.args.members.now) cand =
+        ap (λ xs. has_covering_member xs cand) dc
+        ∙ has_covering_member-some-miss known.element-members.value
+            (drop (suc known.loop-i.i) known.args.members.now) cand ex dm ncov
+        ∙ ap (λ idx. has_covering_member (drop idx known.args.members.now) cand) idx_eq in
+    (omega only (known.loop-i.invariant.0, known.i.is),
+     omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+     known.loop-i.invariant.2 ∙ step)
+
+pub validation-legal_producer_param-returns-else-decode_varint_exact {𝓁} :
+    validation-legal_producer_param-returns-else-decode_varint_exact-goal {𝓁}
+validation-legal_producer_param-returns-else-decode_varint_exact known =
+    let m = known.args.m.now in
+    let k2 : m.kind ≡ 2 = known.if-kind-ne2.is in
+    let uv_none : unsigned_decode_varint_exact m.producer_param ≡ none =
+        subst (λ s. unsigned_decode_varint_exact s ≡ none) known.as_slice.ensures.value
+            (known.decode_varint_exact-param_start.ensures.exact_none.0 known.in-None.is) in
+    elim (dec_varint_exact m.producer_param) as (λ o. dec_varint_exact m.producer_param ≡ o → false ≡ legal_producer_param (to_member_data m)) [
+        | none ↦ λ eq. sym (grind only (k2, eq))
+        | some st ↦ λ eq.
+            let cases : (st < U64_LIMIT) ⊎ (U64_LIMIT ≤ st) = omega in
+            elim cases [
+                | inl fit ↦
+                    let bad = dec_varint_exact-to-decode_varint_exact m.producer_param st fit eq in
+                    absurd (some-ne-none st (sym bad ∙ uv_none))
+                | inr over ↦
+                    let gt_max : MAX_START < st = omega only over in
+                    sym (grind only (k2, eq, gt_max))
+            ]
+    ] refl
+
+pub validation-legal_producer_param-returns {𝓁} :
+    validation-legal_producer_param-returns-goal {𝓁}
+validation-legal_producer_param-returns known =
+    let m = known.args.m.now in
+    let k2 : m.kind ≡ 2 = known.if-kind-ne2.is in
+    let st = known.in-Some.field-0 in
+    let uv_some : unsigned_decode_varint_exact m.producer_param ≡ some st =
+        subst (λ s. unsigned_decode_varint_exact s ≡ some st) known.as_slice.ensures.value
+            ((known.decode_varint_exact-param_start.ensures.exact_some st).0 known.in-Some.is) in
+    let dv : dec_varint_exact m.producer_param ≡ some st =
+        decode_varint_exact-to-dec_varint_exact m.producer_param st uv_some in
+    sym (grind only (k2, dv))
+
+pub validation-can_admit_from-returns-then-has_covering_member_from {𝓁} :
+    validation-can_admit_from-returns-then-has_covering_member_from-goal {𝓁}
+validation-can_admit_from-returns-then-has_covering_member_from known =
+    let m_pm = known.in-Some.field-0 in
+    let m = to_member_data m_pm in
+    let dm : dec_member known.args.k.now ≡ some m =
+        (known.decode_member-m.ensures.decode_some m).0
+            (m_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let hcov : has_covering_member (drop known.args.start known.args.members.now) m ≡ true =
+        sym known.has_covering_member_from.ensures.value ∙ known.if-has_covering_member_from.is in
+    sym (grind only (dm, hcov))
+
+pub validation-can_admit_from-returns-then-not-legal_producer_param {𝓁} :
+    validation-can_admit_from-returns-then-not-legal_producer_param-goal {𝓁}
+validation-can_admit_from-returns-then-not-legal_producer_param known =
+    let m_pm = known.in-Some.field-0 in
+    let m = to_member_data m_pm in
+    let dm : dec_member known.args.k.now ≡ some m =
+        (known.decode_member-m.ensures.decode_some m).0
+            (m_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let ncov : has_covering_member (drop known.args.start known.args.members.now) m ≡ false =
+        sym known.has_covering_member_from.ensures.value ∙ known.if-has_covering_member_from.is in
+    let k2 : m.kind ≡ 2 = known.if-kind-eq2.is in
+    let nlp : legal_producer_param m ≡ false =
+        sym known.legal_producer_param.ensures.value ∙ known.if-not-legal_producer_param.is in
+    sym (grind only (dm, ncov, k2, nlp))
+
+pub validation-can_admit_from-returns-then-kind-eq2 {𝓁} :
+    validation-can_admit_from-returns-then-kind-eq2-goal {𝓁}
+validation-can_admit_from-returns-then-kind-eq2 known =
+    let m_pm = known.in-Some.field-0 in
+    let m = to_member_data m_pm in
+    let dm : dec_member known.args.k.now ≡ some m =
+        (known.decode_member-m.ensures.decode_some m).0
+            (m_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let ncov : has_covering_member (drop known.args.start known.args.members.now) m ≡ false =
+        sym known.has_covering_member_from.ensures.value ∙ known.if-has_covering_member_from.is in
+    let k2 : m.kind ≡ 2 = known.if-kind-eq2.is in
+    let lp_t : legal_producer_param m ≡ true =
+        sym known.legal_producer_param.ensures.value ∙ known.if-not-legal_producer_param.is in
+    let spec_eq : can_admit (drop known.args.start known.args.members.now) known.args.k.now ≡
+        has_key (drop known.args.start known.args.members.now) m.producer_member =
+        grind only (dm, ncov, k2, lp_t) in
+    known.has_member_from.ensures.value
+    ∙ ap (has_key (drop known.args.start known.args.members.now)) known.as_slice.ensures.value
+    ∙ sym spec_eq
+
+pub validation-can_admit_from-returns {𝓁} :
+    validation-can_admit_from-returns-goal {𝓁}
+validation-can_admit_from-returns known =
+    let m_pm = known.in-Some.field-0 in
+    let m = to_member_data m_pm in
+    let dm : dec_member known.args.k.now ≡ some m =
+        (known.decode_member-m.ensures.decode_some m).0
+            (m_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let ncov : has_covering_member (drop known.args.start known.args.members.now) m ≡ false =
+        sym known.has_covering_member_from.ensures.value ∙ known.if-has_covering_member_from.is in
+    let nk2 = eqb-false m.kind 2 known.if-kind-eq2.is in
+    sym (grind only (dm, ncov, nk2))
+
+pub validation-validate_library-returns-then-not-can_admit_from {𝓁} :
+    validation-validate_library-returns-then-not-can_admit_from-goal {𝓁}
+validation-validate_library-returns-then-not-can_admit_from known =
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let idx_eq : known.loop-i.i + 1 ≡ suc known.loop-i.i = omega in
+    let ca_false : can_admit (drop (suc known.loop-i.i) known.args.members.now) known.element-members.value ≡ false =
+        ap (λ idx. can_admit (drop idx known.args.members.now) known.element-members.value) (sym idx_eq)
+        ∙ sym (ap (can_admit (drop (known.loop-i.i + 1) known.args.members.now)) known.as_slice.ensures.value)
+        ∙ sym known.can_admit_from.ensures.value
+        ∙ known.if-not-can_admit_from.is in
+    let step : valid_library_bool (drop known.loop-i.i known.args.members.now) ≡ false =
+        ap valid_library_bool dc
+        ∙ valid_library_bool-step known.element-members.value (drop (suc known.loop-i.i) known.args.members.now)
+        ∙ grind only ca_false in
+    sym (known.loop-i.invariant.1 ∙ step)
+
+pub validation-validate_library-loop-i-preserved {𝓁} :
+    validation-validate_library-loop-i-preserved-goal {𝓁}
+validation-validate_library-loop-i-preserved known =
+    let dc : drop known.loop-i.i known.args.members.now ≡
+        known.element-members.value ∷ drop (suc known.loop-i.i) known.args.members.now =
+        drop-cons known.args.members.now known.loop-i.i known.element-members.value known.element-members.is in
+    let idx_eq : known.loop-i.i + 1 ≡ suc known.loop-i.i = omega in
+    let idx_res : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
+    let ca_true : can_admit (drop (suc known.loop-i.i) known.args.members.now) known.element-members.value ≡ true =
+        ap (λ idx. can_admit (drop idx known.args.members.now) known.element-members.value) (sym idx_eq)
+        ∙ sym (ap (can_admit (drop (known.loop-i.i + 1) known.args.members.now)) known.as_slice.ensures.value)
+        ∙ sym known.can_admit_from.ensures.value
+        ∙ known.if-not-can_admit_from.is in
+    let step : valid_library_bool (drop known.loop-i.i known.args.members.now) ≡
+        valid_library_bool (drop known.i.result known.args.members.now) =
+        ap valid_library_bool dc
+        ∙ valid_library_bool-step known.element-members.value (drop (suc known.loop-i.i) known.args.members.now)
+        ∙ grind only ca_true
+        ∙ ap (λ idx. valid_library_bool (drop idx known.args.members.now)) idx_res in
+    (omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+     known.loop-i.invariant.1 ∙ step)

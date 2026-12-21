@@ -1,0 +1,38 @@
+from Prim.Native.Nat use ℕ, suc
+from std.Bool use true, false
+from std.List use [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use Option, none, some
+from std.Path use refl, sym, ap, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Law, Seal
+from Rattle.cell.specs.Binding use Selection
+from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Provider use
+    bind_eval, eval_matcher, find_lookup_go, eq_key, enc_varint
+
+abbrev pub run_selection_spec : Library → Key → Key → Key → Option Key
+run_selection_spec l selection environment input =
+    elim (bind_eval l selection environment) [
+        | none ↦ none
+        | some a ↦ some (eval_matcher a.choice input)
+    ]
+
+pub bind_det : (p : Law) (l : Library) (ms : Option Selection) (e : Key) (r1 r2 : Option Seal) →
+    Bind p l ms e r1 → Bind p l ms e r2 → r1 ≡ r2
+bind_det _ _ none _ _ _ h1 h2 = h1 ∙ sym h2
+bind_det p l (some s) e none none _ _ = refl
+bind_det p l (some s) e none (some _) h1 h2 = absurd (h1 h2.0)
+bind_det p l (some s) e (some _) none h1 h2 = absurd (h2 h1.0)
+bind_det p l (some s) e (some a1) (some a2) h1 h2 = ap some (h1.1 ∙ sym h2.1)
+
+pub find_lookup_go_head : (target : Key) (idx : ℕ) (members : Library) →
+    (b : ℕ) × (tl : Key) × (find_lookup_go target idx members ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2))
+find_lookup_go_head _ _ [] = (1, [], refl, inl refl)
+find_lookup_go_head target idx (k ∷ ks) =
+    elim (eq_key k target) as (λ eq. eq_key k target ≡ eq →
+        (b : ℕ) × (tl : Key) × (find_lookup_go target idx (k ∷ ks) ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2))) [
+        | true ↦ λ ht. (2, enc_varint (suc idx), grind only ht, inr refl)
+        | false ↦ λ hf.
+            let ih = find_lookup_go_head target (suc idx) ks in
+            (ih.0, ih.1, grind only hf ∙ ih.2, ih.3)
+    ] refl

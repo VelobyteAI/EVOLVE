@@ -1,0 +1,940 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌^◌
+from native.Bool use leb, ltb, eqb
+from native.Nat use div-lt_iff_lt-mul, pow-add
+from native.List use length, take, drop, length-append, length-drop, take-append-drop, length-take_of_le
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌, foldr, append-nil, append_assoc
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Octets, Has
+from Rattle.cell.specs.Unsigned use
+    U64_LIMIT, u64_limit_pow, encode_varint_go, encode_varint, decode_varint_aux, decode_varint, decode_varint_exact
+from Rattle.cell.specs.Restore use
+    decode_bytes, decode_key_list_n, decode_key_list, decode_archive, encode_bytes, encode_key_list, encode_archive
+from Rattle.cell.specs.Provider use
+    enc_varint, enc_varint-step, enc_varint-octets,
+    dec_varint, dec_varint-canonical, dec_varint_exact,
+    enc_bytes, dec_bytes, dec_bytes-canonical,
+    enc_key_items, enc_key_list, dec_key_items, dec_key_list,
+    enc_archive, dec_archive,
+    is_octets, is_octets-iff, octets-append-left, octets-append-right
+
+pow2-pos : (k : ℕ) → 1 ≤ 2 ^ k
+pow2-pos zero = omega
+pow2-pos (suc k) =
+    let ih = pow2-pos k in
+    let exp_eq : suc k ≡ k + 1 = omega in
+    let step : 2 ^ suc k ≡ 2 ^ k * 2 ^ 1 = ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 k 1 in
+    omega only (ih, step)
+
+pub enc_varint_go-bridge : (fuel n : ℕ) → n < 2 ^ (7 * fuel + 1) →
+    enc_varint n ≡ encode_varint_go fuel n
+unfolding encode_varint_go
+enc_varint_go-bridge zero n bound =
+    let n_lt2 : n < 2 = omega only bound in
+    let step : enc_varint n ≡ n ∷ [] = enc_varint-step n ∙ grind only n_lt2 in
+    let mod_eq : n % 128 ≡ n = omega only n_lt2 in
+    step ∙ ap (λ k. [ k ]) (sym mod_eq)
+enc_varint_go-bridge (suc fuel) n bound =
+    let cases : (n < 128) ⊎ (128 ≤ n) = omega in
+    elim cases [
+      | inl small ↦
+          enc_varint-step n ∙ grind only small
+      | inr big ↦
+          let pos_128 : 0 < 128 = omega in
+          let exp_eq : 7 * suc fuel + 1 ≡ (7 * fuel + 1) + 7 = omega in
+          let pow_split : 2 ^ (7 * suc fuel + 1) ≡ 2 ^ (7 * fuel + 1) * 128 =
+              ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 (7 * fuel + 1) 7 in
+          let div_lt : n / 128 < 2 ^ (7 * fuel + 1) =
+              (div-lt_iff_lt-mul pos_128).1 (omega only (bound, pow_split)) in
+          let ih : enc_varint (n / 128) ≡ encode_varint_go fuel (n / 128) =
+              enc_varint_go-bridge fuel (n / 128) div_lt in
+          let b_eq : 128 + n % 128 ≡ n % 128 + 128 = omega in
+          enc_varint-step n
+          ∙ grind only (big, ih, b_eq)
+    ]
+
+pub enc_varint-eq : (n : ℕ) → n < U64_LIMIT → enc_varint n ≡ encode_varint n
+unfolding encode_varint
+enc_varint-eq n bound =
+    let bound' : n < 2 ^ (7 * 9 + 1) = subst (λ k. n < k) u64_limit_pow bound in
+    enc_varint_go-bridge 9 n bound'
+
+pub encode_varint-eq : (n : ℕ) → n < U64_LIMIT → encode_varint n ≡ enc_varint n
+encode_varint-eq n bound = sym (enc_varint-eq n bound)
+
+pub encode_varint-octets : (n : ℕ) → n < U64_LIMIT → Octets (encode_varint n)
+encode_varint-octets n bound =
+    subst Octets (enc_varint-eq n bound) (enc_varint-octets n)
+
+pub enc_bytes-eq : (bs : Key) → length bs < U64_LIMIT → enc_bytes bs ≡ encode_bytes bs
+unfolding enc_bytes encode_bytes
+enc_bytes-eq bs bound =
+    ap (λ v. v ++ bs) (enc_varint-eq (length bs) bound)
+
+pub enc_bytes-append-eq : (prefix bs : Key) → length bs < U64_LIMIT →
+    prefix ++ enc_bytes bs ≡ prefix ++ encode_varint (length bs) ++ bs
+unfolding enc_bytes
+enc_bytes-append-eq prefix bs bound =
+    ap (λ v. prefix ++ (v ++ bs)) (enc_varint-eq (length bs) bound)
+    ∙ sym (append_assoc prefix (encode_varint (length bs)) bs)
+
+pub enc_key_items-eq : (xs : Library) → ((k : Key) → Has k xs → length k < U64_LIMIT) →
+    enc_key_items xs ≡ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] xs
+unfolding enc_key_items foldr
+enc_key_items-eq [] _ = refl
+enc_key_items-eq (k ∷ ks) bounds =
+    let tail_eq : enc_key_items ks ≡ foldr (λ m acc. encode_varint (length m) ++ m ++ acc) [] ks =
+        enc_key_items-eq ks (λ m hm. bounds m (inr hm)) in
+    let k_eq : enc_bytes k ≡ encode_varint (length k) ++ k =
+        unfold enc_bytes in ap (λ v. v ++ k) (enc_varint-eq (length k) (bounds k (inl refl))) in
+    ap (λ p. p ++ enc_key_items ks) k_eq
+    ∙ ap (λ t. (encode_varint (length k) ++ k) ++ t) tail_eq
+
+pub enc_key_list-eq : (xs : Library) →
+    length xs < U64_LIMIT →
+    ((k : Key) → Has k xs → length k < U64_LIMIT) →
+    enc_key_list xs ≡ encode_key_list xs
+unfolding enc_key_list encode_key_list
+enc_key_list-eq xs len_bound item_bounds =
+    ap (λ v. v ++ enc_key_items xs) (enc_varint-eq (length xs) len_bound)
+    ∙ ap (λ t. encode_varint (length xs) ++ t) (enc_key_items-eq xs item_bounds)
+
+pub enc_key_list-append-eq : (prefix : Key) (xs : Library) →
+    length xs < U64_LIMIT →
+    ((k : Key) → Has k xs → length k < U64_LIMIT) →
+    prefix ++ enc_key_list xs ≡
+        prefix ++ encode_varint (length xs) ++ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] xs
+enc_key_list-append-eq prefix xs len_bound item_bounds =
+    ap (λ kl. prefix ++ kl) (enc_key_list-eq xs len_bound item_bounds)
+    ∙ sym (append_assoc prefix (encode_varint (length xs)) (foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] xs))
+
+pub enc_archive-eq : (xs : Library) →
+    length xs < U64_LIMIT →
+    ((k : Key) → Has k xs → length k < U64_LIMIT) →
+    enc_archive xs ≡ encode_archive xs
+unfolding enc_archive encode_archive
+enc_archive-eq xs len_bound item_bounds =
+    ap (λ kl. 65 ∷ kl) (enc_key_list-eq xs len_bound item_bounds)
+
+pub enc_archive-freeze-eq : (xs : Library) →
+    length xs < U64_LIMIT →
+    ((k : Key) → Has k xs → length k < U64_LIMIT) →
+    enc_archive xs ≡
+        [ 65 ] ++ encode_varint (length xs) ++ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] xs
+enc_archive-freeze-eq xs len_bound item_bounds =
+    enc_archive-eq xs len_bound item_bounds
+    ∙ sym (append_assoc [ 65 ] (encode_varint (length xs)) (foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] xs))
+
+pub decode_varint_aux-bound : (rem : ℕ) (xs : Key) (n : ℕ) (rest : Key) →
+    rem ≤ 9 →
+    decode_varint_aux rem xs ≡ some (n, rest) →
+    ((rem ≡ 9) ⊎ (1 ≤ n)) × (n < 2 ^ (7 * rem + 1))
+unfolding decode_varint_aux
+decode_varint_aux-bound _ [] _ _ _ h = absurd (some-ne-none _ (sym h))
+decode_varint_aux-bound zero (b ∷ tl) n rest _ h =
+    let beq1 : (b ≡ 1) ⊎ (b ≢ 1) = omega in
+    elim beq1 [
+      | inr ne1 ↦ absurd (some-ne-none _ (sym h ∙ grind only ne1))
+      | inl eq1 ↦
+          let eqp : (1, tl) ≡ (n, rest) = some_inj.0 (sym (grind only eq1) ∙ h) in
+          let n1 : 1 ≡ n = ap (λ p. p.0) eqp in
+          (inr (omega only n1), omega only n1)
+    ]
+decode_varint_aux-bound (suc r) (b ∷ tl) n rest rem_le h =
+    let lt256 : (b < 256) ⊎ (256 ≤ b) = omega in
+    elim lt256 [
+      | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only ge256))
+      | inl ok256 ↦
+          let c128 : (b < 128) ⊎ (128 ≤ b) = omega in
+          elim c128 [
+            | inl small ↦
+                let r8 : (r ≡ 8) ⊎ (r ≢ 8) = omega in
+                elim r8 [
+                  | inl eq8 ↦
+                      let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only (ok256, small, eq8)) ∙ h) in
+                      let bn : b ≡ n = ap (λ p. p.0) eqp in
+                      let sr9 : suc r ≡ 9 = omega only eq8 in
+                      let pow_ge : 128 ≤ 2 ^ (7 * suc r + 1) =
+                          subst (λ k. 128 ≤ 2 ^ (7 * k + 1)) (sym sr9) omega in
+                      (inl sr9, omega only (small, bn, pow_ge))
+                  | inr ne8 ↦
+                      let b0 : (b ≡ 0) ⊎ (b ≢ 0) = omega in
+                      elim b0 [
+                        | inl eq0 ↦ absurd (some-ne-none _ (sym h ∙ grind only (ok256, small, ne8, eq0)))
+                        | inr ne0 ↦
+                            let eqp : (b, tl) ≡ (n, rest) =
+                                some_inj.0 (sym (grind only (ok256, small, ne8, ne0)) ∙ h) in
+                            let bn : b ≡ n = ap (λ p. p.0) eqp in
+                            let exp_eq : 7 * suc r + 1 ≡ 8 + 7 * r = omega in
+                            let pow_split : 2 ^ (7 * suc r + 1) ≡ 2 ^ 8 * 2 ^ (7 * r) =
+                                ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 8 (7 * r) in
+                            let pow_ge : 2 ^ 8 ≤ 2 ^ (7 * suc r + 1) =
+                                omega only (pow_split, pow2-pos (7 * r)) in
+                            (inr (omega only (ne0, bn)),
+                             omega only (small, bn, pow_ge))
+                      ]
+                ]
+            | inr big ↦
+                elim (decode_varint_aux r tl) as (λ o. decode_varint_aux r tl ≡ o → decode_varint_aux (suc r) (b ∷ tl) ≡ some (n, rest) → ((suc r ≡ 9) ⊎ (1 ≤ n)) × (n < 2 ^ (7 * suc r + 1))) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (ok256, big, eq)))
+                  | some p ↦ λ eq h2.
+                      let ih = decode_varint_aux-bound r tl p.0 p.1 (omega only rem_le) eq in
+                      let rne9 : r ≢ 9 = omega only rem_le in
+                      let p0_pos : 1 ≤ p.0 = elim ih.0 [ | inl bad ↦ absurd (rne9 bad) | inr pos ↦ pos ] in
+                      let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                          some_inj.0 (sym (grind only (ok256, big, eq)) ∙ h2) in
+                      let hn : (b - 128) + 128 * p.0 ≡ n = ap (λ q. q.0) eqp in
+                      let exp_eq : 7 * suc r + 1 ≡ (7 * r + 1) + 7 = omega in
+                      let pow_split : 2 ^ (7 * suc r + 1) ≡ 2 ^ (7 * r + 1) * 128 =
+                          ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 (7 * r + 1) 7 in
+                      (inr (omega only (hn, p0_pos)),
+                       omega only (hn, ok256, ih.1, pow_split))
+                ] refl h
+          ]
+    ]
+
+pub decode_varint-bound : (xs : Key) (n : ℕ) (rest : Key) →
+    decode_varint xs ≡ some (n, rest) → n < U64_LIMIT
+unfolding decode_varint
+decode_varint-bound xs n rest h =
+    let b = (decode_varint_aux-bound 9 xs n rest omega h).1 in
+    subst (λ k. n < k) (sym u64_limit_pow) b
+
+pub decode_varint_exact-bound : (xs : Key) (n : ℕ) →
+    decode_varint_exact xs ≡ some n → n < U64_LIMIT
+unfolding decode_varint_exact
+decode_varint_exact-bound xs n h = go (decode_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → decode_varint xs ≡ o → decode_varint_exact xs ≡ some n → n < U64_LIMIT
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (v, [])) eq h2 =
+        let vn : v ≡ n = some_inj.0 (sym (grind only eq) ∙ h2) in
+        subst (λ k. k < U64_LIMIT) vn (decode_varint-bound xs v [] eq)
+    go (some (_, _ ∷ _)) eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+
+pub decode_varint_aux-to-dec_varint : (rem : ℕ) (xs : Key) (n : ℕ) (rest : Key) →
+    rem ≤ 9 →
+    decode_varint_aux rem xs ≡ some (n, rest) →
+    dec_varint xs ≡ some (n, rest)
+unfolding decode_varint_aux dec_varint
+decode_varint_aux-to-dec_varint _ [] _ _ _ h = absurd (some-ne-none _ (sym h))
+decode_varint_aux-to-dec_varint zero (b ∷ tl) n rest _ h =
+    let beq1 : (b ≡ 1) ⊎ (b ≢ 1) = omega in
+    elim beq1 [
+      | inr ne1 ↦ absurd (some-ne-none _ (sym h ∙ grind only ne1))
+      | inl eq1 ↦
+          let eqp : (1, tl) ≡ (n, rest) = some_inj.0 (sym (grind only eq1) ∙ h) in
+          let n1 : 1 ≡ n = ap (λ p. p.0) eqp in
+          let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+          grind only (eq1, n1, tr)
+    ]
+decode_varint_aux-to-dec_varint (suc r) (b ∷ tl) n rest rem_le h =
+    let lt256 : (b < 256) ⊎ (256 ≤ b) = omega in
+    elim lt256 [
+      | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only ge256))
+      | inl ok256 ↦
+          let c128 : (b < 128) ⊎ (128 ≤ b) = omega in
+          elim c128 [
+            | inl small ↦
+                let r8 : (r ≡ 8) ⊎ (r ≢ 8) = omega in
+                elim r8 [
+                  | inl eq8 ↦
+                      let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only (ok256, small, eq8)) ∙ h) in
+                      let bn : b ≡ n = ap (λ p. p.0) eqp in
+                      let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+                      grind only (small, bn, tr)
+                  | inr ne8 ↦
+                      let b0 : (b ≡ 0) ⊎ (b ≢ 0) = omega in
+                      elim b0 [
+                        | inl eq0 ↦ absurd (some-ne-none _ (sym h ∙ grind only (ok256, small, ne8, eq0)))
+                        | inr ne0 ↦
+                            let eqp : (b, tl) ≡ (n, rest) =
+                                some_inj.0 (sym (grind only (ok256, small, ne8, ne0)) ∙ h) in
+                            let bn : b ≡ n = ap (λ p. p.0) eqp in
+                            let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+                            grind only (small, bn, tr)
+                      ]
+                ]
+            | inr big ↦
+                elim (decode_varint_aux r tl) as (λ o. decode_varint_aux r tl ≡ o → decode_varint_aux (suc r) (b ∷ tl) ≡ some (n, rest) → dec_varint (b ∷ tl) ≡ some (n, rest)) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (ok256, big, eq)))
+                  | some p ↦ λ eq h2.
+                      let bnd = decode_varint_aux-bound r tl p.0 p.1 (omega only rem_le) eq in
+                      let rne9 : r ≢ 9 = omega only rem_le in
+                      let p0_pos : 1 ≤ p.0 = elim bnd.0 [ | inl bad ↦ absurd (rne9 bad) | inr pos ↦ pos ] in
+                      let ih = decode_varint_aux-to-dec_varint r tl p.0 p.1 (omega only rem_le) eq in
+                      let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                          some_inj.0 (sym (grind only (ok256, big, eq)) ∙ h2) in
+                      let hn : (b - 128) + 128 * p.0 ≡ n = ap (λ q. q.0) eqp in
+                      let hr : p.1 ≡ rest = ap (λ q. q.1) eqp in
+                      grind only (ok256, big, p0_pos, ih, hn, hr)
+                ] refl h
+          ]
+    ]
+
+pub decode_varint-to-dec_varint : (xs : Key) (n : ℕ) (rest : Key) →
+    decode_varint xs ≡ some (n, rest) →
+    dec_varint xs ≡ some (n, rest)
+unfolding decode_varint
+decode_varint-to-dec_varint xs n rest h =
+    decode_varint_aux-to-dec_varint 9 xs n rest omega h
+
+pub dec_varint-to-decode_varint_aux : (rem : ℕ) (xs : Key) (n : ℕ) (rest : Key) →
+    rem ≤ 9 →
+    ((rem ≡ 9) ⊎ (1 ≤ n)) →
+    n < 2 ^ (7 * rem + 1) →
+    dec_varint xs ≡ some (n, rest) →
+    decode_varint_aux rem xs ≡ some (n, rest)
+unfolding dec_varint decode_varint_aux
+dec_varint-to-decode_varint_aux _ [] _ _ _ _ _ h = absurd (some-ne-none _ (sym h))
+dec_varint-to-decode_varint_aux zero (b ∷ tl) n rest _ start bound h =
+    let n_pos : 1 ≤ n = elim start [ | inl bad ↦ absurd (omega only bad) | inr pos ↦ pos ] in
+    let n_eq1 : n ≡ 1 = omega only (n_pos, bound) in
+    let c128 : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim c128 [
+      | inl small ↦
+          let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only small) ∙ h) in
+          let bn : b ≡ n = ap (λ p. p.0) eqp in
+          let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+          let b1 : b ≡ 1 = bn ∙ n_eq1 in
+          grind only (b1, n_eq1, tr)
+      | inr big ↦
+          let lt256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim lt256 [
+            | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only (big, ge256)))
+            | inl ok256 ↦
+                elim (dec_varint tl) as (λ o. dec_varint tl ≡ o → dec_varint (b ∷ tl) ≡ some (n, rest) → decode_varint_aux 0 (b ∷ tl) ≡ some (n, rest)) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (big, ok256, eq)))
+                  | some p ↦ λ eq h2.
+                      let p0_cases : (p.0 ≡ 0) ⊎ (1 ≤ p.0) = omega in
+                      elim p0_cases [
+                        | inl z ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (big, ok256, eq, z)))
+                        | inr pos ↦
+                            let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                                some_inj.0 (sym (grind only (big, ok256, eq, pos)) ∙ h2) in
+                            let hn : (b - 128) + 128 * p.0 ≡ n = ap (λ q. q.0) eqp in
+                            absurd (omega only (hn, pos, n_eq1))
+                      ]
+                ] refl h
+          ]
+    ]
+dec_varint-to-decode_varint_aux (suc r) (b ∷ tl) n rest rem_le start bound h =
+    let c128 : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim c128 [
+      | inl small ↦
+          let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only small) ∙ h) in
+          let bn : b ≡ n = ap (λ p. p.0) eqp in
+          let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+          let r8 : (r ≡ 8) ⊎ (r ≢ 8) = omega in
+          elim r8 [
+            | inl eq8 ↦ grind only (small, eq8, bn, tr)
+            | inr ne8 ↦
+                let srne9 : suc r ≢ 9 = λ eq9. ne8 (omega only eq9) in
+                let n_pos : 1 ≤ n = elim start [ | inl bad ↦ absurd (srne9 bad) | inr pos ↦ pos ] in
+                let b_ne0 : b ≢ 0 = λ b0. absurd (omega only (b0, bn, n_pos)) in
+                grind only (small, ne8, b_ne0, bn, tr)
+          ]
+      | inr big ↦
+          let lt256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim lt256 [
+            | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only (big, ge256)))
+            | inl ok256 ↦
+                elim (dec_varint tl) as (λ o. dec_varint tl ≡ o → dec_varint (b ∷ tl) ≡ some (n, rest) → decode_varint_aux (suc r) (b ∷ tl) ≡ some (n, rest)) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (big, ok256, eq)))
+                  | some p ↦ λ eq h2.
+                      let p0_cases : (p.0 ≡ 0) ⊎ (1 ≤ p.0) = omega in
+                      elim p0_cases [
+                        | inl z ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (big, ok256, eq, z)))
+                        | inr pos ↦
+                            let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                                some_inj.0 (sym (grind only (big, ok256, eq, pos)) ∙ h2) in
+                            let hn : (b - 128) + 128 * p.0 ≡ n = ap (λ q. q.0) eqp in
+                            let hr : p.1 ≡ rest = ap (λ q. q.1) eqp in
+                            let exp_eq : 7 * suc r + 1 ≡ (7 * r + 1) + 7 = omega in
+                            let pow_split : 2 ^ (7 * suc r + 1) ≡ 2 ^ (7 * r + 1) * 128 =
+                                ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 (7 * r + 1) 7 in
+                            let p0_bound : p.0 < 2 ^ (7 * r + 1) =
+                                omega only (hn, big, bound, pow_split) in
+                            let eq' : dec_varint tl ≡ some (p.0, rest) =
+                                eq ∙ ap (λ t. some (p.0, t)) hr in
+                            let ih = dec_varint-to-decode_varint_aux r tl p.0 rest
+                                (omega only rem_le) (inr pos) p0_bound eq' in
+                            grind only (ok256, big, ih, hn)
+                      ]
+                ] refl h
+          ]
+    ]
+
+pub dec_varint-to-decode_varint : (xs : Key) (n : ℕ) (rest : Key) →
+    n < U64_LIMIT →
+    dec_varint xs ≡ some (n, rest) →
+    decode_varint xs ≡ some (n, rest)
+unfolding decode_varint
+dec_varint-to-decode_varint xs n rest bound h =
+    let bound' : n < 2 ^ (7 * 9 + 1) = subst (λ k. n < k) u64_limit_pow bound in
+    dec_varint-to-decode_varint_aux 9 xs n rest omega (inl refl) bound' h
+
+pub dec_varint-none-to-decode_varint : (xs : Key) →
+    dec_varint xs ≡ none → decode_varint xs ≡ none
+dec_varint-none-to-decode_varint xs h =
+    elim (decode_varint xs) as (λ o. decode_varint xs ≡ o → decode_varint xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let bad = decode_varint-to-dec_varint xs p.0 p.1 eq in
+          absurd (some-ne-none _ (sym bad ∙ h))
+    ] refl
+
+pub dec_varint-over-u64-to-decode_varint : (xs : Key) (n : ℕ) (rest : Key) →
+    U64_LIMIT ≤ n →
+    dec_varint xs ≡ some (n, rest) →
+    decode_varint xs ≡ none
+dec_varint-over-u64-to-decode_varint xs n rest over h =
+    elim (decode_varint xs) as (λ o. decode_varint xs ≡ o → decode_varint xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let bnd = decode_varint-bound xs p.0 p.1 eq in
+          let pv = decode_varint-to-dec_varint xs p.0 p.1 eq in
+          let eqp : (p.0, p.1) ≡ (n, rest) = some_inj.0 (sym pv ∙ h) in
+          let pn : p.0 ≡ n = ap (λ q. q.0) eqp in
+          absurd (omega only (over, bnd, pn))
+    ] refl
+
+pub dec_varint-eq-of-bound : (xs : Key) →
+    ((n : ℕ) (rest : Key) → dec_varint xs ≡ some (n, rest) → n < U64_LIMIT) →
+    dec_varint xs ≡ decode_varint xs
+dec_varint-eq-of-bound xs bounded =
+    elim (dec_varint xs) as (λ o. dec_varint xs ≡ o → dec_varint xs ≡ decode_varint xs) [
+      | none ↦ λ eq. eq ∙ sym (dec_varint-none-to-decode_varint xs eq)
+      | some p ↦ λ eq. eq ∙ sym (dec_varint-to-decode_varint xs p.0 p.1 (bounded p.0 p.1 eq) eq)
+    ] refl
+
+pub decode_varint_exact-to-dec_varint_exact : (xs : Key) (n : ℕ) →
+    decode_varint_exact xs ≡ some n →
+    dec_varint_exact xs ≡ some n
+unfolding decode_varint_exact dec_varint_exact
+decode_varint_exact-to-dec_varint_exact xs n h = go (decode_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → decode_varint xs ≡ o → decode_varint_exact xs ≡ some n → dec_varint_exact xs ≡ some n
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (v, [])) eq h2 =
+        let vn : v ≡ n = some_inj.0 (sym (grind only eq) ∙ h2) in
+        let pv = decode_varint-to-dec_varint xs v [] eq in
+        grind only (pv, vn)
+    go (some (_, _ ∷ _)) eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+
+pub dec_varint_exact-to-decode_varint_exact : (xs : Key) (n : ℕ) →
+    n < U64_LIMIT →
+    dec_varint_exact xs ≡ some n →
+    decode_varint_exact xs ≡ some n
+unfolding dec_varint_exact decode_varint_exact
+dec_varint_exact-to-decode_varint_exact xs n bound h = go (dec_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_varint_exact xs ≡ some n → decode_varint_exact xs ≡ some n
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (v, [])) eq h2 =
+        let vn : v ≡ n = some_inj.0 (sym (grind only eq) ∙ h2) in
+        let vb : v < U64_LIMIT = subst (λ k. k < U64_LIMIT) (sym vn) bound in
+        let dv = dec_varint-to-decode_varint xs v [] vb eq in
+        grind only (dv, vn)
+    go (some (_, _ ∷ _)) eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+
+pub dec_varint_exact-none-to-decode_varint_exact : (xs : Key) →
+    dec_varint_exact xs ≡ none → decode_varint_exact xs ≡ none
+dec_varint_exact-none-to-decode_varint_exact xs h =
+    elim (decode_varint_exact xs) as (λ o. decode_varint_exact xs ≡ o → decode_varint_exact xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some n ↦ λ eq.
+          let bad = decode_varint_exact-to-dec_varint_exact xs n eq in
+          absurd (some-ne-none _ (sym bad ∙ h))
+    ] refl
+
+pub dec_varint_exact-over-u64-to-decode_varint_exact : (xs : Key) (n : ℕ) →
+    U64_LIMIT ≤ n →
+    dec_varint_exact xs ≡ some n →
+    decode_varint_exact xs ≡ none
+dec_varint_exact-over-u64-to-decode_varint_exact xs n over h =
+    elim (decode_varint_exact xs) as (λ o. decode_varint_exact xs ≡ o → decode_varint_exact xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some m ↦ λ eq.
+          let bnd = decode_varint_exact-bound xs m eq in
+          let pe = decode_varint_exact-to-dec_varint_exact xs m eq in
+          let mn : m ≡ n = some_inj.0 (sym pe ∙ h) in
+          absurd (omega only (over, bnd, mn))
+    ] refl
+
+pub dec_varint_exact-eq-of-bound : (xs : Key) →
+    ((n : ℕ) → dec_varint_exact xs ≡ some n → n < U64_LIMIT) →
+    dec_varint_exact xs ≡ decode_varint_exact xs
+dec_varint_exact-eq-of-bound xs bounded =
+    elim (dec_varint_exact xs) as (λ o. dec_varint_exact xs ≡ o → dec_varint_exact xs ≡ decode_varint_exact xs) [
+      | none ↦ λ eq. eq ∙ sym (dec_varint_exact-none-to-decode_varint_exact xs eq)
+      | some n ↦ λ eq. eq ∙ sym (dec_varint_exact-to-decode_varint_exact xs n (bounded n eq) eq)
+    ] refl
+
+pub dec_varint-length-lt : (xs : Key) (n : ℕ) (rest : Key) →
+    dec_varint xs ≡ some (n, rest) → length rest < length xs
+unfolding dec_varint
+dec_varint-length-lt [] _ _ h = absurd (some-ne-none _ (sym h))
+dec_varint-length-lt (b ∷ tl) n rest h =
+    let c128 : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim c128 [
+      | inl small ↦
+          let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only small) ∙ h) in
+          let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+          let lr : length rest ≡ length tl = ap length (sym tr) in
+          omega only lr
+      | inr big ↦
+          let lt256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim lt256 [
+            | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only (big, ge256)))
+            | inl ok256 ↦
+                elim (dec_varint tl) as (λ o. dec_varint tl ≡ o → dec_varint (b ∷ tl) ≡ some (n, rest) → length rest < length (b ∷ tl)) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (big, ok256, eq)))
+                  | some p ↦ λ eq h2.
+                      let p0_pos : (p.0 ≡ 0) ⊎ (0 < p.0) = omega in
+                      elim p0_pos [
+                        | inl z ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (big, ok256, eq, z)))
+                        | inr pos ↦
+                            let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                                some_inj.0 (sym (grind only (big, ok256, eq, pos)) ∙ h2) in
+                            let hr : p.1 ≡ rest = ap (λ q. q.1) eqp in
+                            let ih : length p.1 < length tl = dec_varint-length-lt tl p.0 p.1 eq in
+                            let lr : length rest ≡ length p.1 = ap length (sym hr) in
+                            omega only (ih, lr)
+                      ]
+                ] refl h
+          ]
+    ]
+
+pub decode_varint-length-lt : (xs : Key) (n : ℕ) (rest : Key) →
+    decode_varint xs ≡ some (n, rest) → length rest < length xs
+decode_varint-length-lt xs n rest h =
+    dec_varint-length-lt xs n rest (decode_varint-to-dec_varint xs n rest h)
+
+pub decode_varint-canonical : (xs : Key) (n : ℕ) (rest : Key) →
+    decode_varint xs ≡ some (n, rest) → xs ≡ encode_varint n ++ rest
+decode_varint-canonical xs n rest h =
+    let bnd = decode_varint-bound xs n rest h in
+    let pv = decode_varint-to-dec_varint xs n rest h in
+    dec_varint-canonical xs n rest pv ∙ ap (λ v. v ++ rest) (enc_varint-eq n bnd)
+
+pub dec_bytes-length-fits : (xs : Key) (len : ℕ) (tail : Key) →
+    length xs < U64_LIMIT →
+    dec_varint xs ≡ some (len, tail) →
+    len ≤ length tail →
+    len < U64_LIMIT
+dec_bytes-length-fits xs len tail xs_bound dv len_le =
+    let tail_lt : length tail < length xs = dec_varint-length-lt xs len tail dv in
+    omega only (xs_bound, tail_lt, len_le)
+
+pub dec_bytes-overlarge-fails : (xs : Key) (len : ℕ) (tail : Key) →
+    length xs < U64_LIMIT →
+    dec_varint xs ≡ some (len, tail) →
+    U64_LIMIT ≤ len →
+    (dec_bytes xs ≡ none) × (decode_bytes xs ≡ none)
+unfolding dec_bytes decode_bytes
+dec_bytes-overlarge-fails xs len tail xs_bound dv over =
+    let tail_lt : length tail < length xs = dec_varint-length-lt xs len tail dv in
+    let len_gt : length tail < len = omega only (xs_bound, tail_lt, over) in
+    let p_none : dec_bytes xs ≡ none = grind only (dv, len_gt) in
+    let uv_none : decode_varint xs ≡ none = dec_varint-over-u64-to-decode_varint xs len tail over dv in
+    let r_none : decode_bytes xs ≡ none = grind only uv_none in
+    (p_none, r_none)
+
+pub dec_bytes-length-lt : (xs bs rest : Key) →
+    dec_bytes xs ≡ some (bs, rest) → length rest < length xs
+unfolding dec_bytes
+dec_bytes-length-lt xs bs rest h = go (dec_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_bytes xs ≡ some (bs, rest) → length rest < length xs
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (len, tail)) eq h2 =
+        let cases : (len ≤ length tail) ⊎ (length tail < len) = omega in
+        elim cases [
+          | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (eq, gt)))
+          | inl le ↦
+              let oc : (is_octets (take len tail) ≡ true) ⊎ (is_octets (take len tail) ≡ false) =
+                  elim (is_octets (take len tail)) as (λ b. is_octets (take len tail) ≡ b → (is_octets (take len tail) ≡ true) ⊎ (is_octets (take len tail) ≡ false)) [
+                    | true ↦ λ b. inl b
+                    | false ↦ λ b. inr b
+                  ] refl in
+              elim oc [
+                | inr bad ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (eq, le, bad)))
+                | inl good ↦
+                    let eqp : (take len tail, drop len tail) ≡ (bs, rest) =
+                        some_inj.0 (sym (grind only (eq, le, good)) ∙ h2) in
+                    let dr : drop len tail ≡ rest = ap (λ q. q.1) eqp in
+                    let ld : length (drop len tail) ≡ length rest = ap length dr in
+                    let tail_lt : length tail < length xs = dec_varint-length-lt xs len tail eq in
+                    omega only (tail_lt, ld, length-drop len tail)
+              ]
+        ]
+
+pub decode_bytes-length-lt : (xs bs rest : Key) →
+    decode_bytes xs ≡ some (bs, rest) → length rest < length xs
+unfolding decode_bytes
+decode_bytes-length-lt xs bs rest h = go (decode_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → decode_varint xs ≡ o → decode_bytes xs ≡ some (bs, rest) → length rest < length xs
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (len, tail)) eq h2 =
+        let cases : (len ≤ length tail) ⊎ (length tail < len) = omega in
+        elim cases [
+          | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (eq, gt)))
+          | inl le ↦
+              let eqp : (take len tail, drop len tail) ≡ (bs, rest) =
+                  some_inj.0 (sym (grind only (eq, le)) ∙ h2) in
+              let dr : drop len tail ≡ rest = ap (λ q. q.1) eqp in
+              let ld : length (drop len tail) ≡ length rest = ap length dr in
+              let tail_lt : length tail < length xs = decode_varint-length-lt xs len tail eq in
+              omega only (tail_lt, ld, length-drop len tail)
+        ]
+
+pub dec_bytes-eq : (xs : Key) →
+    Octets xs → length xs < U64_LIMIT →
+    dec_bytes xs ≡ decode_bytes xs
+unfolding dec_bytes decode_bytes
+dec_bytes-eq xs oct_xs len_bound = go (dec_varint xs) refl
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_bytes xs ≡ decode_bytes xs
+    go none eq =
+        let uv_none : decode_varint xs ≡ none = dec_varint-none-to-decode_varint xs eq in
+        grind only (eq, uv_none)
+    go (some (len, tail)) eq =
+        let cases : (len ≤ length tail) ⊎ (length tail < len) = omega in
+        elim cases [
+          | inl le ↦
+              let len_fits : len < U64_LIMIT = dec_bytes-length-fits xs len tail len_bound eq le in
+              let uv_some : decode_varint xs ≡ some (len, tail) =
+                  dec_varint-to-decode_varint xs len tail len_fits eq in
+              let cx : xs ≡ enc_varint len ++ tail = dec_varint-canonical xs len tail eq in
+              let oct_tail : Octets tail =
+                  octets-append-right (enc_varint len) tail (subst Octets cx oct_xs) in
+              let oct_pay : Octets (take len tail) =
+                  octets-append-left (take len tail) (drop len tail)
+                      (subst Octets (sym (take-append-drop len tail)) oct_tail) in
+              let io : is_octets (take len tail) ≡ true = (is_octets-iff (take len tail)).1 oct_pay in
+              grind only (eq, uv_some, le, io)
+          | inr gt ↦
+              let u64_cases : (len < U64_LIMIT) ⊎ (U64_LIMIT ≤ len) = omega in
+              elim u64_cases [
+                | inl small ↦
+                    let uv_some : decode_varint xs ≡ some (len, tail) =
+                        dec_varint-to-decode_varint xs len tail small eq in
+                    grind only (eq, uv_some, gt)
+                | inr over ↦
+                    let uv_none : decode_varint xs ≡ none =
+                        dec_varint-over-u64-to-decode_varint xs len tail over eq in
+                    grind only (eq, uv_none, gt)
+              ]
+        ]
+
+pub dec_bytes-to-decode_bytes : (xs bs rest : Key) →
+    length xs < U64_LIMIT →
+    dec_bytes xs ≡ some (bs, rest) →
+    decode_bytes xs ≡ some (bs, rest)
+unfolding dec_bytes decode_bytes
+dec_bytes-to-decode_bytes xs bs rest len_bound h = go (dec_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_bytes xs ≡ some (bs, rest) → decode_bytes xs ≡ some (bs, rest)
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (len, tail)) eq h2 =
+        let cases : (len ≤ length tail) ⊎ (length tail < len) = omega in
+        elim cases [
+          | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (eq, gt)))
+          | inl le ↦
+              let oc : (is_octets (take len tail) ≡ true) ⊎ (is_octets (take len tail) ≡ false) =
+                  elim (is_octets (take len tail)) as (λ b. is_octets (take len tail) ≡ b → (is_octets (take len tail) ≡ true) ⊎ (is_octets (take len tail) ≡ false)) [
+                    | true ↦ λ b. inl b
+                    | false ↦ λ b. inr b
+                  ] refl in
+              elim oc [
+                | inr bad ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (eq, le, bad)))
+                | inl good ↦
+                    let len_fits : len < U64_LIMIT = dec_bytes-length-fits xs len tail len_bound eq le in
+                    let uv_some : decode_varint xs ≡ some (len, tail) =
+                        dec_varint-to-decode_varint xs len tail len_fits eq in
+                    let eqp : (take len tail, drop len tail) ≡ (bs, rest) =
+                        some_inj.0 (sym (grind only (eq, le, good)) ∙ h2) in
+                    grind only (uv_some, le, eqp)
+              ]
+        ]
+
+pub decode_bytes-to-dec_bytes : (xs bs rest : Key) →
+    Octets xs →
+    decode_bytes xs ≡ some (bs, rest) →
+    dec_bytes xs ≡ some (bs, rest)
+unfolding decode_bytes dec_bytes
+decode_bytes-to-dec_bytes xs bs rest oct_xs h = go (decode_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → decode_varint xs ≡ o → decode_bytes xs ≡ some (bs, rest) → dec_bytes xs ≡ some (bs, rest)
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (len, tail)) eq h2 =
+        let cases : (len ≤ length tail) ⊎ (length tail < len) = omega in
+        elim cases [
+          | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (eq, gt)))
+          | inl le ↦
+              let pv = decode_varint-to-dec_varint xs len tail eq in
+              let cx : xs ≡ enc_varint len ++ tail = dec_varint-canonical xs len tail pv in
+              let oct_tail : Octets tail =
+                  octets-append-right (enc_varint len) tail (subst Octets cx oct_xs) in
+              let oct_pay : Octets (take len tail) =
+                  octets-append-left (take len tail) (drop len tail)
+                      (subst Octets (sym (take-append-drop len tail)) oct_tail) in
+              let io : is_octets (take len tail) ≡ true = (is_octets-iff (take len tail)).1 oct_pay in
+              let eqp : (take len tail, drop len tail) ≡ (bs, rest) =
+                  some_inj.0 (sym (grind only (eq, le)) ∙ h2) in
+              grind only (pv, le, io, eqp)
+        ]
+
+pub dec_key_items-length-le : (n : ℕ) (xs : Key) (ks : Library) (rest : Key) →
+    dec_key_items n xs ≡ some (ks, rest) → n ≤ length xs
+unfolding dec_key_items
+dec_key_items-length-le zero _ _ _ _ = omega
+dec_key_items-length-le (suc n) xs ks rest h =
+    elim (dec_bytes xs) as (λ o. dec_bytes xs ≡ o → dec_key_items (suc n) xs ≡ some (ks, rest) → suc n ≤ length xs) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (dec_key_items n p.1) as (λ o2. dec_key_items n p.1 ≡ o2 → dec_key_items (suc n) xs ≡ some (ks, rest) → suc n ≤ length xs) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 _.
+                let step_lt : length p.1 < length xs = dec_bytes-length-lt xs p.0 p.1 eq in
+                let ih : n ≤ length p.1 = dec_key_items-length-le n p.1 q.0 q.1 eq2 in
+                omega only (step_lt, ih)
+          ] refl h2
+    ] refl h
+
+pub dec_key_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_key_items n xs ≡ none
+dec_key_items-overlong n xs lt =
+    elim (dec_key_items n xs) as (λ o. dec_key_items n xs ≡ o → dec_key_items n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = dec_key_items-length-le n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_key_list-count-fits : (xs : Key) (count : ℕ) (tail : Key) (ks : Library) (rest : Key) →
+    length xs < U64_LIMIT →
+    dec_varint xs ≡ some (count, tail) →
+    dec_key_items count tail ≡ some (ks, rest) →
+    count < U64_LIMIT
+dec_key_list-count-fits xs count tail ks rest xs_bound dv dki =
+    let tail_lt : length tail < length xs = dec_varint-length-lt xs count tail dv in
+    let c_le : count ≤ length tail = dec_key_items-length-le count tail ks rest dki in
+    omega only (xs_bound, tail_lt, c_le)
+
+pub dec_key_list-overlarge-fails : (xs : Key) (count : ℕ) (tail : Key) →
+    length xs < U64_LIMIT →
+    dec_varint xs ≡ some (count, tail) →
+    U64_LIMIT ≤ count →
+    (dec_key_list xs ≡ none) × (decode_key_list xs ≡ none)
+unfolding dec_key_list decode_key_list
+dec_key_list-overlarge-fails xs count tail xs_bound dv over =
+    let tail_lt : length tail < length xs = dec_varint-length-lt xs count tail dv in
+    let count_gt : length tail < count = omega only (xs_bound, tail_lt, over) in
+    let dki_none : dec_key_items count tail ≡ none = dec_key_items-overlong count tail count_gt in
+    let p_none : dec_key_list xs ≡ none = grind only (dv, dki_none) in
+    let uv_none : decode_varint xs ≡ none = dec_varint-over-u64-to-decode_varint xs count tail over dv in
+    let r_none : decode_key_list xs ≡ none = grind only uv_none in
+    (p_none, r_none)
+
+pub dec_key_items-eq : (n : ℕ) (xs : Key) →
+    Octets xs → length xs < U64_LIMIT →
+    dec_key_items n xs ≡ decode_key_list_n n xs
+unfolding dec_key_items decode_key_list_n
+dec_key_items-eq zero _ _ _ = refl
+dec_key_items-eq (suc n) xs oct_xs len_bound =
+    let db_eq : dec_bytes xs ≡ decode_bytes xs = dec_bytes-eq xs oct_xs len_bound in
+    elim (dec_bytes xs) as (λ o. dec_bytes xs ≡ o → dec_key_items (suc n) xs ≡ decode_key_list_n (suc n) xs) [
+      | none ↦ λ eq.
+          let rb_none : decode_bytes xs ≡ none = sym db_eq ∙ eq in
+          grind only (eq, rb_none)
+      | some p ↦ λ eq.
+          let rb_some : decode_bytes xs ≡ some p = sym db_eq ∙ eq in
+          let cb = dec_bytes-canonical xs p.0 p.1 eq in
+          let oct_rest : Octets p.1 =
+              octets-append-right (enc_bytes p.0) p.1 (subst Octets cb.0 oct_xs) in
+          let rest_lt : length p.1 < length xs = dec_bytes-length-lt xs p.0 p.1 eq in
+          let rest_bound : length p.1 < U64_LIMIT = omega only (rest_lt, len_bound) in
+          let ih = dec_key_items-eq n p.1 oct_rest rest_bound in
+          grind only (eq, rb_some, ih)
+    ] refl
+
+pub dec_key_list-eq : (xs : Key) →
+    Octets xs → length xs < U64_LIMIT →
+    dec_key_list xs ≡ decode_key_list xs
+unfolding dec_key_list decode_key_list
+dec_key_list-eq xs oct_xs len_bound = go (dec_varint xs) refl
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_key_list xs ≡ decode_key_list xs
+    go none eq =
+        let uv_none : decode_varint xs ≡ none = dec_varint-none-to-decode_varint xs eq in
+        grind only (eq, uv_none)
+    go (some (count, tail)) eq =
+        let tail_lt : length tail < length xs = dec_varint-length-lt xs count tail eq in
+        let tail_bound : length tail < U64_LIMIT = omega only (tail_lt, len_bound) in
+        let cx : xs ≡ enc_varint count ++ tail = dec_varint-canonical xs count tail eq in
+        let oct_tail : Octets tail =
+            octets-append-right (enc_varint count) tail (subst Octets cx oct_xs) in
+        let u64_cases : (count < U64_LIMIT) ⊎ (U64_LIMIT ≤ count) = omega in
+        elim u64_cases [
+          | inl small ↦
+              let uv_some : decode_varint xs ≡ some (count, tail) =
+                  dec_varint-to-decode_varint xs count tail small eq in
+              let items_eq : dec_key_items count tail ≡ decode_key_list_n count tail =
+                  dec_key_items-eq count tail oct_tail tail_bound in
+              grind only (eq, uv_some, items_eq)
+          | inr over ↦
+              let count_gt : length tail < count = omega only (tail_bound, over) in
+              let dki_none : dec_key_items count tail ≡ none =
+                  dec_key_items-overlong count tail count_gt in
+              let uv_none : decode_varint xs ≡ none =
+                  dec_varint-over-u64-to-decode_varint xs count tail over eq in
+              grind only (eq, dki_none, uv_none)
+        ]
+
+pub dec_key_items-to-decode_key_list_n : (n : ℕ) (xs : Key) (ks : Library) (rest : Key) →
+    length xs < U64_LIMIT →
+    dec_key_items n xs ≡ some (ks, rest) →
+    decode_key_list_n n xs ≡ some (ks, rest)
+unfolding dec_key_items decode_key_list_n
+dec_key_items-to-decode_key_list_n zero _ _ _ _ h = h
+dec_key_items-to-decode_key_list_n (suc n) xs ks rest len_bound h =
+    elim (dec_bytes xs) as (λ o. dec_bytes xs ≡ o → dec_key_items (suc n) xs ≡ some (ks, rest) → decode_key_list_n (suc n) xs ≡ some (ks, rest)) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (dec_key_items n p.1) as (λ o2. dec_key_items n p.1 ≡ o2 → dec_key_items (suc n) xs ≡ some (ks, rest) → decode_key_list_n (suc n) xs ≡ some (ks, rest)) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 h3.
+                let rb_some : decode_bytes xs ≡ some p = dec_bytes-to-decode_bytes xs p.0 p.1 len_bound eq in
+                let rest_lt : length p.1 < length xs = dec_bytes-length-lt xs p.0 p.1 eq in
+                let rest_bound : length p.1 < U64_LIMIT = omega only (rest_lt, len_bound) in
+                let ih = dec_key_items-to-decode_key_list_n n p.1 q.0 q.1 rest_bound eq2 in
+                let eqp : (p.0 ∷ q.0, q.1) ≡ (ks, rest) =
+                    some_inj.0 (sym (grind only (eq, eq2)) ∙ h3) in
+                grind only (rb_some, ih, eqp)
+          ] refl h2
+    ] refl h
+
+pub decode_key_list_n-to-dec_key_items : (n : ℕ) (xs : Key) (ks : Library) (rest : Key) →
+    Octets xs →
+    decode_key_list_n n xs ≡ some (ks, rest) →
+    dec_key_items n xs ≡ some (ks, rest)
+unfolding decode_key_list_n dec_key_items
+decode_key_list_n-to-dec_key_items zero _ _ _ _ h = h
+decode_key_list_n-to-dec_key_items (suc n) xs ks rest oct_xs h =
+    elim (decode_bytes xs) as (λ o. decode_bytes xs ≡ o → decode_key_list_n (suc n) xs ≡ some (ks, rest) → dec_key_items (suc n) xs ≡ some (ks, rest)) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (decode_key_list_n n p.1) as (λ o2. decode_key_list_n n p.1 ≡ o2 → decode_key_list_n (suc n) xs ≡ some (ks, rest) → dec_key_items (suc n) xs ≡ some (ks, rest)) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 h3.
+                let pb_some : dec_bytes xs ≡ some p = decode_bytes-to-dec_bytes xs p.0 p.1 oct_xs eq in
+                let cb = dec_bytes-canonical xs p.0 p.1 pb_some in
+                let oct_rest : Octets p.1 =
+                    octets-append-right (enc_bytes p.0) p.1 (subst Octets cb.0 oct_xs) in
+                let ih = decode_key_list_n-to-dec_key_items n p.1 q.0 q.1 oct_rest eq2 in
+                let eqp : (p.0 ∷ q.0, q.1) ≡ (ks, rest) =
+                    some_inj.0 (sym (grind only (eq, eq2)) ∙ h3) in
+                grind only (pb_some, ih, eqp)
+          ] refl h2
+    ] refl h
+
+pub dec_key_list-to-decode_key_list : (xs : Key) (ks : Library) (rest : Key) →
+    length xs < U64_LIMIT →
+    dec_key_list xs ≡ some (ks, rest) →
+    decode_key_list xs ≡ some (ks, rest)
+unfolding dec_key_list decode_key_list
+dec_key_list-to-decode_key_list xs ks rest len_bound h = go (dec_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_key_list xs ≡ some (ks, rest) → decode_key_list xs ≡ some (ks, rest)
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (count, tail)) eq h2 =
+        let dki : dec_key_items count tail ≡ some (ks, rest) = sym (grind only eq) ∙ h2 in
+        let count_fits : count < U64_LIMIT = dec_key_list-count-fits xs count tail ks rest len_bound eq dki in
+        let uv_some : decode_varint xs ≡ some (count, tail) =
+            dec_varint-to-decode_varint xs count tail count_fits eq in
+        let tail_lt : length tail < length xs = dec_varint-length-lt xs count tail eq in
+        let tail_bound : length tail < U64_LIMIT = omega only (tail_lt, len_bound) in
+        let r_items = dec_key_items-to-decode_key_list_n count tail ks rest tail_bound dki in
+        grind only (uv_some, r_items)
+
+pub decode_key_list-to-dec_key_list : (xs : Key) (ks : Library) (rest : Key) →
+    Octets xs →
+    decode_key_list xs ≡ some (ks, rest) →
+    dec_key_list xs ≡ some (ks, rest)
+unfolding decode_key_list dec_key_list
+decode_key_list-to-dec_key_list xs ks rest oct_xs h = go (decode_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → decode_varint xs ≡ o → decode_key_list xs ≡ some (ks, rest) → dec_key_list xs ≡ some (ks, rest)
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (count, tail)) eq h2 =
+        let r_items : decode_key_list_n count tail ≡ some (ks, rest) = sym (grind only eq) ∙ h2 in
+        let pv : dec_varint xs ≡ some (count, tail) = decode_varint-to-dec_varint xs count tail eq in
+        let cx : xs ≡ enc_varint count ++ tail = dec_varint-canonical xs count tail pv in
+        let oct_tail : Octets tail =
+            octets-append-right (enc_varint count) tail (subst Octets cx oct_xs) in
+        let p_items = decode_key_list_n-to-dec_key_items count tail ks rest oct_tail r_items in
+        grind only (pv, p_items)
+
+pub dec_archive-eq : (xs : Key) →
+    Octets xs → length xs < U64_LIMIT →
+    dec_archive xs ≡ decode_archive xs
+unfolding dec_archive decode_archive
+dec_archive-eq [] _ _ = refl
+dec_archive-eq (tag ∷ rest) oct_xs len_bound =
+    let oct_rest : Octets rest = λ x hx. oct_xs x (inr hx) in
+    let rest_bound : length rest < U64_LIMIT = omega only len_bound in
+    let dkl_eq : dec_key_list rest ≡ decode_key_list rest =
+        dec_key_list-eq rest oct_rest rest_bound in
+    ap (λ o. cond (eqb tag 65)
+            (elim o [ | none ↦ none | some p ↦ elim p.1 [ | [] ↦ some p.0 | _ ∷ _ ↦ none ] ])
+            none)
+       dkl_eq
+
+pub dec_archive-to-decode_archive : (xs : Key) (l : Library) →
+    length xs < U64_LIMIT →
+    dec_archive xs ≡ some l →
+    decode_archive xs ≡ some l
+unfolding dec_archive decode_archive
+dec_archive-to-decode_archive [] _ _ h = absurd (some-ne-none _ (sym h))
+dec_archive-to-decode_archive (tag ∷ rest) l len_bound h =
+    let tag65 : (tag ≡ 65) ⊎ (tag ≢ 65) = omega in
+    elim tag65 [
+      | inr ne65 ↦ absurd (some-ne-none _ (sym h ∙ grind only ne65))
+      | inl eq65 ↦
+          elim (dec_key_list rest) as (λ o. dec_key_list rest ≡ o → dec_archive (tag ∷ rest) ≡ some l → decode_archive (tag ∷ rest) ≡ some l) [
+            | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (eq65, eq)))
+            | some (ks, []) ↦ λ eq h2.
+                let kl : ks ≡ l = some_inj.0 (sym (grind only (eq65, eq)) ∙ h2) in
+                let rest_bound : length rest < U64_LIMIT = omega only len_bound in
+                let rkl = dec_key_list-to-decode_key_list rest ks [] rest_bound eq in
+                grind only (eq65, rkl, kl)
+            | some (_, _ ∷ _) ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (eq65, eq)))
+          ] refl h
+    ]
+
+pub decode_archive-to-dec_archive : (xs : Key) (l : Library) →
+    Octets xs →
+    decode_archive xs ≡ some l →
+    dec_archive xs ≡ some l
+unfolding decode_archive dec_archive
+decode_archive-to-dec_archive [] _ _ h = absurd (some-ne-none _ (sym h))
+decode_archive-to-dec_archive (tag ∷ rest) l oct_xs h =
+    let tag65 : (tag ≡ 65) ⊎ (tag ≢ 65) = omega in
+    elim tag65 [
+      | inr ne65 ↦ absurd (some-ne-none _ (sym h ∙ grind only ne65))
+      | inl eq65 ↦
+          elim (decode_key_list rest) as (λ o. decode_key_list rest ≡ o → decode_archive (tag ∷ rest) ≡ some l → dec_archive (tag ∷ rest) ≡ some l) [
+            | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (eq65, eq)))
+            | some (ks, []) ↦ λ eq h2.
+                let kl : ks ≡ l = some_inj.0 (sym (grind only (eq65, eq)) ∙ h2) in
+                let oct_rest : Octets rest = λ x hx. oct_xs x (inr hx) in
+                let pkl = decode_key_list-to-dec_key_list rest ks [] oct_rest eq in
+                grind only (eq65, pkl, kl)
+            | some (_, _ ∷ _) ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (eq65, eq)))
+          ] refl h
+    ]

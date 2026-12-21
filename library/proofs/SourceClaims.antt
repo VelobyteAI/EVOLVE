@@ -1,0 +1,312 @@
+from RattleGenerated.Prelude use ThisTarget, Ok, Err
+mod SourceClaims ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.cell.crate.needs use
+    session-read_archive_source-returns-clause-ok_src-goal,
+    session-read_archive_source-returns-clause-err_src-goal,
+    session-read_select_kind-returns-clause-ok_kind-goal,
+    session-read_select_kind-returns-clause-err_kind-goal,
+    session-read_sel_source-returns-clause-ok_src-goal,
+    session-read_sel_source-returns-clause-err_src-goal,
+    session-read_input_source-returns-clause-ok_src-goal,
+    session-read_input_source-returns-clause-err_src-goal
+from Rattle.cell.specs.FramingBody use decode_byte
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.Restore use decode_bytes
+from Rattle.cell.specs.SessionBody use
+    ERR_BAD_MODE, ERR_NO_ARCHIVE, ERR_NO_SELECTION, ERR_NO_STORE, ERR_TRUNCATED,
+    SELECT_ANY, SELECT_CONDITIONAL, SRC_INLINE, SRC_LAST,
+    state_of_fields
+from native.List use drop
+from std.Bool use false, true
+from std.Logic use ◌↔◌, inl, inr
+from std.Option use none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+inline_ok_witness : {R : Type 0} (ok : Key → R) (rem r1 rem' bs : Key) (m : ℕ) (res : R) →
+    decode_byte rem ≡ some (m, r1) →
+    m ≡ SRC_INLINE →
+    res ≡ ok bs →
+    ((res ≡ ok bs) ↔ (decode_bytes r1 ≡ some (bs, rem'))) →
+    (r1' : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1')) × (decode_bytes r1' ≡ some (bs, rem'))
+inline_ok_witness _ _ r1 _ _ _ _ dec_b m_eq res_ok dec_iff =
+    (r1, dec_b ∙ ap (λ k. some (k, r1)) m_eq, dec_iff.0 res_ok)
+
+inline_err_witness : {R : Type 0} (err : ℕ → R) (rem r1 : Key) (m code : ℕ) (res : R) →
+    decode_byte rem ≡ some (m, r1) →
+    m ≡ SRC_INLINE →
+    res ≡ err code →
+    ((e : ℕ) → res ≡ err e → e ≡ ERR_TRUNCATED) →
+    ((res ≡ err ERR_TRUNCATED) ↔ (decode_bytes r1 ≡ none)) →
+    (r1' : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1')) × (decode_bytes r1' ≡ none) × (code ≡ ERR_TRUNCATED)
+inline_err_witness err _ r1 _ code res dec_b m_eq res_err err_code dec_err =
+    let code_eq = err_code code res_err in
+    let res_trunc = subst (λ c. res ≡ err c) code_eq res_err in
+    (r1, dec_b ∙ ap (λ k. some (k, r1)) m_eq, dec_err.0 res_trunc, code_eq)
+
+pub session-read_archive_source-returns-clause-ok_src {𝓁} :
+    session-read_archive_source-returns-clause-ok_src-goal {𝓁}
+session-read_archive_source-returns-clause-ok_src known bs h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_byte.new known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-src_mode.field-0, r1) =
+        (known.read_byte-src_mode.ensures.decode_ok known.in_ok-src_mode.field-0).0 known.in_ok-src_mode.is in
+    elim known.if-src_mode-eq0.branch [
+      | inl way ↦
+          let dec_last : decode_byte rem ≡ some (SRC_LAST, rem') =
+              dec_b
+              ∙ ap (λ m. some (m, r1)) way.if-src_mode-eq0.is
+              ∙ ap (λ p. some (SRC_LAST, drop p known.args.input.now)) (sym way.end-pos) in
+          elim way.match-last_archive.branch [
+            | inl wsome ↦
+                let bs_eq : wsome.copy_bytes.result ≡ bs =
+                    grind only (way.value-is, wsome.value-is, h) in
+                let st_arch : known.args.sess.now.last_archive ≡ some bs =
+                    wsome.in-Some.is
+                    ∙ ap some (sym wsome.as_slice.ensures.value ∙ sym wsome.copy_bytes.ensures.value ∙ bs_eq) in
+                inl (dec_last, st_arch)
+            | inr wnone ↦
+                absurd (grind only (way.value-is, wnone.value-is, h))
+          ]
+      | inr way ↦
+          elim way.if-src_mode-eq1.branch [
+            | inl w1 ↦
+                inr (inline_ok_witness Ok rem r1 rem' bs known.in_ok-src_mode.field-0 w1.read_blob.result
+                    dec_b w1.if-src_mode-eq1.is (sym w1.value-is ∙ sym way.value-is ∙ h)
+                    (w1.read_blob.ensures.decode_ok bs))
+            | inr wother ↦
+                absurd (grind only (way.value-is, wother.value-is, h))
+          ]
+    ]
+
+pub session-read_archive_source-returns-clause-err_src {𝓁} :
+    session-read_archive_source-returns-clause-err_src-goal {𝓁}
+session-read_archive_source-returns-clause-err_src known code h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_byte.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-src_mode.field-0, r1) =
+        (known.read_byte-src_mode.ensures.decode_ok known.in_ok-src_mode.field-0).0 known.in_ok-src_mode.is in
+    elim known.if-src_mode-eq0.branch [
+      | inl way ↦
+          let dec_last : decode_byte rem ≡ some (SRC_LAST, r1) =
+              dec_b ∙ ap (λ m. some (m, r1)) way.if-src_mode-eq0.is in
+          elim way.match-last_archive.branch [
+            | inl wsome ↦
+                absurd (grind only (way.value-is, wsome.value-is, h))
+            | inr wnone ↦
+                let code_eq : code ≡ ERR_NO_ARCHIVE =
+                    grind only (way.value-is, wnone.value-is, h) in
+                inr (inl (r1, dec_last, wnone.in-None.is, code_eq))
+          ]
+      | inr way ↦
+          elim way.if-src_mode-eq1.branch [
+            | inl w1 ↦
+                inr (inr (inl (inline_err_witness Err rem r1 known.in_ok-src_mode.field-0 code w1.read_blob.result
+                    dec_b w1.if-src_mode-eq1.is (sym w1.value-is ∙ sym way.value-is ∙ h)
+                    w1.read_blob.ensures.err_code w1.read_blob.ensures.decode_err)))
+            | inr wother ↦
+                let code_eq : code ≡ ERR_BAD_MODE =
+                    grind only (way.value-is, wother.value-is, h) in
+                inr (inr (inr (known.in_ok-src_mode.field-0, r1, dec_b,
+                    way.if-src_mode-eq0.is, wother.if-src_mode-eq1.is, code_eq)))
+          ]
+    ]
+
+pub session-read_select_kind-returns-clause-ok_kind {𝓁} :
+    session-read_select_kind-returns-clause-ok_kind-goal {𝓁}
+session-read_select_kind-returns-clause-ok_kind known cond_only h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-sel_kind.field-0, rem') =
+        (known.read_byte-sel_kind.ensures.decode_ok known.in_ok-sel_kind.field-0).0 known.in_ok-sel_kind.is in
+    elim known.if-sel_kind-eq0.branch [
+      | inl way ↦
+          let dec_any : decode_byte rem ≡ some (SELECT_ANY, rem') =
+              dec_b ∙ ap (λ m. some (m, rem')) way.if-sel_kind-eq0.is in
+          let cond_eq : cond_only ≡ false =
+              grind only (way.value-is, h) in
+          inl (dec_any, cond_eq)
+      | inr way ↦
+          elim way.if-sel_kind-eq1.branch [
+            | inl w1 ↦
+                let dec_cond : decode_byte rem ≡ some (SELECT_CONDITIONAL, rem') =
+                    dec_b ∙ ap (λ m. some (m, rem')) w1.if-sel_kind-eq1.is in
+                let cond_eq : cond_only ≡ true =
+                    grind only (way.value-is, w1.value-is, h) in
+                inr (dec_cond, cond_eq)
+            | inr wother ↦
+                absurd (grind only (way.value-is, wother.value-is, h))
+          ]
+    ]
+
+pub session-read_select_kind-returns-clause-err_kind {𝓁} :
+    session-read_select_kind-returns-clause-err_kind-goal {𝓁}
+session-read_select_kind-returns-clause-err_kind known code h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-sel_kind.field-0, rem') =
+        (known.read_byte-sel_kind.ensures.decode_ok known.in_ok-sel_kind.field-0).0 known.in_ok-sel_kind.is in
+    elim known.if-sel_kind-eq0.branch [
+      | inl way ↦
+          absurd (grind only (way.value-is, h))
+      | inr way ↦
+          elim way.if-sel_kind-eq1.branch [
+            | inl w1 ↦
+                absurd (grind only (way.value-is, w1.value-is, h))
+            | inr wother ↦
+                let code_eq : code ≡ ERR_BAD_MODE =
+                    grind only (way.value-is, wother.value-is, h) in
+                inr (known.in_ok-sel_kind.field-0, rem', dec_b,
+                    way.if-sel_kind-eq0.is, wother.if-sel_kind-eq1.is, code_eq)
+          ]
+    ]
+
+pub session-read_sel_source-returns-clause-ok_src {𝓁} :
+    session-read_sel_source-returns-clause-ok_src-goal {𝓁}
+session-read_sel_source-returns-clause-ok_src known bs h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_byte.new known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-sel_mode.field-0, r1) =
+        (known.read_byte-sel_mode.ensures.decode_ok known.in_ok-sel_mode.field-0).0 known.in_ok-sel_mode.is in
+    elim known.if-sel_mode-eq0.branch [
+      | inl way ↦
+          let dec_last : decode_byte rem ≡ some (SRC_LAST, rem') =
+              dec_b
+              ∙ ap (λ m. some (m, r1)) way.if-sel_mode-eq0.is
+              ∙ ap (λ p. some (SRC_LAST, drop p known.args.input.now)) (sym way.end-pos) in
+          elim way.match-last_selection.branch [
+            | inl wsome ↦
+                let bs_eq : wsome.copy_bytes.result ≡ bs =
+                    grind only (way.value-is, wsome.value-is, h) in
+                let st_sel : known.args.sess.now.last_selection ≡ some bs =
+                    wsome.in-Some.is
+                    ∙ ap some (sym wsome.as_slice.ensures.value ∙ sym wsome.copy_bytes.ensures.value ∙ bs_eq) in
+                inl (dec_last, st_sel)
+            | inr wnone ↦
+                absurd (grind only (way.value-is, wnone.value-is, h))
+          ]
+      | inr way ↦
+          elim way.if-sel_mode-eq1.branch [
+            | inl w1 ↦
+                inr (inline_ok_witness Ok rem r1 rem' bs known.in_ok-sel_mode.field-0 w1.read_blob.result
+                    dec_b w1.if-sel_mode-eq1.is (sym w1.value-is ∙ sym way.value-is ∙ h)
+                    (w1.read_blob.ensures.decode_ok bs))
+            | inr wother ↦
+                absurd (grind only (way.value-is, wother.value-is, h))
+          ]
+    ]
+
+pub session-read_sel_source-returns-clause-err_src {𝓁} :
+    session-read_sel_source-returns-clause-err_src-goal {𝓁}
+session-read_sel_source-returns-clause-err_src known code h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_byte.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-sel_mode.field-0, r1) =
+        (known.read_byte-sel_mode.ensures.decode_ok known.in_ok-sel_mode.field-0).0 known.in_ok-sel_mode.is in
+    elim known.if-sel_mode-eq0.branch [
+      | inl way ↦
+          let dec_last : decode_byte rem ≡ some (SRC_LAST, r1) =
+              dec_b ∙ ap (λ m. some (m, r1)) way.if-sel_mode-eq0.is in
+          elim way.match-last_selection.branch [
+            | inl wsome ↦
+                absurd (grind only (way.value-is, wsome.value-is, h))
+            | inr wnone ↦
+                let code_eq : code ≡ ERR_NO_SELECTION =
+                    grind only (way.value-is, wnone.value-is, h) in
+                inr (inl (r1, dec_last, wnone.in-None.is, code_eq))
+          ]
+      | inr way ↦
+          elim way.if-sel_mode-eq1.branch [
+            | inl w1 ↦
+                inr (inr (inl (inline_err_witness Err rem r1 known.in_ok-sel_mode.field-0 code w1.read_blob.result
+                    dec_b w1.if-sel_mode-eq1.is (sym w1.value-is ∙ sym way.value-is ∙ h)
+                    w1.read_blob.ensures.err_code w1.read_blob.ensures.decode_err)))
+            | inr wother ↦
+                let code_eq : code ≡ ERR_BAD_MODE =
+                    grind only (way.value-is, wother.value-is, h) in
+                inr (inr (inr (known.in_ok-sel_mode.field-0, r1, dec_b,
+                    way.if-sel_mode-eq0.is, wother.if-sel_mode-eq1.is, code_eq)))
+          ]
+    ]
+
+pub session-read_input_source-returns-clause-ok_src {𝓁} :
+    session-read_input_source-returns-clause-ok_src-goal {𝓁}
+session-read_input_source-returns-clause-ok_src known bs h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_byte.new known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-input_mode.field-0, r1) =
+        (known.read_byte-input_mode.ensures.decode_ok known.in_ok-input_mode.field-0).0 known.in_ok-input_mode.is in
+    elim known.if-input_mode-eq0.branch [
+      | inl way ↦
+          let dec_last : decode_byte rem ≡ some (SRC_LAST, rem') =
+              dec_b
+              ∙ ap (λ m. some (m, r1)) way.if-input_mode-eq0.is
+              ∙ ap (λ p. some (SRC_LAST, drop p known.args.input.now)) (sym way.end-pos) in
+          elim way.match-store.branch [
+            | inl wsome ↦
+                let st = state_of_fields known.args.sess.now.store known.args.sess.now.last_archive
+                    known.args.sess.now.last_page known.args.sess.now.last_request known.args.sess.now.last_selection in
+                let st_store : st.store ≡ some wsome.in-Some.field-0.members =
+                    ap (λ s. (state_of_fields s known.args.sess.now.last_archive
+                        known.args.sess.now.last_page known.args.sess.now.last_request
+                        known.args.sess.now.last_selection).store) wsome.in-Some.is in
+                let bs_eq : wsome.freeze-bytes.result.bytes ≡ bs =
+                    grind only (way.value-is, wsome.value-is, h) in
+                let enc_eq : bs ≡ wsome.freeze-bytes.result.bytes = sym bs_eq in
+                inl (wsome.in-Some.field-0.members, dec_last, st_store, enc_eq ∙ wsome.freeze-bytes.ensures.value)
+            | inr wnone ↦
+                absurd (grind only (way.value-is, wnone.value-is, h))
+          ]
+      | inr way ↦
+          elim way.if-input_mode-eq1.branch [
+            | inl w1 ↦
+                inr (inline_ok_witness Ok rem r1 rem' bs known.in_ok-input_mode.field-0 w1.read_blob.result
+                    dec_b w1.if-input_mode-eq1.is (sym w1.value-is ∙ sym way.value-is ∙ h)
+                    (w1.read_blob.ensures.decode_ok bs))
+            | inr wother ↦
+                absurd (grind only (way.value-is, wother.value-is, h))
+          ]
+    ]
+
+pub session-read_input_source-returns-clause-err_src {𝓁} :
+    session-read_input_source-returns-clause-err_src-goal {𝓁}
+session-read_input_source-returns-clause-err_src known code h =
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_byte.new known.args.input.now in
+    let dec_b : decode_byte rem ≡ some (known.in_ok-input_mode.field-0, r1) =
+        (known.read_byte-input_mode.ensures.decode_ok known.in_ok-input_mode.field-0).0 known.in_ok-input_mode.is in
+    elim known.if-input_mode-eq0.branch [
+      | inl way ↦
+          let dec_last : decode_byte rem ≡ some (SRC_LAST, r1) =
+              dec_b ∙ ap (λ m. some (m, r1)) way.if-input_mode-eq0.is in
+          elim way.match-store.branch [
+            | inl wsome ↦
+                absurd (grind only (way.value-is, wsome.value-is, h))
+            | inr wnone ↦
+                let st = state_of_fields known.args.sess.now.store known.args.sess.now.last_archive
+                    known.args.sess.now.last_page known.args.sess.now.last_request known.args.sess.now.last_selection in
+                let st_none : st.store ≡ none =
+                    ap (λ s. (state_of_fields s known.args.sess.now.last_archive
+                        known.args.sess.now.last_page known.args.sess.now.last_request
+                        known.args.sess.now.last_selection).store) wnone.in-None.is in
+                let code_eq : code ≡ ERR_NO_STORE =
+                    grind only (way.value-is, wnone.value-is, h) in
+                inr (inl (r1, dec_last, st_none, code_eq))
+          ]
+      | inr way ↦
+          elim way.if-input_mode-eq1.branch [
+            | inl w1 ↦
+                inr (inr (inl (inline_err_witness Err rem r1 known.in_ok-input_mode.field-0 code w1.read_blob.result
+                    dec_b w1.if-input_mode-eq1.is (sym w1.value-is ∙ sym way.value-is ∙ h)
+                    w1.read_blob.ensures.err_code w1.read_blob.ensures.decode_err)))
+            | inr wother ↦
+                let code_eq : code ≡ ERR_BAD_MODE =
+                    grind only (way.value-is, wother.value-is, h) in
+                inr (inr (inr (known.in_ok-input_mode.field-0, r1, dec_b,
+                    way.if-input_mode-eq0.is, wother.if-input_mode-eq1.is, code_eq)))
+          ]
+    ]

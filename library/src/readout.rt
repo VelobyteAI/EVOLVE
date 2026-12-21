@@ -1,0 +1,110 @@
+use std::vec::Vec;
+use crate::environment::{ParsedEnv, decode_env};
+use crate::restore::decode_bytes;
+use crate::unsigned::decode_varint;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from native.List use length };
+ghost { from std.Bool use cond };
+ghost { from std.List use map };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Has };
+ghost { from Rattle.cell.specs.Provider use PageData, PageEntry, dec_page as spec_dec_page };
+
+pub const MAGIC_PAGE: u8 = 0x50;
+pub const PAGE_INVALID: u8 = 0;
+pub const PAGE_PARTIAL: u8 = 1;
+pub const PAGE_FULL: u8 = 2;
+#[derive(Clone)]
+pub struct DecodedTagRow {
+    pub tag: Vec<u8>,
+    pub flags: Vec<u8>,
+}
+
+impl Drop for DecodedTagRow {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+    {}
+}
+
+#[derive(Clone, Drop)]
+pub struct DecodedPage {
+    pub status: u8,
+    pub env_bytes: Vec<u8>,
+    pub env: ParsedEnv,
+    pub entries: Vec<DecodedTagRow>,
+}
+
+pub fn decode_page(input: &[u8]) -> Option<DecodedPage>
+    ensures decode_none {
+        result ≡ None ↔
+        spec_dec_page input.now ≡ none
+    }
+    ensures decode_spans {
+        (page : types.readout-DecodedPage) →
+            result ≡ Some page →
+            (pd : PageData) ×
+            (spec_dec_page input.now ≡ some pd) ×
+            (page.status ≡ cond pd.full 2 1) ×
+            (page.env_bytes ≡ pd.env_bytes) ×
+            (page.env.max_start ≡ pd.env.max_start) ×
+            (page.env.facts ≡ map (λ f. record {
+                producer_member = f.producer.member;
+                producer_param = f.producer.values;
+                output_port = f.output;
+                consumer_member = f.consumer.member;
+                consumer_param = f.consumer.values;
+                input_port = f.input;
+                statement = f.statement;
+                generation = f.generation;
+            }) pd.env.facts) ×
+            (page.env.seals ≡ map (λ s. record {
+                member = s.member;
+                param = s.param;
+            }) pd.env.seals) ×
+            (page.entries ≡ map (λ e. record {
+                tag = e.tag;
+                flags = e.flags;
+            }) pd.entries) ×
+            (length page.entries ≡ length pd.entries) ×
+            ((e : PageEntry) → Has e pd.entries → length e.flags ≡ suc pd.env.max_start) ×
+            ((r : types.readout-DecodedTagRow) → Has r page.entries → length r.flags ≡ suc page.env.max_start)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() < 2 || input[0] != MAGIC_PAGE {
+        return None;
+    }
+    let status = input[1];
+    if status != PAGE_PARTIAL && status != PAGE_FULL {
+        return None;
+    }
+    let mut pos = 2;
+    let env_bytes = decode_bytes(input, &mut pos)?;
+    let env = decode_env(env_bytes.as_slice())?;
+    let entry_count = decode_varint(input, &mut pos)?;
+    let mut entries = Vec::new();
+    let mut i = 0;
+    while i < entry_count {
+        let tag = decode_bytes(input, &mut pos)?;
+        let flags = decode_bytes(input, &mut pos)?;
+        if flags.len() == 0 || flags.len() - 1 != env.max_start {
+            return None;
+        }
+        entries.push(DecodedTagRow { tag, flags });
+        i += 1;
+    }
+    if pos != input.len() {
+        return None;
+    }
+    Some(DecodedPage {
+        status,
+        env_bytes,
+        env,
+        entries,
+    })
+}
+

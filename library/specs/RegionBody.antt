@@ -1,0 +1,982 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌
+from native.Bool use ltb
+from native.List use length, take, drop, length-append, length-drop, take-append-drop, take_left
+from std.Bool use Bool, true, false, cond, true≢false
+from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil, append_assoc
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌, ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Site, Use
+from Rattle.cell.specs.Interface use Region
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint as unsigned_decode_varint
+from Rattle.cell.specs.CodecBridge use
+    dec_varint-length-lt, dec_varint-none-to-decode_varint, dec_varint-to-decode_varint,
+    decode_varint-to-dec_varint
+from Rattle.cell.specs.Provider use
+    enc_varint, dec_varint, dec_varint-canonical,
+    enc_nat_items, enc_nat_list, dec_nat_items, dec_nat_list,
+    enc_nat_list_items, enc_nat_key_list, dec_nat_list_items, dec_nat_key_list,
+    enc_site, dec_site_step, dec_site_step-enc,
+    enc_use, dec_use_step, dec_use_step-enc,
+    dec_site_items, dec_use_items, dec_region_step
+
+abbrev pub varint_tail_ok : Bool → Key → Key → Type 0
+varint_tail_ok first start_xs cur_xs =
+    ((dec_varint start_xs ≡ none) ↔
+     ((dec_varint cur_xs ≡ none) ⊎ ((first ≡ false) × ((rest : Key) × (dec_varint cur_xs ≡ some (0, rest))))))
+    ×
+    ((rest : Key) →
+     ((n : ℕ) × (dec_varint start_xs ≡ some (n, rest))) ↔
+     ((v : ℕ) × (((first ≡ true) ⊎ (0 < v)) × (dec_varint cur_xs ≡ some (v, rest)))))
+
+pub varint_tail_ok-init : (xs : Key) → varint_tail_ok true xs xs
+varint_tail_ok-init xs =
+    (((λ h. inl h),
+      (λ h. elim h [ | inl eq ↦ eq | inr bad ↦ absurd (true≢false bad.0) ])),
+     (λ rest.
+      ((λ p. (p.0, (inl refl, p.1))),
+       (λ p. (p.0, p.1.1)))))
+
+pub varint_tail_ok-end : (first : Bool) (start_xs : Key) →
+    varint_tail_ok first start_xs [] →
+    dec_varint start_xs ≡ none
+varint_tail_ok-end _ _ inv = inv.0.1 (inl refl)
+
+pub varint_tail_ok-small-ok : (first : Bool) (start_xs rest : Key) (b : ℕ) →
+    b < 128 → ((first ≡ true) ⊎ (b ≢ 0)) →
+    varint_tail_ok first start_xs (b ∷ rest) →
+    (n : ℕ) × (dec_varint start_xs ≡ some (n, rest))
+varint_tail_ok-small-ok first start_xs rest b blt branch inv =
+    let dv : dec_varint (b ∷ rest) ≡ some (b, rest) =
+        unfold dec_varint in grind only blt in
+    let guard : (first ≡ true) ⊎ (0 < b) =
+        elim branch [
+          | inl eq_t ↦ inl eq_t
+          | inr ne0 ↦ inr (omega only ne0)
+        ] in
+    (inv.1 rest).1 (b, (guard, dv))
+
+pub varint_tail_ok-small-zero : (first : Bool) (start_xs rest : Key) (b : ℕ) →
+    b < 128 → first ≡ false → b ≡ 0 →
+    varint_tail_ok first start_xs (b ∷ rest) →
+    dec_varint start_xs ≡ none
+varint_tail_ok-small-zero first start_xs rest b blt eq_f b0 inv =
+    let dv : dec_varint (b ∷ rest) ≡ some (0, rest) =
+        unfold dec_varint in grind only (blt, b0) in
+    inv.0.1 (inr (eq_f, (rest, dv)))
+
+pub varint_tail_ok-step : (first : Bool) (start_xs next_xs : Key) (b : ℕ) →
+    128 ≤ b → b < 256 →
+    varint_tail_ok first start_xs (b ∷ next_xs) →
+    varint_tail_ok false start_xs next_xs
+varint_tail_ok-step first start_xs next_xs b bge blt inv = (left_iff, right_iff)
+  where
+    dec_step : (v : ℕ) (rest : Key) → 0 < v →
+        dec_varint next_xs ≡ some (v, rest) →
+        dec_varint (b ∷ next_xs) ≡ some ((b - 128) + 128 * v, rest)
+    dec_step v rest pos eq =
+        unfold dec_varint in grind only (bge, blt, pos, eq)
+
+    dec_step_none : dec_varint next_xs ≡ none → dec_varint (b ∷ next_xs) ≡ none
+    dec_step_none eq = unfold dec_varint in grind only (bge, blt, eq)
+
+    dec_step_zero : (rest : Key) → dec_varint next_xs ≡ some (0, rest) → dec_varint (b ∷ next_xs) ≡ none
+    dec_step_zero rest eq = unfold dec_varint in grind only (bge, blt, eq)
+
+    left_iff : (dec_varint start_xs ≡ none) ↔
+        ((dec_varint next_xs ≡ none) ⊎ ((false ≡ false) × ((rest : Key) × (dec_varint next_xs ≡ some (0, rest)))))
+    left_iff =
+        ((λ h.
+            let c = inv.0.0 h in
+            elim c [
+              | inl cur_none ↦
+                  elim (dec_varint next_xs) as (λ o. dec_varint next_xs ≡ o → (dec_varint next_xs ≡ none) ⊎ ((false ≡ false) × ((rest : Key) × (dec_varint next_xs ≡ some (0, rest))))) [
+                    | none ↦ λ eq. inl eq
+                    | some p ↦ λ eq.
+                        let zc : (p.0 ≡ 0) ⊎ (0 < p.0) = omega in
+                        elim zc [
+                          | inl z ↦ inr (refl, (p.1, eq ∙ ap (λ k. some (k, p.1)) z))
+                          | inr pos ↦ absurd (some-ne-none _ (sym (dec_step p.0 p.1 pos eq) ∙ cur_none))
+                        ]
+                  ] refl
+              | inr zcur ↦
+                  let eqp = zcur.1.1 in
+                  elim (dec_varint next_xs) as (λ o. dec_varint next_xs ≡ o → (dec_varint next_xs ≡ none) ⊎ ((false ≡ false) × ((rest : Key) × (dec_varint next_xs ≡ some (0, rest))))) [
+                    | none ↦ λ eq. inl eq
+                    | some p ↦ λ eq.
+                        let zc : (p.0 ≡ 0) ⊎ (0 < p.0) = omega in
+                        elim zc [
+                          | inl z ↦ inr (refl, (p.1, eq ∙ ap (λ k. some (k, p.1)) z))
+                          | inr pos ↦
+                              let dv = dec_step p.0 p.1 pos eq in
+                              let val_eq : (b - 128) + 128 * p.0 ≡ 0 = ap (λ q. q.0) (some_inj.0 (sym dv ∙ eqp)) in
+                              absurd (omega only (pos, val_eq))
+                        ]
+                  ] refl
+            ]),
+         (λ h. elim h [
+            | inl nx_none ↦ inv.0.1 (inl (dec_step_none nx_none))
+            | inr nx_zero ↦ inv.0.1 (inl (dec_step_zero nx_zero.1.0 nx_zero.1.1))
+          ]))
+
+    right_iff : (rest : Key) →
+        ((n : ℕ) × (dec_varint start_xs ≡ some (n, rest))) ↔
+        ((v : ℕ) × (((false ≡ true) ⊎ (0 < v)) × (dec_varint next_xs ≡ some (v, rest))))
+    right_iff rest =
+        ((λ h.
+            let p = (inv.1 rest).0 h in
+            elim (dec_varint next_xs) as (λ o. dec_varint next_xs ≡ o → (v : ℕ) × (((false ≡ true) ⊎ (0 < v)) × (dec_varint next_xs ≡ some (v, rest)))) [
+              | none ↦ λ eq. absurd (some-ne-none _ (sym p.1.1 ∙ dec_step_none eq))
+              | some q ↦ λ eq.
+                  let zc : (q.0 ≡ 0) ⊎ (0 < q.0) = omega in
+                  elim zc [
+                    | inl z ↦ absurd (some-ne-none _ (sym p.1.1 ∙ dec_step_zero q.1 (eq ∙ ap (λ k. some (k, q.1)) z)))
+                    | inr pos ↦
+                        let dv = dec_step q.0 q.1 pos eq in
+                        let qr : q.1 ≡ rest = ap (λ z. z.1) (some_inj.0 (sym dv ∙ p.1.1)) in
+                        (q.0, (inr pos, eq ∙ ap (λ r. some (q.0, r)) qr))
+                  ]
+            ] refl),
+         (λ h.
+            let pos : 0 < h.0 = elim h.1.0 [ | inl bad ↦ absurd (true≢false (sym bad)) | inr p ↦ p ] in
+            let dv = dec_step h.0 rest pos h.1.1 in
+            (inv.1 rest).1 ((b - 128) + 128 * h.0, (inr omega, dv))))
+
+abbrev pub dec_site_list : Key → Option (List Site × Key)
+dec_site_list xs =
+    elim (dec_varint xs) [
+      | none ↦ none
+      | some p ↦ dec_site_items p.0 p.1
+    ]
+
+abbrev pub dec_use_list : Key → Option (List Use × Key)
+dec_use_list xs =
+    elim (dec_varint xs) [
+      | none ↦ none
+      | some p ↦ dec_use_items p.0 p.1
+    ]
+
+abbrev pub list_tail_ok : {A : Type 0} →
+    (Key → Option (List A × Key)) → (ℕ → Key → Option (List A × Key)) → Key → ℕ → Key → Type 0
+list_tail_ok {A} list_fn items_fn start_xs rem cur_xs =
+    ((list_fn start_xs ≡ none) ↔ (items_fn rem cur_xs ≡ none))
+    ×
+    ((rest : Key) →
+     ((xs : List A) × (list_fn start_xs ≡ some (xs, rest))) ↔
+     ((tail : List A) × (items_fn rem cur_xs ≡ some (tail, rest))))
+
+pub list_tail_ok-init : {A : Type 0} →
+    (list_fn : Key → Option (List A × Key)) (items_fn : ℕ → Key → Option (List A × Key))
+    (start_xs cur_xs : Key) (count : ℕ) →
+    list_fn start_xs ≡ items_fn count cur_xs →
+    list_tail_ok list_fn items_fn start_xs count cur_xs
+list_tail_ok-init _ _ _ _ _ eq =
+    (((λ h. sym eq ∙ h), (λ h. eq ∙ h)),
+     (λ rest.
+      ((λ p. (p.0, sym eq ∙ p.1)),
+       (λ p. (p.0, eq ∙ p.1)))))
+
+pub list_tail_ok-step : {A : Type 0} →
+    (list_fn : Key → Option (List A × Key))
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key))
+    (start_xs cur_xs next_xs : Key) (rem : ℕ) (b : A) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    step_fn cur_xs ≡ some (b, next_xs) →
+    list_tail_ok list_fn items_fn start_xs (suc rem) cur_xs →
+    list_tail_ok list_fn items_fn start_xs rem next_xs
+list_tail_ok-step {A} list_fn items_fn step_fn start_xs cur_xs next_xs rem b unfold_eq step_eq inv =
+    (left_iff, right_iff)
+  where
+    step_none : items_fn rem next_xs ≡ none → items_fn (suc rem) cur_xs ≡ none
+    step_none h = unfold_eq rem cur_xs ∙ grind only (step_eq, h)
+
+    step_some : (tail : List A) (rest : Key) →
+        items_fn rem next_xs ≡ some (tail, rest) →
+        items_fn (suc rem) cur_xs ≡ some (b ∷ tail, rest)
+    step_some tail rest h = unfold_eq rem cur_xs ∙ grind only (step_eq, h)
+
+    left_iff : (list_fn start_xs ≡ none) ↔ (items_fn rem next_xs ≡ none)
+    left_iff =
+        ((λ h.
+            let c_none = inv.0.0 h in
+            elim (items_fn rem next_xs) as (λ o. items_fn rem next_xs ≡ o → items_fn rem next_xs ≡ none) [
+              | none ↦ λ eq. eq
+              | some q ↦ λ eq. absurd (some-ne-none _ (sym (step_some q.0 q.1 eq) ∙ c_none))
+            ] refl),
+         (λ h. inv.0.1 (step_none h)))
+
+    right_iff : (rest : Key) →
+        ((xs : List A) × (list_fn start_xs ≡ some (xs, rest))) ↔
+        ((tail : List A) × (items_fn rem next_xs ≡ some (tail, rest)))
+    right_iff rest =
+        ((λ h.
+            let p = (inv.1 rest).0 h in
+            elim (items_fn rem next_xs) as (λ o. items_fn rem next_xs ≡ o → (tail : List A) × (items_fn rem next_xs ≡ some (tail, rest))) [
+              | none ↦ λ eq. absurd (some-ne-none _ (sym p.1 ∙ step_none eq))
+              | some q ↦ λ eq.
+                  let qr : q.1 ≡ rest = ap (λ z. z.1) (some_inj.0 (sym (step_some q.0 q.1 eq) ∙ p.1)) in
+                  (q.0, eq ∙ ap (λ r. some (q.0, r)) qr)
+            ] refl),
+         (λ h. (inv.1 rest).1 (b ∷ h.0, step_some h.0 rest h.1)))
+
+pub list_tail_ok-fail : {A : Type 0} →
+    (list_fn : Key → Option (List A × Key))
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (step_fn : Key → Option (A × Key))
+    (start_xs cur_xs : Key) (rem : ℕ) →
+    ((k : ℕ) (xs : Key) → items_fn (suc k) xs ≡
+        elim (step_fn xs) [
+          | none ↦ none
+          | some p ↦ elim (items_fn k p.1) [ | none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ]
+        ]) →
+    step_fn cur_xs ≡ none →
+    list_tail_ok list_fn items_fn start_xs (suc rem) cur_xs →
+    list_fn start_xs ≡ none
+list_tail_ok-fail list_fn items_fn step_fn start_xs cur_xs rem unfold_eq step_none inv =
+    inv.0.1 (unfold_eq rem cur_xs ∙ grind only step_none)
+
+pub list_tail_ok-done : {A : Type 0} →
+    (list_fn : Key → Option (List A × Key))
+    (items_fn : ℕ → Key → Option (List A × Key))
+    (start_xs cur_xs : Key) →
+    items_fn 0 cur_xs ≡ some ([], cur_xs) →
+    list_tail_ok list_fn items_fn start_xs 0 cur_xs →
+    (xs : List A) × (list_fn start_xs ≡ some (xs, cur_xs))
+list_tail_ok-done list_fn items_fn start_xs cur_xs base_eq inv =
+    (inv.1 cur_xs).1 ([], base_eq)
+
+pub dec_nat_items-length-le : (n : ℕ) (xs : Key) (ns : List ℕ) (rest : Key) →
+    dec_nat_items n xs ≡ some (ns, rest) → n ≤ length xs
+unfolding dec_nat_items
+dec_nat_items-length-le zero _ _ _ _ = omega
+dec_nat_items-length-le (suc n) xs ns rest h =
+    elim (dec_varint xs) as (λ o. dec_varint xs ≡ o → dec_nat_items (suc n) xs ≡ some (ns, rest) → suc n ≤ length xs) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (dec_nat_items n p.1) as (λ o2. dec_nat_items n p.1 ≡ o2 → dec_nat_items (suc n) xs ≡ some (ns, rest) → suc n ≤ length xs) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 _.
+                let step_lt : length p.1 < length xs = dec_varint-length-lt xs p.0 p.1 eq in
+                let ih : n ≤ length p.1 = dec_nat_items-length-le n p.1 q.0 q.1 eq2 in
+                omega only (step_lt, ih)
+          ] refl h2
+    ] refl h
+
+pub dec_nat_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_nat_items n xs ≡ none
+dec_nat_items-overlong n xs lt =
+    elim (dec_nat_items n xs) as (λ o. dec_nat_items n xs ≡ o → dec_nat_items n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = dec_nat_items-length-le n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_nat_list-length-lt : (xs : Key) (ns : List ℕ) (rest : Key) →
+    dec_nat_list xs ≡ some (ns, rest) → length rest < length xs
+unfolding dec_nat_list
+dec_nat_list-length-lt xs ns rest h = go (dec_varint xs) refl h
+  where
+    dec_nat_items-length-le-rest : (n : ℕ) (ys : Key) (ms : List ℕ) (tl : Key) →
+        dec_nat_items n ys ≡ some (ms, tl) → length tl ≤ length ys
+    dec_nat_items-length-le-rest zero ys ms tl eq =
+        let yr : ys ≡ tl = ap (λ p. p.1) (some_inj.0 eq) in
+        omega only (ap length yr)
+    dec_nat_items-length-le-rest (suc n) ys ms tl eq =
+        unfold dec_nat_items in
+        elim (dec_varint ys) as (λ o. dec_varint ys ≡ o → dec_nat_items (suc n) ys ≡ some (ms, tl) → length tl ≤ length ys) [
+          | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+          | some p ↦ λ e1 h2.
+              elim (dec_nat_items n p.1) as (λ o2. dec_nat_items n p.1 ≡ o2 → dec_nat_items (suc n) ys ≡ some (ms, tl) → length tl ≤ length ys) [
+                | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+                | some q ↦ λ e2 h3.
+                    let step_eq : dec_nat_items (suc n) ys ≡ some (p.0 ∷ q.0, q.1) = grind only (e1, e2) in
+                    let qr : q.1 ≡ tl = ap (λ z. z.1) (some_inj.0 (sym step_eq ∙ h3)) in
+                    let step_lt : length p.1 < length ys = dec_varint-length-lt ys p.0 p.1 e1 in
+                    let ih = dec_nat_items-length-le-rest n p.1 q.0 q.1 e2 in
+                    omega only (step_lt, ih, ap length qr)
+              ] refl h2
+        ] refl eq
+
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_nat_list xs ≡ some (ns, rest) → length rest < length xs
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (count, tail)) eq h2 =
+        let tail_lt : length tail < length xs = dec_varint-length-lt xs count tail eq in
+        let rest_le : length rest ≤ length tail =
+            dec_nat_items-length-le-rest count tail ns rest (sym (grind only eq) ∙ h2) in
+        omega only (tail_lt, rest_le)
+
+pub dec_nat_list_items-length-le : (n : ℕ) (xs : Key) (ks : List Key) (rest : Key) →
+    dec_nat_list_items n xs ≡ some (ks, rest) → n ≤ length xs
+unfolding dec_nat_list_items
+dec_nat_list_items-length-le zero _ _ _ _ = omega
+dec_nat_list_items-length-le (suc n) xs ks rest h =
+    elim (dec_nat_list xs) as (λ o. dec_nat_list xs ≡ o → dec_nat_list_items (suc n) xs ≡ some (ks, rest) → suc n ≤ length xs) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (dec_nat_list_items n p.1) as (λ o2. dec_nat_list_items n p.1 ≡ o2 → dec_nat_list_items (suc n) xs ≡ some (ks, rest) → suc n ≤ length xs) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 _.
+                let step_lt : length p.1 < length xs = dec_nat_list-length-lt xs p.0 p.1 eq in
+                let ih : n ≤ length p.1 = dec_nat_list_items-length-le n p.1 q.0 q.1 eq2 in
+                omega only (step_lt, ih)
+          ] refl h2
+    ] refl h
+
+pub dec_nat_list_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_nat_list_items n xs ≡ none
+dec_nat_list_items-overlong n xs lt =
+    elim (dec_nat_list_items n xs) as (λ o. dec_nat_list_items n xs ≡ o → dec_nat_list_items n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = dec_nat_list_items-length-le n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_nat_key_list-length-lt : (xs : Key) (ks : List Key) (rest : Key) →
+    dec_nat_key_list xs ≡ some (ks, rest) → length rest < length xs
+unfolding dec_nat_key_list
+dec_nat_key_list-length-lt xs ks rest h = go (dec_varint xs) refl h
+  where
+    dec_nat_list_items-length-le-rest : (n : ℕ) (ys : Key) (ms : List Key) (tl : Key) →
+        dec_nat_list_items n ys ≡ some (ms, tl) → length tl ≤ length ys
+    dec_nat_list_items-length-le-rest zero ys ms tl eq =
+        let yr : ys ≡ tl = ap (λ p. p.1) (some_inj.0 eq) in
+        omega only (ap length yr)
+    dec_nat_list_items-length-le-rest (suc n) ys ms tl eq =
+        unfold dec_nat_list_items in
+        elim (dec_nat_list ys) as (λ o. dec_nat_list ys ≡ o → dec_nat_list_items (suc n) ys ≡ some (ms, tl) → length tl ≤ length ys) [
+          | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+          | some p ↦ λ e1 h2.
+              elim (dec_nat_list_items n p.1) as (λ o2. dec_nat_list_items n p.1 ≡ o2 → dec_nat_list_items (suc n) ys ≡ some (ms, tl) → length tl ≤ length ys) [
+                | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+                | some q ↦ λ e2 h3.
+                    let step_eq : dec_nat_list_items (suc n) ys ≡ some (p.0 ∷ q.0, q.1) = grind only (e1, e2) in
+                    let qr : q.1 ≡ tl = ap (λ z. z.1) (some_inj.0 (sym step_eq ∙ h3)) in
+                    let step_lt : length p.1 < length ys = dec_nat_list-length-lt ys p.0 p.1 e1 in
+                    let ih = dec_nat_list_items-length-le-rest n p.1 q.0 q.1 e2 in
+                    omega only (step_lt, ih, ap length qr)
+              ] refl h2
+        ] refl eq
+
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_nat_key_list xs ≡ some (ks, rest) → length rest < length xs
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (count, tail)) eq h2 =
+        let tail_lt : length tail < length xs = dec_varint-length-lt xs count tail eq in
+        let rest_le : length rest ≤ length tail =
+            dec_nat_list_items-length-le-rest count tail ks rest (sym (grind only eq) ∙ h2) in
+        omega only (tail_lt, rest_le)
+
+pub dec_site_step-length-lt : (xs : Key) (s : Site) (rest : Key) →
+    dec_site_step xs ≡ some (s, rest) → length rest < length xs
+unfolding dec_site_step
+dec_site_step-length-lt xs s rest h =
+    elim (dec_nat_list xs) as (λ o1. dec_nat_list xs ≡ o1 → dec_site_step xs ≡ some (s, rest) → length rest < length xs) [
+      | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+      | some p1 ↦ λ e1 h2.
+          elim (dec_nat_list p1.1) as (λ o2. dec_nat_list p1.1 ≡ o2 → dec_site_step xs ≡ some (s, rest) → length rest < length xs) [
+            | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h3.
+                elim (dec_nat_key_list p2.1) as (λ o3. dec_nat_key_list p2.1 ≡ o3 → dec_site_step xs ≡ some (s, rest) → length rest < length xs) [
+                  | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3)))
+                  | some p3 ↦ λ e3 h4.
+                      elim (dec_nat_key_list p3.1) as (λ o4. dec_nat_key_list p3.1 ≡ o4 → dec_site_step xs ≡ some (s, rest) → length rest < length xs) [
+                        | none ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, e4)))
+                        | some p4 ↦ λ e4 h5.
+                            elim (dec_nat_list p4.1) as (λ o5. dec_nat_list p4.1 ≡ o5 → dec_site_step xs ≡ some (s, rest) → length rest < length xs) [
+                              | none ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (e1, e2, e3, e4, e5)))
+                              | some p5 ↦ λ e5 h6.
+                                  elim (dec_nat_list p5.1) as (λ o6. dec_nat_list p5.1 ≡ o6 → dec_site_step xs ≡ some (s, rest) → length rest < length xs) [
+                                    | none ↦ λ e6 h7. absurd (some-ne-none _ (sym h7 ∙ grind only (e1, e2, e3, e4, e5, e6)))
+                                    | some p6 ↦ λ e6 h7.
+                                        let sd : Site = record {
+                                            revision = p1.0;
+                                            region = p2.0;
+                                            ports = p3.0;
+                                            observers = p4.0;
+                                            locks = p5.0;
+                                            target = p6.0;
+                                        } in
+                                        let step_eq : dec_site_step xs ≡ some (sd, p6.1) = grind only (e1, e2, e3, e4, e5, e6) in
+                                        let hr : p6.1 ≡ rest = ap (λ z. z.1) (some_inj.0 (sym step_eq ∙ h7)) in
+                                        let l1 = dec_nat_list-length-lt xs p1.0 p1.1 e1 in
+                                        let l2 = dec_nat_list-length-lt p1.1 p2.0 p2.1 e2 in
+                                        let l3 = dec_nat_key_list-length-lt p2.1 p3.0 p3.1 e3 in
+                                        let l4 = dec_nat_key_list-length-lt p3.1 p4.0 p4.1 e4 in
+                                        let l5 = dec_nat_list-length-lt p4.1 p5.0 p5.1 e5 in
+                                        let l6 = dec_nat_list-length-lt p5.1 p6.0 p6.1 e6 in
+                                        omega only (l1, l2, l3, l4, l5, l6, ap length hr)
+                                  ] refl h6
+                            ] refl h5
+                      ] refl h4
+                ] refl h3
+          ] refl h2
+    ] refl h
+
+pub dec_use_step-length-lt : (xs : Key) (u : Use) (rest : Key) →
+    dec_use_step xs ≡ some (u, rest) → length rest < length xs
+unfolding dec_use_step
+dec_use_step-length-lt xs u rest h =
+    elim (dec_nat_list xs) as (λ o1. dec_nat_list xs ≡ o1 → dec_use_step xs ≡ some (u, rest) → length rest < length xs) [
+      | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+      | some p1 ↦ λ e1 h2.
+          elim (dec_site_step p1.1) as (λ o2. dec_site_step p1.1 ≡ o2 → dec_use_step xs ≡ some (u, rest) → length rest < length xs) [
+            | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h3.
+                elim (dec_nat_list p2.1) as (λ o3. dec_nat_list p2.1 ≡ o3 → dec_use_step xs ≡ some (u, rest) → length rest < length xs) [
+                  | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3)))
+                  | some p3 ↦ λ e3 h4.
+                      let ud : Use = record { member = p1.0; site = p2.0; values = p3.0 } in
+                      let step_eq : dec_use_step xs ≡ some (ud, p3.1) = grind only (e1, e2, e3) in
+                      let hr : p3.1 ≡ rest = ap (λ z. z.1) (some_inj.0 (sym step_eq ∙ h4)) in
+                      let l1 = dec_nat_list-length-lt xs p1.0 p1.1 e1 in
+                      let l2 = dec_site_step-length-lt p1.1 p2.0 p2.1 e2 in
+                      let l3 = dec_nat_list-length-lt p2.1 p3.0 p3.1 e3 in
+                      omega only (l1, l2, l3, ap length hr)
+                ] refl h3
+          ] refl h2
+    ] refl h
+
+pub dec_site_items-length-le : (n : ℕ) (xs : Key) (ss : List Site) (rest : Key) →
+    dec_site_items n xs ≡ some (ss, rest) → n ≤ length xs
+unfolding dec_site_items
+dec_site_items-length-le zero _ _ _ _ = omega
+dec_site_items-length-le (suc n) xs ss rest h =
+    elim (dec_site_step xs) as (λ o. dec_site_step xs ≡ o → dec_site_items (suc n) xs ≡ some (ss, rest) → suc n ≤ length xs) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (dec_site_items n p.1) as (λ o2. dec_site_items n p.1 ≡ o2 → dec_site_items (suc n) xs ≡ some (ss, rest) → suc n ≤ length xs) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 _.
+                let step_lt : length p.1 < length xs = dec_site_step-length-lt xs p.0 p.1 eq in
+                let ih : n ≤ length p.1 = dec_site_items-length-le n p.1 q.0 q.1 eq2 in
+                omega only (step_lt, ih)
+          ] refl h2
+    ] refl h
+
+pub dec_site_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_site_items n xs ≡ none
+dec_site_items-overlong n xs lt =
+    elim (dec_site_items n xs) as (λ o. dec_site_items n xs ≡ o → dec_site_items n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = dec_site_items-length-le n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_use_items-length-le : (n : ℕ) (xs : Key) (us : List Use) (rest : Key) →
+    dec_use_items n xs ≡ some (us, rest) → n ≤ length xs
+unfolding dec_use_items
+dec_use_items-length-le zero _ _ _ _ = omega
+dec_use_items-length-le (suc n) xs us rest h =
+    elim (dec_use_step xs) as (λ o. dec_use_step xs ≡ o → dec_use_items (suc n) xs ≡ some (us, rest) → suc n ≤ length xs) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some p ↦ λ eq h2.
+          elim (dec_use_items n p.1) as (λ o2. dec_use_items n p.1 ≡ o2 → dec_use_items (suc n) xs ≡ some (us, rest) → suc n ≤ length xs) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some q ↦ λ eq2 _.
+                let step_lt : length p.1 < length xs = dec_use_step-length-lt xs p.0 p.1 eq in
+                let ih : n ≤ length p.1 = dec_use_items-length-le n p.1 q.0 q.1 eq2 in
+                omega only (step_lt, ih)
+          ] refl h2
+    ] refl h
+
+pub dec_use_items-overlong : (n : ℕ) (xs : Key) →
+    length xs < n → dec_use_items n xs ≡ none
+dec_use_items-overlong n xs lt =
+    elim (dec_use_items n xs) as (λ o. dec_use_items n xs ≡ o → dec_use_items n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = dec_use_items-length-le n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_varint-overlarge-fails : {A : Type 0} →
+    (items_fn : ℕ → Key → Option (List A × Key)) →
+    ((n : ℕ) (xs : Key) → length xs < n → items_fn n xs ≡ none) →
+    (xs : Key) → length xs < U64_LIMIT →
+    unsigned_decode_varint xs ≡ none →
+    elim (dec_varint xs) [ | none ↦ none | some p ↦ items_fn p.0 p.1 ] ≡ none
+dec_varint-overlarge-fails items_fn overlong xs len_bound uv_none =
+    elim (dec_varint xs) as (λ o. dec_varint xs ≡ o → elim o [ | none ↦ none | some p ↦ items_fn p.0 p.1 ] ≡ none) [
+      | none ↦ λ _. refl
+      | some p ↦ λ eq.
+          let u64_cases : (p.0 < U64_LIMIT) ⊎ (U64_LIMIT ≤ p.0) = omega in
+          elim u64_cases [
+            | inl small ↦
+                let uv_some = dec_varint-to-decode_varint xs p.0 p.1 small eq in
+                absurd (some-ne-none _ (sym uv_some ∙ uv_none))
+            | inr over ↦
+                let tail_lt : length p.1 < length xs = dec_varint-length-lt xs p.0 p.1 eq in
+                overlong p.0 p.1 (omega only (len_bound, tail_lt, over))
+          ]
+    ] refl
+
+pub dec_nat_items-canonical : (n : ℕ) (xs : Key) (ns : List ℕ) (rest : Key) →
+    dec_nat_items n xs ≡ some (ns, rest) →
+    (length ns ≡ n) × (xs ≡ enc_nat_items ns ++ rest)
+unfolding dec_nat_items enc_nat_items
+dec_nat_items-canonical zero xs ns rest h =
+    let eqp : ([], xs) ≡ (ns, rest) = some_inj.0 h in
+    let hn : [] ≡ ns = ap (λ p. p.0) eqp in
+    let hr : xs ≡ rest = ap (λ p. p.1) eqp in
+    (ap length (sym hn),
+     hr ∙ ap (λ l. enc_nat_items l ++ rest) hn)
+dec_nat_items-canonical (suc n) xs ns rest h =
+    elim (dec_varint xs) as (λ o. dec_varint xs ≡ o → dec_nat_items (suc n) xs ≡ some (ns, rest) → (length ns ≡ suc n) × (xs ≡ enc_nat_items ns ++ rest)) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some (v0, tail1) ↦ λ eq h2.
+          elim (dec_nat_items n tail1) as (λ o2. dec_nat_items n tail1 ≡ o2 → dec_nat_items (suc n) xs ≡ some (ns, rest) → (length ns ≡ suc n) × (xs ≡ enc_nat_items ns ++ rest)) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some (ns1, tail2) ↦ λ eq2 h3.
+                let eqp : (v0 ∷ ns1, tail2) ≡ (ns, rest) =
+                    some_inj.0 (sym (grind only (eq, eq2)) ∙ h3) in
+                let hns : v0 ∷ ns1 ≡ ns = ap (λ p. p.0) eqp in
+                let hr : tail2 ≡ rest = ap (λ p. p.1) eqp in
+                let cv = dec_varint-canonical xs v0 tail1 eq in
+                let ih = dec_nat_items-canonical n tail1 ns1 tail2 eq2 in
+                (ap length (sym hns) ∙ ap suc ih.0,
+                 cv ∙ ap (λ zs. enc_varint v0 ++ zs) (ih.1 ∙ ap (λ zs. enc_nat_items ns1 ++ zs) hr)
+                    ∙ sym (append_assoc (enc_varint v0) (enc_nat_items ns1) rest)
+                    ∙ ap (λ l. enc_nat_items l ++ rest) hns)
+          ] refl h2
+    ] refl h
+
+pub dec_nat_list-canonical : (xs : Key) (ns : List ℕ) (rest : Key) →
+    dec_nat_list xs ≡ some (ns, rest) → xs ≡ enc_nat_list ns ++ rest
+unfolding dec_nat_list enc_nat_list
+dec_nat_list-canonical xs ns rest h = go (dec_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_nat_list xs ≡ some (ns, rest) → xs ≡ enc_nat_list ns ++ rest
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (n, tail)) eq h2 =
+        let c1 = dec_varint-canonical xs n tail eq in
+        let c2 = dec_nat_items-canonical n tail ns rest (sym (grind only eq) ∙ h2) in
+        c1 ∙ ap (λ k. enc_varint k ++ tail) (sym c2.0)
+           ∙ ap (λ zs. enc_varint (length ns) ++ zs) c2.1
+           ∙ sym (append_assoc (enc_varint (length ns)) (enc_nat_items ns) rest)
+
+pub dec_nat_list_items-canonical : (n : ℕ) (xs : Key) (ks : List Key) (rest : Key) →
+    dec_nat_list_items n xs ≡ some (ks, rest) →
+    (length ks ≡ n) × (xs ≡ enc_nat_list_items ks ++ rest)
+unfolding dec_nat_list_items enc_nat_list_items
+dec_nat_list_items-canonical zero xs ks rest h =
+    let eqp : ([], xs) ≡ (ks, rest) = some_inj.0 h in
+    let hk : [] ≡ ks = ap (λ p. p.0) eqp in
+    let hr : xs ≡ rest = ap (λ p. p.1) eqp in
+    (ap length (sym hk),
+     hr ∙ ap (λ l. enc_nat_list_items l ++ rest) hk)
+dec_nat_list_items-canonical (suc n) xs ks rest h =
+    elim (dec_nat_list xs) as (λ o. dec_nat_list xs ≡ o → dec_nat_list_items (suc n) xs ≡ some (ks, rest) → (length ks ≡ suc n) × (xs ≡ enc_nat_list_items ks ++ rest)) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some (k0, tail1) ↦ λ eq h2.
+          elim (dec_nat_list_items n tail1) as (λ o2. dec_nat_list_items n tail1 ≡ o2 → dec_nat_list_items (suc n) xs ≡ some (ks, rest) → (length ks ≡ suc n) × (xs ≡ enc_nat_list_items ks ++ rest)) [
+            | none ↦ λ eq2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, eq2)))
+            | some (ks1, tail2) ↦ λ eq2 h3.
+                let eqp : (k0 ∷ ks1, tail2) ≡ (ks, rest) =
+                    some_inj.0 (sym (grind only (eq, eq2)) ∙ h3) in
+                let hks : k0 ∷ ks1 ≡ ks = ap (λ p. p.0) eqp in
+                let hr : tail2 ≡ rest = ap (λ p. p.1) eqp in
+                let cl = dec_nat_list-canonical xs k0 tail1 eq in
+                let ih = dec_nat_list_items-canonical n tail1 ks1 tail2 eq2 in
+                (ap length (sym hks) ∙ ap suc ih.0,
+                 cl ∙ ap (λ zs. enc_nat_list k0 ++ zs) (ih.1 ∙ ap (λ zs. enc_nat_list_items ks1 ++ zs) hr)
+                    ∙ sym (append_assoc (enc_nat_list k0) (enc_nat_list_items ks1) rest)
+                    ∙ ap (λ l. enc_nat_list_items l ++ rest) hks)
+          ] refl h2
+    ] refl h
+
+pub dec_nat_key_list-canonical : (xs : Key) (ks : List Key) (rest : Key) →
+    dec_nat_key_list xs ≡ some (ks, rest) → xs ≡ enc_nat_key_list ks ++ rest
+unfolding dec_nat_key_list enc_nat_key_list
+dec_nat_key_list-canonical xs ks rest h = go (dec_varint xs) refl h
+  where
+    go : (o : Option (ℕ × Key)) → dec_varint xs ≡ o → dec_nat_key_list xs ≡ some (ks, rest) → xs ≡ enc_nat_key_list ks ++ rest
+    go none eq h2 = absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+    go (some (n, tail)) eq h2 =
+        let c1 = dec_varint-canonical xs n tail eq in
+        let c2 = dec_nat_list_items-canonical n tail ks rest (sym (grind only eq) ∙ h2) in
+        c1 ∙ ap (λ k. enc_varint k ++ tail) (sym c2.0)
+           ∙ ap (λ zs. enc_varint (length ks) ++ zs) c2.1
+           ∙ sym (append_assoc (enc_varint (length ks)) (enc_nat_list_items ks) rest)
+
+pub dec_site_step-canonical : (xs : Key) (s : Site) (rest : Key) →
+    dec_site_step xs ≡ some (s, rest) → xs ≡ enc_site s ++ rest
+unfolding dec_site_step enc_site
+dec_site_step-canonical xs s rest h =
+    elim (dec_nat_list xs) as (λ o1. dec_nat_list xs ≡ o1 → dec_site_step xs ≡ some (s, rest) → xs ≡ (enc_nat_list s.revision ++ (enc_nat_list s.region ++ (enc_nat_key_list s.ports ++ (enc_nat_key_list s.observers ++ (enc_nat_list s.locks ++ enc_nat_list s.target))))) ++ rest) [
+      | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+      | some p1 ↦ λ e1 h2.
+          elim (dec_nat_list p1.1) as (λ o2. dec_nat_list p1.1 ≡ o2 → dec_site_step xs ≡ some (s, rest) → xs ≡ (enc_nat_list s.revision ++ (enc_nat_list s.region ++ (enc_nat_key_list s.ports ++ (enc_nat_key_list s.observers ++ (enc_nat_list s.locks ++ enc_nat_list s.target))))) ++ rest) [
+            | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h3.
+                elim (dec_nat_key_list p2.1) as (λ o3. dec_nat_key_list p2.1 ≡ o3 → dec_site_step xs ≡ some (s, rest) → xs ≡ (enc_nat_list s.revision ++ (enc_nat_list s.region ++ (enc_nat_key_list s.ports ++ (enc_nat_key_list s.observers ++ (enc_nat_list s.locks ++ enc_nat_list s.target))))) ++ rest) [
+                  | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3)))
+                  | some p3 ↦ λ e3 h4.
+                      elim (dec_nat_key_list p3.1) as (λ o4. dec_nat_key_list p3.1 ≡ o4 → dec_site_step xs ≡ some (s, rest) → xs ≡ (enc_nat_list s.revision ++ (enc_nat_list s.region ++ (enc_nat_key_list s.ports ++ (enc_nat_key_list s.observers ++ (enc_nat_list s.locks ++ enc_nat_list s.target))))) ++ rest) [
+                        | none ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, e4)))
+                        | some p4 ↦ λ e4 h5.
+                            elim (dec_nat_list p4.1) as (λ o5. dec_nat_list p4.1 ≡ o5 → dec_site_step xs ≡ some (s, rest) → xs ≡ (enc_nat_list s.revision ++ (enc_nat_list s.region ++ (enc_nat_key_list s.ports ++ (enc_nat_key_list s.observers ++ (enc_nat_list s.locks ++ enc_nat_list s.target))))) ++ rest) [
+                              | none ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (e1, e2, e3, e4, e5)))
+                              | some p5 ↦ λ e5 h6.
+                                  elim (dec_nat_list p5.1) as (λ o6. dec_nat_list p5.1 ≡ o6 → dec_site_step xs ≡ some (s, rest) → xs ≡ (enc_nat_list s.revision ++ (enc_nat_list s.region ++ (enc_nat_key_list s.ports ++ (enc_nat_key_list s.observers ++ (enc_nat_list s.locks ++ enc_nat_list s.target))))) ++ rest) [
+                                    | none ↦ λ e6 h7. absurd (some-ne-none _ (sym h7 ∙ grind only (e1, e2, e3, e4, e5, e6)))
+                                    | some p6 ↦ λ e6 h7.
+                                        let sd : Site = record {
+                                            revision = p1.0;
+                                            region = p2.0;
+                                            ports = p3.0;
+                                            observers = p4.0;
+                                            locks = p5.0;
+                                            target = p6.0;
+                                        } in
+                                        let eqp : (sd, p6.1) ≡ (s, rest) =
+                                            some_inj.0 (sym (grind only (e1, e2, e3, e4, e5, e6)) ∙ h7) in
+                                        let hs : sd ≡ s = ap (λ z. z.0) eqp in
+                                        let hr : p6.1 ≡ rest = ap (λ z. z.1) eqp in
+                                        let c1 = dec_nat_list-canonical xs p1.0 p1.1 e1 in
+                                        let c2 = dec_nat_list-canonical p1.1 p2.0 p2.1 e2 in
+                                        let c3 = dec_nat_key_list-canonical p2.1 p3.0 p3.1 e3 in
+                                        let c4 = dec_nat_key_list-canonical p3.1 p4.0 p4.1 e4 in
+                                        let c5 = dec_nat_list-canonical p4.1 p5.0 p5.1 e5 in
+                                        let c6 = dec_nat_list-canonical p5.1 p6.0 p6.1 e6 in
+                                        let raw : xs ≡ (enc_nat_list p1.0 ++ (enc_nat_list p2.0 ++ (enc_nat_key_list p3.0 ++ (enc_nat_key_list p4.0 ++ (enc_nat_list p5.0 ++ enc_nat_list p6.0))))) ++ p6.1 =
+                                            c1
+                                            ∙ ap (λ z. enc_nat_list p1.0 ++ z)
+                                                (c2 ∙ ap (λ z. enc_nat_list p2.0 ++ z)
+                                                    (c3 ∙ ap (λ z. enc_nat_key_list p3.0 ++ z)
+                                                        (c4 ∙ ap (λ z. enc_nat_key_list p4.0 ++ z)
+                                                            (c5 ∙ ap (λ z. enc_nat_list p5.0 ++ z) c6
+                                                                ∙ sym (append_assoc (enc_nat_list p5.0) (enc_nat_list p6.0) p6.1))
+                                                            ∙ sym (append_assoc (enc_nat_key_list p4.0) _ p6.1))
+                                                        ∙ sym (append_assoc (enc_nat_key_list p3.0) _ p6.1))
+                                                    ∙ sym (append_assoc (enc_nat_list p2.0) _ p6.1))
+                                            ∙ sym (append_assoc (enc_nat_list p1.0) _ p6.1) in
+                                        raw ∙ (λ i. (enc_nat_list (hs i).revision ++ (enc_nat_list (hs i).region ++ (enc_nat_key_list (hs i).ports ++ (enc_nat_key_list (hs i).observers ++ (enc_nat_list (hs i).locks ++ enc_nat_list (hs i).target))))) ++ hr i)
+                                  ] refl h6
+                            ] refl h5
+                      ] refl h4
+                ] refl h3
+          ] refl h2
+    ] refl h
+
+pub dec_use_step-canonical : (xs : Key) (u : Use) (rest : Key) →
+    dec_use_step xs ≡ some (u, rest) → xs ≡ enc_use u ++ rest
+unfolding dec_use_step enc_use
+dec_use_step-canonical xs u rest h =
+    elim (dec_nat_list xs) as (λ o1. dec_nat_list xs ≡ o1 → dec_use_step xs ≡ some (u, rest) → xs ≡ (enc_nat_list u.member ++ (enc_site u.site ++ enc_nat_list u.values)) ++ rest) [
+      | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+      | some p1 ↦ λ e1 h2.
+          elim (dec_site_step p1.1) as (λ o2. dec_site_step p1.1 ≡ o2 → dec_use_step xs ≡ some (u, rest) → xs ≡ (enc_nat_list u.member ++ (enc_site u.site ++ enc_nat_list u.values)) ++ rest) [
+            | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h3.
+                elim (dec_nat_list p2.1) as (λ o3. dec_nat_list p2.1 ≡ o3 → dec_use_step xs ≡ some (u, rest) → xs ≡ (enc_nat_list u.member ++ (enc_site u.site ++ enc_nat_list u.values)) ++ rest) [
+                  | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3)))
+                  | some p3 ↦ λ e3 h4.
+                      let ud : Use = record { member = p1.0; site = p2.0; values = p3.0 } in
+                      let eqp : (ud, p3.1) ≡ (u, rest) =
+                          some_inj.0 (sym (grind only (e1, e2, e3)) ∙ h4) in
+                      let hu : ud ≡ u = ap (λ z. z.0) eqp in
+                      let hr : p3.1 ≡ rest = ap (λ z. z.1) eqp in
+                      let c1 = dec_nat_list-canonical xs p1.0 p1.1 e1 in
+                      let c2 = dec_site_step-canonical p1.1 p2.0 p2.1 e2 in
+                      let c3 = dec_nat_list-canonical p2.1 p3.0 p3.1 e3 in
+                      let raw : xs ≡ (enc_nat_list p1.0 ++ (enc_site p2.0 ++ enc_nat_list p3.0)) ++ p3.1 =
+                          c1
+                          ∙ ap (λ z. enc_nat_list p1.0 ++ z)
+                              (c2 ∙ ap (λ z. enc_site p2.0 ++ z) c3
+                                  ∙ sym (append_assoc (enc_site p2.0) (enc_nat_list p3.0) p3.1))
+                          ∙ sym (append_assoc (enc_nat_list p1.0) _ p3.1) in
+                      raw ∙ (λ i. (enc_nat_list (hu i).member ++ (enc_site (hu i).site ++ enc_nat_list (hu i).values)) ++ hr i)
+                ] refl h3
+          ] refl h2
+    ] refl h
+
+pub span-of-canonical : (xs enc rest : Key) (start next : ℕ) →
+    start ≤ next → next ≤ length xs →
+    drop start xs ≡ enc ++ drop next xs →
+    take (next - start) (drop start xs) ≡ enc
+span-of-canonical xs enc rest start next le1 le2 h =
+    let len_eq : length (drop start xs) ≡ length (enc ++ drop next xs) = ap length h in
+    let span_len : next - start ≡ length enc =
+        omega only (le1, le2, len_eq, length-drop start xs, length-drop next xs, length-append enc (drop next xs)) in
+    ap (λ k. take k (drop start xs)) span_len
+    ∙ ap (take (length enc)) h
+    ∙ take_left enc (drop next xs)
+
+pub enc_site-inj : (a b : Site) → enc_site a ≡ enc_site b → a ≡ b
+enc_site-inj a b eq =
+    let ha = dec_site_step-enc a [] in
+    let hb = dec_site_step-enc b [] in
+    let eq' : enc_site a ++ [] ≡ enc_site b ++ [] = ap (λ x. x ++ []) eq in
+    let same = some_inj.0 (sym ha ∙ ap dec_site_step eq' ∙ hb) in
+    ap (λ p. p.0) same
+
+pub enc_use-inj : (a b : Use) → enc_use a ≡ enc_use b → a ≡ b
+enc_use-inj a b eq =
+    let ha = dec_use_step-enc a [] in
+    let hb = dec_use_step-enc b [] in
+    let eq' : enc_use a ++ [] ≡ enc_use b ++ [] = ap (λ x. x ++ []) eq in
+    let same = some_inj.0 (sym ha ∙ ap dec_use_step eq' ∙ hb) in
+    ap (λ p. p.0) same
+
+pub map-inj : {A B : Type 0} (f : A → B) → ((x y : A) → f x ≡ f y → x ≡ y) →
+    (xs ys : List A) → map f xs ≡ map f ys → xs ≡ ys
+map-inj _ _ [] [] _ = refl
+map-inj _ _ [] (_ ∷ _) h = absurd (grind only h)
+map-inj _ _ (_ ∷ _) [] h = absurd (grind only h)
+map-inj f inj (x ∷ xs) (y ∷ ys) h =
+    let hx : f x ≡ f y = grind only h in
+    let hxs : map f xs ≡ map f ys = grind only h in
+    let xy : x ≡ y = inj x y hx in
+    let xsys : xs ≡ ys = map-inj f inj xs ys hxs in
+    λ i. xy i ∷ xsys i
+
+abbrev pub map_sites_opt : Option (List Site × Key) → Option (List Key × Key)
+map_sites_opt none = none
+map_sites_opt (some p) = some (map enc_site p.0, p.1)
+
+abbrev pub map_region_opt : Option (Region × Key) → Option ((List Key × List Key) × Key)
+map_region_opt none = none
+map_region_opt (some p) = some ((map enc_site p.0.sites, map enc_use p.0.occurrences), p.1)
+
+abbrev pub sites_loop_ok : Key → ℕ → Key → List Key → Type 0
+sites_loop_ok start_xs rem cur_xs acc_sites =
+    map_sites_opt (dec_site_list start_xs)
+    ≡ elim (dec_site_items rem cur_xs) [
+        | none ↦ none
+        | some q ↦ some (acc_sites ++ map enc_site q.0, q.1)
+      ]
+
+abbrev pub uses_loop_ok : Key → ℕ → Key → List Key → List Key → Type 0
+uses_loop_ok start_xs rem cur_xs acc_sites acc_uses =
+    map_region_opt (dec_region_step start_xs)
+    ≡ elim (dec_use_items rem cur_xs) [
+        | none ↦ none
+        | some q ↦ some ((acc_sites, acc_uses ++ map enc_use q.0), q.1)
+      ]
+
+pub sites_loop_ok-init : (start_xs cur_xs : Key) (count : ℕ) →
+    dec_varint start_xs ≡ some (count, cur_xs) →
+    sites_loop_ok start_xs count cur_xs []
+unfolding dec_site_list
+sites_loop_ok-init start_xs cur_xs count dv =
+    ap map_sites_opt (grind only dv) ∙ go (dec_site_items count cur_xs)
+  where
+    go : (o : Option (List Site × Key)) →
+        map_sites_opt o ≡ elim o [ | none ↦ none | some q ↦ some ([] ++ map enc_site q.0, q.1) ]
+    go none = refl
+    go (some _) = refl
+
+pub sites_loop_ok-step : (start_xs cur_xs next_xs : Key) (rem : ℕ) (s : Site) (acc span : Key) (acc_sites : List Key) →
+    dec_site_step cur_xs ≡ some (s, next_xs) →
+    span ≡ enc_site s →
+    sites_loop_ok start_xs (suc rem) cur_xs acc_sites →
+    sites_loop_ok start_xs rem next_xs (acc_sites ++ [ span ])
+sites_loop_ok-step start_xs cur_xs next_xs rem s _ span acc_sites ds span_eq inv =
+    inv
+    ∙ ap {A = Option (List Site × Key)} (λ o. elim o [ | none ↦ none | some q ↦ some (acc_sites ++ map enc_site q.0, q.1) ])
+        (unfold dec_site_items in grind only ds)
+    ∙ go (dec_site_items rem next_xs)
+  where
+    go : (o : Option (List Site × Key)) →
+        elim (elim o as (λ _. Option (List Site × Key)) [ | none ↦ none | some q ↦ some (s ∷ q.0, q.1) ])
+            as (λ _. Option (List Key × Key))
+            [ | none ↦ none | some q ↦ some (acc_sites ++ map enc_site q.0, q.1) ]
+        ≡ elim o [ | none ↦ none | some q ↦ some ((acc_sites ++ [ span ]) ++ map enc_site q.0, q.1) ]
+    go none = refl
+    go (some q) =
+        let app_eq : acc_sites ++ (enc_site s ∷ map enc_site q.0) ≡ (acc_sites ++ [ span ]) ++ map enc_site q.0 =
+            ap (λ x. acc_sites ++ (x ∷ map enc_site q.0)) (sym span_eq)
+            ∙ sym (append_assoc acc_sites [ span ] (map enc_site q.0)) in
+        ap (λ l. some (l, q.1)) app_eq
+
+pub sites_loop_ok-fail : (start_xs cur_xs : Key) (rem : ℕ) (acc_sites : List Key) →
+    dec_site_step cur_xs ≡ none →
+    sites_loop_ok start_xs (suc rem) cur_xs acc_sites →
+    dec_region_step start_xs ≡ none
+sites_loop_ok-fail start_xs cur_xs rem acc_sites ds_none inv =
+    let dsi_none : dec_site_items (suc rem) cur_xs ≡ none =
+        unfold dec_site_items in grind only ds_none in
+    let m_none : map_sites_opt (dec_site_list start_xs) ≡ none =
+        inv ∙ ap (λ o. elim o [ | none ↦ none | some q ↦ some (acc_sites ++ map enc_site q.0, q.1) ]) dsi_none in
+    let sl_none : dec_site_list start_xs ≡ none =
+        elim (dec_site_list start_xs) as (λ o. dec_site_list start_xs ≡ o → map_sites_opt o ≡ none → dec_site_list start_xs ≡ none) [
+          | none ↦ λ eq _. eq
+          | some p ↦ λ _ bad. absurd (some-ne-none _ bad)
+        ] refl m_none in
+    unfold dec_region_step dec_site_list in
+    elim (dec_varint start_xs) as (λ o. dec_varint start_xs ≡ o → elim o [ | none ↦ none | some p_sc ↦ dec_site_items p_sc.0 p_sc.1 ] ≡ none → dec_region_step start_xs ≡ none) [
+      | none ↦ λ eq _. unfold dec_region_step in grind only eq
+      | some p_sc ↦ λ eq sl. unfold dec_region_step in grind only (eq, sl)
+    ] refl sl_none
+
+pub uses_loop_ok-init : (start_xs mid_xs cur_xs : Key) (use_count : ℕ) (acc_sites : List Key) →
+    sites_loop_ok start_xs 0 mid_xs acc_sites →
+    dec_varint mid_xs ≡ some (use_count, cur_xs) →
+    uses_loop_ok start_xs use_count cur_xs acc_sites []
+uses_loop_ok-init start_xs mid_xs cur_xs use_count acc_sites sites_inv dv =
+    let base_sites : map_sites_opt (dec_site_list start_xs) ≡ some (acc_sites, mid_xs) =
+        sites_inv
+        ∙ ap (λ l. some (l, mid_xs)) (append-nil acc_sites) in
+    elim (dec_site_list start_xs) as (λ o. dec_site_list start_xs ≡ o → map_sites_opt o ≡ some (acc_sites, mid_xs) → uses_loop_ok start_xs use_count cur_xs acc_sites []) [
+      | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+      | some (ss, rest_mid) ↦ λ eq_sl eq_map.
+          let eqp = some_inj.0 eq_map in
+          let h_sites : map enc_site ss ≡ acc_sites = ap (λ z. z.0) eqp in
+          let h_mid : rest_mid ≡ mid_xs = ap (λ z. z.1) eqp in
+          let reg_eq : dec_region_step start_xs ≡
+              elim (dec_use_items use_count cur_xs) [
+                | none ↦ none
+                | some p_us ↦ some (record { sites = ss; occurrences = p_us.0 }, p_us.1)
+              ] =
+              unfold dec_region_step in
+              elim (dec_varint start_xs) as (λ o. dec_varint start_xs ≡ o → (unfold dec_site_list in elim o [ | none ↦ none | some p ↦ dec_site_items p.0 p.1 ]) ≡ some (ss, rest_mid) → ◌≡◌ {A = Option (Region × Key)} (elim o [ | none ↦ none | some p_sc ↦ elim (dec_site_items p_sc.0 p_sc.1) [ | none ↦ none | some p_ss ↦ elim (dec_varint p_ss.1) [ | none ↦ none | some p_uc ↦ elim (dec_use_items p_uc.0 p_uc.1) [ | none ↦ none | some p_us ↦ some (record { sites = p_ss.0; occurrences = p_us.0 }, p_us.1) ] ] ] ]) (elim (dec_use_items use_count cur_xs) [ | none ↦ none | some p_us ↦ some (record { sites = ss; occurrences = p_us.0 }, p_us.1) ])) [
+                | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+                | some p_sc ↦ λ eq_v eq_si.
+                    let dv' : dec_varint rest_mid ≡ some (use_count, cur_xs) =
+                        subst (λ k. dec_varint k ≡ some (use_count, cur_xs)) (sym h_mid) dv in
+                    grind only (eq_v, eq_si, dv')
+              ] refl eq_sl in
+          ap map_region_opt reg_eq ∙ go (dec_use_items use_count cur_xs) h_sites
+    ] refl base_sites
+  where
+    go : {ss : List Site} (o : Option (List Use × Key)) →
+        map enc_site ss ≡ acc_sites →
+        map_region_opt (elim o [ | none ↦ none | some p_us ↦ some (record { sites = ss; occurrences = p_us.0 }, p_us.1) ])
+        ≡ elim o [ | none ↦ none | some q ↦ some ((acc_sites, [] ++ map enc_use q.0), q.1) ]
+    go none _ = refl
+    go (some p_us) h_sites = ap (λ s. some ((s, map enc_use p_us.0), p_us.1)) h_sites
+
+pub uses_loop_ok-step : (start_xs cur_xs next_xs : Key) (rem : ℕ) (u : Use) (span : Key) (acc_sites acc_uses : List Key) →
+    dec_use_step cur_xs ≡ some (u, next_xs) →
+    span ≡ enc_use u →
+    uses_loop_ok start_xs (suc rem) cur_xs acc_sites acc_uses →
+    uses_loop_ok start_xs rem next_xs acc_sites (acc_uses ++ [ span ])
+uses_loop_ok-step start_xs cur_xs next_xs rem u span acc_sites acc_uses du span_eq inv =
+    inv
+    ∙ ap {A = Option (List Use × Key)} (λ o. elim o [ | none ↦ none | some q ↦ some ((acc_sites, acc_uses ++ map enc_use q.0), q.1) ])
+        (unfold dec_use_items in grind only du)
+    ∙ go (dec_use_items rem next_xs)
+  where
+    go : (o : Option (List Use × Key)) →
+        elim (elim o as (λ _. Option (List Use × Key)) [ | none ↦ none | some q ↦ some (u ∷ q.0, q.1) ])
+            as (λ _. Option ((List Key × List Key) × Key))
+            [ | none ↦ none | some q ↦ some ((acc_sites, acc_uses ++ map enc_use q.0), q.1) ]
+        ≡ elim o [ | none ↦ none | some q ↦ some ((acc_sites, (acc_uses ++ [ span ]) ++ map enc_use q.0), q.1) ]
+    go none = refl
+    go (some q) =
+        let app_eq : acc_uses ++ (enc_use u ∷ map enc_use q.0) ≡ (acc_uses ++ [ span ]) ++ map enc_use q.0 =
+            ap (λ x. acc_uses ++ (x ∷ map enc_use q.0)) (sym span_eq)
+            ∙ sym (append_assoc acc_uses [ span ] (map enc_use q.0)) in
+        ap (λ l. some ((acc_sites, l), q.1)) app_eq
+
+pub uses_loop_ok-fail : (start_xs cur_xs : Key) (rem : ℕ) (acc_sites acc_uses : List Key) →
+    dec_use_step cur_xs ≡ none →
+    uses_loop_ok start_xs (suc rem) cur_xs acc_sites acc_uses →
+    dec_region_step start_xs ≡ none
+uses_loop_ok-fail start_xs cur_xs rem acc_sites acc_uses du_none inv =
+    let dui_none : dec_use_items (suc rem) cur_xs ≡ none =
+        unfold dec_use_items in grind only du_none in
+    let m_none : map_region_opt (dec_region_step start_xs) ≡ none =
+        inv ∙ ap (λ o. elim o [ | none ↦ none | some q ↦ some ((acc_sites, acc_uses ++ map enc_use q.0), q.1) ]) dui_none in
+    elim (dec_region_step start_xs) as (λ o. dec_region_step start_xs ≡ o → map_region_opt o ≡ none → dec_region_step start_xs ≡ none) [
+      | none ↦ λ eq _. eq
+      | some _ ↦ λ _ bad. absurd (some-ne-none _ bad)
+    ] refl m_none
+
+pub uses_loop_ok-done : (start_xs cur_xs : Key) (acc_sites acc_uses : List Key) →
+    uses_loop_ok start_xs 0 cur_xs acc_sites acc_uses →
+    (r : Region) × (dec_region_step start_xs ≡ some (r, cur_xs)) × (acc_sites ≡ map enc_site r.sites) × (acc_uses ≡ map enc_use r.occurrences)
+uses_loop_ok-done start_xs cur_xs acc_sites acc_uses inv =
+    let fin : map_region_opt (dec_region_step start_xs) ≡ some ((acc_sites, acc_uses), cur_xs) =
+        inv ∙ ap (λ l. some ((acc_sites, l), cur_xs)) (append-nil acc_uses) in
+    elim (dec_region_step start_xs) as (λ o. dec_region_step start_xs ≡ o → map_region_opt o ≡ some ((acc_sites, acc_uses), cur_xs) → (r : Region) × (dec_region_step start_xs ≡ some (r, cur_xs)) × (acc_sites ≡ map enc_site r.sites) × (acc_uses ≡ map enc_use r.occurrences)) [
+      | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+      | some (r, rest) ↦ λ eq_reg eq_map.
+          let eqp = some_inj.0 eq_map in
+          let h_sites : map enc_site r.sites ≡ acc_sites = ap (λ z. z.0.0) eqp in
+          let h_uses : map enc_use r.occurrences ≡ acc_uses = ap (λ z. z.0.1) eqp in
+          let h_rest : rest ≡ cur_xs = ap (λ z. z.1) eqp in
+          (r, eq_reg ∙ ap (λ k. some (r, k)) h_rest, sym h_sites, sym h_uses)
+    ] refl fin
+
+pub region_sites_overlarge-fails : (start_xs mid_xs : Key) (site_count : ℕ) →
+    dec_varint start_xs ≡ some (site_count, mid_xs) →
+    length mid_xs < site_count →
+    dec_region_step start_xs ≡ none
+region_sites_overlarge-fails start_xs mid_xs site_count dv lt =
+    unfold dec_region_step in grind only (dv, dec_site_items-overlong site_count mid_xs lt)
+
+pub region_sites_varint_none-fails : (start_xs : Key) →
+    length start_xs < U64_LIMIT →
+    unsigned_decode_varint start_xs ≡ none →
+    dec_region_step start_xs ≡ none
+region_sites_varint_none-fails start_xs len_bound uv_none =
+    elim (dec_varint start_xs) as (λ o. dec_varint start_xs ≡ o → dec_region_step start_xs ≡ none) [
+      | none ↦ λ eq. unfold dec_region_step in grind only eq
+      | some p ↦ λ eq.
+          let u64_cases : (p.0 < U64_LIMIT) ⊎ (U64_LIMIT ≤ p.0) = omega in
+          elim u64_cases [
+            | inl small ↦
+                absurd (some-ne-none _ (sym (dec_varint-to-decode_varint start_xs p.0 p.1 small eq) ∙ uv_none))
+            | inr over ↦
+                let tail_lt : length p.1 < length start_xs = dec_varint-length-lt start_xs p.0 p.1 eq in
+                region_sites_overlarge-fails start_xs p.1 p.0 eq (omega only (len_bound, tail_lt, over))
+          ]
+    ] refl
+
+pub region_uses_overlarge-fails : (start_xs mid1_xs mid2_xs : Key) (use_count : ℕ) (acc_sites : List Key) →
+    sites_loop_ok start_xs 0 mid1_xs acc_sites →
+    dec_varint mid1_xs ≡ some (use_count, mid2_xs) →
+    length mid2_xs < use_count →
+    dec_region_step start_xs ≡ none
+region_uses_overlarge-fails start_xs mid1_xs mid2_xs use_count acc_sites sites_inv dv lt =
+    let base_sites : map_sites_opt (dec_site_list start_xs) ≡ some (acc_sites, mid1_xs) =
+        sites_inv ∙ ap (λ l. some (l, mid1_xs)) (append-nil acc_sites) in
+    elim (dec_site_list start_xs) as (λ o. dec_site_list start_xs ≡ o → map_sites_opt o ≡ some (acc_sites, mid1_xs) → dec_region_step start_xs ≡ none) [
+      | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+      | some (ss, rest1) ↦ λ eq_sl eq_map.
+          let h_mid : rest1 ≡ mid1_xs = ap (λ z. z.1) (some_inj.0 eq_map) in
+          let dv' : dec_varint rest1 ≡ some (use_count, mid2_xs) =
+              subst (λ k. dec_varint k ≡ some (use_count, mid2_xs)) (sym h_mid) dv in
+          unfold dec_region_step in
+          elim (dec_varint start_xs) as (λ o. dec_varint start_xs ≡ o → (unfold dec_site_list in elim o [ | none ↦ none | some p ↦ dec_site_items p.0 p.1 ]) ≡ some (ss, rest1) → dec_region_step start_xs ≡ none) [
+            | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+            | some p_sc ↦ λ eq_v eq_si.
+                grind only (eq_v, eq_si, dv', dec_use_items-overlong use_count mid2_xs lt)
+          ] refl eq_sl
+    ] refl base_sites
+
+pub region_uses_varint_none-fails : (start_xs mid1_xs : Key) (acc_sites : List Key) →
+    length mid1_xs < U64_LIMIT →
+    sites_loop_ok start_xs 0 mid1_xs acc_sites →
+    unsigned_decode_varint mid1_xs ≡ none →
+    dec_region_step start_xs ≡ none
+region_uses_varint_none-fails start_xs mid1_xs acc_sites len_bound sites_inv uv_none =
+    let base_sites : map_sites_opt (dec_site_list start_xs) ≡ some (acc_sites, mid1_xs) =
+        sites_inv ∙ ap (λ l. some (l, mid1_xs)) (append-nil acc_sites) in
+    elim (dec_site_list start_xs) as (λ o. dec_site_list start_xs ≡ o → map_sites_opt o ≡ some (acc_sites, mid1_xs) → dec_region_step start_xs ≡ none) [
+      | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+      | some (ss, rest1) ↦ λ eq_sl eq_map.
+          let h_mid : rest1 ≡ mid1_xs = ap (λ z. z.1) (some_inj.0 eq_map) in
+          let len_r1 : length rest1 < U64_LIMIT = subst (λ k. length k < U64_LIMIT) (sym h_mid) len_bound in
+          let uv_r1 : unsigned_decode_varint rest1 ≡ none =
+              subst (λ k. unsigned_decode_varint k ≡ none) (sym h_mid) uv_none in
+          let du_none = dec_varint-overlarge-fails dec_use_items dec_use_items-overlong rest1 len_r1 uv_r1 in
+          unfold dec_region_step in
+          elim (dec_varint start_xs) as (λ o. dec_varint start_xs ≡ o → (unfold dec_site_list in elim o [ | none ↦ none | some p ↦ dec_site_items p.0 p.1 ]) ≡ some (ss, rest1) → dec_region_step start_xs ≡ none) [
+            | none ↦ λ _ bad. absurd (some-ne-none _ (sym bad))
+            | some p_sc ↦ λ eq_v eq_si.
+                unfold dec_region_step in
+                elim (dec_varint rest1) as (λ ov. dec_varint rest1 ≡ ov → elim ov [ | none ↦ none | some p ↦ dec_use_items p.0 p.1 ] ≡ none → ◌≡◌ {A = Option (Region × Key)} (elim (dec_varint start_xs) [ | none ↦ none | some p_sc' ↦ elim (dec_site_items p_sc'.0 p_sc'.1) [ | none ↦ none | some p_ss ↦ elim (dec_varint p_ss.1) [ | none ↦ none | some p_uc ↦ elim (dec_use_items p_uc.0 p_uc.1) [ | none ↦ none | some p_us ↦ some (record { sites = p_ss.0; occurrences = p_us.0 }, p_us.1) ] ] ] ]) none) [
+                  | none ↦ λ eq_v2 _. grind only (eq_v, eq_si, eq_v2)
+                  | some p_uc ↦ λ eq_v2 eq_ui. grind only (eq_v, eq_si, eq_v2, eq_ui)
+                ] refl du_none
+          ] refl eq_sl
+    ] refl base_sites

@@ -1,0 +1,262 @@
+from Prim.Native.Nat use ℕ, ◌≤◌
+from native.List use length
+from std.List use map
+from Rattle.cell.specs.Model use Law, Use, Key, Site, Library, Seal, Run, Correct,
+    List, Has, Claim, TrueAt, Bool, true, false, ◌≡◌, ◌↔◌, ◌⊎◌, refl, sym, subst, inl
+from Rattle.cell.specs.Search use Query, Page, Response, Cold, Included, selectable
+from Rattle.cell.specs.Search.Question use selected
+from Rattle.cell.specs.Rules use Valid, Closed, Derives, reuse
+from Rattle.cell.specs.Interface use Codec
+from Rattle.cell.specs.Model use Proposition, ◌∷◌, []
+from Rattle.cell.specs.Model.Claim use assertion
+from Rattle.cell.specs.Binding use Selection, Bound, Option, some, none, execution
+from std.Path use ap, ◌∙◌
+
+abbrev pub Region : Type 0 → Type 1
+Region A = A → Type 0
+
+abbrev pub Nonempty : {A : Type 0} → Region A → Type 0
+Nonempty {A} p = (x : A) × p x
+
+abbrev pub Guaranteed : {A : Type 0} → Region A → Region A → Type 0
+Guaranteed {A} p guard = Nonempty p × ((x : A) → p x → guard x)
+
+abbrev pub Conditional : {A : Type 0} → Region A → Region A → Type 0
+Conditional {A} p guard = (x : A) × p x × guard x
+
+abbrev pub Project : {A B : Type 0} → Region A → (A → B) → Region B
+Project {A} domain field value = (x : A) × domain x × (field x ≡ value)
+
+abbrev pub Narrow : {A B : Type 0} → Region A → (A → B) → Region B → Region A
+Narrow domain field keep x = domain x × keep (field x)
+
+pub data Answer (p : Type 0) : Type 0 where
+  witness : p → Answer p
+  impossible : (p → ⊥) → Answer p
+  unknown : Answer p
+
+pub record Window {A : Type 0} (p : Region A) (budget : ℕ) : Type 0 where
+  pub rows : List A
+  pub limit : length rows ≤ budget
+  pub sound : (x : A) → Has x rows → p x
+  pub complete : Bool
+  pub exact : complete ≡ true → (x : A) → p x → Has x rows
+
+mod _ {A B C : Type 0} (p : Region A) (f : A → B) (g : A → C) where
+  pub remaining : (b : B) (c : C) →
+      Project (Narrow p f (λ y. y ≡ b)) g c ↔ Project {B = B × C} p (λ x. (f x, g x)) (b, c)
+  remaining b c = (forward, back)
+    where
+      forward : Project (Narrow p f (λ y. y ≡ b)) g c → Project {B = B × C} p (λ x. (f x, g x)) (b, c)
+      forward (x, (h, a), k) = (x, h, λ i. (a i, k i))
+      back : Project {B = B × C} p (λ x. (f x, g x)) (b, c) → Project (Narrow p f (λ y. y ≡ b)) g c
+      back (x, h, joint) = (x, (h, ap (λ z. z.0) joint), ap (λ z. z.1) joint)
+
+  pub unrelated : (keep : Region B) →
+      ((x : A) → p x → (y : C) → Project p g y → Project {B = B × C} p (λ z. (f z, g z)) (f x, y)) →
+      Nonempty (Narrow p f keep) → (y : C) → Project (Narrow p f keep) g y ↔ Project p g y
+  unrelated keep independent (x, h) y =
+      ((λ r. (r.0, r.1.0, r.2)), λ old.
+        let a = independent x h.0 y old in
+        (a.0, (a.1, subst keep (sym (ap (λ z. z.0) a.2)) h.1), ap (λ z. z.1) a.2))
+
+abbrev pub Branch : {B : Type 0} → Region B → Region B → Region B
+Branch parent extra b = parent b × extra b
+
+abbrev pub Policy : {I A : Type 0} → Region I → (A → I → Type 0) → Region A
+Policy {I} original accepts x = (i : I) → original i → accepts x i
+
+pub record Plan (A B I : Type 0) : Type 1 where
+  pub sites : List (Key × Site)
+  pub uses : A → List Use
+  pub fixed : (x : A) → map (λ u. (u.member, u.site)) (uses x) ≡ sites
+  pub joint : Region A
+  pub locks : Region A
+  pub free : A → B
+  pub inputs : Region I
+  pub fulfills : A → I → Type 0
+  pub root : A → Use
+  pub rooted : (x : A) → joint x → Has (root x) (uses x)
+  pub preferred : Region A
+  pub conflicts : Key → Region A
+  pub guards : Key → Region A
+  pub axes : List Key
+  pub project : Key → A → Key
+  pub needs : A → List Claim
+  pub installed : Seal → Option A
+  pub observed : Run → A → Type 0
+
+abbrev pub Data : {A B I : Type 0} → Plan A B I → Region A
+Data plan x = (plan.joint x × plan.locks x) × Policy plan.inputs plan.fulfills x
+
+mod _ {A B I : Type 0} (p : Law) (l : Library) (q : Query) (plan : Plan A B I) (keep : Region B) where
+  abbrev pub Domain : Region A
+  Domain x = Data plan x × keep (plan.free x)
+
+  abbrev pub Ready : Region A
+  Ready x = (j : Claim) → Has j (plan.needs x) → Derives p l q.context j
+
+  abbrev pub Legal : Region A
+  Legal x = (Domain x × Ready x) × ((u : Use) → Has u (plan.uses x) → q.scope u × Closed p l q.context u)
+
+  abbrev pub Visible : Region A
+  Visible x = (u : Use) → Has u (plan.uses x) → Included q u
+
+  abbrev pub Choices : Page → Region A
+  Choices answers x = (Domain x × Ready x) × ((u : Use) → Has u (plan.uses x) → answers u selected)
+
+  pub exact : (answers : Page) (full : Bool) → Response p l q answers full →
+      (x : A) → Choices answers x ↔ (Legal x × Visible x)
+  exact answers full r x =
+      ((λ h. ((h.0, λ u inside.
+          let row = (r.1 u selected).0 (h.1 u inside) in (row.0.0.0, row.1)),
+          λ u inside. ((r.1 u selected).0 (h.1 u inside)).0.0)),
+       (λ h. (h.0.0, λ u inside.
+          let valid = (h.0.1 u inside).1 in (r.1 u selected).1 ((h.1 u inside, valid.0), valid))))
+
+  pub exhaustive : (answers : Page) → Response p l q answers true →
+      (x : A) → Legal x → Choices answers x
+  exhaustive answers r x h = (exact answers true r x).1
+      (h, λ u inside. ((h.1 u inside).0, inl (sym r.0)))
+
+  pub root_ready : (x : A) → Legal x → q.scope (plan.root x) × Closed p l q.context (plan.root x)
+  root_ready x h = h.1 (plan.root x) (plan.rooted x h.0.0.0.0.0)
+
+  pub required : (x : A) → Legal x → (u : Use) → Has u (plan.uses x) →
+      (j : Claim) → Has j (p.premises q.context u) → Derives p l q.context j
+  required x h u inside = (h.1 u inside).1.1
+
+  pub still_locked : (x : A) → Legal x → plan.locks x
+  still_locked x h = h.0.0.0.0.1
+
+  pub evidence : (v : Valid p l) (x : A) → Legal x → (u : Use) → Has u (plan.uses x) →
+      TrueAt p.caller q.context (p.conclusion q.context u)
+  evidence v x h u inside = reuse p l q.context u v (h.1 u inside).1
+
+
+  pub caller : (x : A) → Legal x → (i : I) → plan.inputs i → plan.fulfills x i
+  caller x h = h.0.0.0.1
+
+  pub withheld : (x : A) (j : Claim) → Has j (plan.needs x) →
+      (Derives p l q.context j → ⊥) → Legal x → ⊥
+  withheld x j needs absent h = absent (h.0.1 j needs)
+
+mod _ {A B I : Type 0} (p : Law) (l : Library) (q : Query) (plan : Plan A B I) (keep : Region B) where
+  pub narrow : (extra : Region B) (x : A) → Legal p l q plan (Branch keep extra) x ↔
+      (Legal p l q plan keep x × extra (plan.free x))
+  narrow extra x =
+      (λ h. ((((h.0.0.0, h.0.0.1.0), h.0.1), h.1), h.0.0.1.1),
+       λ h. (((h.0.0.0.0, (h.0.0.0.1, h.1)), h.0.0.1), h.0.1))
+
+pub record Protected (p : Law) (c : Codec p) (A B I : Type 0) : Type 1 where
+  pub offered : Library → Key → Region Key
+  pub original : Library → Key → Key → Plan A B I
+  pub restricted : Library → Key → Region B
+  pub qualification : Library → Key → Key → A → Proposition
+  pub signed : (l : Library) (raw tag : Key) (q : Query) → c.query raw ≡ some q → offered l raw tag →
+      (x : A) → Data (original l raw tag) x ↔
+      TrueAt p.caller q.context (assertion (qualification l raw tag x))
+  pub corresponds : (l : Library) (raw tag : Key) (q : Query) → c.query raw ≡ some q → offered l raw tag →
+      let plan = original l raw tag in
+      (s : Selection) (a : Seal) (x : A) → Bound p l s q.context (some a) →
+      plan.root x ≡ s.root → plan.installed a ≡ some x → (r : Run) →
+      p.caller.executes q.context a r → plan.observed r x
+
+pub record Descriptor (A : Type 0) : Type 1 where
+  pub possible : Region A
+  pub selectable : Region A
+  pub default : Region A
+  pub guards : Key → Region A
+  pub conflicts : Key → Region A
+  pub obligations : A → List Claim
+  pub axes : List Key
+  pub field : Key → A → Key
+  pub sites : List (Key × Site)
+
+mod _ {A B I P : Type 0} (p : Law) (c : Codec p) (source : Protected p c A B I)
+    (report : P → Page) (decode : P → Key → Option (Descriptor A))
+    (l : Library) (raw : Key) (q : Query) (page : P) (b : Bool) where
+  abbrev Matches : Key → Option (Descriptor A) → Type 0
+  Matches tag none = source.offered l raw tag → ⊥
+  Matches tag (some v) =
+      let plan = source.original l raw tag in
+      let keep = source.restricted l raw in
+      source.offered l raw tag ×
+      (v.sites ≡ plan.sites) × (v.axes ≡ plan.axes) × (v.field ≡ plan.project) ×
+      ((x : A) → v.default x ↔ plan.preferred x) ×
+      ((k : Key) (x : A) → v.guards k x ↔ plan.guards k x) ×
+      ((k : Key) (x : A) → v.conflicts k x ↔ plan.conflicts k x) ×
+      (v.obligations ≡ plan.needs) × ((x : A) → v.possible x ↔ Domain p l q plan keep x) ×
+      ((x : A) → v.selectable x ↔ Choices p l q plan keep (report page) x)
+
+  pub record Exposes : Type 0 where
+    pub answers : Response p l q (report page) b
+    pub coverage : (tag : Key) → Matches tag (decode page tag)
+
+  pub present : Exposes → (tag : Key) → source.offered l raw tag →
+      (v : Descriptor A) × (decode page tag ≡ some v)
+  present issued tag wanted = found (decode page tag) (issued.coverage tag)
+    where
+      found : (o : Option (Descriptor A)) → Matches tag o → (v : Descriptor A) × (o ≡ some v)
+      found none absent = absurd (absent wanted)
+      found (some v) _ = (v, refl)
+
+  mod _ (decoded : c.query raw ≡ some q) (issued : Exposes) (tag : Key) (v : Descriptor A) (at : decode page tag ≡ some v) where
+    abbrev plan : Plan A B I
+    plan = source.original l raw tag
+
+    abbrev keep : Region B
+    keep = source.restricted l raw
+
+    described : Matches tag (some v)
+    described = subst (Matches tag) at (issued.coverage tag)
+
+    pub legal : (x : A) → v.selectable x → Legal p l q plan keep x
+    legal x hit = ((exact p l q plan keep _ _ issued.answers x).0
+        ((described.9 x).0 hit)).0
+
+    pub possible : (x : A) → Domain p l q plan keep x → v.possible x
+    possible x h = (described.8 x).1 h
+
+    pub root_hit : (x : A) → v.selectable x → report page (plan.root x) selected
+    root_hit x hit = ((described.9 x).0 hit).1 (plan.root x) (plan.rooted x (legal x hit).0.0.0.0.0)
+
+    pub returned : b ≡ true → (x : A) → Legal p l q plan keep x → v.selectable x
+    returned full x h = (described.9 x).1
+        (exhaustive p l q plan keep _ (subst (Response p l q (report page)) full issued.answers) x h)
+
+    pub claim : (x : A) → v.selectable x →
+        TrueAt p.caller q.context (assertion (source.qualification l raw tag x))
+    claim x hit = (source.signed l raw tag q decoded described.0 x).0
+        (legal x hit).0.0.0
+
+    pub release : (x : A) → v.selectable x → (s : Selection) (a : Seal) → Valid p l →
+        plan.root x ≡ s.root → plan.installed a ≡ some x → Bound p l s q.context (some a) →
+        (r : Run) → p.caller.executes q.context a r →
+        plan.observed r x × Correct p.caller q.context s.root r × Legal p l q plan keep x
+    release x hit s a valid root installed verified r ran =
+        (source.corresponds l raw tag q decoded described.0
+            s a x verified root installed r ran,
+         execution p l s q.context a valid verified r ran, legal x hit)
+
+mod _ {A B I : Type 0} (p : Law) (c : Codec p) (origin : Protected p c A B I) (l : Library)
+    (raw next : Key) (q : Query) (extra : Region B) where
+  pub record Refine : Type 1 where
+    pub first : c.query raw ≡ some q
+    pub again : c.query next ≡ some q
+    pub same : origin.original l next ≡ origin.original l raw
+    pub selection : origin.offered l next ≡ origin.offered l raw
+    pub intersection : origin.restricted l next ≡ Branch (origin.restricted l raw) extra
+
+  pub descent : Refine → (tag : Key) (x : A) →
+      Legal p l q (origin.original l next tag) (origin.restricted l next) x ↔
+      (Legal p l q (origin.original l raw tag) (origin.restricted l raw) x ×
+        extra ((origin.original l raw tag).free x))
+  descent step tag x =
+      let theorem = narrow p l q (origin.original l raw tag) (origin.restricted l raw) extra x in
+      (λ h. theorem.0 (subst (λ z. z x) move h),
+       λ h. subst (λ z. z x) (sym move) (theorem.1 h))
+    where
+      move : Legal p l q (origin.original l next tag) (origin.restricted l next) ≡
+          Legal p l q (origin.original l raw tag) (Branch (origin.restricted l raw) extra)
+      move = λ i. Legal p l q (step.same i tag) (step.intersection i)

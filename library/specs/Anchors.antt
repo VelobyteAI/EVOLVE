@@ -1,0 +1,225 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, true≢false, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Site, Use, Has
+from Rattle.cell.specs.Interface use Region, Within
+from Rattle.cell.specs.Provider use
+    MemberData, dec_member, site_of_member, site_of, make_use,
+    enc_varint, enc_nat_items, enc_nat_list, enc_nat_list_items, enc_nat_key_list,
+    enc_site, enc_use,
+    has_key, has_key-iff, has_site, has_site-iff, has_use, has_use-iff,
+    within_region_bool
+from Rattle.cell.specs.RegionBody use enc_site-inj, enc_use-inj
+
+abbrev pub site_of_fields : ℕ → Key → Key → Site
+site_of_fields kind target input_port = record {
+  revision = [];
+  region = kind ∷ [];
+  ports = cond (eqb kind 2) (input_port ∷ []) [];
+  observers = [];
+  locks = [];
+  target = target;
+}
+
+abbrev pub use_of_fields : Key → ℕ → Key → Key → Key → Use
+use_of_fields tag kind target input_port param = record {
+  member = tag;
+  site = site_of_fields kind target input_port;
+  values = param;
+}
+
+pub site_of_fields-eq-site_of_member : (m : MemberData) →
+    site_of_fields m.kind m.target m.input_port ≡ site_of_member m
+site_of_fields-eq-site_of_member _ = refl
+
+pub site_of_member-eq-site_of : (k : Key) (m : MemberData) →
+    dec_member k ≡ some m → site_of_member m ≡ site_of k
+unfolding site_of
+site_of_member-eq-site_of k m hm = sym (grind only hm)
+
+pub use_of_member-eq-make_use : (k x : Key) (m : MemberData) →
+    dec_member k ≡ some m →
+    record { member = k; site = site_of_member m; values = x } ≡ make_use k x
+unfolding make_use
+use_of_member-eq-make_use k x m hm =
+    ap (λ s. record { member = k; site = s; values = x }) (site_of_member-eq-site_of k m hm)
+
+pub site_of_fields-eq-site_of : (k : Key) (m : MemberData) (kind : ℕ) (target input_port : Key) →
+    dec_member k ≡ some m →
+    kind ≡ m.kind →
+    target ≡ m.target →
+    input_port ≡ m.input_port →
+    site_of_fields kind target input_port ≡ site_of k
+site_of_fields-eq-site_of k m kind target input_port hm hk ht hip =
+    (λ i. site_of_fields (hk i) (ht i) (hip i)) ∙ site_of_member-eq-site_of k m hm
+
+pub use_of_fields-eq-make_use : (k x : Key) (m : MemberData) (kind : ℕ) (target input_port : Key) →
+    dec_member k ≡ some m →
+    kind ≡ m.kind →
+    target ≡ m.target →
+    input_port ≡ m.input_port →
+    use_of_fields k kind target input_port x ≡ make_use k x
+unfolding make_use use_of_fields
+use_of_fields-eq-make_use k x m kind target input_port hm hk ht hip =
+    ap (λ s. record { member = k; site = s; values = x })
+        (site_of_fields-eq-site_of k m kind target input_port hm hk ht hip)
+
+pub enc_nat_items-snoc : (xs : List ℕ) (x : ℕ) →
+    enc_nat_items (xs ++ [ x ]) ≡ enc_nat_items xs ++ enc_varint x
+unfolding enc_nat_items
+enc_nat_items-snoc [] x = append-nil (enc_varint x)
+enc_nat_items-snoc (y ∷ ys) x =
+    ap (λ t. enc_varint y ++ t) (enc_nat_items-snoc ys x)
+    ∙ sym (append_assoc (enc_varint y) (enc_nat_items ys) (enc_varint x))
+
+enc_nat_list-singleton : (n : ℕ) → enc_nat_list [ n ] ≡ 1 ∷ enc_varint n
+unfolding enc_nat_list enc_nat_items
+enc_nat_list-singleton n = ap (λ t. 1 ∷ t) (append-nil (enc_varint n))
+
+enc_nat_key_list-singleton : (k : Key) → enc_nat_key_list [ k ] ≡ 1 ∷ enc_nat_list k
+unfolding enc_nat_key_list enc_nat_list_items
+enc_nat_key_list-singleton k = ap (λ t. 1 ∷ t) (append-nil (enc_nat_list k))
+
+pub enc_site_fields-append-cond : (prefix : Key) (kind : ℕ) (target input_port : Key) →
+    kind ≡ 2 →
+    (((((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 1 ]) ++ enc_nat_list input_port) ++ [ 0 ]) ++ [ 0 ]) ++ enc_nat_list target
+    ≡ prefix ++ enc_site (site_of_fields kind target input_port)
+unfolding enc_site site_of_fields
+enc_site_fields-append-cond prefix kind target input_port eq2 =
+    let s1 : enc_nat_list [ kind ] ≡ 1 ∷ enc_varint kind = enc_nat_list-singleton kind in
+    let eqb_t : eqb kind 2 ≡ true = grind only eq2 in
+    let s2 : enc_nat_key_list (cond (eqb kind 2) [ input_port ] []) ≡ 1 ∷ enc_nat_list input_port =
+        ap (λ c. enc_nat_key_list (cond c [ input_port ] [])) eqb_t
+        ∙ enc_nat_key_list-singleton input_port in
+    let tail_eq :
+        enc_nat_list [] ++ (enc_nat_list [ kind ] ++ (enc_nat_key_list (cond (eqb kind 2) [ input_port ] []) ++ (enc_nat_key_list [] ++ (enc_nat_list [] ++ enc_nat_list target))))
+        ≡ [ 0 ] ++ ([ 1 ] ++ (enc_varint kind ++ ([ 1 ] ++ (enc_nat_list input_port ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target)))))) =
+        ap (λ a. [ 0 ] ++ (a ++ (enc_nat_key_list (cond (eqb kind 2) [ input_port ] []) ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))) s1
+        ∙ ap (λ b. [ 0 ] ++ (([ 1 ] ++ enc_varint kind) ++ (b ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))) s2 in
+    let flat :
+        (((((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 1 ]) ++ enc_nat_list input_port) ++ [ 0 ]) ++ [ 0 ]) ++ enc_nat_list target
+        ≡ prefix ++ ([ 0 ] ++ ([ 1 ] ++ (enc_varint kind ++ ([ 1 ] ++ (enc_nat_list input_port ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))))) =
+        append_assoc ((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 1 ] ++ enc_nat_list input_port ++ [ 0 ]) [ 0 ] (enc_nat_list target)
+        ∙ append_assoc ((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 1 ] ++ enc_nat_list input_port) [ 0 ] ([ 0 ] ++ enc_nat_list target)
+        ∙ append_assoc (((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind ++ [ 1 ]) (enc_nat_list input_port) ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))
+        ∙ append_assoc ((prefix ++ [ 0 ]) ++ [ 1 ] ++ enc_varint kind) [ 1 ] (enc_nat_list input_port ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target)))
+        ∙ append_assoc ((prefix ++ [ 0 ]) ++ [ 1 ]) (enc_varint kind) ([ 1 ] ++ (enc_nat_list input_port ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))
+        ∙ append_assoc (prefix ++ [ 0 ]) [ 1 ] (enc_varint kind ++ ([ 1 ] ++ (enc_nat_list input_port ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target)))))
+        ∙ append_assoc prefix [ 0 ] ([ 1 ] ++ (enc_varint kind ++ ([ 1 ] ++ (enc_nat_list input_port ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target)))))) in
+    flat ∙ sym (ap (λ z. prefix ++ z) tail_eq)
+
+pub enc_site_fields-append-other : (prefix : Key) (kind : ℕ) (target input_port : Key) →
+    (kind ≡ 2 → ⊥) →
+    ((((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 0 ]) ++ [ 0 ]) ++ [ 0 ]) ++ enc_nat_list target
+    ≡ prefix ++ enc_site (site_of_fields kind target input_port)
+unfolding enc_site site_of_fields
+enc_site_fields-append-other prefix kind target input_port ne2 =
+    let s1 : enc_nat_list [ kind ] ≡ 1 ∷ enc_varint kind = enc_nat_list-singleton kind in
+    let eqb_f : eqb kind 2 ≡ false = grind only ne2 in
+    let s2 : enc_nat_key_list (cond (eqb kind 2) [ input_port ] []) ≡ [ 0 ] =
+        ap (λ c. enc_nat_key_list (cond c [ input_port ] [])) eqb_f in
+    let tail_eq :
+        enc_nat_list [] ++ (enc_nat_list [ kind ] ++ (enc_nat_key_list (cond (eqb kind 2) [ input_port ] []) ++ (enc_nat_key_list [] ++ (enc_nat_list [] ++ enc_nat_list target))))
+        ≡ [ 0 ] ++ ([ 1 ] ++ (enc_varint kind ++ ([ 0 ] ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))) =
+        ap (λ a. [ 0 ] ++ (a ++ (enc_nat_key_list (cond (eqb kind 2) [ input_port ] []) ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))) s1
+        ∙ ap (λ b. [ 0 ] ++ (([ 1 ] ++ enc_varint kind) ++ (b ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))) s2 in
+    let flat :
+        ((((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 0 ]) ++ [ 0 ]) ++ [ 0 ]) ++ enc_nat_list target
+        ≡ prefix ++ ([ 0 ] ++ ([ 1 ] ++ (enc_varint kind ++ ([ 0 ] ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target)))))) =
+        append_assoc ((((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind) ++ [ 0 ] ++ [ 0 ]) [ 0 ] (enc_nat_list target)
+        ∙ append_assoc (((prefix ++ [ 0 ]) ++ [ 1 ]) ++ enc_varint kind ++ [ 0 ]) [ 0 ] ([ 0 ] ++ enc_nat_list target)
+        ∙ append_assoc ((prefix ++ [ 0 ]) ++ [ 1 ] ++ enc_varint kind) [ 0 ] ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))
+        ∙ append_assoc ((prefix ++ [ 0 ]) ++ [ 1 ]) (enc_varint kind) ([ 0 ] ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target)))
+        ∙ append_assoc (prefix ++ [ 0 ]) [ 1 ] (enc_varint kind ++ ([ 0 ] ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))
+        ∙ append_assoc prefix [ 0 ] ([ 1 ] ++ (enc_varint kind ++ ([ 0 ] ++ ([ 0 ] ++ ([ 0 ] ++ enc_nat_list target))))) in
+    flat ∙ sym (ap (λ z. prefix ++ z) tail_eq)
+
+has-map-iff : {A B : Type 0} (f : A → B) → ((x y : A) → f x ≡ f y → x ≡ y) →
+    (xs : List A) (x : A) → Has (f x) (map f xs) ↔ Has x xs
+has-map-iff _ _ [] _ = (λ h. absurd h, λ h. absurd h)
+has-map-iff f inj (y ∷ ys) x =
+    let ih = has-map-iff f inj ys x in
+    (λ h. elim h [ | inl eq ↦ inl (inj x y eq) | inr tl ↦ inr (ih.0 tl) ],
+     λ h. elim h [ | inl eq ↦ inl (ap f eq) | inr tl ↦ inr (ih.1 tl) ])
+
+pub has_enc_site-iff : (ss : List Site) (s : Site) → Has (enc_site s) (map enc_site ss) ↔ Has s ss
+has_enc_site-iff = has-map-iff enc_site enc_site-inj
+
+pub has_enc_use-iff : (us : List Use) (u : Use) → Has (enc_use u) (map enc_use us) ↔ Has u us
+has_enc_use-iff = has-map-iff enc_use enc_use-inj
+
+pub has_key_enc_site-eq : (ss : List Site) (s : Site) → has_key (map enc_site ss) (enc_site s) ≡ has_site ss s
+has_key_enc_site-eq ss s =
+    elim (has_site ss s) as (λ b. has_site ss s ≡ b → has_key (map enc_site ss) (enc_site s) ≡ b) [
+        | true ↦ λ eb. (has_key-iff (map enc_site ss) (enc_site s)).1 ((has_enc_site-iff ss s).1 ((has_site-iff ss s).0 eb))
+        | false ↦ λ eb.
+            elim (has_key (map enc_site ss) (enc_site s)) as (λ b2. has_key (map enc_site ss) (enc_site s) ≡ b2 → b2 ≡ false) [
+                | false ↦ λ _. refl
+                | true ↦ λ eb2. absurd (true≢false (sym ((has_site-iff ss s).1 ((has_enc_site-iff ss s).0 ((has_key-iff (map enc_site ss) (enc_site s)).0 eb2))) ∙ eb))
+            ] refl
+    ] refl
+
+pub has_key_enc_use-eq : (us : List Use) (u : Use) → has_key (map enc_use us) (enc_use u) ≡ has_use us u
+has_key_enc_use-eq us u =
+    elim (has_use us u) as (λ b. has_use us u ≡ b → has_key (map enc_use us) (enc_use u) ≡ b) [
+        | true ↦ λ eb. (has_key-iff (map enc_use us) (enc_use u)).1 ((has_enc_use-iff us u).1 ((has_use-iff us u).0 eb))
+        | false ↦ λ eb.
+            elim (has_key (map enc_use us) (enc_use u)) as (λ b2. has_key (map enc_use us) (enc_use u) ≡ b2 → b2 ≡ false) [
+                | false ↦ λ _. refl
+                | true ↦ λ eb2. absurd (true≢false (sym ((has_use-iff us u).1 ((has_enc_use-iff us u).0 ((has_key-iff (map enc_use us) (enc_use u)).0 eb2))) ∙ eb))
+            ] refl
+    ] refl
+
+pub within_encoded_region-eq : (reg : Region) (u : Use) →
+    (has_key (map enc_site reg.sites) (enc_site u.site) || has_key (map enc_use reg.occurrences) (enc_use u))
+    ≡ within_region_bool reg u
+unfolding within_region_bool
+within_encoded_region-eq reg u =
+    ap (λ b. b || has_key (map enc_use reg.occurrences) (enc_use u)) (has_key_enc_site-eq reg.sites u.site)
+    ∙ ap (λ b. has_site reg.sites u.site || b) (has_key_enc_use-eq reg.occurrences u)
+
+pub within_encoded_region-iff : (reg : Region) (u : Use) →
+    (Has (enc_site u.site) (map enc_site reg.sites) ⊎ Has (enc_use u) (map enc_use reg.occurrences))
+    ↔ Within reg u
+within_encoded_region-iff reg u =
+    (λ h. elim h [
+        | inl hs ↦ inl ((has_enc_site-iff reg.sites u.site).0 hs)
+        | inr hu ↦ inr ((has_enc_use-iff reg.occurrences u).0 hu)
+     ],
+     λ h. elim h [
+        | inl hs ↦ inl ((has_enc_site-iff reg.sites u.site).1 hs)
+        | inr hu ↦ inr ((has_enc_use-iff reg.occurrences u).1 hu)
+     ])
+
+pub within_encoded_member-eq : (reg : Region) (tag param : Key) (m : MemberData) →
+    dec_member tag ≡ some m →
+    (has_key (map enc_site reg.sites) (enc_site (site_of_member m))
+     || has_key (map enc_use reg.occurrences) (enc_use (record { member = tag; site = site_of_member m; values = param })))
+    ≡ within_region_bool reg (make_use tag param)
+within_encoded_member-eq reg tag param m hm =
+    let u_eq : record { member = tag; site = site_of_member m; values = param } ≡ make_use tag param =
+        use_of_member-eq-make_use tag param m hm in
+    let s_eq : site_of_member m ≡ (make_use tag param).site =
+        ap (λ u. u.site) u_eq in
+    ap (λ s. has_key (map enc_site reg.sites) (enc_site s)
+           || has_key (map enc_use reg.occurrences) (enc_use (record { member = tag; site = site_of_member m; values = param }))) s_eq
+    ∙ ap (λ u. has_key (map enc_site reg.sites) (enc_site (make_use tag param).site)
+           || has_key (map enc_use reg.occurrences) (enc_use u)) u_eq
+    ∙ within_encoded_region-eq reg (make_use tag param)
+
+pub bool-eq-of-iff : (a b : Bool) → ((a ≡ true) ↔ (b ≡ true)) → a ≡ b
+bool-eq-of-iff true true _ = refl
+bool-eq-of-iff true false h = sym (h.0 refl)
+bool-eq-of-iff false true h = h.1 refl
+bool-eq-of-iff false false _ = refl
+
+pub bool-eq-has_key : (b : Bool) (xs : List Key) (k : Key) →
+    ((b ≡ true) ↔ Has k xs) → b ≡ has_key xs k
+bool-eq-has_key b xs k h =
+    bool-eq-of-iff b (has_key xs k)
+        ((λ bt. (has_key-iff xs k).1 (h.0 bt)),
+         (λ hk. h.1 ((has_key-iff xs k).0 hk)))

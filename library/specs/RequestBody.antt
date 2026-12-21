@@ -1,0 +1,144 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.Interface use Region
+from Rattle.cell.specs.Provider use
+    EnvData, QueryData, empty_region,
+    dec_bytes, dec_env, dec_region_step, dec_query
+
+pub dec_query-fail-bytes : (tag mode : ℕ) (rest : Key) →
+    tag ≡ 0x51 →
+    dec_bytes rest ≡ none →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-fail-bytes _ _ _ et db = grind only (et, db)
+
+pub dec_query-fail-env : (tag mode : ℕ) (rest eb tail : Key) →
+    tag ≡ 0x51 →
+    dec_bytes rest ≡ some (eb, tail) →
+    dec_env eb ≡ none →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-fail-env _ _ _ _ _ et db de = grind only (et, db, de)
+
+pub dec_query-full-fail-tail : (tag mode : ℕ) (rest eb : Key) (b : ℕ) (tl : Key) →
+    tag ≡ 0x51 →
+    mode ≡ 1 →
+    dec_bytes rest ≡ some (eb, b ∷ tl) →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-full-fail-tail tag mode rest eb b tl et m1 db =
+    elim (dec_env eb) as (λ oe. dec_env eb ≡ oe → dec_query (tag ∷ mode ∷ rest) ≡ none) [
+      | none ↦ λ de. grind only (et, db, de)
+      | some _ ↦ λ de. grind only (et, m1, db, de)
+    ] refl
+
+pub dec_query-full-ok : (tag mode : ℕ) (rest eb : Key) (env : EnvData) →
+    tag ≡ 0x51 →
+    mode ≡ 1 →
+    dec_bytes rest ≡ some (eb, []) →
+    dec_env eb ≡ some env →
+    dec_query (tag ∷ mode ∷ rest) ≡ some (record {
+        env_bytes = eb;
+        env = env;
+        full = true;
+        universal = true;
+        scope = empty_region;
+        window = empty_region;
+    })
+unfolding dec_query
+dec_query-full-ok _ _ _ _ _ et m1 db de = grind only (et, m1, db, de)
+
+pub dec_query-scoped-fail-eof : (tag mode : ℕ) (rest eb : Key) →
+    tag ≡ 0x51 →
+    mode ≡ 2 →
+    dec_bytes rest ≡ some (eb, []) →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-scoped-fail-eof tag mode rest eb et m2 db =
+    elim (dec_env eb) as (λ oe. dec_env eb ≡ oe → dec_query (tag ∷ mode ∷ rest) ≡ none) [
+      | none ↦ λ de. grind only (et, db, de)
+      | some _ ↦ λ de. grind only (et, m2, db, de)
+    ] refl
+
+pub dec_query-scoped-fail-fb : (tag mode fb : ℕ) (rest eb after_fb : Key) →
+    tag ≡ 0x51 →
+    mode ≡ 2 →
+    2 ≤ fb →
+    dec_bytes rest ≡ some (eb, fb ∷ after_fb) →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-scoped-fail-fb tag mode fb rest eb after_fb et m2 ge2 db =
+    elim (dec_env eb) as (λ oe. dec_env eb ≡ oe → dec_query (tag ∷ mode ∷ rest) ≡ none) [
+      | none ↦ λ de. grind only (et, db, de)
+      | some _ ↦ λ de. grind only (et, m2, ge2, db, de)
+    ] refl
+
+pub dec_query-scoped-fail-scope : (tag mode fb : ℕ) (rest eb after_fb : Key) →
+    tag ≡ 0x51 →
+    mode ≡ 2 →
+    fb < 2 →
+    dec_bytes rest ≡ some (eb, fb ∷ after_fb) →
+    dec_region_step after_fb ≡ none →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-scoped-fail-scope tag mode fb rest eb after_fb et m2 lt2 db ds =
+    elim (dec_env eb) as (λ oe. dec_env eb ≡ oe → dec_query (tag ∷ mode ∷ rest) ≡ none) [
+      | none ↦ λ de. grind only (et, db, de)
+      | some _ ↦ λ de. grind only (et, m2, lt2, db, de, ds)
+    ] refl
+
+pub dec_query-scoped-fail-window : (tag mode fb : ℕ) (rest eb after_fb after_sc : Key) (sc : Region) →
+    tag ≡ 0x51 →
+    mode ≡ 2 →
+    fb < 2 →
+    dec_bytes rest ≡ some (eb, fb ∷ after_fb) →
+    dec_region_step after_fb ≡ some (sc, after_sc) →
+    dec_region_step after_sc ≡ none →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-scoped-fail-window tag mode fb rest eb after_fb after_sc sc et m2 lt2 db ds dw =
+    elim (dec_env eb) as (λ oe. dec_env eb ≡ oe → dec_query (tag ∷ mode ∷ rest) ≡ none) [
+      | none ↦ λ de. grind only (et, db, de)
+      | some _ ↦ λ de. grind only (et, m2, lt2, db, de, ds, dw)
+    ] refl
+
+pub dec_query-scoped-fail-tail : (tag mode fb b : ℕ) (rest eb after_fb after_sc tl : Key) (sc win : Region) →
+    tag ≡ 0x51 →
+    mode ≡ 2 →
+    fb < 2 →
+    dec_bytes rest ≡ some (eb, fb ∷ after_fb) →
+    dec_region_step after_fb ≡ some (sc, after_sc) →
+    dec_region_step after_sc ≡ some (win, b ∷ tl) →
+    dec_query (tag ∷ mode ∷ rest) ≡ none
+unfolding dec_query
+dec_query-scoped-fail-tail tag mode fb b rest eb after_fb after_sc tl sc win et m2 lt2 db ds dw =
+    elim (dec_env eb) as (λ oe. dec_env eb ≡ oe → dec_query (tag ∷ mode ∷ rest) ≡ none) [
+      | none ↦ λ de. grind only (et, db, de)
+      | some _ ↦ λ de. grind only (et, m2, lt2, db, de, ds, dw)
+    ] refl
+
+pub dec_query-scoped-ok : (tag mode fb : ℕ) (rest eb after_fb after_sc : Key)
+    (env : EnvData) (sc win : Region) →
+    tag ≡ 0x51 →
+    mode ≡ 2 →
+    fb < 2 →
+    dec_bytes rest ≡ some (eb, fb ∷ after_fb) →
+    dec_env eb ≡ some env →
+    dec_region_step after_fb ≡ some (sc, after_sc) →
+    dec_region_step after_sc ≡ some (win, []) →
+    dec_query (tag ∷ mode ∷ rest) ≡ some (record {
+        env_bytes = eb;
+        env = env;
+        full = eqb fb 1;
+        universal = false;
+        scope = sc;
+        window = win;
+    })
+unfolding dec_query
+dec_query-scoped-ok _ _ _ _ _ _ _ _ _ _ et m2 lt2 db de ds dw =
+    grind only (et, m2, lt2, db, de, ds, dw)

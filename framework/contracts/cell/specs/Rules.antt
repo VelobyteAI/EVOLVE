@@ -1,0 +1,133 @@
+from Rattle.cell.specs.Model use
+    Key, Library, Use, Fact, Seal, Claim, Law, TrueAt, Live, Same, Opportunity, Has, ◌⊎◌, Subset, [], ◌∷◌, inl, inr, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Model.Claim use fact, equivalent, executable
+from Rattle.cell.specs.Context use Frame, congruent, symmetric, transitive
+
+abbrev pub Family : Law → Key → Type 0
+Family p k = (e : Key) (u : Use) → u.member ≡ k → p.applies e u →
+    ((j : Claim) → Has j (p.premises e u) → TrueAt p.caller e j) →
+    TrueAt p.caller e (p.conclusion e u)
+
+abbrev pub Match : Law → Library → Key → Use → Type 0
+Match p l e u = Has u.member l × (p.applies e u × p.authorized e) ×
+    ((f : Fact) → Has (fact f) (p.premises e u) →
+      (f.consumer ≡ u) × (Has f (p.caller.given e) ⊎ Has f.producer.member l))
+
+pub data Derives (p : Law) (l : Library) (e : Key) : Claim → Type 0 where
+  given : {f : Fact} → Has f (p.caller.given e) → p.caller.held e f → Derives p l e (fact f)
+  apply : (u : Use) → Match p l e u →
+      ((j : Claim) → Has j (p.premises e u) → Derives p l e j) → Derives p l e (p.conclusion e u)
+  identity : {a : Use} → Has a.member l → Live p.caller e a → Derives p l e (equivalent a a)
+  flip : {a b : Use} → Derives p l e (equivalent a b) → Derives p l e (equivalent b a)
+  join : {a b c : Use} → Derives p l e (equivalent a b) → Derives p l e (equivalent b c) →
+      Derives p l e (equivalent a c)
+  plug : {a b x y : Use} → Has x.member l → Has y.member l → Frame p.caller e a b x y →
+      Derives p l e (equivalent a b) → Derives p l e (equivalent x y)
+
+abbrev pub Closed : Law → Library → Key → Use → Type 0
+Closed p l e u = Match p l e u ×
+    ((j : Claim) → Has j (p.premises e u) → Derives p l e j)
+
+abbrev pub Supports : Law → Library → Key → Key → Type 0
+Supports p l e goal = (j : Claim) × Derives p l e j × Opportunity p e j goal
+
+abbrev pub Nontrivial : Law → Key → Claim → Type 0
+Nontrivial p e (equivalent a b) = p.profile e a ≡ p.profile e b → ⊥
+Nontrivial p e _ = Unit
+
+pub record Gain (p : Law) (l : Library) (k : Key) : Type 0 where
+  pub context : Key
+  pub goal : Key
+  pub legal : p.authorized context
+  pub occurrence : Use
+  pub subject : occurrence.member ≡ k
+  pub available : Closed p (k ∷ l) context occurrence
+  pub distinct : Nontrivial p context (p.conclusion context occurrence)
+  pub useful : Opportunity p context (p.conclusion context occurrence) goal
+  pub before : Supports p l context goal → ⊥
+
+pub gained : (p : Law) (l : Library) (k : Key) (g : Gain p l k) →
+    Supports p (k ∷ l) g.context g.goal
+gained p l k g = (p.conclusion g.context g.occurrence,
+    apply g.occurrence g.available.0 g.available.1, g.useful)
+
+pub record Generalizes (p : Law) (l : Library) (k a b : Key) : Type 0 where
+  pub endpoints : Has a l × Has b l
+  pub unique : (c : Key) → p.maps k a c → c ≡ b
+  pub total : (e : Key) (x : Use) → x.member ≡ a → p.caller.domain e x →
+      ((p.caller.resolve x).member ≡ a) ×
+      ((p.choose k (p.caller.resolve x)).member ≡ b) ×
+      Same p.caller e x (p.caller.resolve x) ×
+      Same p.caller e (p.caller.resolve x) (p.choose k (p.caller.resolve x)) ×
+      Subset (p.caller.requested (p.choose k (p.caller.resolve x))) (p.caller.requested x)
+  pub executable_target : (e : Key) (x : Use) (s : Seal) → x.member ≡ a → p.applies e x →
+      p.conclusion e x ≡ executable s →
+      (t : Seal) × (t.choice ≡ p.choose k (p.caller.resolve x)) ×
+          (p.conclusion e (p.choose k (p.caller.resolve x)) ≡ executable t)
+  pub transfer : (n : Library) → Subset (k ∷ l) n → (e : Key) (x : Use) →
+      x.member ≡ a → Closed p n e x →
+      Closed p n e (p.caller.resolve x) × Closed p n e (p.choose k (p.caller.resolve x)) ×
+      ((u : Use) × (u.member ≡ k) × Closed p n e u ×
+       (p.conclusion e u ≡ equivalent (p.caller.resolve x) (p.choose k (p.caller.resolve x))))
+
+pub instance_equal : (p : Law) (l : Library) (k e a b : Key) (m : Generalizes p l k a b) (x : Use) →
+    x.member ≡ a → p.caller.domain e x → Same p.caller e x (p.choose k (p.caller.resolve x))
+instance_equal p l k e a b m x key d =
+    transitive p.caller e x _ _ (m.total e x key d).2 (m.total e x key d).3
+
+pub record Admission (p : Law) (l : Library) (k : Key) : Type 0 where
+  pub formed : p.well_formed k
+  pub fresh : Has k l → ⊥
+  pub closed : Subset (p.dependencies k) l
+  pub exact : (e : Key) (u : Use) (a : Seal) → u.member ≡ k → p.applies e u →
+      p.conclusion e u ≡ executable a → a.choice ≡ u
+  pub producer : (e : Key) (u : Use) (f : Fact) → u.member ≡ k → p.applies e u →
+      p.conclusion e u ≡ fact f →
+      (a : Seal) × (a.choice ≡ f.producer) × Has (executable a) (p.premises e u)
+  pub proof : Family p k
+  pub mapped : (a b : Key) → p.maps k a b → Generalizes p l k a b
+  pub gain : Gain p l k
+  pub approved : p.policy l k gain.occurrence gain.context gain.goal
+
+abbrev pub Valid : Law → Library → Type 0
+Valid p [] = Unit
+Valid p (k ∷ l) = Valid p l × Admission p l k
+
+pub checked : (p : Law) (l : Library) → Valid p l → (k : Key) → Has k l → Family p k
+checked p [] v k h = absurd h
+checked p (x ∷ l) v k (inl e) = subst (Family p) (sym e) v.1.proof
+checked p (x ∷ l) v k (inr h) = checked p l v.0 k h
+
+pub sound : (p : Law) (l : Library) (e : Key) → Valid p l →
+    (j : Claim) → Derives p l e j → TrueAt p.caller e j
+sound p l e v _ (given base h) = (h, inl base)
+sound p l e v _ (apply u m premises) =
+    checked p l v u.member m.0 e u refl m.1.0 (λ j h. sound p l e v j (premises j h))
+sound p l e v _ (identity _ live) = (refl, (λ _ _. (λ x. x, λ x. x)), live, live)
+sound p l e v _ (flip h) = symmetric p.caller e _ _ (sound p l e v _ h)
+sound p l e v _ (join h k) = transitive p.caller e _ _ _ (sound p l e v _ h) (sound p l e v _ k)
+sound p l e v _ (plug _ _ f h) = congruent p.caller e _ _ _ _ f (sound p l e v _ h)
+
+pub reuse : (p : Law) (l : Library) (e : Key) (u : Use) →
+    Valid p l → Closed p l e u → TrueAt p.caller e (p.conclusion e u)
+reuse p l e u v c = sound p l e v _ (apply u c.0 c.1)
+
+pub widen : (p : Law) (l n : Library) (e : Key) (u : Use) →
+    Subset l n → Match p l e u → Match p n e u
+widen p l n e u sub m = (sub u.member m.0, m.1, λ f h. ((m.2 f h).0, lift f (m.2 f h).1))
+  where
+    lift : (f : Fact) → (Has f (p.caller.given e) ⊎ Has f.producer.member l) →
+        (Has f (p.caller.given e) ⊎ Has f.producer.member n)
+    lift f (inl a) = inl a
+    lift f (inr b) = inr (sub f.producer.member b)
+
+pub preserve : (p : Law) (l next : Library) (e : Key) → Subset l next →
+    (j : Claim) → Derives p l e j → Derives p next e j
+preserve p l next e sub _ (given origin h) = given origin h
+preserve p l next e sub _ (apply u m needs) =
+    apply u (widen p l next e u sub m) (λ j h. preserve p l next e sub j (needs j h))
+preserve p l next e sub _ (identity {a} h live) = identity (sub a.member h) live
+preserve p l next e sub _ (flip h) = flip (preserve p l next e sub _ h)
+preserve p l next e sub _ (join h k) = join (preserve p l next e sub _ h) (preserve p l next e sub _ k)
+preserve p l next e sub _ (plug {x} {y} a b f h) =
+    plug (sub x.member a) (sub y.member b) f (preserve p l next e sub _ h)

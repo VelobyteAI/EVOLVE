@@ -1,0 +1,162 @@
+from RattleGenerated.Prelude use ThisTarget
+mod DispatchClaims ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.cell.crate.needs use
+    session-step_command-returns-clause-err_step-goal,
+    session-step_command-returns-clause-ok_step-goal
+from Rattle.cell.specs.FramingBody use decode_byte
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.SessionBody use
+    ERR_UNKNOWN_OP, SessionState, StepErr, StepOk, ValidState, err_unknown_op, state_of_fields
+from native.List use drop
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some, some-ne-none, some_inj
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+decode_byte-canonical : (xs : Key) (b : ℕ) (rest : Key) →
+    decode_byte xs ≡ some (b, rest) →
+    xs ≡ b ∷ rest
+unfolding decode_byte
+decode_byte-canonical [] _ _ h = absurd (some-ne-none _ (sym h))
+decode_byte-canonical (x ∷ xs) b rest h =
+    let eq = some_inj.0 h in
+    λ i. (eq i).0 ∷ (eq i).1
+
+step-handler-ok :
+    {R : Type 0} {res_main res_h ok_val : R}
+    {st_old st_new : SessionState} {rem_old rem_mid rem_new : Key} {op_read op_expected : ℕ}
+    {OutEq : Key → Type 0} →
+    res_main ≡ res_h →
+    rem_old ≡ op_read ∷ rem_mid →
+    op_read ≡ op_expected →
+    (res_h ≡ ok_val →
+        (frame : Key) ×
+        OutEq frame ×
+        StepOk st_old (op_expected ∷ rem_mid) st_new rem_new frame ×
+        ValidState st_new) →
+    res_main ≡ ok_val →
+    (frame : Key) ×
+    OutEq frame ×
+    StepOk st_old rem_old st_new rem_new frame ×
+    ValidState st_new
+step-handler-ok {rem_mid = rem_mid} {op_expected = op_expected} val_eq head_eq op_eq handler h =
+    let r = handler (sym val_eq ∙ h) in
+    let cmd_eq = sym (head_eq ∙ ap (λ o. o ∷ rem_mid) op_eq) in
+    (r.0, r.1, subst (λ cmd. StepOk _ cmd _ _ r.0) cmd_eq r.2, r.3)
+
+step-handler-err :
+    {R : Type 0} {res_main res_h : R} {err_val : ℕ → R}
+    {st_old : SessionState} {rem_old rem_mid : Key} {op_read op_expected code : ℕ}
+    {OutEq : Type 0} →
+    res_main ≡ res_h →
+    rem_old ≡ op_read ∷ rem_mid →
+    op_read ≡ op_expected →
+    ((c : ℕ) → res_h ≡ err_val c → OutEq × StepErr st_old (op_expected ∷ rem_mid) c) →
+    res_main ≡ err_val code →
+    OutEq × StepErr st_old rem_old code
+step-handler-err {rem_mid = rem_mid} {code = code} val_eq head_eq op_eq handler h =
+    let r = handler code (sym val_eq ∙ h) in
+    let cmd_eq = sym (head_eq ∙ ap (λ o. o ∷ rem_mid) op_eq) in
+    (r.0, subst (λ cmd. StepErr _ cmd code) cmd_eq r.1)
+
+pub session-step_command-returns-clause-ok_step {𝓁} :
+    session-step_command-returns-clause-ok_step-goal {𝓁}
+session-step_command-returns-clause-ok_step known h =
+    let op = known.in_ok-op.field-0 in
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+        known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let rem_old = drop known.args.pos.old known.args.input.now in
+    let rem_mid = drop known.borrow-read_byte.new known.args.input.now in
+    let dec_eq = (known.read_byte-op.ensures.decode_ok op).0 known.in_ok-op.is in
+    let head_eq : rem_old ≡ op ∷ rem_mid = decode_byte-canonical rem_old op rem_mid dec_eq in
+    elim known.if-op-eq1.branch [
+      | inl w1 ↦
+          step-handler-ok w1.value-is head_eq w1.if-op-eq1.is w1.handle_restore.ensures.ok_step h
+      | inr w1 ↦ elim w1.if-op-eq2.branch [
+          | inl w2 ↦
+              step-handler-ok (w1.value-is ∙ w2.value-is) head_eq w2.if-op-eq2.is w2.handle_admit.ensures.ok_step h
+          | inr w2 ↦ elim w2.if-op-eq3.branch [
+              | inl w3 ↦
+                  let r = w3.handle_freeze.ensures.ok_step
+                      (sym (w1.value-is ∙ w2.value-is ∙ w3.value-is) ∙ h) in
+                  let cmd_eq = sym (head_eq ∙ ap (λ o. o ∷ rem_mid) w3.if-op-eq3.is) in
+                  let rem_eq = ap (λ p. drop p known.args.input.now) (sym w3.end-pos) in
+                  let s1 = subst (λ cmd. StepOk st_old cmd st_new rem_mid r.0) cmd_eq (r.2 rem_mid) in
+                  let s2 = subst (λ rem. StepOk st_old rem_old st_new rem r.0) rem_eq s1 in
+                  (r.0, r.1, s2, r.3)
+              | inr w3 ↦ elim w3.if-op-eq4.branch [
+                  | inl w4 ↦
+                      step-handler-ok (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is)
+                          head_eq w4.if-op-eq4.is w4.handle_query.ensures.ok_step h
+                  | inr w4 ↦ elim w4.if-op-eq5.branch [
+                      | inl w5 ↦
+                          step-handler-ok (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is ∙ w5.value-is)
+                              head_eq w5.if-op-eq5.is w5.handle_select.ensures.ok_step h
+                      | inr w5 ↦ elim w5.if-op-eq6.branch [
+                          | inl w6 ↦
+                              step-handler-ok
+                                  (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is ∙ w5.value-is ∙ w6.value-is)
+                                  head_eq w6.if-op-eq6.is w6.handle_bind_exec.ensures.ok_step h
+                          | inr w6 ↦
+                              let err_eq = sym (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is ∙ w5.value-is ∙ w6.value-is) ∙ h in
+                              absurd (grind only err_eq)
+                        ]
+                    ]
+                ]
+            ]
+        ]
+    ]
+
+pub session-step_command-returns-clause-err_step {𝓁} :
+    session-step_command-returns-clause-err_step-goal {𝓁}
+session-step_command-returns-clause-err_step known code h =
+    let op = known.in_ok-op.field-0 in
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem_old = drop known.args.pos.old known.args.input.now in
+    let rem_mid = drop known.borrow-read_byte.new known.args.input.now in
+    let dec_eq = (known.read_byte-op.ensures.decode_ok op).0 known.in_ok-op.is in
+    let head_eq : rem_old ≡ op ∷ rem_mid = decode_byte-canonical rem_old op rem_mid dec_eq in
+    elim known.if-op-eq1.branch [
+      | inl w1 ↦
+          step-handler-err w1.value-is head_eq w1.if-op-eq1.is w1.handle_restore.ensures.err_step h
+      | inr w1 ↦ elim w1.if-op-eq2.branch [
+          | inl w2 ↦
+              step-handler-err (w1.value-is ∙ w2.value-is) head_eq w2.if-op-eq2.is w2.handle_admit.ensures.err_step h
+          | inr w2 ↦ elim w2.if-op-eq3.branch [
+              | inl w3 ↦
+                  let r = w3.handle_freeze.ensures.err_step code
+                      (sym (w1.value-is ∙ w2.value-is ∙ w3.value-is) ∙ h) in
+                  let cmd_eq = sym (head_eq ∙ ap (λ o. o ∷ rem_mid) w3.if-op-eq3.is) in
+                  (r.0, subst (λ cmd. StepErr st_old cmd code) cmd_eq (r.1 rem_mid))
+              | inr w3 ↦ elim w3.if-op-eq4.branch [
+                  | inl w4 ↦
+                      step-handler-err (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is)
+                          head_eq w4.if-op-eq4.is w4.handle_query.ensures.err_step h
+                  | inr w4 ↦ elim w4.if-op-eq5.branch [
+                      | inl w5 ↦
+                          step-handler-err (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is ∙ w5.value-is)
+                              head_eq w5.if-op-eq5.is w5.handle_select.ensures.err_step h
+                      | inr w5 ↦ elim w5.if-op-eq6.branch [
+                          | inl w6 ↦
+                              step-handler-err
+                                  (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is ∙ w5.value-is ∙ w6.value-is)
+                                  head_eq w6.if-op-eq6.is w6.handle_bind_exec.ensures.err_step h
+                          | inr w6 ↦
+                              let err_eq = sym (w1.value-is ∙ w2.value-is ∙ w3.value-is ∙ w4.value-is ∙ w5.value-is ∙ w6.value-is) ∙ h in
+                              let code_eq : ERR_UNKNOWN_OP ≡ code = grind only err_eq in
+                              let se = err_unknown_op st_old op rem_mid
+                                  w1.if-op-eq1.is w2.if-op-eq2.is w3.if-op-eq3.is
+                                  w4.if-op-eq4.is w5.if-op-eq5.is w6.if-op-eq6.is in
+                              (w6.end-out, subst (λ cmd. StepErr st_old cmd code) (sym head_eq)
+                                  (subst (λ c. StepErr st_old (op ∷ rem_mid) c) code_eq se))
+                        ]
+                    ]
+                ]
+            ]
+        ]
+    ]

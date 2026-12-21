@@ -1,0 +1,67 @@
+from Rattle.cell.specs.Model use
+    Key, Law, Claim, Library, Has, Subset, Bool, true, false, [], ◌∷◌, inl, inr, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Rules use Valid, Admission, Derives, Supports, Gain, gained, preserve
+from std.Option use Option, some, none
+
+pub record Offer (p : Law) : Type 0 where
+  pub base : Library
+  pub member : Key
+  pub receipt : Option (Admission p base member)
+
+abbrev pub Eligible : (p : Law) → Library → Offer p → Type 0
+Eligible p l d = (d.base ≡ l) × ((h : Admission p d.base d.member) × (d.receipt ≡ some h))
+
+abbrev pub Transition : (p : Law) → Library → Offer p → Library → Bool → Type 0
+Transition p l d after true = Eligible p l d × (after ≡ d.member ∷ l)
+Transition p l d after false = (after ≡ l) × (Eligible p l d → ⊥)
+
+pub accepted : (p : Law) (l : Library) (d : Offer p) (after : Library) →
+    Transition p l d after true → Admission p l d.member
+accepted p l d after t = subst (λ s. Admission p s d.member) t.0.0 t.0.1.0
+
+pub complies : (p : Law) (l : Library) (d : Offer p) (after : Library)
+    (t : Transition p l d after true) →
+    let g = (accepted p l d after t).gain in p.policy l d.member g.occurrence g.context g.goal
+complies p l d after t = (accepted p l d after t).approved
+
+pub preserves : (p : Law) (l : Library) (d : Offer p) (after : Library) (ok : Bool) →
+    Valid p l → Transition p l d after ok → Valid p after
+preserves p l d after true v t = subst (Valid p) (sym t.1) (v, accepted p l d after t)
+preserves p l d after false v t = subst (Valid p) (sym t.0) v
+
+pub retains : (p : Law) (l : Library) (d : Offer p) (after : Library) (ok : Bool) →
+    Transition p l d after ok → Subset l after
+retains p l d after true t k h = subst (Has k) (sym t.1) (inr h)
+retains p l d after false t k h = subst (Has k) (sym t.0) h
+
+pub strictly_more : (p : Law) (l : Library) (d : Offer p) (after : Library) →
+    Transition p l d after true →
+    (e goal : Key) × p.authorized e × Supports p after e goal × (Supports p l e goal → ⊥)
+strictly_more p l d after t =
+    (g.context, g.goal, g.legal, subst (λ s. Supports p s g.context g.goal) (sym t.1) (gained p l d.member g), g.before)
+  where
+    g : Gain p l d.member
+    g = (accepted p l d after t).gain
+
+pub stale : (p : Law) (l : Library) (d rival : Offer p) (after : Library) →
+    Transition p l d after true → rival.base ≡ l → Eligible p after rival → ⊥
+stale p l d rival after t old eligible =
+    (accepted p l d after t).fresh (subst (Has d.member) old
+        (subst (Has d.member) (sym eligible.0) (subst (Has d.member) (sym t.1) (inl refl))))
+
+pub data History (p : Law) (l : Library) : Library → Type 0 where
+  begin : History p l l
+  step : {m n : Library} {d : Offer p} {b : Bool} →
+      History p l m → Transition p m d n b → History p l n
+
+pub invariant : (p : Law) (l n : Library) → Valid p l → History p l n → Valid p n × Subset l n
+invariant p l _ v begin = (v, λ _ h. h)
+invariant p l n v (step {m} {d} {b} history t) =
+    extend (invariant p l m v history)
+  where
+    extend : Valid p m × Subset l m → Valid p n × Subset l n
+    extend x = (preserves p m d n b x.0 t, λ k h. retains p m d n b t k (x.1 k h))
+
+pub meaning_survives : (p : Law) (l n : Library) (e : Key) →
+    Valid p l → History p l n → (j : Claim) → Derives p l e j → Derives p n e j
+meaning_survives p l n e v history = preserve p l n e (invariant p l n v history).1

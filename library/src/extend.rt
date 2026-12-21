@@ -1,0 +1,51 @@
+use std::vec::Vec;
+use crate::membership::{eq_key_list, has_member};
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+
+pub fn copy_bytes(src: &[u8]) -> Vec<u8>
+    spec {
+        λ run. total (λ _ _. IsWithin allocations) (λ _ _. ⊤) run
+            (λ _ src result. result ≡ src.now)
+    }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        out.push(src[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn extend_snapshot(
+    old: Vec<Vec<u8>>,
+    base: &[Vec<u8>],
+    member: Vec<u8>,
+) -> (Vec<Vec<u8>>, bool)
+    spec {
+        λ run. total (λ _ _ _ _. IsWithin allocations) (λ _ _ _ _. ⊤) run
+            (λ _ old base member result.
+                ((result.1 ≡ true) ↔ ((base.now ≡ old) × (specs.Has member old → ⊥)))
+                × (result.1 ≡ true → result.0 ≡ member ∷ old)
+                × (result.1 ≡ false → result.0 ≡ old))
+    }
+{
+    if !eq_key_list(base, old.as_slice()) {
+        return (old, false);
+    }
+    if has_member(old.as_slice(), member.as_slice()) {
+        return (old, false);
+    }
+    let mut next_members = Vec::new();
+    next_members.push(member);
+    let mut i = 0;
+    while i < old.len() {
+        next_members.push(copy_bytes(old[i].as_slice()));
+        i += 1;
+    }
+    (next_members, true)
+}

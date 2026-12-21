@@ -1,0 +1,242 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌, ◌^◌
+from native.List use length, take, drop, length-drop, take-append-drop
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Fact, Octets
+from Rattle.cell.specs.Unsigned use U64_LIMIT
+from Rattle.cell.specs.Restore use decode_bytes as restore_decode_bytes
+from Rattle.cell.specs.CodecBridge use dec_bytes-eq, decode_bytes-to-dec_bytes
+from Rattle.cell.specs.Provider use
+    MemberData, RawSeal, dec_bytes as provider_dec_bytes, dec_varint_exact, dec_member,
+    make_use, dec_fact_step, dec_seal_step, octets-append-right
+
+pub octets-drop : (xs : Key) (pos : ℕ) → Octets xs → Octets (drop pos xs)
+octets-drop xs pos ok =
+    octets-append-right (take pos xs) (drop pos xs)
+        (subst Octets (sym (take-append-drop pos xs)) ok)
+
+pub bridge-dec_bytes-none : (xs : Key) (pos : ℕ) →
+    Octets xs → length xs < U64_LIMIT →
+    restore_decode_bytes (drop pos xs) ≡ none →
+    provider_dec_bytes (drop pos xs) ≡ none
+bridge-dec_bytes-none xs pos ok len_lt h =
+    let eq = dec_bytes-eq (drop pos xs) (octets-drop xs pos ok)
+        (omega only (len_lt, length-drop pos xs)) in
+    eq ∙ h
+
+pub bridge-dec_bytes-some : (xs : Key) (pos0 pos1 : ℕ) (bs : Key) →
+    Octets xs →
+    restore_decode_bytes (drop pos0 xs) ≡ some (bs, drop pos1 xs) →
+    provider_dec_bytes (drop pos0 xs) ≡ some (bs, drop pos1 xs)
+bridge-dec_bytes-some xs pos0 pos1 bs ok h =
+    decode_bytes-to-dec_bytes (drop pos0 xs) bs (drop pos1 xs) (octets-drop xs pos0 ok) h
+
+pub dec_fact_step-fail1 : (xs : Key) →
+    provider_dec_bytes xs ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail1 _ d1 = grind only d1
+
+pub dec_fact_step-fail2 : (xs k1 r1 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail2 _ _ _ d1 d2 = grind only (d1, d2)
+
+pub dec_fact_step-fail3 : (xs k1 k2 r1 r2 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail3 _ _ _ _ _ d1 d2 d3 = grind only (d1, d2, d3)
+
+pub dec_fact_step-fail4 : (xs k1 k2 k3 r1 r2 r3 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail4 _ _ _ _ _ _ _ d1 d2 d3 d4 = grind only (d1, d2, d3, d4)
+
+pub dec_fact_step-fail5 : (xs k1 k2 k3 k4 r1 r2 r3 r4 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail5 _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 = grind only (d1, d2, d3, d4, d5)
+
+pub dec_fact_step-fail6 : (xs k1 k2 k3 k4 k5 r1 r2 r3 r4 r5 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail6 _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 = grind only (d1, d2, d3, d4, d5, d6)
+
+pub dec_fact_step-fail7 : (xs k1 k2 k3 k4 k5 k6 r1 r2 r3 r4 r5 r6 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail7 _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 = grind only (d1, d2, d3, d4, d5, d6, d7)
+
+pub dec_fact_step-fail8 : (xs k1 k2 k3 k4 k5 k6 k7 r1 r2 r3 r4 r5 r6 r7 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ some (k7, r7) →
+    provider_dec_bytes r7 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-fail8 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 d8 = grind only (d1, d2, d3, d4, d5, d6, d7, d8)
+
+pub dec_fact_step-pm-none : (xs k1 k2 k3 k4 k5 k6 k7 k8 r1 r2 r3 r4 r5 r6 r7 r8 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ some (k7, r7) →
+    provider_dec_bytes r7 ≡ some (k8, r8) →
+    dec_member k1 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-pm-none _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 d8 pm_n =
+    grind only (d1, d2, d3, d4, d5, d6, d7, d8, pm_n)
+
+pub dec_fact_step-pp-none : (xs k1 k2 k3 k4 k5 k6 k7 k8 r1 r2 r3 r4 r5 r6 r7 r8 : Key)
+    (m1 : MemberData) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ some (k7, r7) →
+    provider_dec_bytes r7 ≡ some (k8, r8) →
+    dec_member k1 ≡ some m1 →
+    dec_varint_exact k2 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-pp-none _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 d8 pm_s pp_n =
+    grind only (d1, d2, d3, d4, d5, d6, d7, d8, pm_s, pp_n)
+
+pub dec_fact_step-cm-none : (xs k1 k2 k3 k4 k5 k6 k7 k8 r1 r2 r3 r4 r5 r6 r7 r8 : Key)
+    (m1 : MemberData) (v2 : ℕ) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ some (k7, r7) →
+    provider_dec_bytes r7 ≡ some (k8, r8) →
+    dec_member k1 ≡ some m1 →
+    dec_varint_exact k2 ≡ some v2 →
+    dec_member k4 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-cm-none _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 d8 pm_s pp_s cm_n =
+    grind only (d1, d2, d3, d4, d5, d6, d7, d8, pm_s, pp_s, cm_n)
+
+pub dec_fact_step-cp-none : (xs k1 k2 k3 k4 k5 k6 k7 k8 r1 r2 r3 r4 r5 r6 r7 r8 : Key)
+    (m1 m4 : MemberData) (v2 : ℕ) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ some (k7, r7) →
+    provider_dec_bytes r7 ≡ some (k8, r8) →
+    dec_member k1 ≡ some m1 →
+    dec_varint_exact k2 ≡ some v2 →
+    dec_member k4 ≡ some m4 →
+    dec_varint_exact k5 ≡ none →
+    dec_fact_step xs ≡ none
+unfolding dec_fact_step
+dec_fact_step-cp-none _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 d8 pm_s pp_s cm_s cp_n =
+    grind only (d1, d2, d3, d4, d5, d6, d7, d8, pm_s, pp_s, cm_s, cp_n)
+
+pub dec_fact_step-ok : (xs k1 k2 k3 k4 k5 k6 k7 k8 r1 r2 r3 r4 r5 r6 r7 r8 : Key)
+    (m1 m4 : MemberData) (v2 v5 : ℕ) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    provider_dec_bytes r2 ≡ some (k3, r3) →
+    provider_dec_bytes r3 ≡ some (k4, r4) →
+    provider_dec_bytes r4 ≡ some (k5, r5) →
+    provider_dec_bytes r5 ≡ some (k6, r6) →
+    provider_dec_bytes r6 ≡ some (k7, r7) →
+    provider_dec_bytes r7 ≡ some (k8, r8) →
+    dec_member k1 ≡ some m1 →
+    dec_varint_exact k2 ≡ some v2 →
+    dec_member k4 ≡ some m4 →
+    dec_varint_exact k5 ≡ some v5 →
+    dec_fact_step xs ≡ some (record {
+        producer = make_use k1 k2;
+        output = k3;
+        consumer = make_use k4 k5;
+        input = k6;
+        statement = k7;
+        generation = k8;
+    }, r8)
+unfolding dec_fact_step
+dec_fact_step-ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ d1 d2 d3 d4 d5 d6 d7 d8 pm_s pp_s cm_s cp_s =
+    grind only (d1, d2, d3, d4, d5, d6, d7, d8, pm_s, pp_s, cm_s, cp_s)
+
+pub dec_seal_step-fail1 : (xs : Key) →
+    provider_dec_bytes xs ≡ none →
+    dec_seal_step xs ≡ none
+unfolding dec_seal_step
+dec_seal_step-fail1 _ d1 = grind only d1
+
+pub dec_seal_step-fail2 : (xs k1 r1 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ none →
+    dec_seal_step xs ≡ none
+unfolding dec_seal_step
+dec_seal_step-fail2 _ _ _ d1 d2 = grind only (d1, d2)
+
+pub dec_seal_step-member-none : (xs k1 k2 r1 r2 : Key) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    dec_member k1 ≡ none →
+    dec_seal_step xs ≡ none
+unfolding dec_seal_step
+dec_seal_step-member-none _ _ _ _ _ d1 d2 mn = grind only (d1, d2, mn)
+
+pub dec_seal_step-param-none : (xs k1 k2 r1 r2 : Key) (m1 : MemberData) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    dec_member k1 ≡ some m1 →
+    dec_varint_exact k2 ≡ none →
+    dec_seal_step xs ≡ none
+unfolding dec_seal_step
+dec_seal_step-param-none _ _ _ _ _ _ d1 d2 ms pn = grind only (d1, d2, ms, pn)
+
+pub dec_seal_step-ok : (xs k1 k2 r1 r2 : Key) (m1 : MemberData) (v2 : ℕ) →
+    provider_dec_bytes xs ≡ some (k1, r1) →
+    provider_dec_bytes r1 ≡ some (k2, r2) →
+    dec_member k1 ≡ some m1 →
+    dec_varint_exact k2 ≡ some v2 →
+    dec_seal_step xs ≡ some (record { member = k1; param = k2 }, r2)
+unfolding dec_seal_step
+dec_seal_step-ok _ _ _ _ _ _ _ d1 d2 ms ps = grind only (d1, d2, ms, ps)

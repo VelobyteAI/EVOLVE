@@ -1,0 +1,259 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Anchors ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌≤◌, ◌<◌
+from Rattle.cell.crate.needs use
+    anchors-encode_nat_list-loop-i-init-goal,
+    anchors-encode_nat_list-loop-i-preserved-goal,
+    anchors-encode_nat_list-returns-goal,
+    anchors-encode_member_site_into-returns-goal,
+    anchors-encode_member_use-returns-goal,
+    anchors-within_member-returns-then-has_member-clause-match_bool-goal,
+    anchors-within_member-returns-then-has_member-clause-within_region-goal,
+    anchors-within_member-returns-then-has_member-clause-within_region_prop-goal,
+    anchors-within_member-returns-clause-match_bool-goal,
+    anchors-within_member-returns-clause-within_region-goal,
+    anchors-within_member-returns-clause-within_region_prop-goal
+from Rattle.cell.specs.Anchors use
+    site_of_fields, use_of_fields,
+    enc_nat_items-snoc, enc_site_fields-append-cond, enc_site_fields-append-other,
+    within_encoded_region-eq, bool-eq-has_key
+from Rattle.cell.specs.CodecBridge use encode_varint-eq
+from Rattle.cell.specs.Interface use Region, Within
+from Rattle.cell.specs.Model use Has, Key, Site, Use
+from Rattle.cell.specs.Provider use
+    enc_varint, enc_nat_items, enc_nat_list, enc_site, enc_use,
+    has_key, within_region_bool, within_region_bool-iff
+from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint, u64_limit_pow
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use length, take, take-length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, map
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+u8-lt-u64 : (n : ℕ) → n < 2 ^ 8 → n < U64_LIMIT
+u8-lt-u64 n h =
+    let le64 : 2 ^ 8 ≤ U64_LIMIT = subst (λ u. 2 ^ 8 ≤ u) (sym u64_limit_pow) (two-pow-le-two-pow 8 64 omega) in
+    omega only (h, le64)
+
+pub anchors-encode_nat_list-loop-i-init {𝓁} : anchors-encode_nat_list-loop-i-init-goal {𝓁}
+anchors-encode_nat_list-loop-i-init known =
+    let len_u64 : length known.args.bs.now < U64_LIMIT =
+        omega only (known.len.ensures.value, known.len.range, known.target-width, u64_limit-ge-addr) in
+    let enc : known.borrow-encode_varint.new ≡ known.args.out.old ++ enc_varint (length known.args.bs.now) =
+        known.encode_varint.ensures.exact
+        ∙ ap (λ n. known.args.out.old ++ encode_varint n) known.len.ensures.value
+        ∙ ap (λ v. known.args.out.old ++ v) (encode_varint-eq (length known.args.bs.now) len_u64) in
+    let base = known.args.out.old ++ enc_varint (length known.args.bs.now) in
+    let base_eq : base ++ enc_nat_items (take 0 known.args.bs.now) ≡ base =
+        append-nil base in
+    (omega, enc ∙ sym base_eq)
+
+pub anchors-encode_nat_list-loop-i-preserved {𝓁} : anchors-encode_nat_list-loop-i-preserved-goal {𝓁}
+anchors-encode_nat_list-loop-i-preserved known =
+    let elem_u64 : known.element-bs.value < U64_LIMIT = u8-lt-u64 known.element-bs.value known.ranges-bs.value in
+    let enc_elem : known.borrow-encode_varint-2.new ≡ known.loop-i.out ++ enc_varint known.element-bs.value =
+        known.encode_varint-2.ensures.exact
+        ∙ ap (λ v. known.loop-i.out ++ v) (encode_varint-eq known.element-bs.value elem_u64) in
+    let step-take : take known.i.result known.args.bs.now
+        ≡ take known.loop-i.i known.args.bs.now ++ (known.element-bs.value ∷ []) =
+        ap (λ k. take k known.args.bs.now) known.i.is
+        ∙ take_next known.args.bs.now known.loop-i.i known.element-bs.is in
+    let step-items : enc_nat_items (take known.i.result known.args.bs.now)
+        ≡ enc_nat_items (take known.loop-i.i known.args.bs.now) ++ enc_varint known.element-bs.value =
+        ap enc_nat_items step-take
+        ∙ enc_nat_items-snoc (take known.loop-i.i known.args.bs.now) known.element-bs.value in
+    let base = known.args.out.old ++ enc_varint (length known.args.bs.now) in
+    let step_rhs : known.loop-i.out ++ enc_varint known.element-bs.value
+        ≡ base ++ enc_nat_items (take known.i.result known.args.bs.now) =
+        ap (λ t. t ++ enc_varint known.element-bs.value) known.loop-i.invariant.1
+        ∙ append_assoc base (enc_nat_items (take known.loop-i.i known.args.bs.now)) (enc_varint known.element-bs.value)
+        ∙ sym (ap (λ t. base ++ t) step-items) in
+    (omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is),
+     enc_elem ∙ step_rhs)
+
+pub anchors-encode_nat_list-returns {𝓁} : anchors-encode_nat_list-returns-goal {𝓁}
+unfolding enc_nat_list
+anchors-encode_nat_list-returns known =
+    let done : known.loop-i.i ≡ length known.args.bs.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len-2.ensures.value) in
+    let base = known.args.out.old ++ enc_varint (length known.args.bs.now) in
+    known.end-out
+    ∙ known.loop-i.invariant.1
+    ∙ ap (λ k. base ++ enc_nat_items (take k known.args.bs.now)) done
+    ∙ ap (λ t. base ++ enc_nat_items t) (take-length known.args.bs.now)
+    ∙ append_assoc known.args.out.old (enc_varint (length known.args.bs.now)) (enc_nat_items known.args.bs.now)
+
+pub anchors-encode_member_site_into-returns {𝓁} : anchors-encode_member_site_into-returns-goal {𝓁}
+anchors-encode_member_site_into-returns known =
+    let k_u64 : known.args.m.now.kind < U64_LIMIT = u8-lt-u64 known.args.m.now.kind known.ranges.m-kind in
+    let p1 : known.borrow-push.new ≡ known.args.out.old ++ (0 ∷ []) = known.push.ensures.value in
+    let p2 : known.borrow-push-2.new ≡ (known.args.out.old ++ (0 ∷ [])) ++ (1 ∷ []) =
+        known.push-2.ensures.value ∙ ap (λ t. t ++ (1 ∷ [])) p1 in
+    let ev : known.borrow-encode_varint.new
+        ≡ ((known.args.out.old ++ (0 ∷ [])) ++ (1 ∷ [])) ++ enc_varint known.args.m.now.kind =
+        known.encode_varint.ensures.exact
+        ∙ ap (λ t. t ++ encode_varint known.args.m.now.kind) p2
+        ∙ ap (λ v. ((known.args.out.old ++ (0 ∷ [])) ++ (1 ∷ [])) ++ v)
+            (encode_varint-eq known.args.m.now.kind k_u64) in
+    let prefix = ((known.args.out.old ++ (0 ∷ [])) ++ (1 ∷ [])) ++ enc_varint known.args.m.now.kind in
+    let tail_eq : known.args.out.new ≡ known.args.out.old ++ enc_site (site_of_fields known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port) =
+        elim known.if-kind-eq2.branch [
+          | inl way ↦
+              let s_if : known.if-kind-eq2.out ≡ (prefix ++ (1 ∷ [])) ++ enc_nat_list known.args.m.now.input_port =
+                  way.out-is
+                  ∙ way.encode_nat_list.ensures.value
+                  ∙ ap (λ t. t ++ enc_nat_list way.as_slice.result.now)
+                      (way.push-then-kind-eq2.ensures.value ∙ ap (λ x. x ++ (1 ∷ [])) ev)
+                  ∙ ap (λ bs. (prefix ++ (1 ∷ [])) ++ enc_nat_list bs) way.as_slice.ensures.value in
+              let s_3 : known.borrow-push-3.new ≡ ((prefix ++ (1 ∷ [])) ++ enc_nat_list known.args.m.now.input_port) ++ (0 ∷ []) =
+                  known.push-3.ensures.value ∙ ap (λ t. t ++ (0 ∷ [])) s_if in
+              let s_4 : known.borrow-push-4.new ≡ (((prefix ++ (1 ∷ [])) ++ enc_nat_list known.args.m.now.input_port) ++ (0 ∷ [])) ++ (0 ∷ []) =
+                  known.push-4.ensures.value ∙ ap (λ t. t ++ (0 ∷ [])) s_3 in
+              let s_end : known.args.out.new
+                  ≡ ((((prefix ++ (1 ∷ [])) ++ enc_nat_list known.args.m.now.input_port) ++ (0 ∷ [])) ++ (0 ∷ [])) ++ enc_nat_list known.args.m.now.target =
+                  known.encode_nat_list-2.ensures.value
+                  ∙ ap (λ t. t ++ enc_nat_list known.as_slice-2.result.now) s_4
+                  ∙ ap (λ bs. ((((prefix ++ (1 ∷ [])) ++ enc_nat_list known.args.m.now.input_port) ++ (0 ∷ [])) ++ (0 ∷ [])) ++ enc_nat_list bs)
+                      known.as_slice-2.ensures.value in
+              s_end ∙ enc_site_fields-append-cond known.args.out.old known.args.m.now.kind
+                  known.args.m.now.target known.args.m.now.input_port way.if-kind-eq2.is
+          | inr way ↦
+              let s_if : known.if-kind-eq2.out ≡ prefix ++ (0 ∷ []) =
+                  way.out-is
+                  ∙ way.push-else-kind-eq2.ensures.value
+                  ∙ ap (λ x. x ++ (0 ∷ [])) ev in
+              let s_3 : known.borrow-push-3.new ≡ (prefix ++ (0 ∷ [])) ++ (0 ∷ []) =
+                  known.push-3.ensures.value ∙ ap (λ t. t ++ (0 ∷ [])) s_if in
+              let s_4 : known.borrow-push-4.new ≡ ((prefix ++ (0 ∷ [])) ++ (0 ∷ [])) ++ (0 ∷ []) =
+                  known.push-4.ensures.value ∙ ap (λ t. t ++ (0 ∷ [])) s_3 in
+              let s_end : known.args.out.new
+                  ≡ (((prefix ++ (0 ∷ [])) ++ (0 ∷ [])) ++ (0 ∷ [])) ++ enc_nat_list known.args.m.now.target =
+                  known.encode_nat_list-2.ensures.value
+                  ∙ ap (λ t. t ++ enc_nat_list known.as_slice-2.result.now) s_4
+                  ∙ ap (λ bs. (((prefix ++ (0 ∷ [])) ++ (0 ∷ [])) ++ (0 ∷ [])) ++ enc_nat_list bs)
+                      known.as_slice-2.ensures.value in
+              s_end ∙ enc_site_fields-append-other known.args.out.old known.args.m.now.kind
+                  known.args.m.now.target known.args.m.now.input_port way.if-kind-eq2.is
+        ] in
+    tail_eq
+
+pub anchors-encode_member_use-returns {𝓁} : anchors-encode_member_use-returns-goal {𝓁}
+unfolding enc_use use_of_fields
+anchors-encode_member_use-returns known =
+    let s = site_of_fields known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port in
+    let s1 : known.borrow-encode_nat_list.new ≡ enc_nat_list known.args.tag.now =
+        known.encode_nat_list.ensures.value
+        ∙ ap (λ t. t ++ enc_nat_list known.args.tag.now) known.new-out.ensures.value in
+    let s2 : known.borrow-encode_member_site_into.new ≡ enc_nat_list known.args.tag.now ++ enc_site s =
+        known.encode_member_site_into.ensures.value ∙ ap (λ t. t ++ enc_site s) s1 in
+    known.encode_nat_list-2.ensures.value
+    ∙ ap (λ t. t ++ enc_nat_list known.args.param.now) s2
+    ∙ append_assoc (enc_nat_list known.args.tag.now) (enc_site s) (enc_nat_list known.args.param.now)
+
+within_region_of_bool : (r_sites r_uses : List Key) (s : Site) (u : Use) (b : Bool) →
+    b ≡ (has_key r_sites (enc_site s) || has_key r_uses (enc_use u)) →
+    (reg : Region) →
+    r_sites ≡ map enc_site reg.sites →
+    r_uses ≡ map enc_use reg.occurrences →
+    u.site ≡ s →
+    b ≡ within_region_bool reg u
+within_region_of_bool r_sites r_uses s u b hb reg hs hu su =
+    hb
+    ∙ ap (λ ss. has_key ss (enc_site s) || has_key r_uses (enc_use u)) hs
+    ∙ ap (λ us. has_key (map enc_site reg.sites) (enc_site s) || has_key us (enc_use u)) hu
+    ∙ ap (λ st. has_key (map enc_site reg.sites) (enc_site st) || has_key (map enc_use reg.occurrences) (enc_use u)) (sym su)
+    ∙ within_encoded_region-eq reg u
+
+has_member_iff : (res : Bool) (xs_slice xs : List Key) (k_slice k : Key) →
+    ((res ≡ true) ↔ Has k_slice xs_slice) →
+    xs_slice ≡ xs →
+    k_slice ≡ k →
+    (res ≡ true) ↔ Has k xs
+has_member_iff _ xs_slice xs k_slice k h eq_xs eq_k =
+    ((λ bt. subst (λ y. Has y xs) eq_k (subst (Has k_slice) eq_xs (h.0 bt))),
+     (λ hk. h.1 (subst (λ y. Has y xs_slice) (sym eq_k) (subst (Has k) (sym eq_xs) hk))))
+
+pub anchors-within_member-returns-then-has_member-clause-match_bool {𝓁} :
+    anchors-within_member-returns-then-has_member-clause-match_bool-goal {𝓁}
+anchors-within_member-returns-then-has_member-clause-match_bool known =
+    let s = site_of_fields known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port in
+    let site_iff = has_member_iff known.has_member.result known.as_slice.result.now known.args.r.now.sites
+        known.as_slice-2.result.now (enc_site s) known.has_member.ensures.value
+        known.as_slice.ensures.value (known.as_slice-2.ensures.value ∙ known.encode_member_site-site.ensures.value) in
+    let hk1 : true ≡ has_key known.args.r.now.sites (enc_site s) =
+        sym known.if-has_member.is ∙ bool-eq-has_key known.has_member.result known.args.r.now.sites (enc_site s) site_iff in
+    grind only hk1
+
+pub anchors-within_member-returns-then-has_member-clause-within_region {𝓁} :
+    anchors-within_member-returns-then-has_member-clause-within_region-goal {𝓁}
+anchors-within_member-returns-then-has_member-clause-within_region known =
+    let s = site_of_fields known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port in
+    let u = use_of_fields known.args.tag.now known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port known.args.param.now in
+    let mb = anchors-within_member-returns-then-has_member-clause-match_bool known in
+    λ reg hs hu. within_region_of_bool known.args.r.now.sites known.args.r.now.uses s u true mb reg hs hu refl
+
+within_region_prop_of_eq : (b : Bool) (reg : Region) (u : Use) →
+    b ≡ within_region_bool reg u →
+    (b ≡ true) ↔ Within reg u
+within_region_prop_of_eq _ reg u eq =
+    let iff = within_region_bool-iff reg u in
+    ((λ bt. iff.0 (sym eq ∙ bt)), (λ w. eq ∙ iff.1 w))
+
+pub anchors-within_member-returns-then-has_member-clause-within_region_prop {𝓁} :
+    anchors-within_member-returns-then-has_member-clause-within_region_prop-goal {𝓁}
+anchors-within_member-returns-then-has_member-clause-within_region_prop known =
+    let wr = anchors-within_member-returns-then-has_member-clause-within_region known in
+    λ reg hs hu.
+        let u = use_of_fields known.args.tag.now known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port known.args.param.now in
+        within_region_prop_of_eq true reg u (wr reg hs hu)
+
+pub anchors-within_member-returns-clause-match_bool {𝓁} :
+    anchors-within_member-returns-clause-match_bool-goal {𝓁}
+anchors-within_member-returns-clause-match_bool known =
+    let s = site_of_fields known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port in
+    let u = use_of_fields known.args.tag.now known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port known.args.param.now in
+    let site_iff = has_member_iff known.has_member.result known.as_slice.result.now known.args.r.now.sites
+        known.as_slice-2.result.now (enc_site s) known.has_member.ensures.value
+        known.as_slice.ensures.value (known.as_slice-2.ensures.value ∙ known.encode_member_site-site.ensures.value) in
+    let use_iff = has_member_iff known.has_member-2.result known.as_slice-3.result.now known.args.r.now.uses
+        known.as_slice-4.result.now (enc_use u) known.has_member-2.ensures.value
+        known.as_slice-3.ensures.value (known.as_slice-4.ensures.value ∙ known.encode_member_use-occurrence.ensures.value) in
+    let hk1 : false ≡ has_key known.args.r.now.sites (enc_site s) =
+        sym known.if-has_member.is ∙ bool-eq-has_key known.has_member.result known.args.r.now.sites (enc_site s) site_iff in
+    let hk2 : known.has_member-2.result ≡ has_key known.args.r.now.uses (enc_use u) =
+        bool-eq-has_key known.has_member-2.result known.args.r.now.uses (enc_use u) use_iff in
+    grind only (hk1, hk2)
+
+pub anchors-within_member-returns-clause-within_region {𝓁} :
+    anchors-within_member-returns-clause-within_region-goal {𝓁}
+anchors-within_member-returns-clause-within_region known =
+    let s = site_of_fields known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port in
+    let u = use_of_fields known.args.tag.now known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port known.args.param.now in
+    let mb = anchors-within_member-returns-clause-match_bool known in
+    λ reg hs hu. within_region_of_bool known.args.r.now.sites known.args.r.now.uses s u known.has_member-2.result mb reg hs hu refl
+
+pub anchors-within_member-returns-clause-within_region_prop {𝓁} :
+    anchors-within_member-returns-clause-within_region_prop-goal {𝓁}
+anchors-within_member-returns-clause-within_region_prop known =
+    let wr = anchors-within_member-returns-clause-within_region known in
+    λ reg hs hu.
+        let u = use_of_fields known.args.tag.now known.args.m.now.kind known.args.m.now.target known.args.m.now.input_port known.args.param.now in
+        within_region_prop_of_eq known.has_member-2.result reg u (wr reg hs hu)

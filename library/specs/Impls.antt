@@ -1,0 +1,59 @@
+from Rattle.cell.specs.Provider use rendered_page
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop_left, get_elem?, get_or, get_or-append, get_or-append_right, length, length-append, length-take_of_le, take, take-append-drop, take_left
+from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, foldr, map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, sym, subst, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use
+    Key, Library, Octets, Has, Subset, Site, Use, Subject, Proposition, Fact, Seal,
+    Claim, Run, Caller, Law, Public, TrueAt, Realizes, Correct
+from Rattle.cell.specs.Model.Claim use assertion, fact, equivalent, executable
+from Rattle.cell.specs.Model.Public use assertion_of, capability, agreement, guarantee
+from Rattle.cell.specs.Rules use Valid, Admission, Family, Gain, Match, Closed, Derives, Supports, Nontrivial
+from Rattle.cell.specs.Rules.Derives use given, apply, identity, flip, join, plug
+from Rattle.cell.specs.Extension use Offer, Eligible
+from Rattle.cell.specs.Search use Query, Question, Page, Response, Included, Active, Cold, Detail, Relevant
+from Rattle.cell.specs.Search.Question use offers, selected, known, missing, established
+from Rattle.cell.specs.Binding use Selection, Permission, Bound
+from Rattle.cell.specs.Interface use Region, Within, Codec, Admit, QueryResult, Bind
+from Rattle.cell.specs.Registration use Twin, Reader, Corresponds, Readable, Ready
+from Rattle.cell.specs.Joint use Plan, Protected, Descriptor, Domain, Legal, Exposes, Choices
+from Rattle.cell.specs.Delivery use Step, Emits, Scan
+from Rattle.cell.specs.Delivery.Emits use here, later
+from Rattle.cell.specs.Access use Point, Enumeration, Contains, Readout, Program, Posted, Shown, Loaded
+from Rattle.cell.types use freeze-GreedyStore, page-GreedyPage, bootstrap-GreedyPin
+from Rattle.cell.specs.Provider use greedy_law, enc_archive, dec_member, dec_varint_exact, make_seal, greedy_report_bytes, greedy_codec, greedy_view, greedy_reader, greedy_ready
+abbrev pub bootstrap-impl-Origin-for-Greedy-law : Law
+bootstrap-impl-Origin-for-Greedy-law = greedy_law
+
+abbrev pub bootstrap-impl-Origin-for-Greedy-identity : freeze-GreedyStore → Key
+bootstrap-impl-Origin-for-Greedy-identity s = enc_archive s.members
+
+abbrev pub bootstrap-impl-Origin-for-Greedy-read : bootstrap-GreedyPin → Option Seal
+bootstrap-impl-Origin-for-Greedy-read pin =
+    cond pin.active
+        (elim (dec_member pin.member) [
+            | none ↦ none
+            | some _ ↦ elim (dec_varint_exact pin.param) [
+                | none ↦ none
+                | some _ ↦ some (make_seal pin.caller pin.member pin.param)
+            ]
+        ])
+        none
+
+abbrev pub bootstrap-impl-Origin-for-Greedy-report : page-GreedyPage → Page
+bootstrap-impl-Origin-for-Greedy-report p = greedy_report_bytes p.bytes
+abbrev pub bootstrap-impl-Origin-for-Greedy-codec : Codec greedy_law
+bootstrap-impl-Origin-for-Greedy-codec = greedy_codec
+abbrev pub bootstrap-impl-Origin-for-Greedy-view : Program greedy_law greedy_codec
+bootstrap-impl-Origin-for-Greedy-view = greedy_view
+
+pub bootstrap-impl-Origin-for-Greedy-registered : (s : freeze-GreedyStore) →
+    Valid greedy_law s.members → Ready greedy_law greedy_view.reader (enc_archive s.members) s.members
+bootstrap-impl-Origin-for-Greedy-registered s v = greedy_ready s.members v
+
+abbrev pub bootstrap-impl-Origin-for-Greedy-renders : Library → Key → Key → Type 0
+bootstrap-impl-Origin-for-Greedy-renders l raw bytes = bytes ≡ rendered_page l raw

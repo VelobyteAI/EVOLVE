@@ -1,0 +1,392 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Bool use leb, ltb, eqb
+from native.Nat use pow-add
+from native.List use
+    length, take, drop, get_elem?, get_or, length-append, length-drop, length-take_of_le, take-append-drop
+from std.Bool use Bool, true, false, cond, true≢false, false≢true
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Has, Octets
+from Rattle.cell.specs.Unsigned use
+    U64_LIMIT, u64_limit_pow, decode_varint_aux, decode_varint
+from Rattle.cell.specs.Restore use decode_bytes as restore_decode_bytes
+from Rattle.cell.specs.Provider use
+    is_octets, is_octets-iff, octets-nil, octets-cons, octets-append, octets-append-left, octets-append-right,
+    dec_varint, dec_varint-canonical, dec_varint_exact, dec_bytes as provider_dec_bytes,
+    MemberData, dec_member_go, dec_member
+
+pub octets-cons-inv : (b : ℕ) (bs : Key) → Octets (b ∷ bs) → (b < 256) × Octets bs
+octets-cons-inv b bs h = (h b (inl refl), λ x hx. h x (inr hx))
+
+pub unsigned-to-provider-varint : (rem : ℕ) (xs : Key) (n : ℕ) (rest : Key) →
+    rem ≤ 9 → Octets xs → decode_varint_aux rem xs ≡ some (n, rest) →
+    (dec_varint xs ≡ some (n, rest)) × ((rem < 9) → 0 < n)
+unsigned-to-provider-varint _ [] _ _ _ _ h = absurd (some-ne-none _ (sym h))
+unsigned-to-provider-varint zero (b ∷ tl) n rest _ _ h =
+    let cases : (b ≡ 1) ⊎ (b ≢ 1) = omega in
+    elim cases [
+      | inr ne1 ↦ absurd (some-ne-none _ (sym h ∙ grind only ne1))
+      | inl eq1 ↦
+          let eqp : (1, tl) ≡ (n, rest) = some_inj.0 (sym (grind only eq1) ∙ h) in
+          let n1 : n ≡ 1 = sym (ap (λ p. p.0) eqp) in
+          let rtl : rest ≡ tl = sym (ap (λ p. p.1) eqp) in
+          let dec_eq : dec_varint (b ∷ tl) ≡ some (b, tl) = grind only eq1 in
+          (dec_eq ∙ ap (λ k. some (k, tl)) (eq1 ∙ sym n1) ∙ ap (λ r. some (n, r)) (sym rtl),
+           λ _. omega only n1)
+    ]
+unsigned-to-provider-varint (suc r) (b ∷ tl) n rest rem_le ok h =
+    let hb = (octets-cons-inv b tl ok).0 in
+    let htl = (octets-cons-inv b tl ok).1 in
+    let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim cases [
+      | inl blt ↦
+          let rcases : (r ≡ 8) ⊎ (r ≢ 8) = omega in
+          elim rcases [
+            | inl r8 ↦
+                let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only (blt, r8)) ∙ h) in
+                let bn : b ≡ n = ap (λ p. p.0) eqp in
+                let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+                let dec_eq : dec_varint (b ∷ tl) ≡ some (b, tl) = grind only blt in
+                (dec_eq ∙ ap (λ k. some (k, tl)) bn ∙ ap (λ s. some (n, s)) tr,
+                 λ lt. absurd (omega only (lt, r8)))
+            | inr rne8 ↦
+                let bcases : (b ≡ 0) ⊎ (b ≢ 0) = omega in
+                elim bcases [
+                  | inl b0 ↦ absurd (some-ne-none _ (sym h ∙ grind only (blt, rne8, b0)))
+                  | inr bne0 ↦
+                      let eqp : (b, tl) ≡ (n, rest) =
+                          some_inj.0 (sym (grind only (blt, rne8, bne0)) ∙ h) in
+                      let bn : b ≡ n = ap (λ p. p.0) eqp in
+                      let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+                      let dec_eq : dec_varint (b ∷ tl) ≡ some (b, tl) = grind only blt in
+                      (dec_eq ∙ ap (λ k. some (k, tl)) bn ∙ ap (λ s. some (n, s)) tr,
+                       λ _. omega only (bn, bne0))
+                ]
+          ]
+      | inr bge ↦
+          elim (decode_varint_aux r tl) as
+              (λ o. decode_varint_aux r tl ≡ o → decode_varint_aux (suc r) (b ∷ tl) ≡ some (n, rest) →
+                  (dec_varint (b ∷ tl) ≡ some (n, rest)) × ((suc r < 9) → 0 < n)) [
+            | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (bge, hb, eq)))
+            | some p ↦ λ eq h2.
+                let ih = unsigned-to-provider-varint r tl p.0 p.1 (omega only rem_le) htl eq in
+                let p_pos : 0 < p.0 = ih.1 (omega only rem_le) in
+                let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                    some_inj.0 (sym (grind only (bge, hb, eq)) ∙ h2) in
+                let hn : (b - 128) + 128 * p.0 ≡ n = ap (λ z. z.0) eqp in
+                let hr : p.1 ≡ rest = ap (λ z. z.1) eqp in
+                let dec_step : dec_varint (b ∷ tl) ≡ some ((b - 128) + 128 * p.0, p.1) =
+                    grind only (bge, hb, ih.0, p_pos) in
+                (dec_step ∙ ap (λ k. some (k, p.1)) hn ∙ ap (λ s. some (n, s)) hr,
+                 λ _. omega only (hn, p_pos))
+          ] refl h
+    ]
+
+pub provider-to-unsigned-varint : (rem : ℕ) (xs : Key) (n : ℕ) (rest : Key) →
+    rem ≤ 9 → ((rem ≡ 9) ⊎ (0 < n)) → n < 2 ^ (7 * rem + 1) →
+    dec_varint xs ≡ some (n, rest) → decode_varint_aux rem xs ≡ some (n, rest)
+provider-to-unsigned-varint zero xs n rest _ start bound h =
+    let n_pos : 0 < n = elim start [ | inl bad ↦ absurd (omega only bad) | inr pos ↦ pos ] in
+    let n1 : n ≡ 1 = omega only (n_pos, bound) in
+    let cx : xs ≡ [ 1 ] ++ rest =
+        dec_varint-canonical xs n rest h ∙ ap (λ k. Rattle.cell.specs.Provider.enc_varint k ++ rest) n1 in
+    ap (decode_varint_aux 0) cx ∙ ap (λ k. some (k, rest)) (sym n1)
+provider-to-unsigned-varint (suc r) [] _ _ _ _ _ h = absurd (some-ne-none _ (sym h))
+provider-to-unsigned-varint (suc r) (b ∷ tl) n rest rem_le start bound h =
+    let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim cases [
+      | inl blt ↦
+          let eqp : (b, tl) ≡ (n, rest) = some_inj.0 (sym (grind only blt) ∙ h) in
+          let bn : b ≡ n = ap (λ p. p.0) eqp in
+          let tr : tl ≡ rest = ap (λ p. p.1) eqp in
+          let rcases : (r ≡ 8) ⊎ (r ≢ 8) = omega in
+          elim rcases [
+            | inl r8 ↦
+                grind only (blt, r8) ∙ ap (λ k. some (k, tl)) bn ∙ ap (λ s. some (n, s)) tr
+            | inr rne8 ↦
+                let n_pos : 0 < n = elim start [
+                  | inl eq9 ↦ absurd (rne8 (omega only eq9))
+                  | inr pos ↦ pos
+                ] in
+                let bne0 : b ≢ 0 = omega only (bn, n_pos) in
+                grind only (blt, rne8, bne0) ∙ ap (λ k. some (k, tl)) bn ∙ ap (λ s. some (n, s)) tr
+          ]
+      | inr bge ↦
+          let b256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim b256 [
+            | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only (bge, ge256)))
+            | inl lt256 ↦
+                elim (dec_varint tl) as
+                    (λ o. dec_varint tl ≡ o → dec_varint (b ∷ tl) ≡ some (n, rest) →
+                        decode_varint_aux (suc r) (b ∷ tl) ≡ some (n, rest)) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (bge, lt256, eq)))
+                  | some p ↦ λ eq h2.
+                      let pcases : (0 < p.0) ⊎ (p.0 ≡ 0) = omega in
+                      elim pcases [
+                        | inr p0 ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (bge, lt256, eq, p0)))
+                        | inl ppos ↦
+                            let eqp : ((b - 128) + 128 * p.0, p.1) ≡ (n, rest) =
+                                some_inj.0 (sym (grind only (bge, lt256, eq, ppos)) ∙ h2) in
+                            let hn : (b - 128) + 128 * p.0 ≡ n = ap (λ z. z.0) eqp in
+                            let hr : p.1 ≡ rest = ap (λ z. z.1) eqp in
+                            let exp_eq : 7 * suc r + 1 ≡ (7 * r + 1) + 7 = omega in
+                            let pow_split : 2 ^ (7 * suc r + 1) ≡ 2 ^ (7 * r + 1) * 128 =
+                                ap (λ e. 2 ^ e) exp_eq ∙ pow-add 2 (7 * r + 1) 7 in
+                            let p_bound : p.0 < 2 ^ (7 * r + 1) =
+                                omega only (bound, pow_split, hn, bge) in
+                            let ih = provider-to-unsigned-varint r tl p.0 p.1 (omega only rem_le) (inr ppos) p_bound eq in
+                            grind only (bge, lt256, ih) ∙ ap (λ k. some (k, p.1)) hn ∙ ap (λ s. some (n, s)) hr
+                      ]
+                ] refl h
+          ]
+    ]
+
+pub dec_bytes-eq-decode_bytes : (xs : Key) → Octets xs → length xs < U64_LIMIT →
+    provider_dec_bytes xs ≡ restore_decode_bytes xs
+unfolding provider_dec_bytes restore_decode_bytes
+dec_bytes-eq-decode_bytes xs ok len_bound =
+    elim (dec_varint xs) as (λ o. dec_varint xs ≡ o → provider_dec_bytes xs ≡ restore_decode_bytes xs) [
+      | none ↦ λ eq_p.
+          elim (decode_varint xs) as (λ o. decode_varint xs ≡ o → provider_dec_bytes xs ≡ restore_decode_bytes xs) [
+            | none ↦ λ eq_u. grind only (eq_p, eq_u)
+            | some p ↦ λ eq_u.
+                let pv = (unsigned-to-provider-varint 9 xs p.0 p.1 omega ok eq_u).0 in
+                absurd (some-ne-none _ (sym pv ∙ eq_p))
+          ] refl
+      | some p ↦ λ eq_p.
+          let cx : xs ≡ Rattle.cell.specs.Provider.enc_varint p.0 ++ p.1 =
+              dec_varint-canonical xs p.0 p.1 eq_p in
+          let hp1 : Octets p.1 = octets-append-right (Rattle.cell.specs.Provider.enc_varint p.0) p.1 (subst Octets cx ok) in
+          let len_p1 : length p.1 ≤ length xs =
+              omega only (ap length cx, length-append (Rattle.cell.specs.Provider.enc_varint p.0) p.1) in
+          let ncases : (p.0 ≤ length p.1) ⊎ (length p.1 < p.0) = omega in
+          elim ncases [
+            | inl le ↦
+                let n_bound : p.0 < 2 ^ (7 * 9 + 1) =
+                    subst (λ k. p.0 < k) u64_limit_pow (omega only (le, len_p1, len_bound)) in
+                let eq_u : decode_varint xs ≡ some (p.0, p.1) =
+                    provider-to-unsigned-varint 9 xs p.0 p.1 omega (inl refl) n_bound eq_p in
+                let pay_ok : Octets (take p.0 p.1) =
+                    octets-append-left (take p.0 p.1) (drop p.0 p.1)
+                        (subst Octets (sym (take-append-drop p.0 p.1)) hp1) in
+                let io_true : is_octets (take p.0 p.1) ≡ true = (is_octets-iff (take p.0 p.1)).1 pay_ok in
+                grind only (eq_p, eq_u, le, io_true)
+            | inr gt ↦
+                elim (decode_varint xs) as (λ o. decode_varint xs ≡ o → provider_dec_bytes xs ≡ restore_decode_bytes xs) [
+                  | none ↦ λ eq_u. grind only (eq_p, eq_u, gt)
+                  | some q ↦ λ eq_u.
+                      let pv = (unsigned-to-provider-varint 9 xs q.0 q.1 omega ok eq_u).0 in
+                      let eqpq : q ≡ p = some_inj.0 (sym pv ∙ eq_p) in
+                      let gtq : length q.1 < q.0 = subst (λ z. length z.1 < z.0) (sym eqpq) gt in
+                      grind only (eq_p, eq_u, gt, gtq)
+                ] refl
+          ]
+    ] refl
+
+pub dec_varint_exact-tail-pos : (b c : ℕ) (rest : Key) (n : ℕ) →
+    dec_varint_exact (b ∷ c ∷ rest) ≡ some n → 0 < n
+dec_varint_exact-tail-pos b c rest n h =
+    let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim cases [
+      | inl blt ↦
+          let dv : dec_varint (b ∷ c ∷ rest) ≡ some (b, c ∷ rest) = grind only blt in
+          absurd (some-ne-none _ (sym h ∙ grind only dv))
+      | inr bge ↦
+          let b256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim b256 [
+            | inr ge256 ↦ absurd (some-ne-none _ (sym h ∙ grind only (bge, ge256)))
+            | inl lt256 ↦
+                elim (dec_varint (c ∷ rest)) as
+                    (λ o. dec_varint (c ∷ rest) ≡ o → dec_varint_exact (b ∷ c ∷ rest) ≡ some n → 0 < n) [
+                  | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (bge, lt256, eq)))
+                  | some p ↦ λ eq h2.
+                      let pcases : (0 < p.0) ⊎ (p.0 ≡ 0) = omega in
+                      elim pcases [
+                        | inr p0 ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (bge, lt256, eq, p0)))
+                        | inl ppos ↦
+                            let dv : dec_varint (b ∷ c ∷ rest) ≡ some ((b - 128) + 128 * p.0, p.1) =
+                                grind only (bge, lt256, eq, ppos) in
+                            elim p.1 as (λ r. p.1 ≡ r → dec_varint_exact (b ∷ c ∷ rest) ≡ some n → 0 < n) [
+                              | [] ↦ λ rnil h3.
+                                  let hn : (b - 128) + 128 * p.0 ≡ n =
+                                      some_inj.0 (sym (grind only (dv, rnil)) ∙ h3) in
+                                  omega only (hn, ppos)
+                              | _ ∷ _ ↦ λ rcons h3. absurd (some-ne-none _ (sym h3 ∙ grind only (dv, rcons)))
+                            ] refl h2
+                      ]
+                ] refl h
+          ]
+    ]
+
+pub dec_varint_exact-early-small : (xs : Key) (i b : ℕ) →
+    i + 1 < length xs → get_elem? xs i ≡ some b → b < 128 →
+    dec_varint_exact xs ≡ none
+dec_varint_exact-early-small [] _ _ h _ _ = absurd (omega only h)
+dec_varint_exact-early-small (_ ∷ []) _ _ h _ _ = absurd (omega only h)
+dec_varint_exact-early-small (hd ∷ c ∷ rest) zero b _ at blt =
+    let hdb : hd ≡ b = some_inj.0 at in
+    let dv : dec_varint (hd ∷ c ∷ rest) ≡ some (hd, c ∷ rest) = grind only (hdb, blt) in
+    grind only dv
+dec_varint_exact-early-small (hd ∷ c ∷ rest) (suc k) b ilt at blt =
+    let ih : dec_varint_exact (c ∷ rest) ≡ none =
+        dec_varint_exact-early-small (c ∷ rest) k b (omega only ilt) at blt in
+    let cases : (hd < 128) ⊎ (128 ≤ hd) = omega in
+    elim cases [
+      | inl hlt ↦
+          let dv : dec_varint (hd ∷ c ∷ rest) ≡ some (hd, c ∷ rest) = grind only hlt in
+          grind only dv
+      | inr hge ↦
+          let b256 : (hd < 256) ⊎ (256 ≤ hd) = omega in
+          elim b256 [
+            | inr ge256 ↦ grind only (hge, ge256)
+            | inl lt256 ↦
+                elim (dec_varint (c ∷ rest)) as
+                    (λ o. dec_varint (c ∷ rest) ≡ o → dec_varint_exact (c ∷ rest) ≡ none →
+                        dec_varint_exact (hd ∷ c ∷ rest) ≡ none) [
+                  | none ↦ λ eq _. grind only (hge, lt256, eq)
+                  | some (v, []) ↦ λ eq bad. absurd (some-ne-none v (sym (grind only eq) ∙ bad))
+                  | some (v, rhd ∷ rtl) ↦ λ eq _.
+                      let pcases : (0 < v) ⊎ (v ≡ 0) = omega in
+                      elim pcases [
+                        | inr v0 ↦ grind only (hge, lt256, eq, v0)
+                        | inl vpos ↦ grind only (hge, lt256, eq, vpos)
+                      ]
+                ] refl ih
+          ]
+    ]
+
+pub dec_varint_exact-last-ge128 : (xs : Key) (last : ℕ) →
+    0 < length xs → get_elem? xs (length xs - 1) ≡ some last → 128 ≤ last →
+    dec_varint_exact xs ≡ none
+dec_varint_exact-last-ge128 [] _ h _ _ = absurd (omega only h)
+dec_varint_exact-last-ge128 (b ∷ []) last _ at lge =
+    let bl : b ≡ last = some_inj.0 at in
+    let bge : 128 ≤ b = omega only (bl, lge) in
+    let b256 : (b < 256) ⊎ (256 ≤ b) = omega in
+    elim b256 [
+      | inr ge256 ↦ grind only (bge, ge256)
+      | inl lt256 ↦ grind only (bge, lt256)
+    ]
+dec_varint_exact-last-ge128 (b ∷ c ∷ rest) last _ at lge =
+    let sub_eq : length (b ∷ c ∷ rest) - 1 ≡ suc (length (c ∷ rest) - 1) = omega in
+    let at_tl : get_elem? (c ∷ rest) (length (c ∷ rest) - 1) ≡ some last =
+        subst (λ idx. get_elem? (b ∷ c ∷ rest) idx ≡ some last) sub_eq at in
+    let ih : dec_varint_exact (c ∷ rest) ≡ none =
+        dec_varint_exact-last-ge128 (c ∷ rest) last omega at_tl lge in
+    let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim cases [
+      | inl blt ↦ grind only blt
+      | inr bge ↦
+          let b256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim b256 [
+            | inr ge256 ↦ grind only (bge, ge256)
+            | inl lt256 ↦
+                elim (dec_varint (c ∷ rest)) as
+                    (λ o. dec_varint (c ∷ rest) ≡ o → dec_varint_exact (c ∷ rest) ≡ none →
+                        dec_varint_exact (b ∷ c ∷ rest) ≡ none) [
+                  | none ↦ λ eq _. grind only (bge, lt256, eq)
+                  | some (v, []) ↦ λ eq bad. absurd (some-ne-none v (sym (grind only eq) ∙ bad))
+                  | some (v, rhd ∷ rtl) ↦ λ eq _.
+                      let pcases : (0 < v) ⊎ (v ≡ 0) = omega in
+                      elim pcases [
+                        | inr v0 ↦ grind only (bge, lt256, eq, v0)
+                        | inl vpos ↦ grind only (bge, lt256, eq, vpos)
+                      ]
+                ] refl ih
+          ]
+    ]
+
+pub dec_varint_exact-trailing-zero : (xs : Key) →
+    1 < length xs → get_elem? xs (length xs - 1) ≡ some 0 →
+    dec_varint_exact xs ≡ none
+dec_varint_exact-trailing-zero [] h _ = absurd (omega only h)
+dec_varint_exact-trailing-zero (_ ∷ []) h _ = absurd (omega only h)
+dec_varint_exact-trailing-zero (b ∷ c ∷ []) _ at =
+    let c0 : c ≡ 0 = some_inj.0 at in
+    let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim cases [
+      | inl blt ↦ grind only blt
+      | inr bge ↦
+          let b256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim b256 [
+            | inr ge256 ↦ grind only (bge, ge256)
+            | inl lt256 ↦ grind only (bge, lt256, c0)
+          ]
+    ]
+dec_varint_exact-trailing-zero (b ∷ c ∷ d ∷ rest) _ at =
+    let sub_eq : length (b ∷ c ∷ d ∷ rest) - 1 ≡ suc (length (c ∷ d ∷ rest) - 1) = omega in
+    let at_tl : get_elem? (c ∷ d ∷ rest) (length (c ∷ d ∷ rest) - 1) ≡ some 0 =
+        subst (λ idx. get_elem? (b ∷ c ∷ d ∷ rest) idx ≡ some 0) sub_eq at in
+    let ih : dec_varint_exact (c ∷ d ∷ rest) ≡ none =
+        dec_varint_exact-trailing-zero (c ∷ d ∷ rest) omega at_tl in
+    let cases : (b < 128) ⊎ (128 ≤ b) = omega in
+    elim cases [
+      | inl blt ↦ grind only blt
+      | inr bge ↦
+          let b256 : (b < 256) ⊎ (256 ≤ b) = omega in
+          elim b256 [
+            | inr ge256 ↦ grind only (bge, ge256)
+            | inl lt256 ↦
+                elim (dec_varint (c ∷ d ∷ rest)) as
+                    (λ o. dec_varint (c ∷ d ∷ rest) ≡ o → dec_varint_exact (c ∷ d ∷ rest) ≡ none →
+                        dec_varint_exact (b ∷ c ∷ d ∷ rest) ≡ none) [
+                  | none ↦ λ eq _. grind only (bge, lt256, eq)
+                  | some (v, []) ↦ λ eq bad. absurd (some-ne-none v (sym (grind only eq) ∙ bad))
+                  | some (v, rhd ∷ rtl) ↦ λ eq _.
+                      let pcases : (0 < v) ⊎ (v ≡ 0) = omega in
+                      elim pcases [
+                        | inr v0 ↦ grind only (bge, lt256, eq, v0)
+                        | inl vpos ↦ grind only (bge, lt256, eq, vpos)
+                      ]
+                ] refl ih
+          ]
+    ]
+
+pub dec_varint_exact-canonical-valid : (xs : Key) (last : ℕ) →
+    Octets xs → 0 < length xs →
+    ((j : ℕ) (bj : ℕ) → j + 1 < length xs → get_elem? xs j ≡ some bj → 128 ≤ bj) →
+    get_elem? xs (length xs - 1) ≡ some last →
+    last < 128 →
+    (1 < length xs → 0 < last) →
+    (n : ℕ) × (dec_varint_exact xs ≡ some n) × (1 < length xs → 0 < n)
+dec_varint_exact-canonical-valid [] _ _ h _ _ _ _ = absurd (omega only h)
+dec_varint_exact-canonical-valid (b ∷ []) last _ _ _ at last_lt _ =
+    let bl : b ≡ last = some_inj.0 at in
+    let blt : b < 128 = omega only (bl, last_lt) in
+    (b, grind only blt, λ gt. absurd (omega only gt))
+dec_varint_exact-canonical-valid (b ∷ c ∷ rest) last ok _ mid at last_lt nz =
+    let hb = (octets-cons-inv b (c ∷ rest) ok).0 in
+    let htl = (octets-cons-inv b (c ∷ rest) ok).1 in
+    let bge : 128 ≤ b = mid 0 b omega refl in
+    let mid_tl : (j bj : ℕ) → j + 1 < length (c ∷ rest) → get_elem? (c ∷ rest) j ≡ some bj → 128 ≤ bj =
+        λ j bj jlt jat. mid (suc j) bj (omega only jlt) jat in
+    let sub_eq : length (b ∷ c ∷ rest) - 1 ≡ suc (length (c ∷ rest) - 1) = omega in
+    let at_tl : get_elem? (c ∷ rest) (length (c ∷ rest) - 1) ≡ some last =
+        subst (λ idx. get_elem? (b ∷ c ∷ rest) idx ≡ some last) sub_eq at in
+    let ih = dec_varint_exact-canonical-valid (c ∷ rest) last htl omega mid_tl at_tl last_lt (λ _. nz omega) in
+    let cpos : 0 < ih.0 =
+        elim rest as (λ r. rest ≡ r → 0 < ih.0) [
+          | [] ↦ λ req.
+              let eq_c : dec_varint_exact [ c ] ≡ some ih.0 =
+                  subst (λ rs. dec_varint_exact (c ∷ rs) ≡ some ih.0) req ih.1 in
+              let last_c : c ≡ last = some_inj.0 (subst (λ rs. get_elem? (c ∷ rs) (length (c ∷ rs) - 1) ≡ some last) req at_tl) in
+              let clt : c < 128 = omega only (last_c, last_lt) in
+              let c_eq_ih : c ≡ ih.0 = some_inj.0 (sym (grind only clt) ∙ eq_c) in
+              omega only (c_eq_ih, last_c, nz omega)
+          | _ ∷ _ ↦ λ req.
+              let len_tl : 1 < length (c ∷ rest) = subst (λ rs. 1 < length (c ∷ rs)) (sym req) omega in
+              ih.2 len_tl
+        ] refl in
+    let dv_tl : dec_varint (c ∷ rest) ≡ some (ih.0, []) =
+        elim (dec_varint (c ∷ rest)) as
+            (λ o. dec_varint (c ∷ rest) ≡ o → dec_varint_exact (c ∷ rest) ≡ some ih.0 → dec_varint (c ∷ rest) ≡ some (ih.0, [])) [
+          | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+          | some (v, []) ↦ λ eq h2.
+              let vi : v ≡ ih.0 = some_inj.0 (sym (grind only eq) ∙ h2) in
+              eq ∙ ap (λ k. some (k, [])) vi
+          | some (_, _ ∷ _) ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+        ] refl ih.1 in
+    let n = (b - 128) + 128 * ih.0 in
+    (n, grind only (bge, hb, dv_tl, cpos), λ _. omega only cpos)

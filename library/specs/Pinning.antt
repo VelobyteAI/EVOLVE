@@ -1,0 +1,434 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, true, false, true≢false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Octets, Has, Fact, Seal, Use
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint_exact as unsigned_decode_varint_exact
+from Rattle.cell.specs.CodecBridge use dec_varint_exact-to-decode_varint_exact
+from Rattle.cell.specs.Provider use
+    MAX_START, MemberData, RawSeal, EnvData, SelectionData,
+    greedy_law, greedy_codec, select_bytes, observed_select,
+    dec_selection, dec_env, dec_env-max_start, dec_member, dec_varint_exact,
+    dec_bytes, dec_varint, dec_fact_step, dec_fact_items, dec_seal_items,
+    has_raw_seal, has_key, has_fact, eq_key, eq_key-iff, eq_key_list,
+    make_use, make_seal, req_fact_of_member, bind_eval, bind_eval-sound
+
+pub bind_of_bind_eval : (l : Library) → Valid greedy_law l →
+    (selection environment : Key) (expected : Option Seal) →
+    Octets environment →
+    bind_eval l selection environment ≡ expected →
+    Bind greedy_law l (greedy_codec.select selection) environment expected
+bind_of_bind_eval l v selection environment expected ok_env eq =
+    subst (λ s. Bind greedy_law l s environment expected) (sym (observed_select selection))
+        (subst (Bind greedy_law l (select_bytes selection) environment) eq
+            (bind_eval-sound l selection environment v ok_env))
+
+pub has_raw_seal-spec-iff : (ss : List RawSeal) (m p : Key) →
+    (has_raw_seal ss m p ≡ true) ↔
+    ((rs : RawSeal) × Has rs ss × (rs.member ≡ m) × (rs.param ≡ p))
+has_raw_seal-spec-iff [] _ _ =
+    (λ h. absurd (true≢false (sym h)), λ h. absurd h.1)
+has_raw_seal-spec-iff (rs ∷ rss) m p =
+    let ih = has_raw_seal-spec-iff rss m p in
+    let fwd : has_raw_seal (rs ∷ rss) m p ≡ true →
+        (r : RawSeal) × Has r (rs ∷ rss) × (r.member ≡ m) × (r.param ≡ p) = λ h.
+        elim (eq_key m rs.member) as (λ b1. eq_key m rs.member ≡ b1 → (eq_key m rs.member && eq_key p rs.param) || has_raw_seal rss m p ≡ true → (r : RawSeal) × Has r (rs ∷ rss) × (r.member ≡ m) × (r.param ≡ p)) [
+            | true ↦ λ e1 h1.
+                elim (eq_key p rs.param) as (λ b2. eq_key p rs.param ≡ b2 → (eq_key m rs.member && eq_key p rs.param) || has_raw_seal rss m p ≡ true → (r : RawSeal) × Has r (rs ∷ rss) × (r.member ≡ m) × (r.param ≡ p)) [
+                    | true ↦ λ e2 _.
+                        let em : m ≡ rs.member = (eq_key-iff m rs.member).0 e1 in
+                        let ep : p ≡ rs.param = (eq_key-iff p rs.param).0 e2 in
+                        (rs, inl refl, sym em, sym ep)
+                    | false ↦ λ e2 h2.
+                        let r = ih.0 (grind only (e1, e2, h2)) in
+                        (r.0, inr r.1, r.2, r.3)
+                ] refl h1
+            | false ↦ λ e1 h1.
+                let r = ih.0 (grind only (e1, h1)) in
+                (r.0, inr r.1, r.2, r.3)
+        ] refl h in
+    let bwd : ((r : RawSeal) × Has r (rs ∷ rss) × (r.member ≡ m) × (r.param ≡ p)) →
+        has_raw_seal (rs ∷ rss) m p ≡ true = λ p0.
+        let r = p0.0 in
+        let hr = p0.1 in
+        let em = p0.2 in
+        let ep = p0.3 in
+        elim hr [
+            | inl eq ↦
+                let e1 : eq_key m rs.member ≡ true =
+                    (eq_key-iff m rs.member).1 (sym em ∙ ap (λ x. x.member) eq) in
+                let e2 : eq_key p rs.param ≡ true =
+                    (eq_key-iff p rs.param).1 (sym ep ∙ ap (λ x. x.param) eq) in
+                grind only (e1, e2)
+            | inr tl ↦ grind only (ih.1 (r, tl, em, ep))
+        ] in
+    (fwd, bwd)
+
+pub dec_fact_step-uses : (xs : List ℕ) (f : Fact) (rest : List ℕ) →
+    dec_fact_step xs ≡ some (f, rest) →
+    (f.producer ≡ make_use f.producer.member f.producer.values)
+    × (f.consumer ≡ make_use f.consumer.member f.consumer.values)
+unfolding dec_fact_step
+dec_fact_step-uses xs f rest h =
+    elim (dec_bytes xs) as (λ o1. dec_bytes xs ≡ o1 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+        | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+        | some p1 ↦ λ e1 h1.
+            elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+                | some p2 ↦ λ e2 h2.
+                    elim (dec_bytes p2.1) as (λ o3. dec_bytes p2.1 ≡ o3 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                        | none ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                        | some p3 ↦ λ e3 h3.
+                            elim (dec_bytes p3.1) as (λ o4. dec_bytes p3.1 ≡ o4 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                | none ↦ λ e4 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3, e4)))
+                                | some p4 ↦ λ e4 h4.
+                                    elim (dec_bytes p4.1) as (λ o5. dec_bytes p4.1 ≡ o5 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                        | none ↦ λ e5 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, e4, e5)))
+                                        | some p5 ↦ λ e5 h5.
+                                            elim (dec_bytes p5.1) as (λ o6. dec_bytes p5.1 ≡ o6 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                | none ↦ λ e6 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (e1, e2, e3, e4, e5, e6)))
+                                                | some p6 ↦ λ e6 h6.
+                                                    elim (dec_bytes p6.1) as (λ o7. dec_bytes p6.1 ≡ o7 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                        | none ↦ λ e7 h7. absurd (some-ne-none _ (sym h7 ∙ grind only (e1, e2, e3, e4, e5, e6, e7)))
+                                                        | some p7 ↦ λ e7 h7.
+                                                            elim (dec_bytes p7.1) as (λ o8. dec_bytes p7.1 ≡ o8 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                                | none ↦ λ e8 h8. absurd (some-ne-none _ (sym h8 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8)))
+                                                                | some p8 ↦ λ e8 h8.
+                                                                    elim (dec_member p1.0) as (λ om1. dec_member p1.0 ≡ om1 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                                        | none ↦ λ em1 h9. absurd (some-ne-none _ (sym h9 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1)))
+                                                                        | some _ ↦ λ em1 h9.
+                                                                            elim (dec_varint_exact p2.0) as (λ ov1. dec_varint_exact p2.0 ≡ ov1 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                                                | none ↦ λ ev1 h10. absurd (some-ne-none _ (sym h10 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1)))
+                                                                                | some _ ↦ λ ev1 h10.
+                                                                                    elim (dec_member p4.0) as (λ om2. dec_member p4.0 ≡ om2 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                                                        | none ↦ λ em2 h11. absurd (some-ne-none _ (sym h11 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1, em2)))
+                                                                                        | some _ ↦ λ em2 h11.
+                                                                                            elim (dec_varint_exact p5.0) as (λ ov2. dec_varint_exact p5.0 ≡ ov2 → dec_fact_step xs ≡ some (f, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                                                                | none ↦ λ ev2 h12. absurd (some-ne-none _ (sym h12 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1, em2, ev2)))
+                                                                                                | some _ ↦ λ ev2 h12.
+                                                                                                    let f0 : Fact = record {
+                                                                                                        producer = make_use p1.0 p2.0;
+                                                                                                        output = p3.0;
+                                                                                                        consumer = make_use p4.0 p5.0;
+                                                                                                        input = p6.0;
+                                                                                                        statement = p7.0;
+                                                                                                        generation = p8.0;
+                                                                                                    } in
+                                                                                                    let step : dec_fact_step xs ≡ some (f0, p8.1) =
+                                                                                                        grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1, em2, ev2) in
+                                                                                                    let eqf : f0 ≡ f = ap (λ p. p.0) (some_inj.0 (sym step ∙ h12)) in
+                                                                                                    subst (λ z. (z.producer ≡ make_use z.producer.member z.producer.values) × (z.consumer ≡ make_use z.consumer.member z.consumer.values))
+                                                                                                        eqf (refl, refl)
+                                                                                            ] refl h11
+                                                                                    ] refl h10
+                                                                            ] refl h9
+                                                                    ] refl h8
+                                                            ] refl h7
+                                                    ] refl h6
+                                            ] refl h5
+                                    ] refl h4
+                            ] refl h3
+                    ] refl h2
+            ] refl h1
+    ] refl h
+
+pub dec_fact_items-uses : (n : ℕ) (xs : List ℕ) (fs : List Fact) (rest : List ℕ) →
+    dec_fact_items n xs ≡ some (fs, rest) →
+    (f : Fact) → Has f fs →
+    (f.producer ≡ make_use f.producer.member f.producer.values)
+    × (f.consumer ≡ make_use f.consumer.member f.consumer.values)
+unfolding dec_fact_items
+dec_fact_items-uses zero xs fs rest h f hf =
+    let efs : [] ≡ fs = ap (λ p. p.0) (some_inj.0 h) in
+    absurd (subst (Has f) (sym efs) hf)
+dec_fact_items-uses (suc n) xs fs rest h f hf =
+    elim (dec_fact_step xs) as (λ o1. dec_fact_step xs ≡ o1 → dec_fact_items (suc n) xs ≡ some (fs, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+        | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+        | some p ↦ λ e1 h1.
+            elim (dec_fact_items n p.1) as (λ o2. dec_fact_items n p.1 ≡ o2 → dec_fact_items (suc n) xs ≡ some (fs, rest) → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+                | some q ↦ λ e2 h2.
+                    let step : dec_fact_items (suc n) xs ≡ some (p.0 ∷ q.0, q.1) = grind only (e1, e2) in
+                    let efs : p.0 ∷ q.0 ≡ fs = ap (λ r. r.0) (some_inj.0 (sym step ∙ h2)) in
+                    let hf2 : (f ≡ p.0) ⊎ Has f q.0 = subst (Has f) (sym efs) hf in
+                    elim hf2 [
+                        | inl eqf ↦
+                            subst (λ z. (z.producer ≡ make_use z.producer.member z.producer.values) × (z.consumer ≡ make_use z.consumer.member z.consumer.values))
+                                (sym eqf) (dec_fact_step-uses xs p.0 p.1 e1)
+                        | inr tl ↦ dec_fact_items-uses n p.1 q.0 q.1 e2 f tl
+                    ]
+            ] refl h1
+    ] refl h
+
+pub dec_env-facts-uses : (e : Key) (env : EnvData) →
+    dec_env e ≡ some env →
+    (f : Fact) → Has f env.facts →
+    (f.producer ≡ make_use f.producer.member f.producer.values)
+    × (f.consumer ≡ make_use f.consumer.member f.consumer.values)
+unfolding dec_env
+dec_env-facts-uses [] _ h _ _ = absurd (some-ne-none _ (sym h))
+dec_env-facts-uses (tag ∷ rest) env h f hf =
+    let ct : (tag ≡ 0x45) ⊎ (tag ≢ 0x45) = omega in
+    elim ct [
+        | inr nt ↦ absurd (some-ne-none _ (sym h ∙ grind only nt))
+        | inl et ↦
+            elim (dec_varint rest) as (λ o1. dec_varint rest ≡ o1 → dec_env (tag ∷ rest) ≡ some env → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1)))
+                | some p_ms ↦ λ e1 h2.
+                    let cle : (p_ms.0 ≤ MAX_START) ⊎ (MAX_START < p_ms.0) = omega in
+                    elim cle [
+                        | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1, gt)))
+                        | inl le ↦
+                            elim (dec_varint p_ms.1) as (λ o2. dec_varint p_ms.1 ≡ o2 → dec_env (tag ∷ rest) ≡ some env → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (et, e1, le, e2)))
+                                | some p_fc ↦ λ e2 h3.
+                                    elim (dec_fact_items p_fc.0 p_fc.1) as (λ o3. dec_fact_items p_fc.0 p_fc.1 ≡ o3 → dec_env (tag ∷ rest) ≡ some env → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                        | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (et, e1, le, e2, e3)))
+                                        | some p_fs ↦ λ e3 h4.
+                                            elim (dec_varint p_fs.1) as (λ o4. dec_varint p_fs.1 ≡ o4 → dec_env (tag ∷ rest) ≡ some env → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                | none ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (et, e1, le, e2, e3, e4)))
+                                                | some p_sc ↦ λ e4 h5.
+                                                    elim (dec_seal_items p_sc.0 p_sc.1) as (λ o5. dec_seal_items p_sc.0 p_sc.1 ≡ o5 → dec_env (tag ∷ rest) ≡ some env → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                        | none ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (et, e1, le, e2, e3, e4, e5)))
+                                                        | some p_ss ↦ λ e5 h6.
+                                                            elim p_ss.1 as (λ tl. p_ss.1 ≡ tl → dec_env (tag ∷ rest) ≡ some env → (f.producer ≡ make_use f.producer.member f.producer.values) × (f.consumer ≡ make_use f.consumer.member f.consumer.values)) [
+                                                                | _ ∷ _ ↦ λ etl h7. absurd (some-ne-none _ (sym h7 ∙ grind only (et, e1, le, e2, e3, e4, e5, etl)))
+                                                                | [] ↦ λ etl h7.
+                                                                    let env0 : EnvData = record {
+                                                                        max_start = p_ms.0;
+                                                                        facts = p_fs.0;
+                                                                        seals = p_ss.0;
+                                                                    } in
+                                                                    let step : dec_env (tag ∷ rest) ≡ some env0 =
+                                                                        grind only (et, e1, le, e2, e3, e4, e5, etl) in
+                                                                    let eq_env : env0 ≡ env = some_inj.0 (sym step ∙ h7) in
+                                                                    let hf0 : Has f p_fs.0 = subst (λ z. Has f z.facts) (sym eq_env) hf in
+                                                                    dec_fact_items-uses p_fc.0 p_fc.1 p_fs.0 p_fs.1 e3 f hf0
+                                                            ] refl h6
+                                                    ] refl h5
+                                            ] refl h4
+                                    ] refl h3
+                            ] refl h2
+                    ]
+            ] refl h
+    ]
+
+pub bind_eval_bad_cond1 : (l : Library) (selection environment : Key) (sd : SelectionData) →
+    dec_selection selection ≡ some sd →
+    (eq_key sd.query_data.env_bytes environment
+     && eq_key_list sd.snapshot l
+     && eq_key sd.artifact_member sd.root_member
+     && eq_key sd.artifact_param sd.root_param) ≡ false →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_bad_cond1 _ _ _ ds c1 = grind only (ds, c1)
+
+pub bind_eval_env_none : (l : Library) (selection environment : Key) (sd : SelectionData) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ none →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_env_none l selection environment sd ds de =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    elim cond1 as (λ b. cond1 ≡ b → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb. grind only (ds, eb)
+        | true ↦ λ eb. grind only (ds, eb, de)
+    ] refl
+
+pub bind_eval_bad_cond2 : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ some env →
+    (has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ false →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_bad_cond2 l selection environment sd env ds de c2 =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    elim cond1 as (λ b. cond1 ≡ b → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb. grind only (ds, eb)
+        | true ↦ λ eb. grind only (ds, eb, de, c2)
+    ] refl
+
+pub bind_eval_bad_param : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ some env →
+    unsigned_decode_varint_exact sd.root_param ≡ none →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_bad_param l selection environment sd env ds de uv_none =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    let cond2 = has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member in
+    elim cond1 as (λ b1. cond1 ≡ b1 → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb1. grind only (ds, eb1)
+        | true ↦ λ eb1.
+            elim cond2 as (λ b2. cond2 ≡ b2 → bind_eval l selection environment ≡ none) [
+                | false ↦ λ eb2. grind only (ds, eb1, eb2, de)
+                | true ↦ λ eb2.
+                    elim (dec_varint_exact sd.root_param) as (λ ov. dec_varint_exact sd.root_param ≡ ov → bind_eval l selection environment ≡ none) [
+                        | none ↦ λ ev. grind only (ds, eb1, eb2, de, ev)
+                        | some st ↦ λ ev.
+                            let cases : (st < U64_LIMIT) ⊎ (U64_LIMIT ≤ st) = omega in
+                            elim cases [
+                                | inl fit ↦
+                                    let bad = dec_varint_exact-to-decode_varint_exact sd.root_param st fit ev in
+                                    absurd (some-ne-none st (sym bad ∙ uv_none))
+                                | inr over ↦
+                                    let env_le = dec_env-max_start environment env de in
+                                    let gt : env.max_start < st = omega only (env_le, over) in
+                                    grind only (ds, eb1, eb2, de, ev, gt)
+                            ]
+                    ] refl
+            ] refl
+    ] refl
+
+pub bind_eval_param_gt : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) (st : ℕ) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ some env →
+    dec_varint_exact sd.root_param ≡ some st →
+    env.max_start < st →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_param_gt l selection environment sd env st ds de dv gt =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    let cond2 = has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member in
+    elim cond1 as (λ b1. cond1 ≡ b1 → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb1. grind only (ds, eb1)
+        | true ↦ λ eb1.
+            elim cond2 as (λ b2. cond2 ≡ b2 → bind_eval l selection environment ≡ none) [
+                | false ↦ λ eb2. grind only (ds, eb1, eb2, de)
+                | true ↦ λ eb2. grind only (ds, eb1, eb2, de, dv, gt)
+            ] refl
+    ] refl
+
+pub bind_eval_member_none : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) (st : ℕ) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ some env →
+    dec_varint_exact sd.root_param ≡ some st →
+    st ≤ env.max_start →
+    dec_member sd.root_member ≡ none →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_member_none l selection environment sd env st ds de dv le dm =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    let cond2 = has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member in
+    elim cond1 as (λ b1. cond1 ≡ b1 → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb1. grind only (ds, eb1)
+        | true ↦ λ eb1.
+            elim cond2 as (λ b2. cond2 ≡ b2 → bind_eval l selection environment ≡ none) [
+                | false ↦ λ eb2. grind only (ds, eb1, eb2, de)
+                | true ↦ λ eb2. grind only (ds, eb1, eb2, de, dv, le, dm)
+            ] refl
+    ] refl
+
+pub bind_eval_dep_missing : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) (st : ℕ) (m : MemberData) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ some env →
+    dec_varint_exact sd.root_param ≡ some st →
+    st ≤ env.max_start →
+    dec_member sd.root_member ≡ some m →
+    m.kind ≡ 2 →
+    has_key l m.producer_member ≡ false →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_dep_missing l selection environment sd env st m ds de dv le dm mk hd =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    let cond2 = has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member in
+    elim cond1 as (λ b1. cond1 ≡ b1 → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb1. grind only (ds, eb1)
+        | true ↦ λ eb1.
+            elim cond2 as (λ b2. cond2 ≡ b2 → bind_eval l selection environment ≡ none) [
+                | false ↦ λ eb2. grind only (ds, eb1, eb2, de)
+                | true ↦ λ eb2. grind only (ds, eb1, eb2, de, dv, le, dm, mk, hd)
+            ] refl
+    ] refl
+
+pub bind_eval_fact_missing : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) (st : ℕ) (m : MemberData) →
+    dec_selection selection ≡ some sd →
+    dec_env environment ≡ some env →
+    dec_varint_exact sd.root_param ≡ some st →
+    st ≤ env.max_start →
+    dec_member sd.root_member ≡ some m →
+    m.kind ≡ 2 →
+    has_fact env.facts (req_fact_of_member m (make_use sd.root_member sd.root_param)) ≡ false →
+    bind_eval l selection environment ≡ none
+unfolding bind_eval
+bind_eval_fact_missing l selection environment sd env st m ds de dv le dm mk hf =
+    let cond1 = eq_key sd.query_data.env_bytes environment
+        && eq_key_list sd.snapshot l
+        && eq_key sd.artifact_member sd.root_member
+        && eq_key sd.artifact_param sd.root_param in
+    let cond2 = has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member in
+    elim cond1 as (λ b1. cond1 ≡ b1 → bind_eval l selection environment ≡ none) [
+        | false ↦ λ eb1. grind only (ds, eb1)
+        | true ↦ λ eb1.
+            elim cond2 as (λ b2. cond2 ≡ b2 → bind_eval l selection environment ≡ none) [
+                | false ↦ λ eb2. grind only (ds, eb1, eb2, de)
+                | true ↦ λ eb2. grind only (ds, eb1, eb2, de, dv, le, dm, mk, hf)
+            ] refl
+    ] refl
+
+pub bind_eval_ok_direct : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) (st : ℕ) (m : MemberData) →
+    dec_selection selection ≡ some sd →
+    (eq_key sd.query_data.env_bytes environment
+     && eq_key_list sd.snapshot l
+     && eq_key sd.artifact_member sd.root_member
+     && eq_key sd.artifact_param sd.root_param) ≡ true →
+    dec_env environment ≡ some env →
+    (has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ true →
+    dec_varint_exact sd.root_param ≡ some st →
+    st ≤ env.max_start →
+    dec_member sd.root_member ≡ some m →
+    m.kind ≢ 2 →
+    bind_eval l selection environment ≡ some (make_seal environment sd.artifact_member sd.artifact_param)
+unfolding bind_eval
+bind_eval_ok_direct _ _ _ _ _ _ _ ds c1 de c2 dv le dm mk_ne =
+    grind only (ds, c1, de, c2, dv, le, dm, mk_ne)
+
+pub bind_eval_ok_cond : (l : Library) (selection environment : Key)
+    (sd : SelectionData) (env : EnvData) (st : ℕ) (m : MemberData) →
+    dec_selection selection ≡ some sd →
+    (eq_key sd.query_data.env_bytes environment
+     && eq_key_list sd.snapshot l
+     && eq_key sd.artifact_member sd.root_member
+     && eq_key sd.artifact_param sd.root_param) ≡ true →
+    dec_env environment ≡ some env →
+    (has_raw_seal env.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ true →
+    dec_varint_exact sd.root_param ≡ some st →
+    st ≤ env.max_start →
+    dec_member sd.root_member ≡ some m →
+    m.kind ≡ 2 →
+    has_key l m.producer_member ≡ true →
+    has_fact env.facts (req_fact_of_member m (make_use sd.root_member sd.root_param)) ≡ true →
+    bind_eval l selection environment ≡ some (make_seal environment sd.artifact_member sd.artifact_param)
+unfolding bind_eval
+bind_eval_ok_cond _ _ _ _ _ _ _ ds c1 de c2 dv le dm mk hd hf =
+    grind only (ds, c1, de, c2, dv, le, dm, mk, hd, hf)

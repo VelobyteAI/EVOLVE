@@ -1,0 +1,130 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bootstrap ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.impls use
+    bootstrap-impl-Origin-for-Greedy-law,
+    bootstrap-impl-Origin-for-Greedy-view
+from Rattle.cell.crate.needs use
+    bootstrap-impl-Origin-for-Greedy-restore-returns-goal,
+    bootstrap-impl-Origin-for-Greedy-restore-returns-in_err-members-goal,
+    bootstrap-impl-Origin-for-Greedy-restore-returns-then-not-validate_library-goal
+from Rattle.cell.specs.CodecBridge use dec_archive-eq
+from Rattle.cell.specs.Model use Has, Key, Library, Octets
+from Rattle.cell.specs.Provider use
+    dec_archive, greedy_reader, valid_library_bool, valid_library_bool-iff
+from Rattle.cell.specs.Restore use decode_archive
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow
+from RattleChecker.Goals.EachItem {0} use EachItem
+from RattleLanguage.Target use PointerSize, Target, bits32, bits64, address_space
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+dec_archive-of-slice : (xs : Key) →
+    EachItem ℕ (λ item. item < 2 ^ 8) xs →
+    length xs < U64_LIMIT →
+    dec_archive xs ≡ decode_archive xs
+dec_archive-of-slice xs items len_lt =
+    dec_archive-eq xs (octets-of-each_item xs items) len_lt
+
+dec_archive_snapshot : (target : Target) (slice bytes : Key) (expected : Option Library) →
+    address_space target ≡ 2 ^ usize_bits →
+    slice ≡ bytes →
+    EachItem ℕ (λ item. item < 2 ^ 8) slice →
+    (2 * length slice) < address_space target →
+    decode_archive slice ≡ expected →
+    dec_archive bytes ≡ expected
+dec_archive_snapshot _ slice _ _ tw slice_eq items len_lt dec_r =
+    ap dec_archive (sym slice_eq)
+    ∙ dec_archive-of-slice slice items (omega only (len_lt, tw, u64_limit-ge-addr))
+    ∙ dec_r
+
+valid_library_of_call : (slice_members members : Library) (res b : Bool) →
+    slice_members ≡ members →
+    res ≡ valid_library_bool slice_members →
+    res ≡ b →
+    valid_library_bool members ≡ b
+valid_library_of_call _ _ _ _ slice_eq val_eq res_eq =
+    ap valid_library_bool (sym slice_eq) ∙ sym val_eq ∙ res_eq
+
+pub bootstrap-impl-Origin-for-Greedy-restore-returns-in_err-members {𝓁} :
+    bootstrap-impl-Origin-for-Greedy-restore-returns-in_err-members-goal {𝓁}
+bootstrap-impl-Origin-for-Greedy-restore-returns-in_err-members known =
+    let dec_id : dec_archive known.args.snapshot.now.bytes ≡ none =
+        dec_archive_snapshot known.target known.as_slice.result.now known.args.snapshot.now.bytes none
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            (known.decode_archive-members.ensures.decode_none.0 known.in_err-members.is) in
+    let load_none : bootstrap-impl-Origin-for-Greedy-view.reader.load known.args.snapshot.now.bytes ≡ none =
+        unfold greedy_reader in grind only dec_id in
+    load_none
+
+pub bootstrap-impl-Origin-for-Greedy-restore-returns-then-not-validate_library {𝓁} :
+    bootstrap-impl-Origin-for-Greedy-restore-returns-then-not-validate_library-goal {𝓁}
+bootstrap-impl-Origin-for-Greedy-restore-returns-then-not-validate_library known =
+    let dec_id : dec_archive known.args.snapshot.now.bytes ≡ some known.in_ok-members.field-0 =
+        dec_archive_snapshot known.target known.as_slice.result.now known.args.snapshot.now.bytes
+            (some known.in_ok-members.field-0)
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            ((known.decode_archive-members.ensures.decode_some known.in_ok-members.field-0).0 known.in_ok-members.is) in
+    let vl_false : valid_library_bool known.in_ok-members.field-0 ≡ false =
+        valid_library_of_call known.as_slice-2.result.now known.in_ok-members.field-0
+            known.validate_library.result false
+            known.as_slice-2.ensures.value known.validate_library.ensures.value
+            known.if-not-validate_library.is in
+    let load_none : bootstrap-impl-Origin-for-Greedy-view.reader.load known.args.snapshot.now.bytes ≡ none =
+        unfold greedy_reader in grind only (dec_id, vl_false) in
+    load_none
+
+pub bootstrap-impl-Origin-for-Greedy-restore-returns {𝓁} :
+    bootstrap-impl-Origin-for-Greedy-restore-returns-goal {𝓁}
+bootstrap-impl-Origin-for-Greedy-restore-returns known =
+    let dec_id : dec_archive known.args.snapshot.now.bytes ≡ some known.in_ok-members.field-0 =
+        dec_archive_snapshot known.target known.as_slice.result.now known.args.snapshot.now.bytes
+            (some known.in_ok-members.field-0)
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            ((known.decode_archive-members.ensures.decode_some known.in_ok-members.field-0).0 known.in_ok-members.is) in
+    let vl_true : valid_library_bool known.in_ok-members.field-0 ≡ true =
+        valid_library_of_call known.as_slice-2.result.now known.in_ok-members.field-0
+            known.validate_library.result true
+            known.as_slice-2.ensures.value known.validate_library.ensures.value
+            known.if-not-validate_library.is in
+    let load_ok : bootstrap-impl-Origin-for-Greedy-view.reader.load known.args.snapshot.now.bytes ≡ some known.in_ok-members.field-0 =
+        unfold greedy_reader in grind only (dec_id, vl_true) in
+    let valid_ok : Valid bootstrap-impl-Origin-for-Greedy-law known.in_ok-members.field-0 =
+        (valid_library_bool-iff known.in_ok-members.field-0).0 vl_true in
+    (load_ok, valid_ok)

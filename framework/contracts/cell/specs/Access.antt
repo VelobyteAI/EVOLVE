@@ -1,0 +1,261 @@
+from Rattle.cell.specs.Delivery use Scan, Emits
+from Rattle.cell.specs.Model use Key, List, [], Library, Law, Use, Bool, Claim, Seal, Has,
+    TrueAt, true, ◌≡◌, ◌↔◌, Octets, refl, sym, subst
+from Rattle.cell.specs.Model.Claim use executable
+from std.Path use ◌∙◌
+from Rattle.cell.specs.Interface use Codec, QueryResult, Bind
+from Rattle.cell.specs.Search use Page, Query, Response, Included, Cold, Question
+from Rattle.cell.specs.Search.Question use missing, selected
+from Rattle.cell.specs.Rules use Valid, Match, Closed, Derives
+from Rattle.cell.specs.Binding use Option, none, some, Permission, Bound, Selection, can_bind
+from Rattle.cell.specs.Joint use Protected, Exposes, present, Descriptor, Legal, Domain, returned, legal, root_ready, root_hit, possible
+from Rattle.cell.specs.Registration use Reader, Ready, Pinned
+from std.Option use some_inj
+
+pub record Point : Type 0 where
+  pub request : Key
+  pub tag : Key
+  pub parameters : Key
+
+abbrev pub Enumeration : Type 0 → Type 0
+Enumeration A = Key → Option A
+
+abbrev pub Contains : {A : Type 0} → A → Enumeration A → Type 0
+Contains a entries = (address : Key) × Octets address × (entries address ≡ some a)
+
+pub record Readout : Type 0 where
+  pub status : Key → Option Bool
+  pub tags : Key → Enumeration Key
+  pub rows : Key → Key → Key → Enumeration (Use × Question)
+
+abbrev pub Listed : Readout → Key → Use → Question → Type 0
+Listed wire bytes u item =
+    (tag : Key) × Contains tag (wire.tags bytes) × (x : Key) × Octets x ×
+      Contains (u, item) (wire.rows bytes tag x)
+
+pub record Program (p : Law) (c : Codec p) : Type 1 where
+  pub wire : Readout
+  pub reader : Reader
+  pub space : Protected p c Key Key Key
+  pub describe : Key → Key → Option (Descriptor Key)
+  pub tags : (body : Key) → Scan (λ tag. Contains tag (wire.tags body))
+  pub rows : (body tag : Key) → Scan {A = Key × (Use × Question)}
+      (λ row. Octets row.0 × Contains row.1 (wire.rows body tag row.0))
+  pub parameters : (body tag : Key) (d : Descriptor Key) →
+      describe body tag ≡ some d → Scan d.possible
+  pub point : Key → Key → Point
+  pub covers : (l : Library) (raw : Key) (q : Query) → Valid p l → c.query raw ≡ some q →
+      (x : Key) (uses : List Use) (needs : List Claim) (root : Use) →
+      p.assignment l raw x uses needs root ↔
+      ((tag : Key) × Octets tag × space.offered l raw tag × Octets x ×
+          let plan = space.original l raw tag in
+          Domain p l q plan (space.restricted l raw) x ×
+          (plan.uses x ≡ uses) × (plan.needs x ≡ needs) × (plan.root x ≡ root))
+  pub native : (l : Library) (raw tag : Key) (q : Query) → Valid p l → c.query raw ≡ some q →
+      space.offered l raw tag → (x : Key) →
+      let plan = space.original l raw tag in
+      Domain p l q plan (space.restricted l raw) x → Octets x
+  pub mounted : (l : Library) (raw tag : Key) (q : Query) → Valid p l → c.query raw ≡ some q →
+      space.offered l raw tag → (x : Key) (s : Selection) →
+      let plan = space.original l raw tag in
+      Legal p l q plan (space.restricted l raw) x →
+      plan.root x ≡ s.root → Permission p l s q.context → plan.installed s.artifact ≡ some x
+  pub indexed : (l : Library) (raw : Key) (q : Query) → Valid p l → c.query raw ≡ some q →
+      (u : Use) → Included q u → Match p l q.context u →
+      (tag : Key) × Octets tag × space.offered l raw tag ×
+      ((x : Key) × Octets x × Has u ((space.original l raw tag).uses x))
+  pub represented : (l : Library) (e : Key) → Valid p l → (ok : p.authorized e) →
+      let open_query = c.answerable e ok in
+      (u : Use) → Closed p l e u →
+      (tag : Key) × Octets tag × space.offered l open_query.0 tag ×
+      ((x : Key) × Octets x ×
+        let plan = space.original l open_query.0 tag in
+        Has u (plan.uses x) × (plan.root x ≡ u) ×
+        Legal p l open_query.2 plan (space.restricted l open_query.0) x ×
+        ((a : Seal) → p.conclusion e u ≡ executable a → plan.installed a ≡ some x))
+  pub encode : (l : Library) (at : Point) (q : Query) (s : Selection) →
+      Valid p l → Octets at.request → Octets at.tag → Octets at.parameters →
+      c.query at.request ≡ some q → space.offered l at.request at.tag →
+      let plan = space.original l at.request at.tag in
+      plan.root at.parameters ≡ s.root → plan.installed s.artifact ≡ some at.parameters →
+      Legal p l q plan (space.restricted l at.request) at.parameters →
+      Permission p l s q.context →
+      (bytes : Key) × Octets bytes × (c.select bytes ≡ some s) × (point bytes q.context ≡ at)
+  pub bound : (l : Library) (bytes e : Key) (s : Selection) → Valid p l → c.select bytes ≡ some s →
+      Permission p l s e →
+      let at = point bytes e in
+      let plan = space.original l at.request at.tag in
+      Octets at.request × Octets at.tag × Octets at.parameters ×
+      (q : Query) × (c.query at.request ≡ some q) × (q.context ≡ e) ×
+      space.offered l at.request at.tag × (plan.root at.parameters ≡ s.root) ×
+      (plan.installed s.artifact ≡ some at.parameters) ×
+      Legal p l q plan (space.restricted l at.request) at.parameters
+
+abbrev Empty : Option (Descriptor Key) → Type 0
+Empty none = Unit
+Empty (some _) = ⊥
+
+pub record Posted (p : Law) (c : Codec p) (view : Program p c) (l : Library)
+    (raw : Key) (q : Query) (page : Page) (bytes : Key) (b : Bool) : Type 0 where
+  pub exact : Exposes p c view.space (λ _. page) view.describe l raw q bytes b
+  pub status : view.wire.status bytes ≡ some b
+  pub directory : (tag : Key) → Contains tag (view.wire.tags bytes) ↔ view.space.offered l raw tag
+  pub readable : (tag : Key) → Contains tag (view.wire.tags bytes) → Octets tag
+  pub details : (tag x : Key) → Contains tag (view.wire.tags bytes) → Octets x →
+      (u : Use) (item : Question) →
+      Contains (u, item) (view.wire.rows bytes tag x) ↔
+        (Has u ((view.space.original l raw tag).uses x) × page u item)
+
+abbrev pub Shown : (p : Law) (c : Codec p) → Program p c →
+    Library → Key → Option Query → Page → Key → Bool → Type 0
+Shown p c view l raw none page bytes b =
+    QueryResult p l none page b × ((tag : Key) → Empty (view.describe bytes tag)) ×
+    (view.wire.status bytes ≡ none) × ((address : Key) → view.wire.tags bytes address ≡ none)
+Shown p c view l raw (some q) page bytes b =
+    Posted p c view l raw q page bytes b
+
+abbrev pub Loaded : {A : Type 0} → Law → (A → Library) → Reader → Key → Option A → Type 0
+Loaded p model r id none = r.load id ≡ none
+Loaded p model r id (some s) = (r.load id ≡ some (model s)) × Valid p (model s)
+
+pub queried : (p : Law) (c : Codec p) (view : Program p c) (l : Library)
+    (raw : Key) (o : Option Query) (page : Page) (bytes : Key) (b : Bool) →
+    Shown p c view l raw o page bytes b → QueryResult p l o page b
+queried p c view l raw none page bytes b shown = shown.0
+queried p c view l raw (some q) page bytes b shown = shown.exact.answers
+
+pub appears : (p : Law) (c : Codec p) (view : Program p c) (l : Library)
+    (raw : Key) (q : Query) (page : Page) (bytes : Key) (b : Bool) →
+    Valid p l → c.query raw ≡ some q → Shown p c view l raw (some q) page bytes b →
+    (u : Use) → Included q u → Match p l q.context u →
+    (tag : Key) × Octets tag × ((d : Descriptor Key) × (view.describe bytes tag ≡ some d)) ×
+      ((x : Key) × Octets x × Has u ((view.space.original l raw tag).uses x))
+appears p c view l raw q page bytes b valid decoded shown u visible hit =
+    let t = view.indexed l raw q valid decoded u visible hit in
+    (t.0, t.1, present p c view.space (λ _. page) view.describe l raw q bytes b shown.exact t.0 t.2, t.3)
+
+pub discover : (p : Law) (c : Codec p) (view : Program p c) (l : Library) (e : Key)
+    (ok : p.authorized e) (page : Page) (bytes : Key) (b : Bool) →
+    let a = c.answerable e ok in Valid p l →
+    Shown p c view l a.0 (c.query a.0) page bytes b →
+    (u : Use) → Closed p l e u →
+    (tag : Key) × Octets tag × (d : Descriptor Key) × (view.describe bytes tag ≡ some d) ×
+    ((x : Key) × Octets x × Has u ((view.space.original l a.0 tag).uses x) × d.selectable x)
+discover p c view l e ok page bytes b valid answer u closed =
+    let a = c.answerable e ok in
+    let checked = subst (λ o. Shown p c view l a.0 o page bytes b) a.3 answer in
+    let t = view.represented l e valid ok u closed in
+    let d = present p c view.space (λ _. page) view.describe l a.0 a.2 bytes b checked.exact t.0 t.2 in
+    let h = t.3 in
+    (t.0, t.1, d.0, d.1, (h.0, h.1, h.2.0, returned p c view.space (λ _. page) view.describe
+        l a.0 a.2 bytes b a.3 checked.exact t.0 d.0 d.1 (checked.exact.answers.0 ∙ a.5) h.0 h.2.2))
+
+mod _ (p : Law) (c : Codec p) (view : Program p c) (l : Library)
+    (raw : Key) (q : Query) (page : Page) (bytes : Key) (b : Bool)
+    (valid : Valid p l) (decoded : c.query raw ≡ some q)
+    (posted : Posted p c view l raw q page bytes b) where
+
+  pub public_answers : (u : Use) (item : Question) →
+      Listed view.wire bytes u item ↔ Cold p l q u item
+  public_answers u item = (sound, complete)
+    where
+      same : page u item ↔ Cold p l q u item
+      same = posted.exact.answers.1 u item
+      sound : Listed view.wire bytes u item → Cold p l q u item
+      sound (tag, listed, x, readable, row) =
+          same.0 ((posted.details tag x listed readable u item).0 row).1
+      complete : Cold p l q u item → Listed view.wire bytes u item
+      complete hit =
+          let t = view.indexed l raw q valid decoded u hit.0.0 hit.0.1 in
+          let listed = (posted.directory t.0).1 t.2 in
+          (t.0, listed, t.3.0, t.3.1, (posted.details t.0 t.3.0 listed t.3.1 u item).1
+             (t.3.2, same.1 hit))
+
+  pub pending : (u : Use) → Included q u → Match p l q.context u →
+      (j : Claim) → Has j (p.premises q.context u) → (Derives p l q.context j → ⊥) →
+      Listed view.wire bytes u (missing j) × (Listed view.wire bytes u selected → ⊥)
+  pending u seen hit j needs absent =
+      ((public_answers u (missing j)).1 ((seen, hit), (needs, absent)),
+       λ picked. absent (((public_answers u selected).0 picked).1.1 j needs))
+
+  pub assignment : (x : Key) (uses : List Use) (needs : List Claim) (root : Use) →
+      p.assignment l raw x uses needs root →
+      (tag : Key) × Contains tag (view.wire.tags bytes) × (d : Descriptor Key) ×
+      (view.describe bytes tag ≡ some d) × Octets x ×
+      let plan = view.space.original l raw tag in
+      Domain p l q plan (view.space.restricted l raw) x ×
+      (plan.uses x ≡ uses) × (plan.needs x ≡ needs) × (plan.root x ≡ root)
+  assignment x uses needs root h =
+      let t = (view.covers l raw q valid decoded x uses needs root).0 h in
+      let d = present p c view.space (λ _. page) view.describe l raw q bytes b posted.exact t.0 t.2 in
+      (t.0, (posted.directory t.0).1 t.2, d.0, d.1, t.3, t.4)
+
+  pub advertised : (tag : Key) (d : Descriptor Key) → Contains tag (view.wire.tags bytes) →
+      view.describe bytes tag ≡ some d → (x : Key) → d.selectable x →
+      let plan = view.space.original l raw tag in
+      p.assignment l raw x (plan.uses x) (plan.needs x) (plan.root x)
+  advertised tag d row at x selected_here =
+      let plan = view.space.original l raw tag in
+      let allowed = legal p c view.space (λ _. page) view.describe l raw q bytes b
+          decoded posted.exact tag d at x selected_here in
+      let known = (posted.directory tag).0 row in
+      (view.covers l raw q valid decoded x (plan.uses x) (plan.needs x) (plan.root x)).1
+          (tag, posted.readable tag row, known, view.native l raw tag q valid decoded known x allowed.0.0,
+              (allowed.0.0, refl, refl, refl))
+
+  pub selected_root : (tag : Key) (d : Descriptor Key) → view.describe bytes tag ≡ some d →
+      (x : Key) → d.selectable x →
+      let root = (view.space.original l raw tag).root x in
+      q.scope root × Closed p l q.context root
+  selected_root tag d at x hit =
+      root_ready p l q (view.space.original l raw tag) (view.space.restricted l raw) x
+          (legal p c view.space (λ _. page) view.describe l raw q bytes b decoded posted.exact tag d at x hit)
+
+  pub selected_pin : (tag : Key) (d : Descriptor Key) → Contains tag (view.wire.tags bytes) →
+      view.describe bytes tag ≡ some d → (x : Key) → d.selectable x →
+      let plan = view.space.original l raw tag in
+      (a : Seal) → p.conclusion q.context (plan.root x) ≡ executable a →
+      Has a (p.caller.available q.context) →
+      Permission p l (Pinned l (plan.root x) a) q.context × (plan.installed a ≡ some x)
+  selected_pin tag d row at x hit a exe mounted =
+      let plan = view.space.original l raw tag in
+      let ok = legal p c view.space (λ _. page) view.describe l raw q bytes b decoded posted.exact tag d at x hit in
+      let h = root_hit p c view.space (λ _. page) view.describe l raw q bytes b
+          decoded posted.exact tag d at x hit in
+      let grant = can_bind p l q page b (plan.root x) a valid posted.exact.answers h exe mounted in
+      (grant, view.mounted l raw tag q valid decoded ((posted.directory tag).0 row)
+          x (Pinned l (plan.root x) a) ok refl grant)
+
+  pub exact_assignment : (tag : Key) (d : Descriptor Key) → Contains tag (view.wire.tags bytes) →
+      view.describe bytes tag ≡ some d → (x y : Key) → d.selectable x → d.selectable y →
+      let plan = view.space.original l raw tag in
+      (a : Seal) → p.conclusion q.context (plan.root x) ≡ executable a →
+      p.conclusion q.context (plan.root y) ≡ executable a →
+      Has a (p.caller.available q.context) → x ≡ y
+  exact_assignment tag d row at x y hx hy a left right mounted =
+      some_inj.0 (sym (selected_pin tag d row at x hx a left mounted).1 ∙
+          (selected_pin tag d row at y hy a right mounted).1)
+
+  pub reachable : (u : Use) (item : Question) → Cold p l q u item →
+      (tag : Key) × Emits (view.tags bytes).step tag (view.tags bytes).first ×
+      (x : Key) × Octets x ×
+      Emits (view.rows bytes tag).step (x, (u, item)) (view.rows bytes tag).first
+  reachable u item legal_row =
+      let hit = (public_answers u item).1 legal_row in
+      (hit.0, ((view.tags bytes).exact hit.0).1 hit.1, hit.2, hit.3,
+        ((view.rows bytes hit.0).exact (hit.2, (u, item))).1 (hit.3, hit.4))
+
+  pub discover_assignment : (x : Key) (uses : List Use) (needs : List Claim) (root : Use) →
+      p.assignment l raw x uses needs root →
+      (tag : Key) × Emits (view.tags bytes).step tag (view.tags bytes).first ×
+      (d : Descriptor Key) × (at : view.describe bytes tag ≡ some d) ×
+      (let scan = view.parameters bytes tag d at in Emits scan.step x scan.first) ×
+      let plan = view.space.original l raw tag in
+      Domain p l q plan (view.space.restricted l raw) x ×
+      (plan.uses x ≡ uses) × (plan.needs x ≡ needs) × (plan.root x ≡ root)
+  discover_assignment x uses needs root wanted =
+      let hit = assignment x uses needs root wanted in
+      let scan = view.parameters bytes hit.0 hit.2 hit.3 in
+      let within = possible p c view.space (λ _. page) view.describe l raw q bytes b
+          decoded posted.exact hit.0 hit.2 hit.3 x hit.5.0 in
+      (hit.0, ((view.tags bytes).exact hit.0).1 hit.1, hit.2, hit.3, (scan.exact x).1 within, hit.5)

@@ -1,0 +1,176 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Offer ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    offer-decode_offer-returns-in_err-member-clause-decode_none-goal,
+    offer-decode_offer-returns-in_err-member-clause-decode_some-goal,
+    offer-decode_offer-returns-then-pos-len-clause-decode_none-goal,
+    offer-decode_offer-returns-then-pos-len-clause-decode_some-goal,
+    offer-decode_offer-returns-clause-decode_none-goal,
+    offer-decode_offer-returns-clause-decode_some-goal
+from Rattle.cell.specs.Model use Key, Library
+from Rattle.cell.specs.AdmissionBody use decode_offer
+from Rattle.cell.specs.Restore use decode_bytes, decode_key_list
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop, drop-length, get_elem?, length, length-drop
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+iff-none-of-some {ℓ} : {A : Type 0} {B : Type ℓ} {x : A} {y : B} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ some x → rhs ≡ some y →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-some eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym eq1 ∙ bad))),
+     (λ bad. absurd (some-ne-none _ (sym eq2 ∙ bad))))
+
+iff-none-of-none {ℓ} : {A : Type 0} {B : Type ℓ} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+iff-offer-some-of-none : {A : Type 0} {lhs : Option A} {rhs : Option (Library × Key)}
+    (base : Library) (member : Key) (mk : Library → Key → A) →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ some (mk base member) → rhs ≡ some (base, member)) ×
+    (rhs ≡ some (base, member) → lhs ≡ some (mk base member))
+iff-offer-some-of-none base member _ eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym bad ∙ eq1))),
+     (λ bad. absurd (some-ne-none _ (sym bad ∙ eq2))))
+
+offer-none-bytes : (xs : Key) (pos1 : ℕ) (base : Library) →
+    get_elem? xs 0 ≡ some 67 →
+    decode_key_list (drop 1 xs) ≡ some (base, drop pos1 xs) →
+    decode_bytes (drop pos1 xs) ≡ none →
+    decode_offer xs ≡ none
+unfolding decode_offer
+offer-none-bytes xs pos1 base at dec-kl dec-b =
+    let xs-eq : xs ≡ 67 ∷ drop 1 xs = drop_next xs 0 at in
+    ap decode_offer xs-eq ∙ grind only (dec-kl, dec-b)
+
+offer-none-tail : (xs : Key) (pos1 pos2 : ℕ) (base : Library) (member : Key) →
+    get_elem? xs 0 ≡ some 67 →
+    pos2 ≤ length xs →
+    pos2 ≢ length xs →
+    decode_key_list (drop 1 xs) ≡ some (base, drop pos1 xs) →
+    decode_bytes (drop pos1 xs) ≡ some (member, drop pos2 xs) →
+    decode_offer xs ≡ none
+unfolding decode_offer
+offer-none-tail xs pos1 pos2 base member at le ne dec-kl dec-b =
+    let xs-eq : xs ≡ 67 ∷ drop 1 xs = drop_next xs 0 at in
+    let rem-pos : 0 < length (drop pos2 xs) = omega only (le, ne, length-drop pos2 xs) in
+    let parts = nonempty-of-pos-len (drop pos2 xs) rem-pos in
+    let dec-cons : decode_bytes (drop pos1 xs) ≡ some (member, parts.0 ∷ parts.1) =
+        subst (λ r. decode_bytes (drop pos1 xs) ≡ some (member, r)) parts.2 dec-b in
+    ap decode_offer xs-eq ∙ grind only (dec-kl, dec-cons)
+
+offer-some-eq : (xs : Key) (pos1 pos2 : ℕ) (base : Library) (member : Key) →
+    get_elem? xs 0 ≡ some 67 →
+    pos2 ≡ length xs →
+    decode_key_list (drop 1 xs) ≡ some (base, drop pos1 xs) →
+    decode_bytes (drop pos1 xs) ≡ some (member, drop pos2 xs) →
+    decode_offer xs ≡ some (base, member)
+unfolding decode_offer
+offer-some-eq xs pos1 pos2 base member at peq dec-kl dec-b =
+    let xs-eq : xs ≡ 67 ∷ drop 1 xs = drop_next xs 0 at in
+    let rem-nil : drop pos2 xs ≡ [] = ap (λ k. drop k xs) peq ∙ drop-length xs in
+    let dec-nil : decode_bytes (drop pos1 xs) ≡ some (member, []) =
+        subst (λ r. decode_bytes (drop pos1 xs) ≡ some (member, r)) rem-nil dec-b in
+    ap decode_offer xs-eq ∙ grind only (dec-kl, dec-nil)
+
+pub offer-decode_offer-returns-in_err-member-clause-decode_none {𝓁} :
+    offer-decode_offer-returns-in_err-member-clause-decode_none-goal {𝓁}
+offer-decode_offer-returns-in_err-member-clause-decode_none known =
+    let at67 : get_elem? known.args.input.now 0 ≡ some 67 =
+        known.element-input.is ∙ ap some known.if-input-ne67.is in
+    iff-none-of-none refl
+        (offer-none-bytes known.args.input.now known.borrow-decode_key_list.new known.in_ok-base.field-0
+            at67
+            ((known.decode_key_list-base.ensures.decode_some known.in_ok-base.field-0).0 known.in_ok-base.is)
+            (known.decode_bytes-member.ensures.decode_none.0 known.in_err-member.is))
+
+pub offer-decode_offer-returns-in_err-member-clause-decode_some {𝓁} :
+    offer-decode_offer-returns-in_err-member-clause-decode_some-goal {𝓁}
+offer-decode_offer-returns-in_err-member-clause-decode_some known =
+    let at67 : get_elem? known.args.input.now 0 ≡ some 67 =
+        known.element-input.is ∙ ap some known.if-input-ne67.is in
+    let dec-none : decode_offer known.args.input.now ≡ none =
+        offer-none-bytes known.args.input.now known.borrow-decode_key_list.new known.in_ok-base.field-0
+            at67
+            ((known.decode_key_list-base.ensures.decode_some known.in_ok-base.field-0).0 known.in_ok-base.is)
+            (known.decode_bytes-member.ensures.decode_none.0 known.in_err-member.is) in
+    λ base member.
+        iff-offer-some-of-none base member (λ b m. record { base = b; member = m }) refl dec-none
+
+pub offer-decode_offer-returns-then-pos-len-clause-decode_none {𝓁} :
+    offer-decode_offer-returns-then-pos-len-clause-decode_none-goal {𝓁}
+offer-decode_offer-returns-then-pos-len-clause-decode_none known =
+    let at67 : get_elem? known.args.input.now 0 ≡ some 67 =
+        known.element-input.is ∙ ap some known.if-input-ne67.is in
+    let pos-ne : known.borrow-decode_bytes.new ≢ length known.args.input.now =
+        λ eq. known.if-pos-len.is (eq ∙ sym known.len-2.ensures.value) in
+    iff-none-of-none refl
+        (offer-none-tail known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+            known.in_ok-base.field-0 known.in_ok-member.field-0 at67
+            known.decode_bytes-member.ensures.no_overrun pos-ne
+            ((known.decode_key_list-base.ensures.decode_some known.in_ok-base.field-0).0 known.in_ok-base.is)
+            ((known.decode_bytes-member.ensures.decode_some known.in_ok-member.field-0).0 known.in_ok-member.is))
+
+pub offer-decode_offer-returns-then-pos-len-clause-decode_some {𝓁} :
+    offer-decode_offer-returns-then-pos-len-clause-decode_some-goal {𝓁}
+offer-decode_offer-returns-then-pos-len-clause-decode_some known =
+    let at67 : get_elem? known.args.input.now 0 ≡ some 67 =
+        known.element-input.is ∙ ap some known.if-input-ne67.is in
+    let pos-ne : known.borrow-decode_bytes.new ≢ length known.args.input.now =
+        λ eq. known.if-pos-len.is (eq ∙ sym known.len-2.ensures.value) in
+    let dec-none : decode_offer known.args.input.now ≡ none =
+        offer-none-tail known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+            known.in_ok-base.field-0 known.in_ok-member.field-0 at67
+            known.decode_bytes-member.ensures.no_overrun pos-ne
+            ((known.decode_key_list-base.ensures.decode_some known.in_ok-base.field-0).0 known.in_ok-base.is)
+            ((known.decode_bytes-member.ensures.decode_some known.in_ok-member.field-0).0 known.in_ok-member.is) in
+    λ base member.
+        iff-offer-some-of-none base member (λ b m. record { base = b; member = m }) refl dec-none
+
+pub offer-decode_offer-returns-clause-decode_none {𝓁} :
+    offer-decode_offer-returns-clause-decode_none-goal {𝓁}
+offer-decode_offer-returns-clause-decode_none known =
+    let at67 : get_elem? known.args.input.now 0 ≡ some 67 =
+        known.element-input.is ∙ ap some known.if-input-ne67.is in
+    let pos-eq : known.borrow-decode_bytes.new ≡ length known.args.input.now =
+        known.if-pos-len.is ∙ known.len-2.ensures.value in
+    iff-none-of-some refl
+        (offer-some-eq known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+            known.in_ok-base.field-0 known.in_ok-member.field-0 at67 pos-eq
+            ((known.decode_key_list-base.ensures.decode_some known.in_ok-base.field-0).0 known.in_ok-base.is)
+            ((known.decode_bytes-member.ensures.decode_some known.in_ok-member.field-0).0 known.in_ok-member.is))
+
+pub offer-decode_offer-returns-clause-decode_some {𝓁} :
+    offer-decode_offer-returns-clause-decode_some-goal {𝓁}
+offer-decode_offer-returns-clause-decode_some known =
+    let at67 : get_elem? known.args.input.now 0 ≡ some 67 =
+        known.element-input.is ∙ ap some known.if-input-ne67.is in
+    let pos-eq : known.borrow-decode_bytes.new ≡ length known.args.input.now =
+        known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let dec-some : decode_offer known.args.input.now ≡ some (known.in_ok-base.field-0, known.in_ok-member.field-0) =
+        offer-some-eq known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+            known.in_ok-base.field-0 known.in_ok-member.field-0 at67 pos-eq
+            ((known.decode_key_list-base.ensures.decode_some known.in_ok-base.field-0).0 known.in_ok-base.is)
+            ((known.decode_bytes-member.ensures.decode_some known.in_ok-member.field-0).0 known.in_ok-member.is) in
+    λ base member.
+        ((λ h.
+            let eqp = some_inj.0 h in
+            let hb : known.in_ok-base.field-0 ≡ base = ap (λ r. r.base) eqp in
+            let hm : known.in_ok-member.field-0 ≡ member = ap (λ r. r.member) eqp in
+            dec-some ∙ (λ i. some (hb i, hm i))),
+         (λ h.
+            let eqp = some_inj.0 (sym dec-some ∙ h) in
+            let hb : known.in_ok-base.field-0 ≡ base = ap (λ p. p.0) eqp in
+            let hm : known.in_ok-member.field-0 ≡ member = ap (λ p. p.1) eqp in
+            λ i. some (record { base = hb i; member = hm i })))

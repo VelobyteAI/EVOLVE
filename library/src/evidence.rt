@@ -1,0 +1,111 @@
+use crate::fact::ParsedFact;
+use crate::membership::ParsedSeal;
+use crate::restore::decode_bytes;
+use crate::member::{check_member_depth, is_canonical_varint};
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from native.List use length, drop };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Key, Fact };
+ghost { from Rattle.cell.specs.Provider use RawSeal, dec_fact_step, dec_seal_step };
+
+pub fn decode_fact(input: &[u8], pos: &mut usize) -> Option<ParsedFact>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        dec_fact_step (drop pos.old input.now) ≡ none
+    }
+    ensures decode_spans {
+        (producer_member producer_param output_port consumer_member consumer_param input_port statement generation : Key) →
+            result ≡ Some (record {
+                producer_member = producer_member;
+                producer_param = producer_param;
+                output_port = output_port;
+                consumer_member = consumer_member;
+                consumer_param = consumer_param;
+                input_port = input_port;
+                statement = statement;
+                generation = generation;
+            }) →
+            (f : Fact) ×
+            (dec_fact_step (drop pos.old input.now) ≡ some (f, drop pos.new input.now)) ×
+            (producer_member ≡ f.producer.member) ×
+            (producer_param ≡ f.producer.values) ×
+            (output_port ≡ f.output) ×
+            (consumer_member ≡ f.consumer.member) ×
+            (consumer_param ≡ f.consumer.values) ×
+            (input_port ≡ f.input) ×
+            (statement ≡ f.statement) ×
+            (generation ≡ f.generation)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let producer_member = decode_bytes(input, pos)?;
+    let producer_param = decode_bytes(input, pos)?;
+    let output_port = decode_bytes(input, pos)?;
+    let consumer_member = decode_bytes(input, pos)?;
+    let consumer_param = decode_bytes(input, pos)?;
+    let input_port = decode_bytes(input, pos)?;
+    let statement = decode_bytes(input, pos)?;
+    let generation = decode_bytes(input, pos)?;
+    if !check_member_depth(producer_member.as_slice(), producer_member.len()) {
+        return None;
+    }
+    if !is_canonical_varint(producer_param.as_slice()) {
+        return None;
+    }
+    if !check_member_depth(consumer_member.as_slice(), consumer_member.len()) {
+        return None;
+    }
+    if !is_canonical_varint(consumer_param.as_slice()) {
+        return None;
+    }
+    Some(ParsedFact {
+        producer_member,
+        producer_param,
+        output_port,
+        consumer_member,
+        consumer_param,
+        input_port,
+        statement,
+        generation,
+    })
+}
+pub fn decode_seal_entry(input: &[u8], pos: &mut usize) -> Option<ParsedSeal>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        dec_seal_step (drop pos.old input.now) ≡ none
+    }
+    ensures decode_some {
+        (s : RawSeal) →
+            (result ≡ Some (record { member = s.member; param = s.param })) ↔
+            (dec_seal_step (drop pos.old input.now) ≡ some (s, drop pos.new input.now))
+    }
+    ensures decode_spans {
+        (member param : Key) →
+            result ≡ Some (record { member = member; param = param }) →
+            (s : RawSeal) ×
+            (dec_seal_step (drop pos.old input.now) ≡ some (s, drop pos.new input.now)) ×
+            (member ≡ s.member) ×
+            (param ≡ s.param)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let member = decode_bytes(input, pos)?;
+    let param = decode_bytes(input, pos)?;
+    if !check_member_depth(member.as_slice(), member.len()) {
+        return None;
+    }
+    if !is_canonical_varint(param.as_slice()) {
+        return None;
+    }
+    Some(ParsedSeal { member, param })
+}

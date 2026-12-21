@@ -1,0 +1,433 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌, ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, subst, ◌∙◌, ◌≡◌
+from Rattle.cell.types use freeze-GreedyStore
+from Rattle.cell.specs.Model use Key, Library, Law
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Extension use Offer, preserves
+from Rattle.cell.specs.Interface use Admit
+from Rattle.cell.specs.Access use Loaded, Shown
+from Rattle.cell.specs.Provider use
+    greedy_law, greedy_codec, greedy_view, greedy_report_bytes, enc_archive, rendered_page
+from Rattle.cell.specs.FramingBody use
+    stream_header, encode_frame, decode_byte, decode_stream_header
+from Rattle.cell.specs.Restore use decode_bytes
+from Rattle.cell.specs.PickingBody use
+    select_from_descriptor_spec, SelectedCandidate, SelectionRejected
+from Rattle.cell.specs.RunningBody use run_selection_spec
+
+abbrev pub OP_RESTORE : ℕ
+OP_RESTORE = 0x01
+
+abbrev pub OP_ADMIT : ℕ
+OP_ADMIT = 0x02
+
+abbrev pub OP_FREEZE : ℕ
+OP_FREEZE = 0x03
+
+abbrev pub OP_QUERY : ℕ
+OP_QUERY = 0x04
+
+abbrev pub OP_SELECT : ℕ
+OP_SELECT = 0x05
+
+abbrev pub OP_BIND_EXEC : ℕ
+OP_BIND_EXEC = 0x06
+
+abbrev pub OP_ERROR : ℕ
+OP_ERROR = 0xFF
+
+abbrev pub SRC_LAST : ℕ
+SRC_LAST = 0
+
+abbrev pub SRC_INLINE : ℕ
+SRC_INLINE = 1
+
+abbrev pub SELECT_ANY : ℕ
+SELECT_ANY = 0
+
+abbrev pub SELECT_CONDITIONAL : ℕ
+SELECT_CONDITIONAL = 1
+
+abbrev pub ERR_BAD_HEADER : ℕ
+ERR_BAD_HEADER = 1
+
+abbrev pub ERR_TRUNCATED : ℕ
+ERR_TRUNCATED = 2
+
+abbrev pub ERR_UNKNOWN_OP : ℕ
+ERR_UNKNOWN_OP = 3
+
+abbrev pub ERR_BAD_MODE : ℕ
+ERR_BAD_MODE = 4
+
+abbrev pub ERR_NO_STORE : ℕ
+ERR_NO_STORE = 5
+
+abbrev pub ERR_NO_ARCHIVE : ℕ
+ERR_NO_ARCHIVE = 6
+
+abbrev pub ERR_NO_PAGE : ℕ
+ERR_NO_PAGE = 7
+
+abbrev pub ERR_NO_SELECTION : ℕ
+ERR_NO_SELECTION = 8
+
+abbrev pub ERR_EMPTY_STREAM : ℕ
+ERR_EMPTY_STREAM = 9
+
+abbrev pub bool_byte : Bool → ℕ
+bool_byte true = 1
+bool_byte false = 0
+
+pub record SessionState : Type 0 where
+  pub store : Option Library
+  pub last_archive : Option Key
+  pub last_page : Option Key
+  pub last_request : Option Key
+  pub last_selection : Option Key
+
+abbrev pub init_state : SessionState
+init_state = record {
+  store = none;
+  last_archive = none;
+  last_page = none;
+  last_request = none;
+  last_selection = none;
+}
+
+abbrev pub state_of_fields :
+    Option freeze-GreedyStore → Option Key → Option Key → Option Key → Option Key → SessionState
+state_of_fields s a p r sel = record {
+  store = elim s [ | none ↦ none | some g ↦ some g.members ];
+  last_archive = a;
+  last_page = p;
+  last_request = r;
+  last_selection = sel;
+}
+
+abbrev pub ValidState : SessionState → Type 0
+ValidState st =
+    elim st.store [
+      | none ↦ Unit
+      | some l ↦ Valid greedy_law l
+    ]
+
+pub admit_preserves_valid : (p : Law) (l : Library) (mo : Option (Offer p)) (next : Library) (ok : Bool) →
+    Valid p l → Admit p l mo next ok → Valid p next
+admit_preserves_valid p l none next _ v h = subst (Valid p) (sym h.0) v
+admit_preserves_valid p l (some d) next ok v h = preserves p l d next ok v h
+
+abbrev pub ArchiveSourceOk : SessionState → Key → Key → Key → Type 0
+ArchiveSourceOk st rem archive_bytes rem' =
+    ((decode_byte rem ≡ some (SRC_LAST, rem')) × (st.last_archive ≡ some archive_bytes))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1))
+        × (decode_bytes r1 ≡ some (archive_bytes, rem')))
+
+abbrev pub ArchiveSourceErr : SessionState → Key → ℕ → Type 0
+ArchiveSourceErr st rem code =
+    ((decode_byte rem ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_LAST, r1))
+        × (st.last_archive ≡ none) × (code ≡ ERR_NO_ARCHIVE))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1))
+        × (decode_bytes r1 ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((m : ℕ) × (r1 : Key) × (decode_byte rem ≡ some (m, r1))
+        × (m ≢ SRC_LAST) × (m ≢ SRC_INLINE) × (code ≡ ERR_BAD_MODE))
+
+abbrev pub SelSourceOk : SessionState → Key → Key → Key → Type 0
+SelSourceOk st rem sel_bytes rem' =
+    ((decode_byte rem ≡ some (SRC_LAST, rem')) × (st.last_selection ≡ some sel_bytes))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1))
+        × (decode_bytes r1 ≡ some (sel_bytes, rem')))
+
+abbrev pub SelSourceErr : SessionState → Key → ℕ → Type 0
+SelSourceErr st rem code =
+    ((decode_byte rem ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_LAST, r1))
+        × (st.last_selection ≡ none) × (code ≡ ERR_NO_SELECTION))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1))
+        × (decode_bytes r1 ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((m : ℕ) × (r1 : Key) × (decode_byte rem ≡ some (m, r1))
+        × (m ≢ SRC_LAST) × (m ≢ SRC_INLINE) × (code ≡ ERR_BAD_MODE))
+
+abbrev pub InputSourceOk : SessionState → Key → Key → Key → Type 0
+InputSourceOk st rem exec_input rem' =
+    ((current : Library) × (decode_byte rem ≡ some (SRC_LAST, rem'))
+        × (st.store ≡ some current) × (exec_input ≡ enc_archive current))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1))
+        × (decode_bytes r1 ≡ some (exec_input, rem')))
+
+abbrev pub InputSourceErr : SessionState → Key → ℕ → Type 0
+InputSourceErr st rem code =
+    ((decode_byte rem ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_LAST, r1))
+        × (st.store ≡ none) × (code ≡ ERR_NO_STORE))
+    ⊎ ((r1 : Key) × (decode_byte rem ≡ some (SRC_INLINE, r1))
+        × (decode_bytes r1 ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((m : ℕ) × (r1 : Key) × (decode_byte rem ≡ some (m, r1))
+        × (m ≢ SRC_LAST) × (m ≢ SRC_INLINE) × (code ≡ ERR_BAD_MODE))
+
+abbrev pub SelectKindOk : Key → Bool → Key → Type 0
+SelectKindOk rem cond_only rem' =
+    ((decode_byte rem ≡ some (SELECT_ANY, rem')) × (cond_only ≡ false))
+    ⊎ ((decode_byte rem ≡ some (SELECT_CONDITIONAL, rem')) × (cond_only ≡ true))
+
+abbrev pub SelectKindErr : Key → ℕ → Type 0
+SelectKindErr rem code =
+    ((decode_byte rem ≡ none) × (code ≡ ERR_TRUNCATED))
+    ⊎ ((k : ℕ) × (r1 : Key) × (decode_byte rem ≡ some (k, r1))
+        × (k ≢ SELECT_ANY) × (k ≢ SELECT_CONDITIONAL) × (code ≡ ERR_BAD_MODE))
+
+pub data StepOk : SessionState → Key → SessionState → Key → Key → Type 0 where
+  step_restore_some :
+      (st : SessionState) (rem archive_bytes rem' : Key) (restored : Library) →
+      ArchiveSourceOk st rem archive_bytes rem' →
+      Loaded greedy_law (λ l. l) greedy_view.reader archive_bytes (some restored) →
+      StepOk st (OP_RESTORE ∷ rem)
+          (record {
+              store = some restored;
+              last_archive = some (enc_archive restored);
+              last_page = none;
+              last_request = none;
+              last_selection = none;
+          })
+          rem'
+          (encode_frame OP_RESTORE 1 (enc_archive restored))
+
+  step_restore_none :
+      (st : SessionState) (rem archive_bytes rem' : Key) →
+      ArchiveSourceOk st rem archive_bytes rem' →
+      Loaded greedy_law (λ l. l) greedy_view.reader archive_bytes none →
+      StepOk st (OP_RESTORE ∷ rem)
+          (record {
+              store = none;
+              last_archive = none;
+              last_page = none;
+              last_request = none;
+              last_selection = none;
+          })
+          rem'
+          (encode_frame OP_RESTORE 0 [])
+
+  step_admit :
+      (st : SessionState) (rem contrib rem' : Key) (current next : Library) (admitted : Bool) →
+      decode_bytes rem ≡ some (contrib, rem') →
+      st.store ≡ some current →
+      Admit greedy_law current (greedy_codec.offer contrib) next admitted →
+      StepOk st (OP_ADMIT ∷ rem)
+          (record {
+              store = some next;
+              last_archive = some (enc_archive next);
+              last_page = none;
+              last_request = none;
+              last_selection = none;
+          })
+          rem'
+          (encode_frame OP_ADMIT (bool_byte admitted) (enc_archive next))
+
+  step_freeze :
+      (st : SessionState) (rem : Key) (current : Library) →
+      st.store ≡ some current →
+      StepOk st (OP_FREEZE ∷ rem)
+          (record {
+              store = some current;
+              last_archive = some (enc_archive current);
+              last_page = st.last_page;
+              last_request = st.last_request;
+              last_selection = st.last_selection;
+          })
+          rem
+          (encode_frame OP_FREEZE 1 (enc_archive current))
+
+  step_query :
+      (st : SessionState) (rem req rem' page_bytes : Key) (current : Library) (complete : Bool) →
+      decode_bytes rem ≡ some (req, rem') →
+      st.store ≡ some current →
+      Shown greedy_law greedy_codec greedy_view current req (greedy_codec.query req)
+          (greedy_report_bytes page_bytes) page_bytes complete →
+      page_bytes ≡ rendered_page current req →
+      StepOk st (OP_QUERY ∷ rem)
+          (record {
+              store = some current;
+              last_archive = st.last_archive;
+              last_page = some page_bytes;
+              last_request = some req;
+              last_selection = st.last_selection;
+          })
+          rem'
+          (encode_frame OP_QUERY (bool_byte complete) page_bytes)
+
+  step_select_some :
+      (st : SessionState) (rem rem' page_bytes req_bytes sel : Key)
+      (current : Library) (cond_only : Bool) →
+      SelectKindOk rem cond_only rem' →
+      st.store ≡ some current →
+      st.last_page ≡ some page_bytes →
+      st.last_request ≡ some req_bytes →
+      select_from_descriptor_spec page_bytes (enc_archive current) req_bytes cond_only ≡ some sel →
+      SelectedCandidate page_bytes (enc_archive current) req_bytes cond_only sel →
+      StepOk st (OP_SELECT ∷ rem)
+          (record {
+              store = some current;
+              last_archive = st.last_archive;
+              last_page = some page_bytes;
+              last_request = some req_bytes;
+              last_selection = some sel;
+          })
+          rem'
+          (encode_frame OP_SELECT 1 sel)
+
+  step_select_none :
+      (st : SessionState) (rem rem' page_bytes req_bytes : Key)
+      (current : Library) (cond_only : Bool) →
+      SelectKindOk rem cond_only rem' →
+      st.store ≡ some current →
+      st.last_page ≡ some page_bytes →
+      st.last_request ≡ some req_bytes →
+      select_from_descriptor_spec page_bytes (enc_archive current) req_bytes cond_only ≡ none →
+      SelectionRejected page_bytes (enc_archive current) req_bytes cond_only →
+      StepOk st (OP_SELECT ∷ rem)
+          (record {
+              store = some current;
+              last_archive = st.last_archive;
+              last_page = some page_bytes;
+              last_request = some req_bytes;
+              last_selection = none;
+          })
+          rem'
+          (encode_frame OP_SELECT 0 [])
+
+  step_bind_exec_some :
+      (st : SessionState) (rem sel_bytes r1 env_bytes r2 exec_input rem' code : Key)
+      (current : Library) →
+      SelSourceOk st rem sel_bytes r1 →
+      decode_bytes r1 ≡ some (env_bytes, r2) →
+      InputSourceOk st r2 exec_input rem' →
+      st.store ≡ some current →
+      run_selection_spec current sel_bytes env_bytes exec_input ≡ some code →
+      StepOk st (OP_BIND_EXEC ∷ rem) st rem' (encode_frame OP_BIND_EXEC 1 code)
+
+  step_bind_exec_none :
+      (st : SessionState) (rem sel_bytes r1 env_bytes r2 exec_input rem' : Key)
+      (current : Library) →
+      SelSourceOk st rem sel_bytes r1 →
+      decode_bytes r1 ≡ some (env_bytes, r2) →
+      InputSourceOk st r2 exec_input rem' →
+      st.store ≡ some current →
+      run_selection_spec current sel_bytes env_bytes exec_input ≡ none →
+      StepOk st (OP_BIND_EXEC ∷ rem) st rem' (encode_frame OP_BIND_EXEC 0 [])
+
+pub data StepErr : SessionState → Key → ℕ → Type 0 where
+  err_restore :
+      (st : SessionState) (rem : Key) (code : ℕ) →
+      ArchiveSourceErr st rem code →
+      StepErr st (OP_RESTORE ∷ rem) code
+
+  err_admit_truncated :
+      (st : SessionState) (rem : Key) →
+      decode_bytes rem ≡ none →
+      StepErr st (OP_ADMIT ∷ rem) ERR_TRUNCATED
+
+  err_admit_no_store :
+      (st : SessionState) (rem contrib rem' : Key) →
+      decode_bytes rem ≡ some (contrib, rem') →
+      st.store ≡ none →
+      StepErr st (OP_ADMIT ∷ rem) ERR_NO_STORE
+
+  err_freeze_no_store :
+      (st : SessionState) (rem : Key) →
+      st.store ≡ none →
+      StepErr st (OP_FREEZE ∷ rem) ERR_NO_STORE
+
+  err_query_truncated :
+      (st : SessionState) (rem : Key) →
+      decode_bytes rem ≡ none →
+      StepErr st (OP_QUERY ∷ rem) ERR_TRUNCATED
+
+  err_query_no_store :
+      (st : SessionState) (rem req rem' : Key) →
+      decode_bytes rem ≡ some (req, rem') →
+      st.store ≡ none →
+      StepErr st (OP_QUERY ∷ rem) ERR_NO_STORE
+
+  err_select_kind :
+      (st : SessionState) (rem : Key) (code : ℕ) →
+      SelectKindErr rem code →
+      StepErr st (OP_SELECT ∷ rem) code
+
+  err_select_no_store :
+      (st : SessionState) (rem rem' : Key) (cond_only : Bool) →
+      SelectKindOk rem cond_only rem' →
+      st.store ≡ none →
+      StepErr st (OP_SELECT ∷ rem) ERR_NO_STORE
+
+  err_select_no_page :
+      (st : SessionState) (rem rem' : Key) (current : Library) (cond_only : Bool) →
+      SelectKindOk rem cond_only rem' →
+      st.store ≡ some current →
+      (st.last_page ≡ none) ⊎ (st.last_request ≡ none) →
+      StepErr st (OP_SELECT ∷ rem) ERR_NO_PAGE
+
+  err_bind_exec_sel :
+      (st : SessionState) (rem : Key) (code : ℕ) →
+      SelSourceErr st rem code →
+      StepErr st (OP_BIND_EXEC ∷ rem) code
+
+  err_bind_exec_env :
+      (st : SessionState) (rem sel_bytes r1 : Key) →
+      SelSourceOk st rem sel_bytes r1 →
+      decode_bytes r1 ≡ none →
+      StepErr st (OP_BIND_EXEC ∷ rem) ERR_TRUNCATED
+
+  err_bind_exec_input :
+      (st : SessionState) (rem sel_bytes r1 env_bytes r2 : Key) (code : ℕ) →
+      SelSourceOk st rem sel_bytes r1 →
+      decode_bytes r1 ≡ some (env_bytes, r2) →
+      InputSourceErr st r2 code →
+      StepErr st (OP_BIND_EXEC ∷ rem) code
+
+  err_bind_exec_no_store :
+      (st : SessionState) (rem sel_bytes r1 env_bytes r2 exec_input rem' : Key) →
+      SelSourceOk st rem sel_bytes r1 →
+      decode_bytes r1 ≡ some (env_bytes, r2) →
+      InputSourceOk st r2 exec_input rem' →
+      st.store ≡ none →
+      StepErr st (OP_BIND_EXEC ∷ rem) ERR_NO_STORE
+
+  err_unknown_op :
+      (st : SessionState) (op : ℕ) (rem : Key) →
+      op ≢ OP_RESTORE → op ≢ OP_ADMIT → op ≢ OP_FREEZE →
+      op ≢ OP_QUERY → op ≢ OP_SELECT → op ≢ OP_BIND_EXEC →
+      StepErr st (op ∷ rem) ERR_UNKNOWN_OP
+
+pub data Steps : SessionState → Key → SessionState → Key → Key → Type 0 where
+  nil : (st : SessionState) (rem : Key) → Steps st rem st rem []
+  snoc : {st0 st1 st2 : SessionState} {rem0 rem1 rem2 acc frame : Key} →
+      Steps st0 rem0 st1 rem1 acc →
+      StepOk st1 rem1 st2 rem2 frame →
+      Steps st0 rem0 st2 rem2 (acc ++ frame)
+
+pub data Processed : Key → Key → ℕ → Type 0 where
+  empty_input :
+      Processed [] (stream_header ++ encode_frame OP_ERROR ERR_EMPTY_STREAM []) ERR_EMPTY_STREAM
+  bad_header : (input : Key) →
+      (input ≢ []) →
+      decode_stream_header input ≡ none →
+      Processed input (stream_header ++ encode_frame OP_ERROR ERR_BAD_HEADER []) ERR_BAD_HEADER
+  empty_commands : (input : Key) →
+      decode_stream_header input ≡ some [] →
+      Processed input (stream_header ++ encode_frame OP_ERROR ERR_EMPTY_STREAM []) ERR_EMPTY_STREAM
+  completed : (input rest frames : Key) (final_state : SessionState) →
+      decode_stream_header input ≡ some rest →
+      (rest ≢ []) →
+      Steps init_state rest final_state [] frames →
+      Processed input (stream_header ++ frames) 0
+  failed : (input rest rem_at_err frames : Key) (st_at_err : SessionState) (code : ℕ) →
+      decode_stream_header input ≡ some rest →
+      (rest ≢ []) →
+      Steps init_state rest st_at_err rem_at_err frames →
+      StepErr st_at_err rem_at_err code →
+      Processed input ((stream_header ++ frames) ++ encode_frame OP_ERROR code []) code

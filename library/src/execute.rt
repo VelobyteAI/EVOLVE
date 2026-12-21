@@ -1,0 +1,28 @@
+use std::vec::Vec;
+use crate::lookup::{LookupOutcome, encode_lookup, lookup_member};
+use crate::restore::decode_archive;
+
+ghost { from native.List use drop };
+ghost { from std.Option use none, some };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost {
+    from Rattle.cell.specs.Provider use
+        dec_archive as spec_dec_archive,
+        find_lookup_go as spec_find_lookup_go
+};
+
+pub fn run_lookup(input: &[u8], target: &[u8], start: usize) -> Vec<u8>
+    ensures {
+        result ≡ elim (spec_dec_archive input.now) [
+            | none ↦ [ 1 ]
+            | some members ↦ spec_find_lookup_go target.now start (drop start members)
+        ]
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(members) = decode_archive(input) else {
+        return encode_lookup(LookupOutcome::NotFound);
+    };
+    encode_lookup(lookup_member(true, members.as_slice(), target, start))
+}

@@ -1,0 +1,128 @@
+from Rattle.cell.specs.Model use Key, Library, Law, Has, Use, Seal, List, Claim, Octets, Bool, true, false,
+    ◌≡◌, refl, sym, subst, ◌∷◌, inl
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Rules use Valid, Admission, Closed, Derives
+from Rattle.cell.specs.Interface use Codec, Admit, Bind, issued
+from Rattle.cell.specs.Access use Program, Point, Shown, Loaded, Posted, Contains, assignment
+from Rattle.cell.specs.Registration use Ready, Readable, Pinned
+from Rattle.cell.specs.Search use Page, Query, Response, exhaustive
+from Rattle.cell.specs.Search.Question use selected
+from Rattle.cell.specs.Joint use Descriptor, Plan, Legal, Domain, present, returned
+from Rattle.cell.specs.Binding use Selection, Bound, Option, none, some, Permission, can_bind
+from std.Path use ap, ◌∙◌
+from std.Option use some_inj, some-ne-none
+from std.Bool use true≢false
+
+pub readback : {S : Type 0} (p : Law) (c : Codec p) (api : Program p c)
+    (model : S → Library) (image : Key) (l : Library) →
+    Ready p api.reader image l → (result : Option S) → Loaded p model api.reader image result →
+    (s : S) × (result ≡ some s) × (model s ≡ l) × Valid p (model s)
+readback p c api model image l registered none fail =
+    absurd (some-ne-none l (sym registered.restore ∙ fail))
+readback p c api model image l registered (some s) ok =
+    (s, refl, some_inj.0 (sym ok.0 ∙ registered.restore), ok.1)
+
+mod _ (p : Law) (c : Codec p) (api : Program p c)
+    (l : Library) (e : Key) (at : Point) (s : Selection) (bytes : Key)
+    (packet : c.select bytes ≡ some s) (exact : api.point bytes e ≡ at)
+    (granted : Permission p l s e) where
+  pub delivers : (answer : Option Seal) → Bind p l (c.select bytes) e answer →
+      (answer ≡ some s.artifact) × (api.point bytes e ≡ at)
+  delivers answer h = (must answer (subst (λ choice. Bind p l choice e answer) packet h), exact)
+    where
+      must : (x : Option Seal) → Bound p l s e x → x ≡ some s.artifact
+      must none bad = absurd (bad granted)
+      must (some a) ok = ap some ok.1
+
+mod _ (p : Law) (c : Codec p) (api : Program p c) (image : Key) (before after : Library)
+    (payload : Key) (base : Valid p before) (admission : Admit p before (c.offer payload) after true)
+    (registered : Ready p api.reader image after) where
+  abbrev entry : (k : Key) × p.packet payload before k × Admission p before k × (after ≡ k ∷ before)
+  entry = issued p c before base payload after admission
+
+  pub readable : Readable p api.reader image entry.0
+  readable = registered.all entry.0 (subst (Has entry.0) (sym entry.3) (inl refl))
+
+  pub no_silent_drop : api.reader.fetch image entry.0 ≡ none → ⊥
+  no_silent_drop missing = some-ne-none _ (sym readable.present ∙ missing)
+
+  pub permanent : (page : Page) (body : Key) (b : Bool) →
+      let gain = entry.2.gain in
+      let a = c.answerable gain.context gain.legal in
+      Shown p c api after a.0 (c.query a.0) page body b →
+      (b ≡ true) × page gain.occurrence selected ×
+      ((tag : Key) × (d : Descriptor Key) × (api.describe body tag ≡ some d) ×
+       (x : Key) × d.selectable x × Has gain.occurrence ((api.space.original after a.0 tag).uses x) ×
+       ((seal : Seal) → p.conclusion gain.context gain.occurrence ≡ executable seal →
+           Has seal (p.caller.available gain.context) →
+           (bytes : Key) × Octets bytes ×
+           ((answer : Option Seal) → Bind p after (c.select bytes) gain.context answer →
+               (answer ≡ some seal) × (api.point bytes gain.context ≡
+                  record { request = a.0; tag = tag; parameters = x }))))
+  permanent page body b posted =
+      let g = entry.2.gain in
+      let a = c.answerable g.context g.legal in
+      let shown = subst (λ o. Shown p c api after a.0 o page body b) a.3 posted in
+      let closed = subst (λ l. Closed p l g.context g.occurrence) (sym entry.3) g.available in
+      let full = shown.exact.answers.0 ∙ a.5 in
+      let hit = exhaustive p after a.2 page g.occurrence
+          (subst (λ f. Response p after a.2 page f) full shown.exact.answers)
+          (a.6 g.occurrence) (subst (λ e. Closed p after e g.occurrence) (sym a.4) closed) in
+      let t = api.represented after g.context registered.valid g.legal g.occurrence closed in
+      let d = present p c api.space (λ _. page) api.describe after a.0 a.2 body b shown.exact t.0 t.2 in
+      let h = t.3 in
+      let v = returned p c api.space (λ _. page) api.describe after a.0 a.2 body b
+          a.3 shown.exact t.0 d.0 d.1 full h.0 h.2.2 in
+      let point : Point = record { request = a.0; tag = t.0; parameters = h.0 } in
+      (full, hit, (t.0, d.0, d.1, h.0, v, h.2.0, λ seal exe mounted.
+          let choice = Pinned after g.occurrence seal in
+          let grant = can_bind p after a.2 page b g.occurrence seal registered.valid shown.exact.answers hit
+              (ap (λ e. p.conclusion e g.occurrence) a.4 ∙ exe)
+              (subst (λ e. Has seal (p.caller.available e)) (sym a.4) mounted) in
+          let sy = api.encode after point a.2 choice registered.valid a.1 t.1 h.1 a.3 t.2 h.2.1
+              (h.2.3 seal exe) h.2.2 grant in
+          (sy.0, sy.1, delivers p c api after g.context point choice sy.0 sy.2
+             (ap (api.point sy.0) (sym a.4) ∙ sy.3)
+             (subst (Permission p after choice) a.4 grant))))
+
+mod _ (p : Law) (c : Codec p) (api : Program p c) (l : Library) (raw : Key) (q : Query)
+    (page : Page) (body : Key) (b : Bool) (valid : Valid p l) (request : Octets raw)
+    (decoded : c.query raw ≡ some q) (posted : Posted p c api l raw q page body b)
+    (full : b ≡ true) (x : Key) (uses : List Use) (needs : List Claim) (root : Use)
+    (wanted : p.assignment l raw x uses needs root)
+    (ready : (j : Claim) → Has j needs → Derives p l q.context j)
+    (permitted : (u : Use) → Has u uses → q.scope u × Closed p l q.context u) where
+
+  abbrev row : (tag : Key) × Contains tag (api.wire.tags body) × (d : Descriptor Key) ×
+      (api.describe body tag ≡ some d) × Octets x ×
+      let plan = api.space.original l raw tag in
+      Domain p l q plan (api.space.restricted l raw) x ×
+      (plan.uses x ≡ uses) × (plan.needs x ≡ needs) × (plan.root x ≡ root)
+  row = assignment p c api l raw q page body b valid decoded posted x uses needs root wanted
+
+  abbrev plan : Plan Key Key Key
+  plan = api.space.original l raw row.0
+
+  resolved : Legal p l q plan (api.space.restricted l raw) x
+  resolved =
+      ((row.5.0, λ j h. ready j (subst (Has j) row.5.2 h)),
+       λ u h. permitted u (subst (Has u) row.5.1 h))
+
+  pub chosen : (tag : Key) × Contains tag (api.wire.tags body) × (d : Descriptor Key) ×
+      (api.describe body tag ≡ some d) × d.selectable x ×
+      ((s : Selection) → s.root ≡ root → Permission p l s q.context →
+       (packet : Key) × Octets packet ×
+       ((answer : Option Seal) → Bind p l (c.select packet) q.context answer →
+           (answer ≡ some s.artifact) ×
+           (api.point packet q.context ≡ record { request = raw; tag = tag; parameters = x })))
+  chosen =
+      let offered = (posted.directory row.0).0 row.1 in
+      let hit = returned p c api.space (λ _. page) api.describe l raw q body b decoded
+          posted.exact row.0 row.2 row.3 full x resolved in
+      let at : Point = record { request = raw; tag = row.0; parameters = x } in
+      (row.0, row.1, row.2, row.3, hit, λ s exact grant.
+         let target = row.5.3 ∙ sym exact in
+         let mounted = api.mounted l raw row.0 q valid decoded offered x s resolved target grant in
+         let m = api.encode l at q s valid request (posted.readable row.0 row.1) row.4
+             decoded offered target mounted resolved grant in
+         (m.0, m.1, delivers p c api l q.context at s m.0 m.2 m.3 grant))

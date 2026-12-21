@@ -1,0 +1,147 @@
+use crate::unsigned::decode_varint;
+use crate::lookup::encode_varint;
+use crate::restore::decode_bytes;
+use crate::freeze::encode_bytes;
+use std::vec::Vec;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use length, drop };
+ghost { from std.List use List, ◌++◌ };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Unsigned use U64_LIMIT };
+ghost { from Rattle.cell.specs.Restore use decode_bytes as spec_decode_bytes };
+ghost {
+    from Rattle.cell.specs.FramingBody use
+        stream_header,
+        stream_header_enc,
+        encode_frame,
+        enc_frame,
+        decode_byte as spec_decode_byte,
+        decode_stream_header as spec_decode_stream_header
+};
+
+pub const STREAM_MAGIC_0: u8 = 0x52;
+pub const STREAM_MAGIC_1: u8 = 0x54;
+pub const STREAM_MAGIC_2: u8 = 0x4C;
+pub const STREAM_MAGIC_3: u8 = 0x45;
+pub const STREAM_VERSION: usize = 1;
+
+pub const OP_RESTORE: u8 = 0x01;
+pub const OP_ADMIT: u8 = 0x02;
+pub const OP_FREEZE: u8 = 0x03;
+pub const OP_QUERY: u8 = 0x04;
+pub const OP_SELECT: u8 = 0x05;
+pub const OP_BIND_EXEC: u8 = 0x06;
+pub const OP_ERROR: u8 = 0xFF;
+
+pub const SRC_LAST: u8 = 0;
+pub const SRC_INLINE: u8 = 1;
+
+pub const SELECT_ANY: u8 = 0;
+pub const SELECT_CONDITIONAL: u8 = 1;
+
+pub const ERR_BAD_HEADER: u8 = 1;
+pub const ERR_TRUNCATED: u8 = 2;
+pub const ERR_UNKNOWN_OP: u8 = 3;
+pub const ERR_BAD_MODE: u8 = 4;
+pub const ERR_NO_STORE: u8 = 5;
+pub const ERR_NO_ARCHIVE: u8 = 6;
+pub const ERR_NO_PAGE: u8 = 7;
+pub const ERR_NO_SELECTION: u8 = 8;
+pub const ERR_EMPTY_STREAM: u8 = 9;
+
+pub fn write_stream_header(out: &mut Vec<u8>)
+    ensures value { out.new ≡ out.old ++ stream_header }
+    ensures provider { out.new ≡ out.old ++ stream_header_enc }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    out.push(STREAM_MAGIC_0);
+    out.push(STREAM_MAGIC_1);
+    out.push(STREAM_MAGIC_2);
+    out.push(STREAM_MAGIC_3);
+    encode_varint(STREAM_VERSION, out);
+}
+
+pub fn read_stream_header(input: &[u8], pos: &mut usize) -> Result<(), u8>
+    ensures ok_cursor { result ≡ Ok tt → (pos.new ≡ 5) × (pos.new ≤ length input.now) }
+    ensures valid_cursor_preserved { pos.old ≤ length input.now → pos.new ≤ length input.now }
+    ensures err_code { (e : ℕ) → result ≡ Err e → e ≡ 1 }
+    ensures parse_err { result ≡ Err 1 ↔ spec_decode_stream_header input.now ≡ none }
+    ensures parse_ok { result ≡ Ok tt ↔ spec_decode_stream_header input.now ≡ some (drop pos.new input.now) }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if input.len() < 4 {
+        return Err(ERR_BAD_HEADER);
+    }
+    if input[0] != STREAM_MAGIC_0
+        || input[1] != STREAM_MAGIC_1
+        || input[2] != STREAM_MAGIC_2
+        || input[3] != STREAM_MAGIC_3
+    {
+        return Err(ERR_BAD_HEADER);
+    }
+    *pos = 4;
+    let Some(version) = decode_varint(input, pos) else {
+        return Err(ERR_BAD_HEADER);
+    };
+    if version != STREAM_VERSION {
+        return Err(ERR_BAD_HEADER);
+    }
+    Ok(())
+}
+
+pub fn read_byte(input: &[u8], pos: &mut usize) -> Result<u8, u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures advance { (b : ℕ) → result ≡ Ok b → pos.new ≡ pos.old + 1 }
+    ensures err_cursor { (e : ℕ) → result ≡ Err e → (e ≡ 2) × (pos.new ≡ pos.old) }
+    ensures decode_err { result ≡ Err 2 ↔ spec_decode_byte (drop pos.old input.now) ≡ none }
+    ensures decode_ok {
+        (b : ℕ) →
+            (result ≡ Ok b) ↔
+            (spec_decode_byte (drop pos.old input.now) ≡ some (b, drop pos.new input.now))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if *pos >= input.len() {
+        return Err(ERR_TRUNCATED);
+    }
+    let b = input[*pos];
+    *pos += 1;
+    Ok(b)
+}
+
+pub fn read_blob(input: &[u8], pos: &mut usize) -> Result<Vec<u8>, u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures advance { (bs : List ℕ) → result ≡ Ok bs → pos.old < pos.new }
+    ensures err_code { (e : ℕ) → result ≡ Err e → e ≡ 2 }
+    ensures decode_err { result ≡ Err 2 ↔ spec_decode_bytes (drop pos.old input.now) ≡ none }
+    ensures decode_ok {
+        (bs : List ℕ) →
+            (result ≡ Ok bs) ↔
+            (spec_decode_bytes (drop pos.old input.now) ≡ some (bs, drop pos.new input.now))
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    match decode_bytes(input, pos) {
+        Some(bs) => Ok(bs),
+        None => Err(ERR_TRUNCATED),
+    }
+}
+
+pub fn emit_frame(op: u8, status: u8, payload: &[u8], out: &mut Vec<u8>)
+    ensures value { out.new ≡ out.old ++ encode_frame op status payload.now }
+    ensures fit { length payload.now < U64_LIMIT }
+    ensures provider { out.new ≡ out.old ++ enc_frame op status payload.now }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    out.push(op);
+    out.push(status);
+    encode_bytes(payload, out);
+}

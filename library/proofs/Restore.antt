@@ -1,0 +1,348 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Restore ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    restore-decode_archive-returns-clause-decode_none-goal,
+    restore-decode_archive-returns-clause-decode_some-goal,
+    restore-decode_archive-returns-then-pos-len-clause-decode_none-goal,
+    restore-decode_archive-returns-then-pos-len-clause-decode_some-goal,
+    restore-decode_bytes-decode_varint-len-allowed-goal,
+    restore-decode_bytes-loop-i-init-goal,
+    restore-decode_bytes-loop-i-preserved-goal,
+    restore-decode_bytes-returns-clause-decode_some-goal,
+    restore-decode_bytes-returns-then-len-len-clause-decode_none-goal,
+    restore-decode_bytes-returns-then-len-len-clause-decode_some-goal,
+    restore-decode_key_list-decode_varint-count-allowed-goal,
+    restore-decode_key_list-loop-i-init-goal,
+    restore-decode_key_list-loop-i-preserved-goal,
+    restore-decode_key_list-returns-clause-decode_some-goal
+from Rattle.cell.specs.Model use Key, Library
+from Rattle.cell.specs.Restore use
+    decode_archive, decode_bytes, decode_key_list, decode_key_list_n
+from Rattle.cell.specs.Unsigned use decode_varint
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use
+    drop, drop-drop, drop-length, get_elem?, get_elem?-eq-get_or, get_or-drop, length, length-drop,
+    take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+iff-none-of-some {ℓ} : {A : Type 0} {B : Type ℓ} {x : A} {y : B} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ some x → rhs ≡ some y →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-some eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym eq1 ∙ bad))),
+     (λ bad. absurd (some-ne-none _ (sym eq2 ∙ bad))))
+
+iff-none-of-none {ℓ} : {A : Type 0} {B : Type ℓ} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+iff-pair-some-of-none : {A R : Type 0} {rest : R} {lhs : Option A} {rhs : Option (A × R)} →
+    lhs ≡ none → rhs ≡ none →
+    (x : A) → (lhs ≡ some x → rhs ≡ some (x, rest)) × (rhs ≡ some (x, rest) → lhs ≡ some x)
+iff-pair-some-of-none {rest = rest} eq1 eq2 x =
+    ((λ bad. absurd (some-ne-none _ (sym bad ∙ eq1))),
+     (λ bad. absurd (some-ne-none _ (sym bad ∙ eq2))))
+
+iff-some-of-none : {A : Type 0} {lhs rhs : Option A} →
+    lhs ≡ none → rhs ≡ none →
+    (x : A) → (lhs ≡ some x → rhs ≡ some x) × (rhs ≡ some x → lhs ≡ some x)
+iff-some-of-none eq1 eq2 x =
+    ((λ bad. absurd (some-ne-none _ (sym bad ∙ eq1))),
+     (λ bad. absurd (some-ne-none _ (sym bad ∙ eq2))))
+
+iff-pair-some : {A R : Type 0} {v : A} {rest : R} {lhs : Option A} {rhs : Option (A × R)} →
+    lhs ≡ some v → rhs ≡ some (v, rest) →
+    (x : A) → (lhs ≡ some x → rhs ≡ some (x, rest)) × (rhs ≡ some (x, rest) → lhs ≡ some x)
+iff-pair-some {rest = rest} eq1 eq2 x =
+    ((λ h. subst (λ k. _ ≡ some (k, rest)) (some_inj.0 (sym eq1 ∙ h)) eq2),
+     (λ h. subst (λ k. _ ≡ some k) (ap (λ p. p.0) (some_inj.0 (sym eq2 ∙ h))) eq1))
+
+iff-val-some : {A : Type 0} {v : A} {lhs rhs : Option A} →
+    lhs ≡ some v → rhs ≡ some v →
+    (x : A) → (lhs ≡ some x → rhs ≡ some x) × (rhs ≡ some x → lhs ≡ some x)
+iff-val-some eq1 eq2 x =
+    ((λ h. subst (λ k. _ ≡ some k) (some_inj.0 (sym eq1 ∙ h)) eq2),
+     (λ h. subst (λ k. _ ≡ some k) (some_inj.0 (sym eq2 ∙ h)) eq1))
+
+get_elem?-drop-eq : (xs : Key) (pos i val : ℕ) →
+    pos + i < length xs →
+    get_elem? xs (pos + i) ≡ some val →
+    get_elem? (drop pos xs) i ≡ some val
+get_elem?-drop-eq xs pos i val bound at =
+    let i-lt : i < length (drop pos xs) = omega only (bound, length-drop pos xs) in
+    get_elem?-eq-get_or (drop pos xs) 0 i-lt
+    ∙ ap some (get_or-drop pos xs i 0)
+    ∙ sym (get_elem?-eq-get_or xs 0 bound)
+    ∙ at
+
+bytes-fail-eq : (xs : Key) (pos0 pos1 len : ℕ) →
+    pos1 ≤ length xs →
+    length xs - pos1 < len →
+    decode_varint (drop pos0 xs) ≡ some (len, drop pos1 xs) →
+    decode_bytes (drop pos0 xs) ≡ none
+unfolding decode_bytes
+bytes-fail-eq xs pos0 pos1 len no-overrun lt dec-v =
+    let len-lt : length (drop pos1 xs) < len = omega only (lt, length-drop pos1 xs, no-overrun) in
+    let step1 : decode_bytes (drop pos0 xs) ≡ decode_bytes (drop pos0 xs) = refl in
+    grind only (dec-v, len-lt)
+
+bytes-ok-eq : (xs : Key) (pos0 pos1 pos2 len : ℕ) (out : Key) →
+    pos1 + len ≤ length xs →
+    pos2 ≡ pos1 + len →
+    out ≡ take len (drop pos1 xs) →
+    decode_varint (drop pos0 xs) ≡ some (len, drop pos1 xs) →
+    decode_bytes (drop pos0 xs) ≡ some (out, drop pos2 xs)
+unfolding decode_bytes
+bytes-ok-eq xs pos0 pos1 pos2 len out bound peq out-eq dec-v =
+    let len-le : len ≤ length (drop pos1 xs) = omega only (bound, length-drop pos1 xs) in
+    let drop-eq : drop len (drop pos1 xs) ≡ drop pos2 xs =
+        drop-drop len pos1 xs ∙ ap (λ k. drop k xs) (sym peq) in
+    let dec-raw : decode_bytes (drop pos0 xs) ≡ some (take len (drop pos1 xs), drop len (drop pos1 xs)) =
+        grind only (dec-v, len-le) in
+    dec-raw ∙ ap (λ o. some (o, drop len (drop pos1 xs))) (sym out-eq) ∙ ap (λ d. some (out, d)) drop-eq
+
+elim-key-init : (o : Option (Library × Key)) →
+    o ≡ elim o [ none ↦ none | some q ↦ some ([] ++ q.0, q.1) ]
+elim-key-init none = refl
+elim-key-init (some q) = refl
+
+elim-key-step : (out : Library) (item : Key) (xs : Key) (k : ℕ)
+    (out' : Library) → out' ≡ out ++ [ item ] →
+    (o : Option (Library × Key)) →
+    elim (elim o as (λ _. Option (Library × Key)) [ none ↦ none | some q ↦ some (item ∷ q.0, q.1) ])
+        as (λ _. Option (Library × Key))
+        [ none ↦ none | some q ↦ some (out ++ q.0, q.1) ]
+    ≡ elim o [ none ↦ none | some q ↦ some (out' ++ q.0, q.1) ]
+elim-key-step _ _ _ _ _ _ none = refl
+elim-key-step out item _ _ out' eq (some q) =
+    ap (λ l. some (l, q.1)) (sym (append_assoc out [ item ] q.0) ∙ ap (λ p. p ++ q.0) (sym eq))
+
+key-list-step-eq : (xs : Key) (pos0 pos1 pos2 count i i' : ℕ)
+    (out out' : Library) (item : Key) →
+    i < count →
+    i' ≡ i + 1 →
+    out' ≡ out ++ [ item ] →
+    decode_bytes (drop pos1 xs) ≡ some (item, drop pos2 xs) →
+    decode_key_list (drop pos0 xs)
+        ≡ elim (decode_key_list_n (count - i) (drop pos1 xs)) [ none ↦ none | some q ↦ some (out ++ q.0, q.1) ] →
+    decode_key_list (drop pos0 xs)
+        ≡ elim (decode_key_list_n (count - i') (drop pos2 xs)) [ none ↦ none | some q ↦ some (out' ++ q.0, q.1) ]
+unfolding decode_key_list_n
+key-list-step-eq xs pos0 pos1 pos2 count i i' out out' item lt ieq out-eq dec-b inv =
+    let sub-eq : count - i ≡ suc (count - i') = omega only (lt, ieq) in
+    let unfold-step : decode_key_list_n (count - i) (drop pos1 xs)
+        ≡ elim (decode_key_list_n (count - i') (drop pos2 xs)) [ none ↦ none | some q ↦ some (item ∷ q.0, q.1) ] =
+        ap (λ n. decode_key_list_n n (drop pos1 xs)) sub-eq
+        ∙ ap (λ o. elim o [ none ↦ none | some p ↦ elim (decode_key_list_n (count - i') p.1) [ none ↦ none | some q ↦ some (p.0 ∷ q.0, q.1) ] ]) dec-b in
+    inv
+    ∙ ap (λ o. elim o [ none ↦ none | some q ↦ some (out ++ q.0, q.1) ]) unfold-step
+    ∙ elim-key-step out item xs (count - i') out' out-eq (decode_key_list_n (count - i') (drop pos2 xs))
+
+archive-cons-eq : (xs : Key) (elem : ℕ) →
+    get_elem? xs 0 ≡ some elem → elem ≡ 65 →
+    xs ≡ 65 ∷ drop 1 xs
+archive-cons-eq xs elem at eq65 =
+    drop_next xs 0 at ∙ ap (λ v. v ∷ drop 1 xs) eq65
+
+archive-tail-none : (xs : Key) (pos_end : ℕ) (members : Library) →
+    get_elem? xs 0 ≡ some 65 →
+    pos_end ≤ length xs →
+    pos_end ≢ length xs →
+    decode_key_list (drop 1 xs) ≡ some (members, drop pos_end xs) →
+    decode_archive xs ≡ none
+unfolding decode_archive
+archive-tail-none xs pos_end members at le ne dec-kl =
+    let xs-eq : xs ≡ 65 ∷ drop 1 xs = drop_next xs 0 at in
+    let rem-pos : 0 < length (drop pos_end xs) = omega only (le, ne, length-drop pos_end xs) in
+    let parts = nonempty-of-pos-len (drop pos_end xs) rem-pos in
+    let dec-cons : decode_key_list (drop 1 xs) ≡ some (members, parts.0 ∷ parts.1) =
+        subst (λ r. decode_key_list (drop 1 xs) ≡ some (members, r)) parts.2 dec-kl in
+    ap decode_archive xs-eq ∙ grind only dec-cons
+
+archive-tail-some : (xs : Key) (pos_end : ℕ) (members : Library) →
+    get_elem? xs 0 ≡ some 65 →
+    pos_end ≡ length xs →
+    decode_key_list (drop 1 xs) ≡ some (members, drop pos_end xs) →
+    decode_archive xs ≡ some members
+unfolding decode_archive
+archive-tail-some xs pos_end members at peq dec-kl =
+    let xs-eq : xs ≡ 65 ∷ drop 1 xs = drop_next xs 0 at in
+    let rem-nil : drop pos_end xs ≡ [] = ap (λ k. drop k xs) peq ∙ drop-length xs in
+    let dec-nil : decode_key_list (drop 1 xs) ≡ some (members, []) =
+        subst (λ r. decode_key_list (drop 1 xs) ≡ some (members, r)) rem-nil dec-kl in
+    ap decode_archive xs-eq ∙ grind only dec-nil
+
+pub restore-decode_bytes-decode_varint-len-allowed {𝓁} :
+    restore-decode_bytes-decode_varint-len-allowed-goal {𝓁}
+restore-decode_bytes-decode_varint-len-allowed known = grind_qf
+
+pub restore-decode_bytes-returns-then-len-len-clause-decode_none {𝓁} :
+    restore-decode_bytes-returns-then-len-len-clause-decode_none-goal {𝓁}
+restore-decode_bytes-returns-then-len-len-clause-decode_none known =
+    iff-none-of-none refl
+        (bytes-fail-eq known.args.input.now known.args.pos.old known.borrow-decode_varint.new
+            known.in_ok-len.field-0 known.decode_varint-len.ensures.no_overrun
+            (omega only (known.if-len-len.is, known.len.ensures.value))
+            ((known.decode_varint-len.ensures.decode_some known.in_ok-len.field-0).0 known.in_ok-len.is))
+
+pub restore-decode_bytes-returns-then-len-len-clause-decode_some {𝓁} :
+    restore-decode_bytes-returns-then-len-len-clause-decode_some-goal {𝓁}
+restore-decode_bytes-returns-then-len-len-clause-decode_some known =
+    iff-pair-some-of-none refl
+        (bytes-fail-eq known.args.input.now known.args.pos.old known.borrow-decode_varint.new
+            known.in_ok-len.field-0 known.decode_varint-len.ensures.no_overrun
+            (omega only (known.if-len-len.is, known.len.ensures.value))
+            ((known.decode_varint-len.ensures.decode_some known.in_ok-len.field-0).0 known.in_ok-len.is))
+
+pub restore-decode_bytes-loop-i-init {𝓁} :
+    restore-decode_bytes-loop-i-init-goal {𝓁}
+restore-decode_bytes-loop-i-init known =
+    (omega,
+     known.decode_varint-len.ensures.monotonic,
+     omega only (known.decode_varint-len.ensures.no_overrun, known.len.ensures.value, known.if-len-len.is),
+     (known.decode_varint-len.ensures.decode_some known.in_ok-len.field-0).0 known.in_ok-len.is,
+     known.new-out.ensures.value)
+
+pub restore-decode_bytes-loop-i-preserved {𝓁} :
+    restore-decode_bytes-loop-i-preserved-goal {𝓁}
+restore-decode_bytes-loop-i-preserved known =
+    let at-drop : get_elem? (drop known.borrow-decode_varint.new known.args.input.now) known.loop-i.i ≡ some known.element-input.value =
+        get_elem?-drop-eq known.args.input.now known.borrow-decode_varint.new known.loop-i.i known.element-input.value
+            (omega only (known.loop-i.invariant.2, known.loop-i-test.is))
+            known.element-input.is in
+    let step-take : take known.i.result (drop known.borrow-decode_varint.new known.args.input.now)
+        ≡ take known.loop-i.i (drop known.borrow-decode_varint.new known.args.input.now) ++ [ known.element-input.value ] =
+        ap (λ k. take k (drop known.borrow-decode_varint.new known.args.input.now)) known.i.is
+        ∙ take_next (drop known.borrow-decode_varint.new known.args.input.now) known.loop-i.i at-drop in
+    let out-eq : known.borrow-push.new ≡ take known.i.result (drop known.borrow-decode_varint.new known.args.input.now) =
+        known.push.ensures.value
+        ∙ ap (λ t. t ++ [ known.element-input.value ]) known.loop-i.invariant.4
+        ∙ sym step-take in
+    (omega only (known.loop-i-test.is, known.i.is),
+     known.loop-i.invariant.1,
+     known.loop-i.invariant.2,
+     known.loop-i.invariant.3,
+     out-eq)
+
+pub restore-decode_bytes-returns-clause-decode_some {𝓁} :
+    restore-decode_bytes-returns-clause-decode_some-goal {𝓁}
+restore-decode_bytes-returns-clause-decode_some known =
+    let ieq : known.loop-i.i ≡ known.in_ok-len.field-0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let out-eq : known.loop-i.out ≡ take known.in_ok-len.field-0 (drop known.borrow-decode_varint.new known.args.input.now) =
+        known.loop-i.invariant.4
+        ∙ ap (λ k. take k (drop known.borrow-decode_varint.new known.args.input.now)) ieq in
+    iff-pair-some refl
+        (bytes-ok-eq known.args.input.now known.args.pos.old known.borrow-decode_varint.new
+            known.args.pos.new known.in_ok-len.field-0 known.loop-i.out
+            known.loop-i.invariant.2 known.end-pos out-eq known.loop-i.invariant.3)
+
+pub restore-decode_key_list-decode_varint-count-allowed {𝓁} :
+    restore-decode_key_list-decode_varint-count-allowed-goal {𝓁}
+restore-decode_key_list-decode_varint-count-allowed known = grind_qf
+
+pub restore-decode_key_list-loop-i-init {𝓁} :
+    restore-decode_key_list-loop-i-init-goal {𝓁}
+restore-decode_key_list-loop-i-init known =
+    let dec-v = (known.decode_varint-count.ensures.decode_some known.in_ok-count.field-0).0 known.in_ok-count.is in
+    let sub0 : known.in_ok-count.field-0 - 0 ≡ known.in_ok-count.field-0 = omega in
+    let dec-kl : decode_key_list (drop known.args.pos.old known.args.input.now)
+        ≡ decode_key_list_n known.in_ok-count.field-0 (drop known.borrow-decode_varint.new known.args.input.now) =
+        unfold decode_key_list in grind only dec-v in
+    let eq-inv : decode_key_list (drop known.args.pos.old known.args.input.now)
+        ≡ elim (decode_key_list_n (known.in_ok-count.field-0 - 0) (drop known.borrow-decode_varint.new known.args.input.now))
+            [ none ↦ none | some q ↦ some (known.new-out.result ++ q.0, q.1) ] =
+        dec-kl
+        ∙ elim-key-init (decode_key_list_n known.in_ok-count.field-0 (drop known.borrow-decode_varint.new known.args.input.now))
+        ∙ ap (λ n. elim (decode_key_list_n n (drop known.borrow-decode_varint.new known.args.input.now)) [ none ↦ none | some q ↦ some ([] ++ q.0, q.1) ]) (sym sub0)
+        ∙ ap (λ o. elim (decode_key_list_n (known.in_ok-count.field-0 - 0) (drop known.borrow-decode_varint.new known.args.input.now)) [ none ↦ none | some q ↦ some (o ++ q.0, q.1) ]) (sym known.new-out.ensures.value) in
+    (omega,
+     known.decode_varint-count.ensures.monotonic,
+     known.decode_varint-count.ensures.no_overrun,
+     eq-inv)
+
+pub restore-decode_key_list-loop-i-preserved {𝓁} :
+    restore-decode_key_list-loop-i-preserved-goal {𝓁}
+restore-decode_key_list-loop-i-preserved known =
+    (omega only (known.loop-i-test.is, known.i.is),
+     omega only (known.loop-i.invariant.1, known.decode_bytes-item.ensures.monotonic),
+     known.decode_bytes-item.ensures.no_overrun,
+     key-list-step-eq known.args.input.now known.args.pos.old known.loop-i.pos known.borrow-decode_bytes.new
+         known.in_ok-count.field-0 known.loop-i.i known.i.result known.loop-i.out known.borrow-push.new
+         known.in_ok-item.field-0 known.loop-i-test.is known.i.is known.push.ensures.value
+         ((known.decode_bytes-item.ensures.decode_some known.in_ok-item.field-0).0 known.in_ok-item.is)
+         known.loop-i.invariant.3)
+
+pub restore-decode_key_list-returns-clause-decode_some {𝓁} :
+    restore-decode_key_list-returns-clause-decode_some-goal {𝓁}
+restore-decode_key_list-returns-clause-decode_some known =
+    let sub0 : known.in_ok-count.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let base-n : decode_key_list_n (known.in_ok-count.field-0 - known.loop-i.i) (drop known.loop-i.pos known.args.input.now)
+        ≡ some ([], drop known.loop-i.pos known.args.input.now) =
+        ap (λ n. decode_key_list_n n (drop known.loop-i.pos known.args.input.now)) sub0 in
+    let dec-kl : decode_key_list (drop known.args.pos.old known.args.input.now)
+        ≡ some (known.loop-i.out, drop known.args.pos.new known.args.input.now) =
+        known.loop-i.invariant.3
+        ∙ ap (λ o. elim o [ none ↦ none | some q ↦ some (known.loop-i.out ++ q.0, q.1) ]) base-n
+        ∙ ap (λ l. some (l, drop known.loop-i.pos known.args.input.now)) (append-nil known.loop-i.out)
+        ∙ ap (λ p. some (known.loop-i.out, drop p known.args.input.now)) (sym known.end-pos) in
+    iff-pair-some refl dec-kl
+
+pub restore-decode_archive-returns-then-pos-len-clause-decode_none {𝓁} :
+    restore-decode_archive-returns-then-pos-len-clause-decode_none-goal {𝓁}
+restore-decode_archive-returns-then-pos-len-clause-decode_none known =
+    let at65 : get_elem? known.args.input.now 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let pos-ne : known.borrow-decode_key_list.new ≢ length known.args.input.now =
+        λ eq. known.if-pos-len.is (eq ∙ sym known.len-2.ensures.value) in
+    iff-none-of-none refl
+        (archive-tail-none known.args.input.now known.borrow-decode_key_list.new known.in_ok-members.field-0
+            at65 known.decode_key_list-members.ensures.no_overrun pos-ne
+            ((known.decode_key_list-members.ensures.decode_some known.in_ok-members.field-0).0 known.in_ok-members.is))
+
+pub restore-decode_archive-returns-then-pos-len-clause-decode_some {𝓁} :
+    restore-decode_archive-returns-then-pos-len-clause-decode_some-goal {𝓁}
+restore-decode_archive-returns-then-pos-len-clause-decode_some known =
+    let at65 : get_elem? known.args.input.now 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let pos-ne : known.borrow-decode_key_list.new ≢ length known.args.input.now =
+        λ eq. known.if-pos-len.is (eq ∙ sym known.len-2.ensures.value) in
+    iff-some-of-none refl
+        (archive-tail-none known.args.input.now known.borrow-decode_key_list.new known.in_ok-members.field-0
+            at65 known.decode_key_list-members.ensures.no_overrun pos-ne
+            ((known.decode_key_list-members.ensures.decode_some known.in_ok-members.field-0).0 known.in_ok-members.is))
+
+pub restore-decode_archive-returns-clause-decode_none {𝓁} :
+    restore-decode_archive-returns-clause-decode_none-goal {𝓁}
+restore-decode_archive-returns-clause-decode_none known =
+    let at65 : get_elem? known.args.input.now 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let pos-eq : known.borrow-decode_key_list.new ≡ length known.args.input.now =
+        known.if-pos-len.is ∙ known.len-2.ensures.value in
+    iff-none-of-some refl
+        (archive-tail-some known.args.input.now known.borrow-decode_key_list.new known.in_ok-members.field-0
+            at65 pos-eq
+            ((known.decode_key_list-members.ensures.decode_some known.in_ok-members.field-0).0 known.in_ok-members.is))
+
+pub restore-decode_archive-returns-clause-decode_some {𝓁} :
+    restore-decode_archive-returns-clause-decode_some-goal {𝓁}
+restore-decode_archive-returns-clause-decode_some known =
+    let at65 : get_elem? known.args.input.now 0 ≡ some 65 =
+        known.element-input.is ∙ ap some known.if-input-ne65.is in
+    let pos-eq : known.borrow-decode_key_list.new ≡ length known.args.input.now =
+        known.if-pos-len.is ∙ known.len-2.ensures.value in
+    iff-val-some refl
+        (archive-tail-some known.args.input.now known.borrow-decode_key_list.new known.in_ok-members.field-0
+            at65 pos-eq
+            ((known.decode_key_list-members.ensures.decode_some known.in_ok-members.field-0).0 known.in_ok-members.is))

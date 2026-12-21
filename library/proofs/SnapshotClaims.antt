@@ -1,0 +1,291 @@
+from RattleGenerated.Prelude use ThisTarget
+mod SnapshotClaims ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.cell.crate.needs use
+    session-handle_restore-returns-in_err-archive_bytes-clause-err_step-goal,
+    session-handle_restore-returns-clause-ok_step-goal,
+    session-handle_admit-returns-in_err-contrib-clause-err_step-goal,
+    session-handle_admit-returns-else-take-clause-err_step-goal,
+    session-handle_admit-returns-clause-ok_step-goal,
+    session-handle_freeze-returns-else-store-clause-err_step-goal,
+    session-handle_freeze-returns-clause-ok_step-goal
+from Rattle.cell.specs.Access use Loaded
+from Rattle.cell.specs.FramingBody use encode_frame
+from Rattle.cell.specs.Interface use Admit
+from Rattle.cell.specs.Model use Key, Library
+from Rattle.cell.specs.Provider use enc_archive, greedy_codec, greedy_law, greedy_view
+from Rattle.cell.specs.Restore use decode_bytes
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.SessionBody use
+    OP_ADMIT, OP_FREEZE, OP_RESTORE,
+    SessionState, StepErr, StepOk, ValidState,
+    admit_preserves_valid, bool_byte,
+    err_admit_no_store, err_admit_truncated, err_freeze_no_store, err_restore,
+    state_of_fields, step_admit, step_freeze, step_restore_none, step_restore_some
+from RattleGenerated.Prelude use Err
+from native.List use drop
+from std.List use ◌++◌, ◌∷◌, []
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub session-handle_restore-returns-in_err-archive_bytes-clause-err_step {𝓁} :
+    session-handle_restore-returns-in_err-archive_bytes-clause-err_step-goal {𝓁}
+session-handle_restore-returns-in_err-archive_bytes-clause-err_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let err_src = known.read_archive_source-archive_bytes.ensures.err_src
+            known.in_err-archive_bytes.field-0 known.in_err-archive_bytes.is in
+    λ code eq.
+        let code_eq : known.in_err-archive_bytes.field-0 ≡ code = grind only eq in
+        (known.end-out,
+         subst (StepErr st_old (OP_RESTORE ∷ drop known.args.pos.old known.args.input.now))
+             code_eq (err_restore st_old (drop known.args.pos.old known.args.input.now)
+                 known.in_err-archive_bytes.field-0 err_src))
+
+pub session-handle_restore-returns-clause-ok_step {𝓁} :
+    session-handle_restore-returns-clause-ok_step-goal {𝓁}
+session-handle_restore-returns-clause-ok_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+            known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let rem_old = drop known.args.pos.old known.args.input.now in
+    let rem_new = drop known.args.pos.new known.args.input.now in
+    let arch_b = known.in_ok-archive_bytes.field-0 in
+    let src_ok = known.read_archive_source-archive_bytes.ensures.ok_src
+            arch_b known.in_ok-archive_bytes.is in
+    λ _. elim known.match-restore.branch [
+      | inl way ↦
+          let restored = way.in-Some.field-0 in
+          let loaded_r : Loaded greedy_law (λ l. l) greedy_view.reader arch_b (some restored.members) =
+              subst (Loaded greedy_law (λ s. s.members) greedy_view.reader arch_b)
+                  way.in-Some.is known.restore.ensures.value in
+          let frozen_eq : way.freeze-frozen.result.bytes ≡ enc_archive restored.members =
+              way.freeze-frozen.ensures.value in
+          let arch_copy_eq : way.copy_bytes.result ≡ enc_archive restored.members =
+              way.copy_bytes.ensures.value ∙ way.as_slice.ensures.value ∙ frozen_eq in
+          let frame = encode_frame OP_RESTORE 1 (enc_archive restored.members) in
+          let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+              way.emit_frame.ensures.value
+              ∙ ap (λ bs. known.args.out.old ++ encode_frame OP_RESTORE 1 bs)
+                  (way.as_slice-in-Some.ensures.value ∙ frozen_eq) in
+          let st_new_eq : record {
+                  store = some restored.members;
+                  last_archive = some (enc_archive restored.members);
+                  last_page = none;
+                  last_request = none;
+                  last_selection = none;
+              } ≡ st_new =
+              (λ i. record {
+                  store = some restored.members;
+                  last_archive = some (sym arch_copy_eq i);
+                  last_page = none;
+                  last_request = none;
+                  last_selection = none;
+              })
+              ∙ ap (λ s. state_of_fields s.store s.last_archive s.last_page s.last_request s.last_selection)
+                  (sym (known.end-sess
+                      ∙ (λ i. record {
+                          store = way.sess-store-is i;
+                          last_archive = way.sess-last_archive-is i;
+                          last_page = none;
+                          last_request = none;
+                          last_selection = none;
+                      }))) in
+          let step_ok : StepOk st_old (OP_RESTORE ∷ rem_old) st_new rem_new frame =
+              subst (λ st. StepOk st_old (OP_RESTORE ∷ rem_old) st rem_new frame)
+                  st_new_eq
+                  (step_restore_some st_old rem_old arch_b rem_new restored.members src_ok loaded_r) in
+          let valid_new : ValidState st_new =
+              subst ValidState st_new_eq loaded_r.1 in
+          (frame, out_eq, step_ok, valid_new)
+      | inr way ↦
+          let loaded_n : Loaded greedy_law (λ l. l) greedy_view.reader arch_b none =
+              subst (Loaded greedy_law (λ s. s.members) greedy_view.reader arch_b)
+                  way.in-None.is known.restore.ensures.value in
+          let frame = encode_frame OP_RESTORE 0 [] in
+          let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+              way.emit_frame-in-None.ensures.value in
+          let st_new_eq : record {
+                  store = none;
+                  last_archive = none;
+                  last_page = none;
+                  last_request = none;
+                  last_selection = none;
+              } ≡ st_new =
+              ap (λ s. state_of_fields s.store s.last_archive s.last_page s.last_request s.last_selection)
+                  (sym (known.end-sess
+                      ∙ (λ i. record {
+                          store = way.sess-store-is i;
+                          last_archive = way.sess-last_archive-is i;
+                          last_page = none;
+                          last_request = none;
+                          last_selection = none;
+                      }))) in
+          let step_ok : StepOk st_old (OP_RESTORE ∷ rem_old) st_new rem_new frame =
+              subst (λ st. StepOk st_old (OP_RESTORE ∷ rem_old) st rem_new frame)
+                  st_new_eq
+                  (step_restore_none st_old rem_old arch_b rem_new src_ok loaded_n) in
+          let valid_new : ValidState st_new =
+              subst ValidState st_new_eq tt in
+          (frame, out_eq, step_ok, valid_new)
+    ]
+
+pub session-handle_admit-returns-in_err-contrib-clause-err_step {𝓁} :
+    session-handle_admit-returns-in_err-contrib-clause-err_step-goal {𝓁}
+session-handle_admit-returns-in_err-contrib-clause-err_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem_old = drop known.args.pos.old known.args.input.now in
+    let code2 : known.in_err-contrib.field-0 ≡ 2 =
+        known.read_blob-contrib.ensures.err_code known.in_err-contrib.field-0 known.in_err-contrib.is in
+    let err2 : known.read_blob-contrib.result ≡ Err 2 =
+        known.in_err-contrib.is ∙ ap Err code2 in
+    let dec_none : decode_bytes rem_old ≡ none =
+        known.read_blob-contrib.ensures.decode_err.0 err2 in
+    λ code eq.
+        let code_eq : 2 ≡ code = sym code2 ∙ grind only eq in
+        (known.end-out,
+         subst (StepErr st_old (OP_ADMIT ∷ rem_old)) code_eq
+             (err_admit_truncated st_old rem_old dec_none))
+
+pub session-handle_admit-returns-else-take-clause-err_step {𝓁} :
+    session-handle_admit-returns-else-take-clause-err_step-goal {𝓁}
+session-handle_admit-returns-else-take-clause-err_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem_old = drop known.args.pos.old known.args.input.now in
+    let rem_new = drop known.args.pos.new known.args.input.now in
+    let contrib = known.in_ok-contrib.field-0 in
+    let dec_some : decode_bytes rem_old ≡ some (contrib, rem_new) =
+        (known.read_blob-contrib.ensures.decode_ok contrib).0 known.in_ok-contrib.is in
+    let store_none : st_old.store ≡ none =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive known.args.sess.old.last_page
+                known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            (sym known.take-current.ensures.value ∙ known.in-None.is) in
+    λ code eq.
+        let code_eq : 5 ≡ code = grind only eq in
+        (known.end-out,
+         subst (StepErr st_old (OP_ADMIT ∷ rem_old)) code_eq
+             (err_admit_no_store st_old rem_old contrib rem_new dec_some store_none))
+
+pub session-handle_admit-returns-clause-ok_step {𝓁} :
+    session-handle_admit-returns-clause-ok_step-goal {𝓁}
+session-handle_admit-returns-clause-ok_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+            known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let rem_old = drop known.args.pos.old known.args.input.now in
+    let rem_new = drop known.args.pos.new known.args.input.now in
+    let contrib = known.in_ok-contrib.field-0 in
+    let dec_some : decode_bytes rem_old ≡ some (contrib, rem_new) =
+        (known.read_blob-contrib.ensures.decode_ok contrib).0 known.in_ok-contrib.is in
+    let current = known.in-Some.field-0 in
+    let store_some : st_old.store ≡ some current.members =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive known.args.sess.old.last_page
+                known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            (sym known.take-current.ensures.value ∙ known.in-Some.is) in
+    let valid_old : Valid greedy_law current.members =
+        subst (λ o. elim o [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) store_some known.requires.valid_state in
+    let next_store = known.admit-next_store.result.0 in
+    let admitted = known.admit-next_store.result.1 in
+    let hadmit : Admit greedy_law current.members (greedy_codec.offer contrib) next_store.members admitted =
+        subst (λ c. Admit greedy_law current.members (greedy_codec.offer c) next_store.members admitted)
+            known.as_slice.ensures.value known.admit-next_store.ensures.value in
+    let frozen_eq : known.freeze-frozen.result.bytes ≡ enc_archive next_store.members =
+        known.freeze-frozen.ensures.value in
+    let arch_copy_eq : known.copy_bytes.result ≡ enc_archive next_store.members =
+        known.copy_bytes.ensures.value ∙ known.as_slice-2.ensures.value ∙ frozen_eq in
+    let frame = encode_frame OP_ADMIT (bool_byte admitted) (enc_archive next_store.members) in
+    let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+        known.emit_frame.ensures.value
+        ∙ (λ i. known.args.out.old ++ encode_frame OP_ADMIT
+            (known.bool_byte.ensures.value i)
+            ((known.as_slice-3.ensures.value ∙ frozen_eq) i)) in
+    let st_new_eq : record {
+            store = some next_store.members;
+            last_archive = some (enc_archive next_store.members);
+            last_page = none;
+            last_request = none;
+            last_selection = none;
+        } ≡ st_new =
+        (λ i. record {
+            store = some next_store.members;
+            last_archive = some (sym arch_copy_eq i);
+            last_page = none;
+            last_request = none;
+            last_selection = none;
+        })
+        ∙ ap (λ s. state_of_fields s.store s.last_archive s.last_page s.last_request s.last_selection)
+            (sym known.end-sess) in
+    let step_ok : StepOk st_old (OP_ADMIT ∷ rem_old) st_new rem_new frame =
+        subst (λ st. StepOk st_old (OP_ADMIT ∷ rem_old) st rem_new frame)
+            st_new_eq
+            (step_admit st_old rem_old contrib rem_new current.members next_store.members admitted
+                dec_some store_some hadmit) in
+    let valid_next : Valid greedy_law next_store.members =
+        admit_preserves_valid greedy_law current.members (greedy_codec.offer contrib)
+            next_store.members admitted valid_old hadmit in
+    let valid_new : ValidState st_new =
+        subst ValidState st_new_eq valid_next in
+    λ _. (frame, out_eq, step_ok, valid_new)
+
+pub session-handle_freeze-returns-else-store-clause-err_step {𝓁} :
+    session-handle_freeze-returns-else-store-clause-err_step-goal {𝓁}
+session-handle_freeze-returns-else-store-clause-err_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let store_none : st_old.store ≡ none =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive known.args.sess.old.last_page
+                known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-None.is in
+    λ code eq.
+        let code_eq : 5 ≡ code = grind only eq in
+        (known.end-out,
+         λ rem. subst (StepErr st_old (OP_FREEZE ∷ rem)) code_eq
+             (err_freeze_no_store st_old rem store_none))
+
+pub session-handle_freeze-returns-clause-ok_step {𝓁} :
+    session-handle_freeze-returns-clause-ok_step-goal {𝓁}
+session-handle_freeze-returns-clause-ok_step known =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+            known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let current = known.in-Some.field-0 in
+    let store_some : st_old.store ≡ some current.members =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive known.args.sess.old.last_page
+                known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-Some.is in
+    let valid_old : Valid greedy_law current.members =
+        subst (λ o. elim o [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) store_some known.requires.valid_state in
+    let frozen_eq : known.freeze-frozen.result.bytes ≡ enc_archive current.members =
+        known.freeze-frozen.ensures.value in
+    let arch_copy_eq : known.copy_bytes.result ≡ enc_archive current.members =
+        known.copy_bytes.ensures.value ∙ known.as_slice.ensures.value ∙ frozen_eq in
+    let frame = encode_frame OP_FREEZE 1 (enc_archive current.members) in
+    let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+        known.emit_frame.ensures.value
+        ∙ ap (λ bs. known.args.out.old ++ encode_frame OP_FREEZE 1 bs)
+            (known.as_slice-2.ensures.value ∙ frozen_eq) in
+    let st_new_eq : record {
+            store = some current.members;
+            last_archive = some (enc_archive current.members);
+            last_page = st_old.last_page;
+            last_request = st_old.last_request;
+            last_selection = st_old.last_selection;
+        } ≡ st_new =
+        (λ i. state_of_fields (sym known.in-Some.is i) (some (sym arch_copy_eq i))
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection)
+        ∙ ap (λ s. state_of_fields s.store s.last_archive s.last_page s.last_request s.last_selection)
+            (sym known.end-sess) in
+    let step_ok : (rem : Key) → StepOk st_old (OP_FREEZE ∷ rem) st_new rem frame =
+        λ rem. subst (λ st. StepOk st_old (OP_FREEZE ∷ rem) st rem frame)
+            st_new_eq
+            (step_freeze st_old rem current.members store_some) in
+    let valid_new : ValidState st_new =
+        subst ValidState st_new_eq valid_old in
+    λ _. (frame, out_eq, step_ok, valid_new)

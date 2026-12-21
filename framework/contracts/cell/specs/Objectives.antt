@@ -1,0 +1,49 @@
+from Rattle.cell.specs.Model use
+    Key, Claim, Law, Library, Opportunity, ◌↔◌, ◌≡◌, refl, ◌∷◌, ◌⊎◌, inl, inr
+from Rattle.cell.specs.Rules use Gain, Derives
+
+pub record Rule (A B : Type 0) : Type 1 where
+  pub requires : A → Type 0
+  pub provides : A → B → Type 0
+
+mod _ {A B : Type 0} where
+  abbrev pub Covers : Rule A B → Rule A B → Type 0
+  Covers x y = (a : A) → y.requires a → x.requires a ×
+      ((b : B) → y.provides a b → x.provides a b)
+
+  pub same : (x : Rule A B) → Covers x x
+  same x a h = (h, λ b k. k)
+
+  pub chain : (x y z : Rule A B) → Covers x y → Covers y z → Covers x z
+  chain x y z xy yz a h =
+      let right = yz a h in
+      let left = xy a right.0 in
+      (left.0, λ b k. left.1 b (right.1 b k))
+
+  pub record Registered (p : Law) : Type 1 where
+    pub statement : Key → Claim → Rule A B
+    pub objective : Key → Key → Rule A B
+    pub exact : (e : Key) (j : Claim) (g : Key) →
+        Opportunity p e j g ↔ Covers (statement e j) (objective e g)
+
+  mod _ (p : Law) (r : Registered p) (l : Library) (k : Key) (g : Gain p l k) where
+    pub separates : (old : Claim) → Derives p l g.context old →
+        Covers (r.statement g.context old)
+          (r.statement g.context (p.conclusion g.context g.occurrence)) → ⊥
+    separates old known covered = g.before (old, known, (r.exact g.context old g.goal).1
+        (chain _ _ _ covered ((r.exact g.context _ g.goal).0 g.useful)))
+
+    pub alias : (old : Claim) → Derives p l g.context old →
+        ((a : A) → (r.statement g.context old).requires a ↔
+          (r.statement g.context (p.conclusion g.context g.occurrence)).requires a) →
+        ((a : A) (b : B) → (r.statement g.context old).provides a b ↔
+          (r.statement g.context (p.conclusion g.context g.occurrence)).provides a b) → ⊥
+    alias old known pre post =
+        separates old known (λ a h. ((pre a).1 h, λ b promised. (post a b).1 promised))
+
+  pub restrict : (x : Rule A B) (guard : A → Type 0) (keep : A → B → Type 0) →
+      Covers x (record {
+        requires = λ a. x.requires a × guard a;
+        provides = λ a b. x.provides a b × keep a b;
+      })
+  restrict x guard keep a h = (h.0, λ b promised. promised.0)

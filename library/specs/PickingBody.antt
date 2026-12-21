@@ -1,0 +1,479 @@
+from Prim.Native.Nat use ℕ, zero, suc, bit_and, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-drop
+from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, sym, subst, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library
+from Rattle.cell.specs.Provider use
+    PageData, PageEntry, QueryData,
+    bit_has_premise, bit_included, bit_selectable,
+    dec_archive, dec_page, dec_query, dec_varint_exact, dec_varint_exact-enc_varint,
+    enc_selection_point, enc_varint, eq_key, eq_key-iff
+
+abbrev pub flag_eligible : ℕ → Bool
+flag_eligible f = bit_included f && bit_selectable f
+
+abbrev pub flag_conditional : ℕ → Bool
+flag_conditional f = flag_eligible f && bit_has_premise f
+
+abbrev pub mask_matches : ℕ → ℕ → Bool
+mask_matches f mask = eqb (bit_and f mask) mask
+
+pub bit_and-3 : (f : ℕ) → bit_and f 3 ≡ f % 4
+bit_and-3 f = bit_and-two-pow-sub-one 2 f
+
+pub bit_and-7 : (f : ℕ) → bit_and f 7 ≡ f % 8
+bit_and-7 f = bit_and-two-pow-sub-one 3 f
+
+pub mask_matches-3 : (f : ℕ) → mask_matches f 3 ≡ flag_eligible f
+unfolding mask_matches flag_eligible bit_included bit_selectable
+mask_matches-3 f =
+    let ba = bit_and-3 f in
+    let split : f % 4 ≡ (f % 2) + 2 * ((f / 2) % 2) = omega in
+    let b0 : (f % 2 ≡ 1) ⊎ (f % 2 ≢ 1) = omega in
+    let b1 : ((f / 2) % 2 ≡ 1) ⊎ ((f / 2) % 2 ≢ 1) = omega in
+    elim b0 [
+      | inl e0 ↦ elim b1 [
+          | inl e1 ↦ grind only (ba, split, e0, e1)
+          | inr n1 ↦
+              let ne3 : f % 4 ≢ 3 = omega only (split, e0, n1) in
+              grind only (ba, e0, n1, ne3)
+        ]
+      | inr n0 ↦
+          let ne3 : f % 4 ≢ 3 = omega only (split, n0) in
+          grind only (ba, n0, ne3)
+    ]
+
+pub mask_matches-7 : (f : ℕ) → mask_matches f 7 ≡ flag_conditional f
+unfolding mask_matches flag_conditional flag_eligible bit_included bit_selectable bit_has_premise
+mask_matches-7 f =
+    let ba = bit_and-7 f in
+    let split : f % 8 ≡ (f % 2) + 2 * ((f / 2) % 2) + 4 * ((f / 4) % 2) = omega in
+    let b0 : (f % 2 ≡ 1) ⊎ (f % 2 ≢ 1) = omega in
+    let b1 : ((f / 2) % 2 ≡ 1) ⊎ ((f / 2) % 2 ≢ 1) = omega in
+    let b2 : ((f / 4) % 2 ≡ 1) ⊎ ((f / 4) % 2 ≢ 1) = omega in
+    elim b0 [
+      | inl e0 ↦ elim b1 [
+          | inl e1 ↦ elim b2 [
+              | inl e2 ↦ grind only (ba, split, e0, e1, e2)
+              | inr n2 ↦
+                  let ne7 : f % 8 ≢ 7 = omega only (split, e0, e1, n2) in
+                  grind only (ba, e0, e1, n2, ne7)
+            ]
+          | inr n1 ↦
+              let ne7 : f % 8 ≢ 7 = omega only (split, e0, n1) in
+              grind only (ba, e0, n1, ne7)
+        ]
+      | inr n0 ↦
+          let ne7 : f % 8 ≢ 7 = omega only (split, n0) in
+          grind only (ba, n0, ne7)
+    ]
+
+abbrev pub find_flag_idx : (ℕ → Bool) → ℕ → List ℕ → Option ℕ
+find_flag_idx _ _ [] = none
+find_flag_idx pred idx (f ∷ fs) =
+    cond (pred f) (some idx) (find_flag_idx pred (suc idx) fs)
+
+abbrev pub find_entry_choice : (ℕ → Bool) → List PageEntry → Option (Key × ℕ)
+find_entry_choice _ [] = none
+find_entry_choice pred (e ∷ es) =
+    elim (find_flag_idx pred 0 e.flags) [
+      | some j ↦ some (e.tag, j)
+      | none ↦ find_entry_choice pred es
+    ]
+
+abbrev pub select_entry : List PageEntry → Bool → Option (Key × ℕ)
+select_entry entries conditional_only =
+    elim (find_entry_choice flag_conditional entries) [
+      | some p ↦ some p
+      | none ↦ cond conditional_only none (find_entry_choice flag_eligible entries)
+    ]
+
+abbrev pub find_with_mask_spec : Key → Key → Key → ℕ → Option Key
+find_with_mask_spec page snapshot request mask =
+    elim (dec_query request) [
+      | none ↦ none
+      | some qd ↦ elim (dec_page page) [
+          | none ↦ none
+          | some pd ↦ cond (eq_key pd.env_bytes qd.env_bytes)
+              (elim (dec_archive snapshot) [
+                  | none ↦ none
+                  | some entries ↦ elim (find_entry_choice (λ f. mask_matches f mask) pd.entries) [
+                      | none ↦ none
+                      | some p ↦ some (enc_selection_point entries p.0 (enc_varint p.1) p.0 (enc_varint p.1) request)
+                  ]
+              ])
+              none
+      ]
+    ]
+
+abbrev pub select_from_descriptor_spec : Key → Key → Key → Bool → Option Key
+select_from_descriptor_spec page snapshot request conditional_only =
+    elim (dec_query request) [
+      | none ↦ none
+      | some qd ↦ elim (dec_page page) [
+          | none ↦ none
+          | some pd ↦ cond (eq_key pd.env_bytes qd.env_bytes)
+              (elim (dec_archive snapshot) [
+                  | none ↦ none
+                  | some entries ↦ elim (select_entry pd.entries conditional_only) [
+                      | none ↦ none
+                      | some p ↦ some (enc_selection_point entries p.0 (enc_varint p.1) p.0 (enc_varint p.1) request)
+                  ]
+              ])
+              none
+      ]
+    ]
+
+pub find_flag_idx-ext : (p q : ℕ → Bool) → ((f : ℕ) → p f ≡ q f) →
+    (idx : ℕ) (fs : List ℕ) → find_flag_idx p idx fs ≡ find_flag_idx q idx fs
+find_flag_idx-ext _ _ _ _ [] = refl
+find_flag_idx-ext p q ext idx (f ∷ fs) =
+    ap (λ b. cond b (some idx) (find_flag_idx p (suc idx) fs)) (ext f)
+    ∙ ap (λ r. cond (q f) (some idx) r) (find_flag_idx-ext p q ext (suc idx) fs)
+
+pub find_entry_choice-ext : (p q : ℕ → Bool) → ((f : ℕ) → p f ≡ q f) →
+    (es : List PageEntry) → find_entry_choice p es ≡ find_entry_choice q es
+find_entry_choice-ext _ _ _ [] = refl
+find_entry_choice-ext p q ext (e ∷ es) =
+    ap (λ o. elim o [ | some j ↦ some (e.tag, j) | none ↦ find_entry_choice p es ])
+       (find_flag_idx-ext p q ext 0 e.flags)
+    ∙ ap (λ r. elim (find_flag_idx q 0 e.flags) [ | some j ↦ some (e.tag, j) | none ↦ r ])
+       (find_entry_choice-ext p q ext es)
+
+pub find_with_mask_spec-to-select : (page snapshot request : Key) (conditional_only : Bool) →
+    elim (find_with_mask_spec page snapshot request 7) [
+      | some sel ↦ some sel
+      | none ↦ cond conditional_only none (find_with_mask_spec page snapshot request 3)
+    ] ≡ select_from_descriptor_spec page snapshot request conditional_only
+unfolding find_with_mask_spec select_from_descriptor_spec select_entry
+find_with_mask_spec-to-select page snapshot request conditional_only = go_q (dec_query request) refl
+  where
+    go_q : (oq : Option QueryData) → dec_query request ≡ oq →
+        elim (find_with_mask_spec page snapshot request 7) [
+          | some sel ↦ some sel
+          | none ↦ cond conditional_only none (find_with_mask_spec page snapshot request 3)
+        ] ≡ select_from_descriptor_spec page snapshot request conditional_only
+    go_q none eq = elim conditional_only [ | true ↦ grind only eq | false ↦ grind only eq ]
+    go_q (some qd) eq = go_p (dec_page page) refl
+      where
+        go_p : (op : Option PageData) → dec_page page ≡ op →
+            elim (find_with_mask_spec page snapshot request 7) [
+              | some sel ↦ some sel
+              | none ↦ cond conditional_only none (find_with_mask_spec page snapshot request 3)
+            ] ≡ select_from_descriptor_spec page snapshot request conditional_only
+        go_p none ep = elim conditional_only [ | true ↦ grind only (eq, ep) | false ↦ grind only (eq, ep) ]
+        go_p (some pd) ep = go_e (eq_key pd.env_bytes qd.env_bytes) refl
+          where
+            go_e : (eb : Bool) → eq_key pd.env_bytes qd.env_bytes ≡ eb →
+                elim (find_with_mask_spec page snapshot request 7) [
+                  | some sel ↦ some sel
+                  | none ↦ cond conditional_only none (find_with_mask_spec page snapshot request 3)
+                ] ≡ select_from_descriptor_spec page snapshot request conditional_only
+            go_e false ee = elim conditional_only [ | true ↦ grind only (eq, ep, ee) | false ↦ grind only (eq, ep, ee) ]
+            go_e true ee = go_a (dec_archive snapshot) refl
+              where
+                go_a : (oa : Option Library) → dec_archive snapshot ≡ oa →
+                    elim (find_with_mask_spec page snapshot request 7) [
+                      | some sel ↦ some sel
+                      | none ↦ cond conditional_only none (find_with_mask_spec page snapshot request 3)
+                    ] ≡ select_from_descriptor_spec page snapshot request conditional_only
+                go_a none ea = elim conditional_only [ | true ↦ grind only (eq, ep, ee, ea) | false ↦ grind only (eq, ep, ee, ea) ]
+                go_a (some entries) ea =
+                    let h7 = find_entry_choice-ext (λ f. mask_matches f 7) flag_conditional mask_matches-7 pd.entries in
+                    let h3 = find_entry_choice-ext (λ f. mask_matches f 3) flag_eligible mask_matches-3 pd.entries in
+                    go_c (find_entry_choice flag_conditional pd.entries) refl
+                  where
+                    go_c : (oc : Option (Key × ℕ)) → find_entry_choice flag_conditional pd.entries ≡ oc →
+                        elim (find_with_mask_spec page snapshot request 7) [
+                          | some sel ↦ some sel
+                          | none ↦ cond conditional_only none (find_with_mask_spec page snapshot request 3)
+                        ] ≡ select_from_descriptor_spec page snapshot request conditional_only
+                    go_c (some p) ec =
+                        let ec7 : find_entry_choice (λ f. mask_matches f 7) pd.entries ≡ some p =
+                            find_entry_choice-ext (λ f. mask_matches f 7) flag_conditional mask_matches-7 pd.entries ∙ ec in
+                        grind only (eq, ep, ee, ea, ec, ec7)
+                    go_c none ec =
+                        let ec7 : find_entry_choice (λ f. mask_matches f 7) pd.entries ≡ none =
+                            find_entry_choice-ext (λ f. mask_matches f 7) flag_conditional mask_matches-7 pd.entries ∙ ec in
+                        elim conditional_only as (λ co. conditional_only ≡ co →
+                            elim (find_with_mask_spec page snapshot request 7) [
+                              | some sel ↦ some sel
+                              | none ↦ cond co none (find_with_mask_spec page snapshot request 3)
+                            ] ≡ select_from_descriptor_spec page snapshot request co) [
+                          | true ↦ λ eco. grind only (eq, ep, ee, ea, ec, ec7, eco)
+                          | false ↦ λ eco. go_el (find_entry_choice flag_eligible pd.entries) refl eco ec7
+                        ] refl
+                      where
+                        go_el : (oe : Option (Key × ℕ)) → find_entry_choice flag_eligible pd.entries ≡ oe →
+                            conditional_only ≡ false →
+                            find_entry_choice (λ f. mask_matches f 7) pd.entries ≡ none →
+                            elim (find_with_mask_spec page snapshot request 7) [
+                              | some sel ↦ some sel
+                              | none ↦ cond false none (find_with_mask_spec page snapshot request 3)
+                            ] ≡ select_from_descriptor_spec page snapshot request false
+                        go_el none ef eco ec7 =
+                            let ef3 : find_entry_choice (λ f. mask_matches f 3) pd.entries ≡ none =
+                                find_entry_choice-ext (λ f. mask_matches f 3) flag_eligible mask_matches-3 pd.entries ∙ ef in
+                            grind only (eq, ep, ee, ea, ec, ec7, ef, ef3, eco)
+                        go_el (some p) ef eco ec7 =
+                            let ef3 : find_entry_choice (λ f. mask_matches f 3) pd.entries ≡ some p =
+                                find_entry_choice-ext (λ f. mask_matches f 3) flag_eligible mask_matches-3 pd.entries ∙ ef in
+                            grind only (eq, ep, ee, ea, ec, ec7, ef, ef3, eco)
+
+abbrev pub FirstFlagInRow : (ℕ → Bool) → List ℕ → ℕ → Type 0
+FirstFlagInRow pred flags idx =
+    (f : ℕ) × (get_elem? flags idx ≡ some f) × (pred f ≡ true)
+    × ((k fk : ℕ) → k < idx → get_elem? flags k ≡ some fk → pred fk ≡ false)
+
+abbrev pub NoFlagInRow : (ℕ → Bool) → List ℕ → Type 0
+NoFlagInRow pred flags =
+    (k fk : ℕ) → get_elem? flags k ≡ some fk → pred fk ≡ false
+
+abbrev pub FirstEntryInPage : (ℕ → Bool) → List PageEntry → ℕ → PageEntry → ℕ → Type 0
+FirstEntryInPage pred entries row entry idx =
+    (get_elem? entries row ≡ some entry)
+    × FirstFlagInRow pred entry.flags idx
+    × ((r : ℕ) (er : PageEntry) → r < row → get_elem? entries r ≡ some er → NoFlagInRow pred er.flags)
+
+abbrev pub NoEntryInPage : (ℕ → Bool) → List PageEntry → Type 0
+NoEntryInPage pred entries =
+    (r : ℕ) (er : PageEntry) → get_elem? entries r ≡ some er → NoFlagInRow pred er.flags
+
+abbrev pub SelectedCandidate : Key → Key → Key → Bool → Key → Type 0
+SelectedCandidate page snapshot request conditional_only out =
+    (qd : QueryData) × (dec_query request ≡ some qd)
+    × (pd : PageData) × (dec_page page ≡ some pd)
+    × (pd.env_bytes ≡ qd.env_bytes)
+    × (entries : Library) × (dec_archive snapshot ≡ some entries)
+    × (row : ℕ) × (entry : PageEntry) × (idx : ℕ)
+    × (FirstEntryInPage flag_conditional pd.entries row entry idx
+       ⊎ ((conditional_only ≡ false)
+          × NoEntryInPage flag_conditional pd.entries
+          × FirstEntryInPage flag_eligible pd.entries row entry idx))
+    × (dec_varint_exact (enc_varint idx) ≡ some idx)
+    × (out ≡ enc_selection_point entries entry.tag (enc_varint idx) entry.tag (enc_varint idx) request)
+
+abbrev pub SelectionRejected : Key → Key → Key → Bool → Type 0
+SelectionRejected page snapshot request conditional_only =
+    (dec_query request ≡ none)
+    ⊎ (dec_page page ≡ none)
+    ⊎ ((qd : QueryData) × (pd : PageData)
+       × (dec_query request ≡ some qd) × (dec_page page ≡ some pd) × (pd.env_bytes ≢ qd.env_bytes))
+    ⊎ (dec_archive snapshot ≡ none)
+    ⊎ ((pd : PageData) × (dec_page page ≡ some pd)
+       × ((conditional_only ≡ true × NoEntryInPage flag_conditional pd.entries)
+          ⊎ (conditional_only ≡ false × NoEntryInPage flag_eligible pd.entries)))
+
+find_flag_idx-sound : (pred : ℕ → Bool) (base : ℕ) (fs : List ℕ) (j : ℕ) →
+    find_flag_idx pred base fs ≡ some j →
+    (base ≤ j)
+    × (f : ℕ) × (get_elem? fs (j - base) ≡ some f) × (pred f ≡ true)
+    × ((k fk : ℕ) → k < j - base → get_elem? fs k ≡ some fk → pred fk ≡ false)
+find_flag_idx-sound _ _ [] _ h = absurd (some-ne-none _ (sym h))
+find_flag_idx-sound pred base (x ∷ xs) j h =
+    elim (pred x) as (λ b. pred x ≡ b → find_flag_idx pred base (x ∷ xs) ≡ some j →
+        (base ≤ j) × (f : ℕ) × (get_elem? (x ∷ xs) (j - base) ≡ some f) × (pred f ≡ true)
+        × ((k fk : ℕ) → k < j - base → get_elem? (x ∷ xs) k ≡ some fk → pred fk ≡ false)) [
+      | true ↦ λ px h2.
+          let jeq : base ≡ j = some_inj.0 (sym (grind only px) ∙ h2) in
+          let sub0 : j - base ≡ 0 = omega only jeq in
+          let gx : get_elem? (x ∷ xs) (j - base) ≡ some x = ap (get_elem? (x ∷ xs)) sub0 in
+          (omega only jeq, x, gx, px, λ k _ lt _. absurd (omega only (lt, sub0)))
+      | false ↦ λ px h2.
+          let htail : find_flag_idx pred (suc base) xs ≡ some j = sym (grind only px) ∙ h2 in
+          let ih = find_flag_idx-sound pred (suc base) xs j htail in
+          let sub_suc : j - base ≡ suc (j - suc base) = omega only ih.0 in
+          let gf : get_elem? (x ∷ xs) (j - base) ≡ some ih.1 =
+              ap (get_elem? (x ∷ xs)) sub_suc ∙ ih.2 in
+          let miss : (k fk : ℕ) → k < j - base → get_elem? (x ∷ xs) k ≡ some fk → pred fk ≡ false =
+              λ k fk lt gk. elim k as (λ k0. k0 < j - base → get_elem? (x ∷ xs) k0 ≡ some fk → pred fk ≡ false) [
+                | zero ↦ λ _ g0. ap pred (sym (some_inj.0 g0)) ∙ px
+                | suc k' ↦ λ lts gs. ih.4 k' fk (omega only (lts, sub_suc)) gs
+              ] lt gk in
+          (omega only ih.0, ih.1, gf, ih.3, miss)
+    ] refl h
+
+find_flag_idx-none : (pred : ℕ → Bool) (base : ℕ) (fs : List ℕ) →
+    find_flag_idx pred base fs ≡ none → NoFlagInRow pred fs
+find_flag_idx-none _ _ [] _ zero _ h = absurd (some-ne-none _ (sym h))
+find_flag_idx-none _ _ [] _ (suc _) _ h = absurd (some-ne-none _ (sym h))
+find_flag_idx-none pred base (x ∷ xs) h k fk gk =
+    elim (pred x) as (λ b. pred x ≡ b → find_flag_idx pred base (x ∷ xs) ≡ none → pred fk ≡ false) [
+      | true ↦ λ px h2. absurd (some-ne-none base (sym (grind only px) ∙ h2))
+      | false ↦ λ px h2.
+          let htail : find_flag_idx pred (suc base) xs ≡ none = sym (grind only px) ∙ h2 in
+          elim k as (λ k0. get_elem? (x ∷ xs) k0 ≡ some fk → pred fk ≡ false) [
+            | zero ↦ λ g0. ap pred (sym (some_inj.0 g0)) ∙ px
+            | suc k' ↦ λ gs. find_flag_idx-none pred (suc base) xs htail k' fk gs
+          ] gk
+    ] refl h
+
+find_entry_choice-sound : (pred : ℕ → Bool) (es : List PageEntry) (tag : Key) (idx : ℕ) →
+    find_entry_choice pred es ≡ some (tag, idx) →
+    (row : ℕ) × (entry : PageEntry) × (entry.tag ≡ tag) × FirstEntryInPage pred es row entry idx
+find_entry_choice-sound _ [] _ _ h = absurd (some-ne-none _ (sym h))
+find_entry_choice-sound pred (e ∷ es) tag idx h =
+    elim (find_flag_idx pred 0 e.flags) as (λ o. find_flag_idx pred 0 e.flags ≡ o →
+        find_entry_choice pred (e ∷ es) ≡ some (tag, idx) →
+        (row : ℕ) × (entry : PageEntry) × (entry.tag ≡ tag) × FirstEntryInPage pred (e ∷ es) row entry idx) [
+      | some j ↦ λ eq h2.
+          let pair_eq : (e.tag, j) ≡ (tag, idx) = some_inj.0 (sym (grind only eq) ∙ h2) in
+          let teq : e.tag ≡ tag = ap (λ p. p.0) pair_eq in
+          let jeq : j ≡ idx = ap (λ p. p.1) pair_eq in
+          let snd = find_flag_idx-sound pred 0 e.flags idx (eq ∙ ap some jeq) in
+          let sub0 : idx - 0 ≡ idx = omega in
+          let ff : FirstFlagInRow pred e.flags idx =
+              (snd.1, subst (λ z. get_elem? e.flags z ≡ some snd.1) sub0 snd.2, snd.3,
+               λ k fk lt. snd.4 k fk (omega only lt)) in
+          (0, e, teq, (refl, ff, λ r _ lt _. absurd (omega only lt)))
+      | none ↦ λ eq h2.
+          let htail : find_entry_choice pred es ≡ some (tag, idx) = sym (grind only eq) ∙ h2 in
+          let ih = find_entry_choice-sound pred es tag idx htail in
+          let no_e : NoFlagInRow pred e.flags = find_flag_idx-none pred 0 e.flags eq in
+          let miss : (r : ℕ) (er : PageEntry) → r < suc ih.0 → get_elem? (e ∷ es) r ≡ some er → NoFlagInRow pred er.flags =
+              λ r er lt gr. elim r as (λ r0. r0 < suc ih.0 → get_elem? (e ∷ es) r0 ≡ some er → NoFlagInRow pred er.flags) [
+                | zero ↦ λ _ g0. subst (λ z. NoFlagInRow pred z.flags) (some_inj.0 g0) no_e
+                | suc r' ↦ λ lts gs. ih.3.2 r' er (omega only lts) gs
+              ] lt gr in
+          (suc ih.0, ih.1, ih.2, (ih.3.0, ih.3.1, miss))
+    ] refl h
+
+find_entry_choice-none : (pred : ℕ → Bool) (es : List PageEntry) →
+    find_entry_choice pred es ≡ none → NoEntryInPage pred es
+find_entry_choice-none _ [] _ zero _ h = absurd (some-ne-none _ (sym h))
+find_entry_choice-none _ [] _ (suc _) _ h = absurd (some-ne-none _ (sym h))
+find_entry_choice-none pred (e ∷ es) h r er gr =
+    elim (find_flag_idx pred 0 e.flags) as (λ o. find_flag_idx pred 0 e.flags ≡ o →
+        find_entry_choice pred (e ∷ es) ≡ none → NoFlagInRow pred er.flags) [
+      | some j ↦ λ eq h2. absurd (some-ne-none (e.tag, j) (sym (grind only eq) ∙ h2))
+      | none ↦ λ eq h2.
+          let htail : find_entry_choice pred es ≡ none = sym (grind only eq) ∙ h2 in
+          elim r as (λ r0. get_elem? (e ∷ es) r0 ≡ some er → NoFlagInRow pred er.flags) [
+            | zero ↦ λ g0. subst (λ z. NoFlagInRow pred z.flags) (some_inj.0 g0) (find_flag_idx-none pred 0 e.flags eq)
+            | suc r' ↦ λ gs. find_entry_choice-none pred es htail r' er gs
+          ] gr
+    ] refl h
+
+pub select_from_descriptor_spec-sound : (page snapshot request : Key) (conditional_only : Bool) (out : Key) →
+    select_from_descriptor_spec page snapshot request conditional_only ≡ some out →
+    SelectedCandidate page snapshot request conditional_only out
+unfolding select_from_descriptor_spec select_entry
+select_from_descriptor_spec-sound page snapshot request conditional_only out h =
+    elim (dec_query request) as (λ oq. dec_query request ≡ oq →
+        select_from_descriptor_spec page snapshot request conditional_only ≡ some out →
+        SelectedCandidate page snapshot request conditional_only out) [
+      | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only eq))
+      | some qd ↦ λ eq h2.
+          elim (dec_page page) as (λ op. dec_page page ≡ op →
+              select_from_descriptor_spec page snapshot request conditional_only ≡ some out →
+              SelectedCandidate page snapshot request conditional_only out) [
+            | none ↦ λ ep h3. absurd (some-ne-none _ (sym h3 ∙ grind only (eq, ep)))
+            | some pd ↦ λ ep h3.
+                elim (eq_key pd.env_bytes qd.env_bytes) as (λ eb. eq_key pd.env_bytes qd.env_bytes ≡ eb →
+                    select_from_descriptor_spec page snapshot request conditional_only ≡ some out →
+                    SelectedCandidate page snapshot request conditional_only out) [
+                  | false ↦ λ ee h4. absurd (some-ne-none _ (sym h4 ∙ grind only (eq, ep, ee)))
+                  | true ↦ λ ee h4.
+                      let env_eq : pd.env_bytes ≡ qd.env_bytes = (eq_key-iff pd.env_bytes qd.env_bytes).0 ee in
+                      elim (dec_archive snapshot) as (λ oa. dec_archive snapshot ≡ oa →
+                          select_from_descriptor_spec page snapshot request conditional_only ≡ some out →
+                          SelectedCandidate page snapshot request conditional_only out) [
+                        | none ↦ λ ea h5. absurd (some-ne-none _ (sym h5 ∙ grind only (eq, ep, ee, ea)))
+                        | some entries ↦ λ ea h5.
+                            elim (find_entry_choice flag_conditional pd.entries) as (λ oc. find_entry_choice flag_conditional pd.entries ≡ oc →
+                                select_from_descriptor_spec page snapshot request conditional_only ≡ some out →
+                                SelectedCandidate page snapshot request conditional_only out) [
+                              | some p ↦ λ ec h6.
+                                  let snd = find_entry_choice-sound flag_conditional pd.entries p.0 p.1 ec in
+                                  let out_eq : out ≡ enc_selection_point entries p.0 (enc_varint p.1) p.0 (enc_varint p.1) request =
+                                      sym (some_inj.0 (sym (grind only (eq, ep, ee, ea, ec)) ∙ h6)) in
+                                  let out_eq' = out_eq ∙ ap (λ t. enc_selection_point entries t (enc_varint p.1) t (enc_varint p.1) request) (sym snd.2) in
+                                  (qd, eq, pd, ep, env_eq, entries, ea, snd.0, snd.1, p.1, inl snd.3,
+                                   dec_varint_exact-enc_varint p.1, out_eq')
+                              | none ↦ λ ec h6.
+                                  elim conditional_only as (λ co. conditional_only ≡ co →
+                                      select_from_descriptor_spec page snapshot request co ≡ some out →
+                                      SelectedCandidate page snapshot request co out) [
+                                    | true ↦ λ eco h7. absurd (some-ne-none _ (sym h7 ∙ grind only (eq, ep, ee, ea, ec, eco)))
+                                    | false ↦ λ eco h7.
+                                        elim (find_entry_choice flag_eligible pd.entries) as (λ oe. find_entry_choice flag_eligible pd.entries ≡ oe →
+                                            select_from_descriptor_spec page snapshot request false ≡ some out →
+                                            SelectedCandidate page snapshot request false out) [
+                                          | none ↦ λ ef h8. absurd (some-ne-none _ (sym h8 ∙ grind only (eq, ep, ee, ea, ec, ef)))
+                                          | some p ↦ λ ef h8.
+                                              let snd = find_entry_choice-sound flag_eligible pd.entries p.0 p.1 ef in
+                                              let no_cond = find_entry_choice-none flag_conditional pd.entries ec in
+                                              let out_eq : out ≡ enc_selection_point entries p.0 (enc_varint p.1) p.0 (enc_varint p.1) request =
+                                                  sym (some_inj.0 (sym (grind only (eq, ep, ee, ea, ec, ef)) ∙ h8)) in
+                                              let out_eq' = out_eq ∙ ap (λ t. enc_selection_point entries t (enc_varint p.1) t (enc_varint p.1) request) (sym snd.2) in
+                                              (qd, eq, pd, ep, env_eq, entries, ea, snd.0, snd.1, p.1,
+                                               inr (refl, no_cond, snd.3),
+                                               dec_varint_exact-enc_varint p.1, out_eq')
+                                        ] refl h7
+                                  ] refl h6
+                            ] refl h5
+                      ] refl h4
+                ] refl h3
+          ] refl h2
+    ] refl h
+
+pub select_from_descriptor_spec-none : (page snapshot request : Key) (conditional_only : Bool) →
+    select_from_descriptor_spec page snapshot request conditional_only ≡ none →
+    SelectionRejected page snapshot request conditional_only
+unfolding select_from_descriptor_spec select_entry
+select_from_descriptor_spec-none page snapshot request conditional_only h =
+    elim (dec_query request) as (λ oq. dec_query request ≡ oq →
+        select_from_descriptor_spec page snapshot request conditional_only ≡ none →
+        SelectionRejected page snapshot request conditional_only) [
+      | none ↦ λ eq _. inl eq
+      | some qd ↦ λ eq h2.
+          elim (dec_page page) as (λ op. dec_page page ≡ op →
+              select_from_descriptor_spec page snapshot request conditional_only ≡ none →
+              SelectionRejected page snapshot request conditional_only) [
+            | none ↦ λ ep _. inr (inl ep)
+            | some pd ↦ λ ep h3.
+                elim (eq_key pd.env_bytes qd.env_bytes) as (λ eb. eq_key pd.env_bytes qd.env_bytes ≡ eb →
+                    select_from_descriptor_spec page snapshot request conditional_only ≡ none →
+                    SelectionRejected page snapshot request conditional_only) [
+                  | false ↦ λ ee _.
+                      let ne_env : pd.env_bytes ≢ qd.env_bytes =
+                          λ eq_env. true≢false (sym ((eq_key-iff pd.env_bytes qd.env_bytes).1 eq_env) ∙ ee) in
+                      inr (inr (inl (qd, pd, eq, ep, ne_env)))
+                  | true ↦ λ ee h4.
+                      elim (dec_archive snapshot) as (λ oa. dec_archive snapshot ≡ oa →
+                          select_from_descriptor_spec page snapshot request conditional_only ≡ none →
+                          SelectionRejected page snapshot request conditional_only) [
+                        | none ↦ λ ea _. inr (inr (inr (inl ea)))
+                        | some entries ↦ λ ea h5.
+                            elim (find_entry_choice flag_conditional pd.entries) as (λ oc. find_entry_choice flag_conditional pd.entries ≡ oc →
+                                select_from_descriptor_spec page snapshot request conditional_only ≡ none →
+                                SelectionRejected page snapshot request conditional_only) [
+                              | some p ↦ λ ec h6.
+                                  absurd (some-ne-none (enc_selection_point entries p.0 (enc_varint p.1) p.0 (enc_varint p.1) request)
+                                      (sym (grind only (eq, ep, ee, ea, ec)) ∙ h6))
+                              | none ↦ λ ec h6.
+                                  elim conditional_only as (λ co. conditional_only ≡ co →
+                                      select_from_descriptor_spec page snapshot request co ≡ none →
+                                      SelectionRejected page snapshot request co) [
+                                    | true ↦ λ _ _. inr (inr (inr (inr (pd, ep, inl (refl, find_entry_choice-none flag_conditional pd.entries ec)))))
+                                    | false ↦ λ eco h7.
+                                        elim (find_entry_choice flag_eligible pd.entries) as (λ oe. find_entry_choice flag_eligible pd.entries ≡ oe →
+                                            select_from_descriptor_spec page snapshot request false ≡ none →
+                                            SelectionRejected page snapshot request false) [
+                                          | some p ↦ λ ef h8.
+                                              absurd (some-ne-none (enc_selection_point entries p.0 (enc_varint p.1) p.0 (enc_varint p.1) request)
+                                                  (sym (grind only (eq, ep, ee, ea, ec, ef)) ∙ h8))
+                                          | none ↦ λ ef _.
+                                              inr (inr (inr (inr (pd, ep, inr (refl, find_entry_choice-none flag_eligible pd.entries ef)))))
+                                        ] refl h7
+                                  ] refl h6
+                            ] refl h5
+                      ] refl h4
+                ] refl h3
+          ] refl h2
+    ] refl h

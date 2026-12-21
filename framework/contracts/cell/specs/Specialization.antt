@@ -1,0 +1,92 @@
+from Rattle.cell.specs.Model use
+    Key, Law, Use, Claim, Library, Same, Live, Has, Subset,
+    [], ◌∷◌, ◌⊎◌, inl, inr, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Model.Claim use equivalent
+from Rattle.cell.specs.Rules use
+    Closed, Derives, Valid, Generalizes, instance_equal
+from Rattle.cell.specs.Rules.Derives use apply, flip, join
+from Rattle.cell.specs.Search use Active, Query, Response, Page, Included
+from Rattle.cell.specs.Search.Question use selected, established
+from Rattle.cell.specs.Binding use Permission, Selection, unchanged_pin, rebase
+from Rattle.cell.specs.Extension use History, invariant
+from std.Path use ap, ◌∙◌
+
+abbrev pub Admitted : Law → Library → Key → Key → Key → Type 0
+Admitted p l k a b = Has k l × p.maps k a b
+
+abbrev pub Target : Law → Key → Use → Use
+Target p k x = p.choose k (p.caller.resolve x)
+
+abbrev pub Coverage : Law → Library → Key → Key → Key → Type 0
+Coverage p l k a b = (m : Library) × Subset (k ∷ m) l × Generalizes p m k a b
+
+pub admitted : (p : Law) (l : Library) (k a b : Key) →
+    Valid p l → Admitted p l k a b → Coverage p l k a b
+admitted p [] k a b v h = absurd h.0
+admitted p (u ∷ l) k a b v h = step h.0 (λ earlier. admitted p l k a b v.0 (earlier, h.1))
+  where
+    step : Has k (u ∷ l) → (Has k l → Coverage p l k a b) → Coverage p (u ∷ l) k a b
+    step (inl eq) _ = subst (λ i. Coverage p (u ∷ l) i a b) (sym eq)
+        (l, (λ i x. x), v.1.mapped a b (subst (λ i. p.maps i a b) eq h.1))
+    step (inr earlier) prior =
+        let t = prior earlier in
+        (t.0, (λ i x. inr (t.1 i x)), t.2)
+
+mod _ (p : Law) (l : Library) (v : Valid p l) (k a b : Key) (h : Admitted p l k a b) where
+  pub specializes : (e : Key) (x : Use) → x.member ≡ a → Closed p l e x →
+      Closed p l e (Target p k x) × Derives p l e (equivalent (p.caller.resolve x) (Target p k x))
+  specializes e x key ready =
+      let c = admitted p l k a b v h in
+      let pair = c.2.transfer l c.1 e x key ready in
+      let witness = pair.2 in
+      (pair.1, subst (Derives p l e) witness.3 (apply witness.0 witness.2.0 witness.2.1))
+
+  pub total : (e : Key) (x : Use) → x.member ≡ a → p.caller.domain e x →
+      ((Target p k x).member ≡ b) × Same p.caller e x (Target p k x) ×
+      Subset (p.caller.requested (Target p k x)) (p.caller.requested x)
+  total e x key d =
+      let c = admitted p l k a b v h in
+      let r = c.2.total e x key d in
+      (r.1, instance_equal p c.0 k e a b c.2 x key d, r.4)
+
+pub overlap : (p : Law) (l : Library) (v : Valid p l) (i j a b c e : Key) →
+    Admitted p l i a b → Admitted p l j a c → (x : Use) → x.member ≡ a →
+    Closed p l e x → Derives p l e (equivalent (Target p i x) (Target p j x))
+overlap p l v i j a b c e left right x key ready =
+    join (flip (specializes p l v i a b left e x key ready).1)
+        (specializes p l v j a c right e x key ready).1
+
+pub discover : (p : Law) (l : Library) (v : Valid p l) (i j a b c : Key) →
+    Admitted p l i a b → Admitted p l j a c → (x : Use) → x.member ≡ a →
+    (q : Query) (page : Page) → Response p l q page q.full → Closed p l q.context x →
+    Included q (Target p i x) → Included q (Target p j x) →
+    page (Target p i x) (established (equivalent (Target p i x) (Target p j x))) ×
+    page (Target p j x) selected
+discover p l v i j a b c left right x key q page answer ready scope other =
+    let u = (specializes p l v i a b left q.context x key ready).0 in
+    let w = (specializes p l v j a c right q.context x key ready).0 in
+    ((answer.1 _ (established _)).1 ((scope, u.0),
+       (inl refl, overlap p l v i j a b c q.context left right x key ready)),
+     (answer.1 _ selected).1 ((other, w.0), w))
+
+pub record Outside (p : Law) (l : Library) (a b : Key) : Type 0 where
+  pub context : Key
+  pub example : Use
+  pub member : example.member ≡ b
+  pub available : Closed p l context example
+  pub live : Live p.caller context example
+  pub outside : (x : Use) → x.member ≡ a → Same p.caller context example x → ⊥
+
+pub cannot_cover : (p : Law) (l : Library) (v : Valid p l) (a b k : Key) →
+    Outside p l a b → Admitted p l k b a → ⊥
+cannot_cover p l v a b k gap reverse =
+    let t = total p l v k b a reverse gap.context gap.example gap.member gap.live.0 in
+    gap.outside _ t.0 t.1
+
+abbrev pub Strict : Law → Library → Key → Key → Key → Type 0
+Strict p l k a b = Admitted p l k a b × Outside p l a b
+
+pub replay : (p : Law) (l n : Library) (s : Selection) (e : Key) →
+    Valid p l → History p l n → Permission p l s e →
+    Permission p n (rebase n s) e × ((rebase n s).root ≡ s.root) × ((rebase n s).artifact ≡ s.artifact)
+replay p l n s e v history pin = (unchanged_pin p l n s e pin (invariant p l n v history).1, refl, refl)

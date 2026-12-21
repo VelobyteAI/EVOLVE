@@ -1,0 +1,238 @@
+use std::vec::Vec;
+use crate::unsigned::decode_varint;
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from native.List use length, take, drop };
+ghost { from std.Bool use Bool, true, false };
+ghost { from std.List use List, map };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Key, Site, Use };
+ghost { from Rattle.cell.specs.Interface use Region };
+ghost {
+    from Rattle.cell.specs.Provider use
+        dec_varint, dec_nat_list, dec_nat_key_list,
+        dec_site_step, dec_use_step, dec_region_step,
+        enc_site, enc_use
+};
+
+#[derive(Clone, Drop)]
+pub struct ParsedRegion {
+    pub sites: Vec<Vec<u8>>,
+    pub uses: Vec<Vec<u8>>,
+}
+
+pub fn skip_nat(input: &[u8], pos: &mut usize) -> bool
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures skip_false {
+        result ≡ false ↔
+        dec_varint (drop pos.old input.now) ≡ none
+    }
+    ensures skip_true {
+        result ≡ true ↔
+        ((n : ℕ) × (dec_varint (drop pos.old input.now) ≡ some (n, drop pos.new input.now)))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut first = true;
+    while *pos < input.len() {
+        let byte = input[*pos];
+        *pos += 1;
+        if byte < 128 {
+            if first || byte != 0 {
+                return true;
+            }
+            return false;
+        }
+        first = false;
+    }
+    false
+}
+
+pub fn skip_nat_list(input: &[u8], pos: &mut usize) -> bool
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures skip_false {
+        result ≡ false ↔
+        dec_nat_list (drop pos.old input.now) ≡ none
+    }
+    ensures skip_true {
+        result ≡ true ↔
+        ((ns : List ℕ) × (dec_nat_list (drop pos.old input.now) ≡ some (ns, drop pos.new input.now)))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let Some(count) = decode_varint(input, pos) else {
+        return false;
+    };
+    if count > input.len() - *pos {
+        return false;
+    }
+    let mut i = 0;
+    while i < count {
+        if !skip_nat(input, pos) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn skip_nat_key_list(input: &[u8], pos: &mut usize) -> bool
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures skip_false {
+        result ≡ false ↔
+        dec_nat_key_list (drop pos.old input.now) ≡ none
+    }
+    ensures skip_true {
+        result ≡ true ↔
+        ((ks : List Key) × (dec_nat_key_list (drop pos.old input.now) ≡ some (ks, drop pos.new input.now)))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let Some(count) = decode_varint(input, pos) else {
+        return false;
+    };
+    if count > input.len() - *pos {
+        return false;
+    }
+    let mut i = 0;
+    while i < count {
+        if !skip_nat_list(input, pos) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn skip_site(input: &[u8], pos: &mut usize) -> bool
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures skip_false {
+        result ≡ false ↔
+        dec_site_step (drop pos.old input.now) ≡ none
+    }
+    ensures skip_true {
+        result ≡ true ↔
+        ((s : Site) × (dec_site_step (drop pos.old input.now) ≡ some (s, drop pos.new input.now)))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if !skip_nat_list(input, pos) {
+        return false;
+    }
+    if !skip_nat_list(input, pos) {
+        return false;
+    }
+    if !skip_nat_key_list(input, pos) {
+        return false;
+    }
+    if !skip_nat_key_list(input, pos) {
+        return false;
+    }
+    if !skip_nat_list(input, pos) {
+        return false;
+    }
+    skip_nat_list(input, pos)
+}
+
+pub fn skip_use(input: &[u8], pos: &mut usize) -> bool
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures skip_false {
+        result ≡ false ↔
+        dec_use_step (drop pos.old input.now) ≡ none
+    }
+    ensures skip_true {
+        result ≡ true ↔
+        ((u : Use) × (dec_use_step (drop pos.old input.now) ≡ some (u, drop pos.new input.now)))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    if !skip_nat_list(input, pos) {
+        return false;
+    }
+    if !skip_site(input, pos) {
+        return false;
+    }
+    skip_nat_list(input, pos)
+}
+
+fn slice_copy(input: &[u8], start: usize, end: usize) -> Vec<u8>
+    requires valid_bounds { (start ≤ end) × (end ≤ length input.now) }
+    ensures value { result ≡ take (end - start) (drop start input.now) }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let len = end - start;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < len {
+        out.push(input[start + i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn decode_region(input: &[u8], pos: &mut usize) -> Option<ParsedRegion>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        dec_region_step (drop pos.old input.now) ≡ none
+    }
+    ensures decode_some {
+        (r : Region) →
+            (result ≡ Some (record { sites = map enc_site r.sites; uses = map enc_use r.occurrences })) ↔
+            (dec_region_step (drop pos.old input.now) ≡ some (r, drop pos.new input.now))
+    }
+    ensures decode_spans {
+        (sites uses : List Key) →
+            result ≡ Some (record { sites = sites; uses = uses }) →
+            (r : Region) ×
+            (dec_region_step (drop pos.old input.now) ≡ some (r, drop pos.new input.now)) ×
+            (sites ≡ map enc_site r.sites) ×
+            (uses ≡ map enc_use r.occurrences)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let site_count = decode_varint(input, pos)?;
+    if site_count > input.len() - *pos {
+        return None;
+    }
+    let mut sites = Vec::new();
+    let mut i = 0;
+    while i < site_count {
+        let start = *pos;
+        if !skip_site(input, pos) {
+            return None;
+        }
+        sites.push(slice_copy(input, start, *pos));
+        i += 1;
+    }
+    let use_count = decode_varint(input, pos)?;
+    if use_count > input.len() - *pos {
+        return None;
+    }
+    let mut uses = Vec::new();
+    let mut j = 0;
+    while j < use_count {
+        let start = *pos;
+        if !skip_use(input, pos) {
+            return None;
+        }
+        uses.push(slice_copy(input, start, *pos));
+        j += 1;
+    }
+    Some(ParsedRegion { sites, uses })
+}

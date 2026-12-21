@@ -1,0 +1,64 @@
+from Rattle.cell.specs.Model use
+    Key, Law, Library, Use, Claim, Fact, Proposition, Subject, List, Has,
+    Same, Subset, [], ◌∷◌, ◌⊎◌, inl, inr, ◌≡◌, refl, subst, sym
+from Rattle.cell.specs.Model.Claim use fact, assertion
+from Rattle.cell.specs.Rules use Closed, Derives, Valid, sound
+from Rattle.cell.specs.Specialization use Admitted, Target, total, specializes
+from std.Path use ap, ◌∙◌
+
+pub data Replace (x y : Use) : List Subject → List Subject → Type 0 where
+  done : Replace x y [] []
+  other : {a b : List Subject} (s : Subject) → (s.owner ≡ x → ⊥) →
+      Replace x y a b → Replace x y (s ∷ a) (s ∷ b)
+  replace : {a b : List Subject} (s : Subject) → s.owner ≡ x →
+      Replace x y a b → Replace x y (s ∷ a) ((record s { owner = y }) ∷ b)
+
+pub record Retained (p : Law) (l : Library) (e : Key) (x y : Use) : Type 0 where
+  pub routed : (f : Fact) → f.producer ≡ x → Derives p l e (fact f) →
+      Derives p l e (fact (record f { producer = y }))
+  pub joint : (j : Proposition) (s : Subject) → Has s j.subjects → s.owner ≡ x →
+      Derives p l e (assertion j) → (ports : List Subject) × Replace x y j.subjects ports ×
+      Derives p l e (assertion (record j { subjects = ports }))
+
+pub record View (p : Law) (l : Library) : Type 0 where
+  pub representative : Key → Key
+  pub final : (a : Key) → Has a l → representative (representative a) ≡ representative a
+  pub choice : (a : Key) → Has a l → (representative a ≡ a) ⊎
+      ((k : Key) × Admitted p l k a (representative a) ×
+       ((e : Key) (x : Use) → x.member ≡ a → Closed p l e x →
+        Retained p l e x (Target p k x)))
+
+pub keep : (p : Law) (l : Library) → View p l
+keep p l = record {
+  representative = λ a. a;
+  final = λ _ _. refl;
+  choice = λ _ _. inl refl;
+}
+
+mod _ (p : Law) (l : Library) (v : Valid p l) (m : View p l) where
+  pub no_cycle : (a b : Key) → Has a l → m.representative a ≡ b →
+      m.representative b ≡ a → a ≡ b
+  no_cycle a b present x y =
+      sym y ∙ ap m.representative (sym x) ∙ m.final a present ∙ x
+
+  pub resolve : (e : Key) (x : Use) → Closed p l e x → p.caller.domain e x →
+      (m.representative x.member ≡ x.member → ⊥) →
+      (k : Key) × Admitted p l k x.member (m.representative x.member) ×
+      Closed p l e (Target p k x) × Same p.caller e x (Target p k x) ×
+      Subset (p.caller.requested (Target p k x)) (p.caller.requested x) ×
+      Retained p l e x (Target p k x)
+  resolve e x ready domain different = select (m.choice x.member ready.0.0)
+    where
+      select : (m.representative x.member ≡ x.member) ⊎
+          ((k : Key) × Admitted p l k x.member (m.representative x.member) ×
+           ((c : Key) (u : Use) → u.member ≡ x.member → Closed p l c u →
+            Retained p l c u (Target p k u))) →
+          (k : Key) × Admitted p l k x.member (m.representative x.member) ×
+          Closed p l e (Target p k x) × Same p.caller e x (Target p k x) ×
+          Subset (p.caller.requested (Target p k x)) (p.caller.requested x) ×
+          Retained p l e x (Target p k x)
+      select (inl same) = absurd (different same)
+      select (inr h) =
+          let mapping = total p l v h.0 _ _ h.1 e x refl domain in
+          (h.0, h.1, (specializes p l v h.0 _ _ h.1 e x refl ready).0,
+           mapping.1, mapping.2, h.2 e x refl ready)

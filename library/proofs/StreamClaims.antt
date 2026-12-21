@@ -1,0 +1,179 @@
+from RattleGenerated.Prelude use ThisTarget, Ok, Err
+mod StreamClaims ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    session-process_stream-returns-then-len-eq0-clause-processed-goal,
+    session-process_stream-returns-in-Err-clause-processed-goal,
+    session-process_stream-returns-then-pos-len-clause-processed-goal,
+    session-process_stream-loop-pos-init-goal,
+    session-process_stream-returns-in-Err-2-clause-processed-goal,
+    session-process_stream-loop-pos-preserved-goal,
+    session-process_stream-returns-clause-processed-goal
+from Rattle.cell.specs.FramingBody use decode_stream_header, encode_frame, stream_header
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.SessionBody use
+    ERR_BAD_HEADER, ERR_EMPTY_STREAM, OP_ERROR,
+    Processed, Steps,
+    bad_header, completed, empty_commands, empty_input, failed,
+    init_state, nil, snoc, state_of_fields
+from native.List use drop, length, length-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nil-of-length0 : {A : Type 0} (xs : List A) → length xs ≡ 0 → xs ≡ []
+nil-of-length0 [] _ = refl
+nil-of-length0 (_ ∷ _) h = absurd (omega only h)
+
+drop-ge-nil : {A : Type 0} (n : ℕ) (xs : List A) → length xs ≤ n → drop n xs ≡ []
+drop-ge-nil zero [] _ = refl
+drop-ge-nil (suc _) [] _ = refl
+drop-ge-nil zero (_ ∷ _) h = absurd (omega only h)
+drop-ge-nil (suc n) (_ ∷ xs) h = drop-ge-nil n xs (omega only h)
+
+drop-nonempty-of-lt : {A : Type 0} (n : ℕ) (xs : List A) → n < length xs → drop n xs ≢ []
+drop-nonempty-of-lt n xs hlt eq =
+    let ld : length (drop n xs) ≡ length xs - n = length-drop n xs in
+    let z : length (drop n xs) ≡ 0 = ap length eq in
+    omega only (hlt, ld, z)
+
+header-rest-ok : {R : Type 0} (ok : R) (input : Key) (pos len2 : ℕ) (res : R) →
+    (res ≡ ok → (pos ≡ 5) × (pos ≤ length input)) →
+    (res ≡ ok → decode_stream_header input ≡ some (drop pos input)) →
+    res ≡ ok →
+    len2 ≡ length input →
+    pos < len2 →
+    (decode_stream_header input ≡ some (drop 5 input)) × (drop 5 input ≢ [])
+header-rest-ok _ input pos len2 _ ok_cur parse_ok is_ok len_eq pos_lt =
+    let cur = ok_cur is_ok in
+    let dec_some = parse_ok is_ok ∙ ap (λ p. some (drop p input)) cur.0 in
+    let lt_len = subst (λ p. p < length input) cur.0 (subst (λ n. pos < n) len_eq pos_lt) in
+    (dec_some, drop-nonempty-of-lt 5 input lt_len)
+
+header-eq : (new_out hdr_out : Key) →
+    new_out ≡ [] →
+    hdr_out ≡ new_out ++ stream_header →
+    hdr_out ≡ stream_header
+header-eq _ _ empty_eq write_eq =
+    write_eq ∙ ap (λ xs. xs ++ stream_header) empty_eq
+
+pub session-process_stream-returns-then-len-eq0-clause-processed {𝓁} :
+    session-process_stream-returns-then-len-eq0-clause-processed-goal {𝓁}
+session-process_stream-returns-then-len-eq0-clause-processed known =
+    let inp_nil : known.args.input.now ≡ [] =
+        nil-of-length0 known.args.input.now (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    let hdr_eq : known.borrow-write_stream_header.new ≡ stream_header =
+        header-eq known.new-out.result known.borrow-write_stream_header.new
+            known.new-out.ensures.value known.write_stream_header.ensures.value in
+    let out_eq : known.borrow-emit_frame.new ≡ stream_header ++ encode_frame OP_ERROR ERR_EMPTY_STREAM [] =
+        known.emit_frame.ensures.value ∙ ap (λ xs. xs ++ encode_frame 255 9 []) hdr_eq in
+    subst (λ inp. Processed inp known.borrow-emit_frame.new 9) (sym inp_nil)
+        (subst (λ out. Processed [] out 9) (sym out_eq) empty_input)
+
+pub session-process_stream-returns-in-Err-clause-processed {𝓁} :
+    session-process_stream-returns-in-Err-clause-processed-goal {𝓁}
+session-process_stream-returns-in-Err-clause-processed known =
+    let ne_nil : known.args.input.now ≢ [] =
+        λ eq. known.if-len-eq0.is (known.len.ensures.value ∙ ap length eq) in
+    let code_eq : known.in-Err.field-0 ≡ 1 =
+        known.read_stream_header.ensures.err_code known.in-Err.field-0 known.in-Err.is in
+    let err1 : known.read_stream_header.result ≡ Err 1 =
+        known.in-Err.is ∙ ap Err code_eq in
+    let dec_none : decode_stream_header known.args.input.now ≡ none =
+        known.read_stream_header.ensures.parse_err.0 err1 in
+    let hdr_eq : known.borrow-write_stream_header.new ≡ stream_header =
+        header-eq known.new-out.result known.borrow-write_stream_header.new
+            known.new-out.ensures.value known.write_stream_header.ensures.value in
+    let out_eq : known.borrow-emit_frame-in-Err.new ≡ stream_header ++ encode_frame OP_ERROR ERR_BAD_HEADER [] =
+        known.emit_frame-in-Err.ensures.value
+        ∙ (λ i. hdr_eq i ++ encode_frame 255 (code_eq i) []) in
+    subst (Processed known.args.input.now known.borrow-emit_frame-in-Err.new) (sym code_eq)
+        (subst (λ out. Processed known.args.input.now out ERR_BAD_HEADER) (sym out_eq)
+            (bad_header known.args.input.now ne_nil dec_none))
+
+pub session-process_stream-returns-then-pos-len-clause-processed {𝓁} :
+    session-process_stream-returns-then-pos-len-clause-processed-goal {𝓁}
+session-process_stream-returns-then-pos-len-clause-processed known =
+    let pos_ge : length known.args.input.now ≤ known.borrow-read_stream_header.new =
+        subst (λ n. n ≤ known.borrow-read_stream_header.new) known.len-2.ensures.value known.if-pos-len.is in
+    let drop_nil : drop known.borrow-read_stream_header.new known.args.input.now ≡ [] =
+        drop-ge-nil known.borrow-read_stream_header.new known.args.input.now pos_ge in
+    let dec_some : decode_stream_header known.args.input.now ≡ some [] =
+        known.read_stream_header.ensures.parse_ok.0 known.in-Ok.is ∙ ap some drop_nil in
+    let hdr_eq : known.borrow-write_stream_header.new ≡ stream_header =
+        header-eq known.new-out.result known.borrow-write_stream_header.new
+            known.new-out.ensures.value known.write_stream_header.ensures.value in
+    let out_eq : known.borrow-emit_frame-then-pos-len.new ≡ stream_header ++ encode_frame OP_ERROR ERR_EMPTY_STREAM [] =
+        known.emit_frame-then-pos-len.ensures.value ∙ ap (λ xs. xs ++ encode_frame 255 9 []) hdr_eq in
+    subst (λ out. Processed known.args.input.now out ERR_EMPTY_STREAM) (sym out_eq)
+        (empty_commands known.args.input.now dec_some)
+
+pub session-process_stream-loop-pos-init {𝓁} :
+    session-process_stream-loop-pos-init-goal {𝓁}
+session-process_stream-loop-pos-init known =
+    let cur = known.read_stream_header.ensures.ok_cursor known.in-Ok.is in
+    let hdr_eq : known.borrow-write_stream_header.new ≡ stream_header ++ [] =
+        header-eq known.new-out.result known.borrow-write_stream_header.new
+            known.new-out.ensures.value known.write_stream_header.ensures.value
+        ∙ sym (append-nil stream_header) in
+    let steps0 : Steps init_state (drop 5 known.args.input.now) init_state
+            (drop known.borrow-read_stream_header.new known.args.input.now) [] =
+        subst (λ p. Steps init_state (drop 5 known.args.input.now) init_state (drop p known.args.input.now) [])
+            (sym cur.0) (nil init_state (drop 5 known.args.input.now)) in
+    (cur.1, tt, [], hdr_eq, steps0)
+
+pub session-process_stream-returns-in-Err-2-clause-processed {𝓁} :
+    session-process_stream-returns-in-Err-2-clause-processed-goal {𝓁}
+session-process_stream-returns-in-Err-2-clause-processed known =
+    let rest = drop 5 known.args.input.now in
+    let hdr_rest = header-rest-ok (Ok tt) known.args.input.now
+            known.borrow-read_stream_header.new known.len-2.result known.read_stream_header.result
+            known.read_stream_header.ensures.ok_cursor known.read_stream_header.ensures.parse_ok.0
+            known.in-Ok.is known.len-2.ensures.value known.if-pos-len.is in
+    let frames = known.loop-pos.invariant.2 in
+    let steps = known.loop-pos.invariant.4 in
+    let st_err = state_of_fields known.loop-pos.sess.store known.loop-pos.sess.last_archive
+            known.loop-pos.sess.last_page known.loop-pos.sess.last_request known.loop-pos.sess.last_selection in
+    let code = known.in-Err-step_command.field-0 in
+    let err_res = known.step_command.ensures.err_step code known.in-Err-step_command.is in
+    let out_eq : known.borrow-emit_frame-in-Err-2.new ≡ (stream_header ++ frames) ++ encode_frame OP_ERROR code [] =
+        known.emit_frame-in-Err-2.ensures.value
+        ∙ ap (λ o. o ++ encode_frame 255 code []) (err_res.0 ∙ known.loop-pos.invariant.3) in
+    subst (λ out. Processed known.args.input.now out code) (sym out_eq)
+        (failed known.args.input.now rest (drop known.loop-pos.pos known.args.input.now) frames st_err code
+            hdr_rest.0 hdr_rest.1 steps err_res.1)
+
+pub session-process_stream-loop-pos-preserved {𝓁} :
+    session-process_stream-loop-pos-preserved-goal {𝓁}
+session-process_stream-loop-pos-preserved known =
+    let ok_res = known.step_command.ensures.ok_step known.in-Ok-step_command.is in
+    let frames = known.loop-pos.invariant.2 in
+    let frame = ok_res.0 in
+    let out_eq : known.borrow-step_command-3.new ≡ stream_header ++ (frames ++ frame) =
+        ok_res.1
+        ∙ ap (λ o. o ++ frame) known.loop-pos.invariant.3
+        ∙ append_assoc stream_header frames frame in
+    let steps' = snoc known.loop-pos.invariant.4 ok_res.2 in
+    (known.step_command.ensures.no_overrun, ok_res.3, frames ++ frame, out_eq, steps')
+
+pub session-process_stream-returns-clause-processed {𝓁} :
+    session-process_stream-returns-clause-processed-goal {𝓁}
+session-process_stream-returns-clause-processed known =
+    let rest = drop 5 known.args.input.now in
+    let hdr_rest = header-rest-ok (Ok tt) known.args.input.now
+            known.borrow-read_stream_header.new known.len-2.result known.read_stream_header.result
+            known.read_stream_header.ensures.ok_cursor known.read_stream_header.ensures.parse_ok.0
+            known.in-Ok.is known.len-2.ensures.value known.if-pos-len.is in
+    let pos_ge : length known.args.input.now ≤ known.loop-pos.pos =
+        subst (λ n. n ≤ known.loop-pos.pos) known.len-3.ensures.value known.loop-pos-test.is in
+    let rem_nil : drop known.loop-pos.pos known.args.input.now ≡ [] =
+        drop-ge-nil known.loop-pos.pos known.args.input.now pos_ge in
+    let st_final = state_of_fields known.loop-pos.sess.store known.loop-pos.sess.last_archive
+            known.loop-pos.sess.last_page known.loop-pos.sess.last_request known.loop-pos.sess.last_selection in
+    let frames = known.loop-pos.invariant.2 in
+    let steps_end : Steps init_state rest st_final [] frames =
+        subst (λ rem. Steps init_state rest st_final rem frames) rem_nil known.loop-pos.invariant.4 in
+    subst (λ out. Processed known.args.input.now out 0) (sym known.loop-pos.invariant.3)
+        (completed known.args.input.now rest frames st_final hdr_rest.0 hdr_rest.1 steps_end)

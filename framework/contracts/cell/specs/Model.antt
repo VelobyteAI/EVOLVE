@@ -1,0 +1,170 @@
+pub from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
+pub from std.Bool use Bool, true, false
+pub from std.List use List, [], ◌∷◌
+pub from std.Logic use ◌⊎◌, inl, inr, ◌↔◌
+pub from std.Path use ◌≡◌, refl, subst, sym
+
+abbrev pub Key : Type 0
+Key = List ℕ
+
+abbrev pub Library : Type 0
+Library = List Key
+
+abbrev pub Has : {A : Type 0} → A → List A → Type 0
+Has x [] = ⊥
+Has x (y ∷ ys) = (x ≡ y) ⊎ Has x ys
+
+abbrev pub Subset : {A : Type 0} → List A → List A → Type 0
+Subset {A} xs ys = (x : A) → Has x xs → Has x ys
+
+abbrev pub Octets : Key → Type 0
+Octets xs = (i : ℕ) → Has i xs → i < 256
+
+pub record Site : Type 0 where
+  pub revision : Key
+  pub region : Key
+  pub ports : List Key
+  pub observers : List Key
+  pub locks : Key
+  pub target : Key
+
+pub record Use : Type 0 where
+  pub member : Key
+  pub site : Site
+  pub values : Key
+
+pub record Subject : Type 0 where
+  pub owner : Use
+  pub port : Key
+  pub generation : Key
+
+pub record Proposition : Type 0 where
+  pub meaning : Key
+  pub subjects : List Subject
+  pub witness : Key
+
+pub record Fact : Type 0 where
+  pub producer : Use
+  pub output : Key
+  pub consumer : Use
+  pub input : Key
+  pub statement : Key
+  pub generation : Key
+
+pub record Seal : Type 0 where
+  pub caller : Key
+  pub choice : Use
+  pub assumptions : Key
+  pub closure : Key
+  pub proof : Key
+  pub recipe : Key
+  pub provider : Key
+  pub bytes : Key
+
+pub data Claim : Type 0 where
+  assertion : Proposition → Claim
+  fact : Fact → Claim
+  equivalent : Use → Use → Claim
+  executable : Seal → Claim
+
+abbrev pub Run : Type 0
+Run = ℕ → Key
+
+pub record Caller : Type 1 where
+  pub current : Key → Subject → Type 0
+  pub interprets : Key → Proposition → Type 0
+  pub given : Key → List Fact
+  pub held : Key → Fact → Type 0
+  pub linked : Key → Fact → Type 0
+  pub post : Fact → Run → Type 0
+  pub domain : Key → Use → Type 0
+  pub resolve : Use → Use
+  pub wrap : Key → Use → Use
+  pub frame : Key → Key → Use → Type 0
+  pub nested : Key → Key → Key
+  pub runs : Key → Use → Run → Type 0
+  pub observe : Site → Key → Key → (Run → Type 0) → Key → Type 0
+  pub permitted : Site → Key → Run → ℕ → Type 0
+  pub effects : Run → ℕ → List Key
+  pub requested : Use → List Key
+  pub grants : Key → ℕ → List Key
+  pub fair : Key → Type 0
+  pub owed : Site → Key → Run → ℕ → Key → Type 0
+  pub settled : Site → Key → Run → ℕ → Key → Type 0
+  pub available : Key → List Seal
+  pub verdict : Key → Seal → Type 0
+  pub executes : Key → Seal → Run → Type 0
+
+abbrev pub Sees : Caller → Key → Use → Key → Key → Type 0
+Sees p e u c o = p.observe u.site e c (p.runs e u) o
+
+abbrev pub Live : Caller → Key → Use → Type 0
+Live p e u = p.domain e u × ((r : Run) × p.runs e u r)
+
+abbrev pub Entails : Caller → Key → Fact → Type 0
+Entails p e f = p.held e f ×
+    (Has f (p.given e) ⊎
+     (p.linked e f × Live p e f.producer × ((r : Run) → p.runs e f.producer r → p.post f r)))
+
+abbrev pub Same : Caller → Key → Use → Use → Type 0
+Same p e a b = (a.site ≡ b.site) × ((c o : Key) → Sees p e a c o ↔ Sees p e b c o) × Live p e a × Live p e b
+
+pub record Correct (p : Caller) (e : Key) (u : Use) (r : Run) : Type 0 where
+  pub prefixes : (n : ℕ) → p.permitted u.site e r n
+  pub scoped : (n : ℕ) → Subset (p.effects r n) (p.requested u)
+  pub granted : (n : ℕ) → Subset (p.effects r n) (p.grants e n)
+  pub progress : p.fair e → (n : ℕ) (d : Key) → p.owed u.site e r n d →
+      (m : ℕ) × n ≤ m × p.settled u.site e r m d
+
+pub record Realizes (p : Caller) (e : Key) (a : Seal) : Type 0 where
+  pub enabled : p.domain e a.choice
+  pub checked : p.verdict e a
+  pub exists : (r : Run) × p.executes e a r
+  pub exact : (r : Run) → p.executes e a r ↔ p.runs e a.choice r
+  pub refines : (r : Run) → p.runs e a.choice r → Correct p e a.choice r
+
+abbrev pub TrueAt : Caller → Key → Claim → Type 0
+TrueAt p e (assertion j) = p.interprets e j ×
+    ((s : Subject) → Has s j.subjects → p.current e s)
+TrueAt p e (fact f) = Entails p e f
+TrueAt p e (equivalent a b) = Same p e a b
+TrueAt p e (executable a) = Realizes p e a
+
+pub data Public : Type 0 where
+  assertion_of : Key → List (Key × Key) → Public
+  capability : Key → Public
+  agreement : Key → Key → Public
+  guarantee : Key → Key → Key → Key → Key → Public
+
+pub record Law : Type 1 where
+  pub caller : Caller
+  pub authorized : Key → Type 0
+  pub assignment : Library → Key → Key → List Use → List Claim → Use → Type 0
+  pub packet : Key → Library → Key → Type 0
+  pub selection : Key → Library → Use → Seal → Type 0
+  pub choose : Key → Use → Use
+  pub maps : Key → Key → Key → Type 0
+  pub well_formed : Key → Type 0
+  pub policy : Library → Key → Use → Key → Key → Type 0
+  pub dependencies : Key → List Key
+  pub applies : Key → Use → Type 0
+  pub premises : Key → Use → List Claim
+  pub conclusion : Key → Use → Claim
+  pub exposes : Key → Use → Key → Type 0
+  pub profile : Key → Use → Key
+  pub predicate : Key → Proposition → Key
+  pub offers : Key → Public → Key → Type 0
+
+abbrev pub roles : Law → Key → List Subject → List (Key × Key)
+roles p e [] = []
+roles p e (x ∷ xs) = (p.profile e x.owner, x.port) ∷ roles p e xs
+
+abbrev pub project : Law → Key → Claim → Public
+project p e (assertion j) = assertion_of (p.predicate e j) (roles p e j.subjects)
+project p e (executable a) = capability (p.profile e a.choice)
+project p e (equivalent a b) = agreement (p.profile e a) (p.profile e b)
+project p e (fact f) = guarantee (p.profile e f.producer) f.output
+    (p.profile e f.consumer) f.input f.statement
+
+abbrev pub Opportunity : Law → Key → Claim → Key → Type 0
+Opportunity p e j goal = p.offers e (project p e j) goal

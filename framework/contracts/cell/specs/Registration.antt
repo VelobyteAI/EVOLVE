@@ -1,0 +1,113 @@
+from Rattle.cell.specs.Model use Key, Use, Law, Claim, Seal, Run, Has, Library,
+    List, TrueAt, Octets, Bool, true, false, ◌↔◌, ◌≡◌, refl, sym, subst, ◌∷◌, inl
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Rules use Match, Closed, Valid, Admission, Derives, Family
+from Rattle.cell.specs.Extension use Offer, Transition, preserves, accepted
+from Rattle.cell.specs.Interface use Admit, Codec, Bind, QueryResult, issued
+from Rattle.cell.specs.Search use Query, Question, Page, Response, exhaustive, Included, selectable
+from Rattle.cell.specs.Search.Question use offers, selected, known, missing
+from Rattle.cell.specs.Binding use Option, some, none, Bound, Selection, Permission, can_bind, execution
+from std.Path use ap, ◌∙◌
+
+pub record Twin : Type 1 where
+  pub applies : Key → Use → Type 0
+  pub subjects : Key → Use → List Claim
+  pub concludes : Key → Use → Claim
+  pub dependencies : List Key
+  pub runs : Key → Use → Run → Type 0
+
+pub record Reader : Type 1 where
+  pub load : Key → Option Library
+  pub fetch : Key → Key → Option Key
+  pub identity : Key → Key
+  pub read : Key → Option Twin
+
+pub record Corresponds (p : Law) (k : Key) (r : Twin) : Type 0 where
+  pub dependencies : r.dependencies ≡ p.dependencies k
+  pub exact : (e : Key) (u : Use) → u.member ≡ k →
+      (r.applies e u ↔ p.applies e u) × (r.subjects e u ≡ p.premises e u) ×
+      (r.concludes e u ≡ p.conclusion e u) ×
+      ((t : Run) → r.runs e u t ↔ p.caller.runs e u t)
+
+pub record Readable (p : Law) (r : Reader) (id k : Key) : Type 1 where
+  pub content : Key
+  pub twin : Twin
+  pub present : r.fetch id k ≡ some content
+  pub pinned : r.identity content ≡ k
+  pub decoded : r.read content ≡ some twin
+  pub faithful : Corresponds p k twin
+
+pub record Ready (p : Law) (r : Reader) (id : Key) (l : Library) : Type 1 where
+  pub restore : r.load id ≡ some l
+  pub valid : Valid p l
+  pub all : (k : Key) → Has k l → Readable p r id k
+  pub only_members : (k bytes : Key) → r.fetch id k ≡ some bytes → Has k l
+
+mod _ (p : Law) (c : Codec p) (before next : Library) (payload : Key)
+    (base : Valid p before) (proof : Admit p before (c.offer payload) next true) where
+  abbrev added : (k : Key) × p.packet payload before k × Admission p before k × (next ≡ k ∷ before)
+  added = issued p c before base payload next proof
+
+  pub installed : Valid p next
+  installed = subst (Valid p) (sym added.3) (base, added.2)
+
+  pub find : (requirement : Key) × Octets requirement × (q : Query) ×
+      (c.query requirement ≡ some q) × (q.full ≡ true) ×
+      ((result : Page) (complete : Bool) →
+       QueryResult p next (c.query requirement) result complete →
+       (complete ≡ true) × result added.2.gain.occurrence selected)
+  find = (a.0, a.1, a.2, a.3, a.5, proof_of_hit)
+    where
+      a : (bytes : Key) × Octets bytes × (q : Query) × (c.query bytes ≡ some q) ×
+          (q.context ≡ added.2.gain.context) × (q.full ≡ true) × ((u : Use) → q.scope u)
+      a = c.answerable added.2.gain.context added.2.gain.legal
+      proof_of_hit : (result : Page) (complete : Bool) → QueryResult p next (c.query a.0) result complete →
+          (complete ≡ true) × result added.2.gain.occurrence selected
+      proof_of_hit result complete answer =
+          let reply = subst (λ o. QueryResult p next o result complete) a.3 answer in
+          let full = reply.0 ∙ a.5 in
+          (full, exhaustive p next a.2 result added.2.gain.occurrence
+             (subst (Response p next a.2 result) full reply) (a.6 added.2.gain.occurrence)
+             (subst (λ e. Closed p next e added.2.gain.occurrence) (sym a.4)
+                (subst (λ lib. Closed p lib added.2.gain.context added.2.gain.occurrence)
+                    (sym added.3) added.2.gain.available)))
+
+  pub recover : (r : Reader) (id : Key) → Ready p r id next → Readable p r id added.0
+  recover r id opened = opened.all added.0 (subst (Has added.0) (sym added.3) (inl refl))
+
+mod _ (p : Law) (l : Library) (q : Query) (page : Page) (b : Bool)
+    (answer : Response p l q page b) (u : Use) (visible : Included q u) (site : Match p l q.context u) where
+  pub proposed : page u (offers (p.conclusion q.context u))
+  proposed = (answer.1 u (offers (p.conclusion q.context u))).1 ((visible, site), refl)
+
+  pub choose : page u selected ↔ Closed p l q.context u
+  choose = ((λ h. ((answer.1 u selected).0 h).1), λ h. (answer.1 u selected).1 ((visible, site), h))
+
+  pub pending : (j : Claim) → Has j (p.premises q.context u) → (Derives p l q.context j → ⊥) →
+      page u (missing j) × (page u selected → ⊥)
+  pending j needed absent = ((answer.1 u (missing j)).1 ((visible, site), (needed, absent)),
+      λ hit. absent ((choose.0 hit).1 j needed))
+
+  pub established : (j : Claim) → Has j (p.premises q.context u) → Derives p l q.context j →
+      page u (known j)
+  established j needed h = (answer.1 u (known j)).1 ((visible, site), (needed, h))
+
+abbrev pub Pinned : Library → Use → Seal → Selection
+Pinned l u a = record { snapshot = l; root = u; artifact = a }
+
+pub selected_bytes : (p : Law) (c : Codec p) (l : Library) (q : Query) (page : Page) (b : Bool)
+    (u : Use) (a : Seal) → Valid p l → Response p l q page b →
+    page u selected → p.conclusion q.context u ≡ executable a → Has a (p.caller.available q.context) →
+    (bytes : Key) × Octets bytes × (c.select bytes ≡ some (Pinned l u a)) ×
+    ((result : Option Seal) → Bind p l (c.select bytes) q.context result → result ≡ some a)
+selected_bytes p c l q page b u a v answer chosen exe mounted =
+    (packet.0, packet.1, packet.2, λ result h.
+        recover result (subst (λ s. Bind p l s q.context result) packet.2 h))
+  where
+    allowed : Permission p l (Pinned l u a) q.context
+    allowed = can_bind p l q page b u a v answer chosen exe mounted
+    packet : (bytes : Key) × Octets bytes × (c.select bytes ≡ some (Pinned l u a))
+    packet = c.restorable l (Pinned l u a) q.context v allowed
+    recover : (result : Option Seal) → Bound p l (Pinned l u a) q.context result → result ≡ some a
+    recover none h = absurd (h allowed)
+    recover (some x) h = ap some h.1

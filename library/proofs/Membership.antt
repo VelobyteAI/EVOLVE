@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Membership ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    membership-eq_key_list-returns-goal,
+    membership-has_member-returns-goal,
+    membership-has_member-returns-then-eq_bytes-goal,
+    membership-has_seal-returns-goal,
+    membership-has_seal-returns-then-eq_bytes-goal
+from Rattle.cell.specs.Model use Has
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_elements
+from native.List use get_elem?, get_elem?-eq-none, length
+from std.Bool use Bool, false, true, true≢false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none, some, some-ne-none
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+elem-has : {A : Type 0} (x : A) (xs : List A) (i : ℕ) → get_elem? xs i ≡ some x → Has x xs
+elem-has _ [] _ h = absurd (grind only h)
+elem-has x (y ∷ _) zero h = inl (sym (grind only h))
+elem-has x (_ ∷ ys) (suc i) h = inr (elem-has x ys i h)
+
+no-elem-not-has : {A : Type 0} (x : A) (xs : List A) → ((i : ℕ) → get_elem? xs i ≢ some x) → Has x xs → ⊥
+no-elem-not-has _ [] _ h = h
+no-elem-not-has x (_ ∷ _) miss (inl eq) = miss 0 (ap some (sym eq))
+no-elem-not-has x (_ ∷ ys) miss (inr h) = no-elem-not-has x ys (λ i. miss (suc i)) h
+
+not-in-after-scan : {A : Type 0} (x : A) (xs : List A) (i len : ℕ) →
+    len ≡ length xs → len ≤ i → ((j : ℕ) → j < i → get_elem? xs j ≢ some x) →
+    (false ≡ true → Has x xs) × (Has x xs → false ≡ true)
+not-in-after-scan x xs i len len-eq done inv =
+    (λ bad. absurd (true≢false (sym bad)),
+     λ has. absurd (no-elem-not-has x xs miss has))
+  where
+    miss : (j : ℕ) → get_elem? xs j ≢ some x
+    miss j eq =
+        let cases : (j < i) ⊎ (i ≤ j) = omega in
+        elim cases [
+          | inl lt ↦ inv j lt eq
+          | inr ge ↦
+              some-ne-none _
+                  (sym eq ∙ get_elem?-eq-none xs {n = j} (omega only (ge, done, len-eq)))
+        ]
+
+pub membership-eq_key_list-returns {𝓁} : membership-eq_key_list-returns-goal {𝓁}
+membership-eq_key_list-returns known = (λ _. eq_slices, λ _. refl)
+  where
+    eq_elem : (j : ℕ) → get_elem? known.args.a.now j ≡ get_elem? known.args.b.now j
+    eq_elem j =
+        let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
+        elim cases [
+          | inl lt ↦ known.loop-i.invariant.2 j lt
+          | inr ge ↦
+              get_elem?-eq-none known.args.a.now {n = j}
+                  (omega only (ge, known.loop-i-test.is, known.len-3.ensures.value))
+              ∙ sym (get_elem?-eq-none known.args.b.now {n = j}
+                  (omega only (ge, known.loop-i-test.is, known.len-3.ensures.value, known.loop-i.invariant.1)))
+        ]
+    eq_slices : known.args.a.now ≡ known.args.b.now
+    eq_slices = same_elements known.args.a.now known.args.b.now eq_elem
+
+pub membership-has_member-returns-then-eq_bytes {𝓁} : membership-has_member-returns-then-eq_bytes-goal {𝓁}
+membership-has_member-returns-then-eq_bytes known =
+    (λ _. elem-has known.args.target.now known.args.members.now known.loop-i.i
+        (known.element-members.is
+            ∙ ap some (sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is)),
+     λ _. refl)
+
+pub membership-has_member-returns {𝓁} : membership-has_member-returns-goal {𝓁}
+membership-has_member-returns known =
+    not-in-after-scan known.args.target.now known.args.members.now
+        known.loop-i.i known.len.result known.len.ensures.value
+        known.loop-i-test.is known.loop-i.invariant.1
+
+pub membership-has_seal-returns-then-eq_bytes {𝓁} : membership-has_seal-returns-then-eq_bytes-goal {𝓁}
+membership-has_seal-returns-then-eq_bytes known =
+    (λ _. elem-has (record { member = known.args.member.now; param = known.args.param.now })
+        known.args.seals.now known.loop-i.i
+        (known.element-seals.is ∙ ap some eq_seal),
+     λ _. refl)
+  where
+    eq_m : known.element-seals.value.member ≡ known.args.member.now
+    eq_m = sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is
+    eq_p : known.element-seals.value.param ≡ known.args.param.now
+    eq_p = sym known.as_slice-then-eq_bytes.ensures.value
+        ∙ known.eq_bytes-then-eq_bytes.ensures.value.0 known.if-eq_bytes-then-eq_bytes.is
+    eq_seal : known.element-seals.value ≡ record { member = known.args.member.now; param = known.args.param.now }
+    eq_seal = grind only (eq_m, eq_p)
+
+pub membership-has_seal-returns {𝓁} : membership-has_seal-returns-goal {𝓁}
+membership-has_seal-returns known =
+    not-in-after-scan
+        (record { member = known.args.member.now; param = known.args.param.now })
+        known.args.seals.now known.loop-i.i known.len.result
+        known.len.ensures.value known.loop-i-test.is known.loop-i.invariant.1

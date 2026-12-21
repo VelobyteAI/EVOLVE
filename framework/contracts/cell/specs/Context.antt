@@ -1,0 +1,45 @@
+from Rattle.cell.specs.Model use
+    Key, Caller, Use, Law, Sees, Same, Live, Claim, Subset, ◌↔◌, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Model.Claim use equivalent
+from std.Path use ◌∙◌
+
+pub record Frame (p : Caller) (e : Key) (a b x y : Use) : Type 0 where
+  pub hole : Key
+  pub registered : p.frame e hole a × p.frame e hole b
+  pub source : x ≡ p.wrap hole a
+  pub replacement : y ≡ p.wrap hole b
+  pub boundary : x.site ≡ y.site
+  pub original : Live p e x
+  pub resulting : Live p e y
+  pub law : (u : Use) → p.frame e hole u → (c o : Key) →
+      Sees p e (p.wrap hole u) c o ↔ Sees p e u (p.nested hole c) o
+
+pub congruent : (p : Caller) (e : Key) (a b x y : Use) →
+    Frame p e a b x y → Same p e a b → Same p e x y
+congruent p e a b x y f h = (f.boundary, through, f.original, f.resulting)
+  where
+    in_frame : (u w : Use) → p.frame e f.hole u → w ≡ p.wrap f.hole u →
+        (c o : Key) → Sees p e w c o ↔ Sees p e u (p.nested f.hole c) o
+    in_frame u w registered eq c o =
+        subst (λ t. Sees p e t c o ↔ Sees p e u (p.nested f.hole c) o) (sym eq) (f.law u registered c o)
+    through : (c o : Key) → Sees p e x c o ↔ Sees p e y c o
+    through c o =
+        (λ z. (right c o).1 ((h.1 (p.nested f.hole c) o).0 ((left c o).0 z)),
+         λ z. (left c o).1 ((h.1 (p.nested f.hole c) o).1 ((right c o).0 z)))
+      where
+        left : (i j : Key) → Sees p e x i j ↔ Sees p e a (p.nested f.hole i) j
+        left = in_frame a x f.registered.0 f.source
+        right : (i j : Key) → Sees p e y i j ↔ Sees p e b (p.nested f.hole i) j
+        right = in_frame b y f.registered.1 f.replacement
+
+pub symmetric : (p : Caller) (e : Key) (a b : Use) → Same p e a b → Same p e b a
+symmetric p e a b h = (sym h.0, (λ c o. ((h.1 c o).1, (h.1 c o).0)), h.3, h.2)
+
+pub transitive : (p : Caller) (e : Key) (a b c : Use) →
+    Same p e a b → Same p e b c → Same p e a c
+transitive p e a b c ab bc = (ab.0 ∙ bc.0, (λ k o.
+    (λ z. (bc.1 k o).0 ((ab.1 k o).0 z), λ z. (ab.1 k o).1 ((bc.1 k o).1 z))), ab.2, bc.3)
+
+
+pub keeps_identity : (p : Caller) (e : Key) (a x y : Use) → Frame p e a a x y → x ≡ y
+keeps_identity p e a x y f = f.source ∙ sym f.replacement

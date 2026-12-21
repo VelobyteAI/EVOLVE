@@ -1,0 +1,469 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reply ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    reply-varint_bytes-returns-goal,
+    reply-flag_for_use-returns-goal,
+    reply-query_store-loop-i-init-goal,
+    reply-query_store-loop-start-preserved-goal,
+    reply-query_store-loop-i-preserved-goal,
+    reply-query_store-drop-env-facts-allowed-goal,
+    reply-query_store-drop-env-seals-allowed-goal,
+    reply-query_store-returns-else-decode_member-clause-shown-goal,
+    reply-query_store-returns-else-decode_member-clause-rendered-goal,
+    reply-query_store-returns-clause-shown-goal,
+    reply-query_store-returns-clause-rendered-goal
+from Rattle.cell.specs.Access use Shown
+from Rattle.cell.specs.Anchors use bool-eq-of-iff, use_of_member-eq-make_use
+from Rattle.cell.specs.CodecBridge use encode_varint-eq
+from Rattle.cell.specs.Model use Fact, Has, Key, Library, Use
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Provider use
+    MemberData, QueryData,
+    build_flags_up_to, build_page, build_page_entries, build_page_shown,
+    dec_env, dec_member, dec_member-info, dec_query, dec_query-env,
+    enc_bytes, enc_page, enc_page_entries, enc_site, enc_use, enc_varint,
+    flag_for_use as spec_flag_for_use,
+    greedy_codec, greedy_law, greedy_report_bytes, greedy_view,
+    has_fact, has_fact-iff, has_key, has_key-iff,
+    make_use, observed_query, query_bytes, rendered_page, req_fact_of_member,
+    site_of_member, to_query, valid-has-dec_member, within_region_bool
+from Rattle.cell.specs.ReplyBody use
+    CanonicalFact,
+    build_page_entries-len, build_page_entries-step,
+    dec_env-facts-canonical, enc_page-split, has-map-canonical
+from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint, u64_limit_pow
+from Rattle.cell.types use fact-ParsedFact, member-ParsedMember
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+elem_to_has : {A : Type 0} (x : A) (xs : List A) (i : ℕ) → get_elem? xs i ≡ some x → Has x xs
+elem_to_has _ [] _ h = absurd (grind only h)
+elem_to_has x (_ ∷ _) zero h = inl (sym (grind only h))
+elem_to_has x (_ ∷ ys) (suc i) h = inr (elem_to_has x ys i h)
+
+abbrev to_member_data : member-ParsedMember → MemberData
+to_member_data pm = record {
+    kind = pm.kind;
+    target = pm.target;
+    producer_member = pm.producer_member;
+    producer_param = pm.producer_param;
+    output_port = pm.output_port;
+    input_port = pm.input_port;
+    statement = pm.statement;
+    generation = pm.generation;
+}
+
+abbrev to_parsed_fact : Fact → fact-ParsedFact
+to_parsed_fact f = record {
+    producer_member = f.producer.member;
+    producer_param = f.producer.values;
+    output_port = f.output;
+    consumer_member = f.consumer.member;
+    consumer_param = f.consumer.values;
+    input_port = f.input;
+    statement = f.statement;
+    generation = f.generation;
+}
+
+to_parsed_fact-inj : (f1 f2 : Fact) → CanonicalFact f1 → CanonicalFact f2 →
+    to_parsed_fact f1 ≡ to_parsed_fact f2 → f1 ≡ f2
+to_parsed_fact-inj f1 f2 c1 c2 eq =
+    let pm : f1.producer.member ≡ f2.producer.member = ap (λ z. z.producer_member) eq in
+    let pv : f1.producer.values ≡ f2.producer.values = ap (λ z. z.producer_param) eq in
+    let op : f1.output ≡ f2.output = ap (λ z. z.output_port) eq in
+    let cm : f1.consumer.member ≡ f2.consumer.member = ap (λ z. z.consumer_member) eq in
+    let cv : f1.consumer.values ≡ f2.consumer.values = ap (λ z. z.consumer_param) eq in
+    let ip : f1.input ≡ f2.input = ap (λ z. z.input_port) eq in
+    let st : f1.statement ≡ f2.statement = ap (λ z. z.statement) eq in
+    let gn : f1.generation ≡ f2.generation = ap (λ z. z.generation) eq in
+    let p_eq : f1.producer ≡ f2.producer =
+        c1.0 ∙ (λ i. make_use (pm i) (pv i)) ∙ sym c2.0 in
+    let c_eq : f1.consumer ≡ f2.consumer =
+        c1.1 ∙ (λ i. make_use (cm i) (cv i)) ∙ sym c2.1 in
+    λ i. record {
+        producer = p_eq i;
+        output = op i;
+        consumer = c_eq i;
+        input = ip i;
+        statement = st i;
+        generation = gn i;
+    }
+
+pub reply-varint_bytes-returns {𝓁} : reply-varint_bytes-returns-goal {𝓁}
+reply-varint_bytes-returns known =
+    let n_u64 : known.args.n < U64_LIMIT =
+        omega only (known.ranges.n, known.target-width, u64_limit-ge-addr) in
+    known.encode_varint.ensures.exact
+    ∙ ap (λ x. x ++ encode_varint known.args.n) known.new-out.ensures.value
+    ∙ encode_varint-eq known.args.n n_u64
+
+pub reply-flag_for_use-returns {𝓁} : reply-flag_for_use-returns-goal {𝓁}
+unfolding spec_flag_for_use
+reply-flag_for_use-returns known qd dm de hf hu hfacts hss hsu hws hwu =
+    let tag = known.args.tag.now in
+    let md = to_member_data known.args.m.now in
+    let param = enc_varint known.args.start in
+    let u = make_use tag param in
+    let inc_spec = qd.universal || (within_region_bool qd.scope u && (qd.full || within_region_bool qd.window u)) in
+    let u_eq : record { member = tag; site = site_of_member md; values = param } ≡ u =
+        use_of_member-eq-make_use tag param md dm in
+    let inc_eq : known.if-universal.inc ≡ inc_spec =
+        elim known.if-universal.branch [
+          | inl w ↦
+              let ut : qd.universal ≡ true = sym hu ∙ w.if-universal.is in
+              w.inc-is ∙ sym (grind only ut)
+          | inr w ↦
+              let uf : qd.universal ≡ false = sym hu ∙ w.if-universal.is in
+              let ws_raw = w.within_member.ensures.within_region qd.scope hss hsu in
+              let u_sc : record { member = tag; site = site_of_member md; values = w.as_slice.result.now } ≡ u =
+                  ap (λ p. record { member = tag; site = site_of_member md; values = p })
+                      (w.as_slice.ensures.value ∙ known.varint_bytes-param.ensures.value)
+                  ∙ u_eq in
+              let ws_eq : w.within_member.result ≡ within_region_bool qd.scope u =
+                  ws_raw ∙ ap (within_region_bool qd.scope) u_sc in
+              w.inc-is ∙ elim w.if-not-within_member.branch [
+                | inl w1 ↦ w1.inc-is ∙ sym (grind only (uf, ws_eq, w1.if-not-within_member.is))
+                | inr w1 ↦
+                    w1.inc-is ∙ elim w1.if-full.branch [
+                      | inl w2 ↦
+                          let ft : qd.full ≡ true = sym hf ∙ w2.if-full.is in
+                          w2.inc-is ∙ sym (grind only (uf, ws_eq, w1.if-not-within_member.is, ft))
+                      | inr w2 ↦
+                          let ff : qd.full ≡ false = sym hf ∙ w2.if-full.is in
+                          let ww_raw = w2.within_member-inc.ensures.within_region qd.window hws hwu in
+                          let u_wn : record { member = tag; site = site_of_member md; values = w2.as_slice-else-full.result.now } ≡ u =
+                              ap (λ p. record { member = tag; site = site_of_member md; values = p })
+                                  (w2.as_slice-else-full.ensures.value ∙ known.varint_bytes-param.ensures.value)
+                              ∙ u_eq in
+                          let ww_eq : w2.within_member-inc.result ≡ within_region_bool qd.window u =
+                              ww_raw ∙ ap (within_region_bool qd.window) u_wn in
+                          w2.inc-is ∙ sym (grind only (uf, ws_eq, w1.if-not-within_member.is, ff, ww_eq))
+                    ]
+              ]
+        ] in
+    let base_eq : known.if-inc.flags ≡ cond inc_spec 1 0 =
+        elim known.if-inc.branch [
+          | inl w ↦ w.flags-is ∙ w.flags.is ∙ sym (grind only (inc_eq, w.if-inc.is))
+          | inr w ↦ w.flags-is ∙ sym (grind only (inc_eq, w.if-inc.is))
+        ] in
+    elim known.if-kind-eq1.branch [
+      | inl w ↦
+          w.flags-is ∙ elim w.if-inc-then-kind-eq1.branch [
+            | inl w1 ↦ w1.flags-is ∙ w1.flags.is ∙ sym (grind only (base_eq, inc_eq, w.if-kind-eq1.is, w1.if-inc-then-kind-eq1.is))
+            | inr w1 ↦ w1.flags-is ∙ sym (grind only (base_eq, inc_eq, w.if-kind-eq1.is, w1.if-inc-then-kind-eq1.is))
+          ]
+      | inr w ↦
+          let info = dec_member-info tag md dm in
+          let k2 : md.kind ≡ 2 =
+              elim info.1 [
+                | inl k1 ↦ absurd (w.if-kind-eq1.is k1)
+                | inr c2 ↦ c2.0
+              ] in
+          let dep_iff : (w.has_member-dep_ok.result ≡ true) ↔ Has md.producer_member known.args.members.now =
+              subst (λ s. (w.has_member-dep_ok.result ≡ true) ↔ Has s known.args.members.now)
+                  w.as_slice-else-kind-eq1.ensures.value w.has_member-dep_ok.ensures.value in
+          let dep_eq : w.has_member-dep_ok.result ≡ has_key known.args.members.now md.producer_member =
+              bool-eq-of-iff w.has_member-dep_ok.result (has_key known.args.members.now md.producer_member)
+                  ((λ bt. (has_key-iff known.args.members.now md.producer_member).1 (dep_iff.0 bt)),
+                   (λ hk. dep_iff.1 ((has_key-iff known.args.members.now md.producer_member).0 hk))) in
+          let rf = req_fact_of_member md u in
+          let can_rf : CanonicalFact rf = (refl, refl) in
+          let can_fs = dec_env-facts-canonical qd.env_bytes qd.env de in
+          let fact_ok_eq : w.match-required_fact.fact_ok ≡ has_fact qd.env.facts rf =
+              elim w.match-required_fact.branch [
+                | inr w_none ↦
+                    absurd (grind only (k2, w.required_fact.ensures.value, w_none.in-None.is))
+                | inl w_some ↦
+                    let req_eq : w_some.in-Some.field-0 ≡ to_parsed_fact rf =
+                        some_inj.0 (sym (ap (λ o. elim o [ | none ↦ none | some x ↦ some x ]) w_some.in-Some.is)
+                            ∙ ap (λ o. elim o [ | none ↦ none | some x ↦ some x ]) w.required_fact.ensures.value
+                            ∙ grind only (k2, w.as_slice-else-kind-eq1-2.ensures.value, known.varint_bytes-param.ensures.value)) in
+                    let hf_raw = subst (λ fs. (w_some.has_fact-found.result ≡ true) ↔ Has w_some.in-Some.field-0 fs)
+                        (w_some.as_slice-in-Some.ensures.value ∙ hfacts)
+                        w_some.has_fact-found.ensures.value in
+                    let hf_parsed : (w_some.has_fact-found.result ≡ true) ↔ Has (to_parsed_fact rf) (map to_parsed_fact qd.env.facts) =
+                        subst (λ r. (w_some.has_fact-found.result ≡ true) ↔ Has r (map to_parsed_fact qd.env.facts))
+                            req_eq hf_raw in
+                    let map_iff = has-map-canonical to_parsed_fact to_parsed_fact-inj qd.env.facts rf can_fs can_rf in
+                    let fact_iff : (w_some.has_fact-found.result ≡ true) ↔ (has_fact qd.env.facts rf ≡ true) =
+                        ((λ bt. (has_fact-iff qd.env.facts rf).1 (map_iff.0 (hf_parsed.0 bt))),
+                         (λ ht. hf_parsed.1 (map_iff.1 ((has_fact-iff qd.env.facts rf).0 ht)))) in
+                    w_some.fact_ok-is ∙ bool-eq-of-iff w_some.has_fact-found.result (has_fact qd.env.facts rf) fact_iff
+              ] in
+          w.flags-is ∙ elim w.if-fact_ok.branch [
+            | inr w1 ↦
+                w1.flags-is ∙ w1.flags-2.is ∙ ap (λ z. z + 16) w.flags.is
+                ∙ sym (grind only (base_eq, k2, fact_ok_eq, w1.if-fact_ok.is))
+            | inl w1 ↦
+                w1.flags-is ∙ elim w1.after-if-inc.branch [
+                  | inl w2 ↦
+                      w2.flags-is ∙ w2.flags-3.is ∙ ap (λ z. z + 2) (w1.flags-2.is ∙ ap (λ z. z + 8) w.flags.is)
+                      ∙ sym (grind only (base_eq, inc_eq, k2, dep_eq, fact_ok_eq, w1.if-fact_ok.is, w2.if-inc-then-fact_ok.is, w2.if-dep_ok.is))
+                  | inr w2 ↦
+                      w2.flags-is ∙ w1.flags-2.is ∙ ap (λ z. z + 8) w.flags.is
+                      ∙ elim w2.not-then-inc.branch [
+                        | inl w3 ↦ sym (grind only (base_eq, inc_eq, k2, fact_ok_eq, w1.if-fact_ok.is, w3.if-inc-then-fact_ok.is))
+                        | inr w3 ↦ sym (grind only (base_eq, inc_eq, k2, dep_eq, fact_ok_eq, w1.if-fact_ok.is, w3.if-inc-then-fact_ok.is, w3.if-dep_ok.is))
+                      ]
+                ]
+          ]
+    ]
+
+pub reply-query_store-loop-i-init {𝓁} : reply-query_store-loop-i-init-goal {𝓁}
+reply-query_store-loop-i-init known =
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd0 = sp.0 in
+    let dq0 = sp.1 in
+    let len_u64 : length known.args.l.now.members < U64_LIMIT =
+        omega only (known.len.ensures.value, known.len.range, known.target-width, u64_limit-ge-addr) in
+    let ev_eq : known.borrow-encode_varint.new
+        ≡ (0x50 ∷ (cond qd0.full 2 1) ∷ (enc_bytes qd0.env_bytes ++ enc_varint (length known.args.l.now.members))) =
+        let p2 : known.borrow-push-2.new ≡ [ 0x50 ] =
+            known.push-2.ensures.value ∙ ap (λ z. z ++ [ 0x50 ]) known.new-out.ensures.value in
+        let p3 : known.borrow-push-3.new ≡ 0x50 ∷ [ cond qd0.full 2 1 ] =
+            known.push-3.ensures.value
+            ∙ ap (λ z. z ++ [ known.if-full.value ]) p2
+            ∙ elim known.if-full.branch [
+                | inl w ↦ grind only (sp.3, w.if-full.is, w.value-is)
+                | inr w ↦ grind only (sp.3, w.if-full.is, w.value-is)
+              ] in
+        let eb : known.borrow-encode_bytes.new ≡ 0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes =
+            known.encode_bytes.ensures.provider
+            ∙ ap (λ z. z ++ enc_bytes known.as_slice.result.now) p3
+            ∙ ap (λ b. 0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes b) (known.as_slice.ensures.value ∙ sp.2) in
+        known.encode_varint.ensures.exact
+        ∙ ap (λ z. z ++ encode_varint known.len.result) eb
+        ∙ ap (λ n. (0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes) ++ encode_varint n) known.len.ensures.value
+        ∙ ap (λ v. (0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes) ++ v) (encode_varint-eq (length known.args.l.now.members) len_u64)
+        ∙ append_assoc (0x50 ∷ [ cond qd0.full 2 1 ]) (enc_bytes qd0.env_bytes) (enc_varint (length known.args.l.now.members)) in
+    (omega,
+     λ qd dq.
+         let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
+         let len_es : length known.args.l.now.members ≡ length (build_page_entries known.args.l.now.members qd known.args.l.now.members) =
+             sym (build_page_entries-len known.args.l.now.members qd known.args.l.now.members known.requires.valid) in
+         ap (λ z. z ++ enc_page_entries (build_page_entries known.args.l.now.members qd known.args.l.now.members))
+             (ev_eq ∙ ap (λ z. 0x50 ∷ (cond z.full 2 1) ∷ (enc_bytes z.env_bytes ++ enc_varint (length known.args.l.now.members))) hqd
+              ∙ ap (λ n. 0x50 ∷ (cond qd.full 2 1) ∷ (enc_bytes qd.env_bytes ++ enc_varint n)) len_es)
+         ∙ enc_page-split qd.full qd.env_bytes (build_page_entries known.args.l.now.members qd known.args.l.now.members))
+
+pub reply-query_store-loop-start-preserved {𝓁} : reply-query_store-loop-start-preserved-goal {𝓁}
+reply-query_store-loop-start-preserved known =
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd0 = sp.0 in
+    let dq0 = sp.1 in
+    let md : MemberData = record {
+        kind = known.in-Some-decode_member.field-0.kind;
+        target = known.in-Some-decode_member.field-0.target;
+        producer_member = known.in-Some-decode_member.field-0.producer_member;
+        producer_param = known.in-Some-decode_member.field-0.producer_param;
+        output_port = known.in-Some-decode_member.field-0.output_port;
+        input_port = known.in-Some-decode_member.field-0.input_port;
+        statement = known.in-Some-decode_member.field-0.statement;
+        generation = known.in-Some-decode_member.field-0.generation;
+    } in
+    (omega only (known.loop-start-test.is, known.start.is),
+     λ qd dq dm.
+         let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
+         let de : dec_env qd.env_bytes ≡ some qd.env = dec_query-env known.args.requirement.now qd dq in
+         let flag_eq : known.flag_for_use.result ≡ spec_flag_for_use known.args.l.now.members qd known.as_slice-tag.result.now md known.loop-start.start =
+             known.flag_for_use.ensures.value qd dm de
+                 (sp.3 ∙ ap (λ z. z.full) hqd)
+                 (sp.4 ∙ ap (λ z. z.universal) hqd)
+                 (sp.6 ∙ ap (λ z. map to_parsed_fact z.env.facts) hqd)
+                 (sp.8 ∙ ap (λ z. map enc_site z.scope.sites) hqd)
+                 (sp.9 ∙ ap (λ z. map enc_use z.scope.occurrences) hqd)
+                 (sp.10 ∙ ap (λ z. map enc_site z.window.sites) hqd)
+                 (sp.11 ∙ ap (λ z. map enc_use z.window.occurrences) hqd)
+             ∙ ap (λ ms. spec_flag_for_use ms qd known.as_slice-tag.result.now md known.loop-start.start) known.as_slice-2.ensures.value in
+         let prev_eq = known.loop-start.invariant.1 qd dq dm in
+         let step : known.borrow-push-4.new ≡ build_flags_up_to known.args.l.now.members qd known.as_slice-tag.result.now md (suc known.loop-start.start) =
+             known.push-4.ensures.value
+             ∙ (λ i. prev_eq i ++ (flag_eq i ∷ [])) in
+         let next_st_eq : suc known.loop-start.start ≡ known.start.result = omega only known.start.is in
+         step ∙ ap (build_flags_up_to known.args.l.now.members qd known.as_slice-tag.result.now md) next_st_eq)
+
+absurd_decode_member_none : (members : Library) (i : ℕ) (tag_vec tag_slice : Key) →
+    Valid greedy_law members →
+    get_elem? members i ≡ some tag_vec →
+    tag_slice ≡ tag_vec →
+    dec_member tag_slice ≡ none →
+    ⊥
+absurd_decode_member_none members i tag_vec tag_slice v at sl dm_none =
+    let hk : Has tag_vec members = elem_to_has tag_vec members i at in
+    let hm = valid-has-dec_member members v tag_vec hk in
+    let dm_some : dec_member tag_slice ≡ some hm.0 = ap dec_member sl ∙ hm.1 in
+    some-ne-none _ (sym dm_some ∙ dm_none)
+
+pub reply-query_store-drop-env-facts-allowed {𝓁} : reply-query_store-drop-env-facts-allowed-goal {𝓁}
+reply-query_store-drop-env-facts-allowed known =
+    let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
+    absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
+
+pub reply-query_store-drop-env-seals-allowed {𝓁} : reply-query_store-drop-env-seals-allowed-goal {𝓁}
+reply-query_store-drop-env-seals-allowed known =
+    let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
+    absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
+
+pub reply-query_store-returns-else-decode_member-clause-shown {𝓁} :
+    reply-query_store-returns-else-decode_member-clause-shown-goal {𝓁}
+reply-query_store-returns-else-decode_member-clause-shown known =
+    let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
+    absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
+
+pub reply-query_store-returns-else-decode_member-clause-rendered {𝓁} :
+    reply-query_store-returns-else-decode_member-clause-rendered-goal {𝓁}
+reply-query_store-returns-else-decode_member-clause-rendered known =
+    let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
+    absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
+
+pub reply-query_store-loop-i-preserved {𝓁} : reply-query_store-loop-i-preserved-goal {𝓁}
+reply-query_store-loop-i-preserved known =
+    let l = known.args.l.now.members in
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd0 = sp.0 in
+    let dq0 = sp.1 in
+    let pm = known.in-Some-decode_member.field-0 in
+    let md : MemberData = record {
+        kind = pm.kind;
+        target = pm.target;
+        producer_member = pm.producer_member;
+        producer_param = pm.producer_param;
+        output_port = pm.output_port;
+        input_port = pm.input_port;
+        statement = pm.statement;
+        generation = pm.generation;
+    } in
+    let dm : dec_member known.as_slice-tag.result.now ≡ some md =
+        (known.decode_member-m.ensures.decode_some md).0
+            (pm, known.in-Some-decode_member.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let elem_in : get_elem? l known.loop-i.i ≡ some known.element-value.value =
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let next_i_eq : known.loop-i.i + 1 ≡ suc known.loop-i.i = omega in
+    let dl : drop known.loop-i.i l ≡ known.element-value.value ∷ drop (suc known.loop-i.i) l =
+        drop_next l known.loop-i.i elem_in
+        ∙ ap (λ idx. known.element-value.value ∷ drop idx l) next_i_eq in
+    let tag_eq : known.as_slice-tag.result.now ≡ known.element-value.value =
+        known.as_slice-tag.ensures.value in
+    let dm_tag : dec_member known.element-value.value ≡ some md =
+        ap dec_member (sym tag_eq) ∙ dm in
+    (omega only (known.i.is, known.loop-i-test.is, known.len-2.ensures.value),
+     λ qd dq.
+         let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
+         let st_eq : known.loop-start.start ≡ suc qd.env.max_start =
+             omega only (known.loop-start.invariant.0, known.loop-start-test.is, known.row_count.is, sp.5, ap (λ z. z.env.max_start) hqd) in
+         let fb_eq : known.loop-start.flags_buf ≡ build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start) =
+             known.loop-start.invariant.1 qd dq dm
+             ∙ ap (λ t. build_flags_up_to l qd t md known.loop-start.start) tag_eq
+             ∙ ap (build_flags_up_to l qd known.element-value.value md) st_eq in
+         let out_eq : known.borrow-encode_bytes-3.new
+             ≡ known.loop-i.out ++ (enc_bytes known.element-value.value ++ enc_bytes (build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start))) =
+             known.encode_bytes-3.ensures.provider
+             ∙ ap (λ z. z ++ enc_bytes known.as_slice-3.result.now)
+                 (known.encode_bytes-2.ensures.provider ∙ ap (λ t. known.loop-i.out ++ enc_bytes t) tag_eq)
+             ∙ append_assoc known.loop-i.out (enc_bytes known.element-value.value) (enc_bytes known.as_slice-3.result.now)
+             ∙ ap (λ f. known.loop-i.out ++ (enc_bytes known.element-value.value ++ enc_bytes f)) (known.as_slice-3.ensures.value ∙ fb_eq) in
+         let next_i_is : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
+         let rest_eq : drop known.i.result l ≡ drop (suc known.loop-i.i) l =
+             ap (λ idx. drop idx l) (sym next_i_is) in
+         let step_entries : enc_page_entries (build_page_entries l qd (drop known.loop-i.i l))
+             ≡ enc_bytes known.element-value.value ++ (enc_bytes (build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start)) ++ enc_page_entries (build_page_entries l qd (drop (suc known.loop-i.i) l))) =
+             ap (λ xs. enc_page_entries (build_page_entries l qd xs)) dl
+             ∙ build_page_entries-step l qd known.element-value.value (drop (suc known.loop-i.i) l) md dm_tag in
+         ap (λ z. z ++ enc_page_entries (build_page_entries l qd (drop known.i.result l))) out_eq
+         ∙ ap (λ xs. (known.loop-i.out ++ (enc_bytes known.element-value.value ++ enc_bytes (build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start)))) ++ enc_page_entries (build_page_entries l qd xs)) rest_eq
+         ∙ append_assoc known.loop-i.out
+             (enc_bytes known.element-value.value ++ enc_bytes (build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start)))
+             (enc_page_entries (build_page_entries l qd (drop (suc known.loop-i.i) l)))
+         ∙ ap (λ z. known.loop-i.out ++ z)
+             (append_assoc (enc_bytes known.element-value.value)
+                 (enc_bytes (build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start)))
+                 (enc_page_entries (build_page_entries l qd (drop (suc known.loop-i.i) l)))
+              ∙ sym step_entries)
+         ∙ known.loop-i.invariant.1 qd dq)
+
+query_store_body_eq : (l : Library) (qd : QueryData) (i : ℕ) (out : Key) →
+    length l ≤ i →
+    out ++ enc_page_entries (build_page_entries l qd (drop i l)) ≡ build_page l qd →
+    out ≡ build_page l qd
+query_store_body_eq l qd i out le inv =
+    let d_nil : drop i l ≡ [] = drop_of_length-le l {i = i} le in
+    sym (append-nil out)
+    ∙ ap (λ xs. out ++ enc_page_entries (build_page_entries l qd xs)) (sym d_nil)
+    ∙ inv
+
+pub reply-query_store-returns-clause-shown {𝓁} : reply-query_store-returns-clause-shown-goal {𝓁}
+reply-query_store-returns-clause-shown known =
+    let l = known.args.l.now.members in
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd = sp.0 in
+    let dq = sp.1 in
+    let body_eq : known.loop-i.out ≡ build_page l qd =
+        query_store_body_eq l qd known.loop-i.i known.loop-i.out
+            (omega only (known.loop-i-test.is, known.len-2.ensures.value))
+            (known.loop-i.invariant.1 qd dq) in
+    let cq_eq : greedy_codec.query known.args.requirement.now ≡ some (to_query qd) =
+        observed_query known.args.requirement.now ∙ grind only dq in
+    let sh0 = build_page_shown l known.args.requirement.now qd known.requires.valid dq in
+    subst (λ b. Shown greedy_law greedy_codec greedy_view l known.args.requirement.now (greedy_codec.query known.args.requirement.now) (greedy_report_bytes b) b known.in-Some.field-0.full)
+        (sym body_eq)
+        (subst (λ f. Shown greedy_law greedy_codec greedy_view l known.args.requirement.now (greedy_codec.query known.args.requirement.now) (greedy_report_bytes (build_page l qd)) (build_page l qd) f)
+            (sym sp.3)
+            (subst (λ oq. Shown greedy_law greedy_codec greedy_view l known.args.requirement.now oq (greedy_report_bytes (build_page l qd)) (build_page l qd) qd.full)
+                (sym cq_eq) sh0))
+
+pub reply-query_store-returns-clause-rendered {𝓁} : reply-query_store-returns-clause-rendered-goal {𝓁}
+reply-query_store-returns-clause-rendered known =
+    let l = known.args.l.now.members in
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd = sp.0 in
+    let dq = sp.1 in
+    let body_eq : known.loop-i.out ≡ build_page l qd =
+        query_store_body_eq l qd known.loop-i.i known.loop-i.out
+            (omega only (known.loop-i-test.is, known.len-2.ensures.value))
+            (known.loop-i.invariant.1 qd dq) in
+    body_eq ∙ sym (grind only dq)

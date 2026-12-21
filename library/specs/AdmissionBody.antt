@@ -1,0 +1,141 @@
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use length, length-append
+from std.Bool use Bool, true, false, cond, true≢false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌, ◌↔◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Has, Octets
+from Rattle.cell.specs.Rules use Admission
+from Rattle.cell.specs.Extension use Offer, Eligible
+from Rattle.cell.specs.Interface use Admit
+from Rattle.cell.specs.Unsigned use U64_LIMIT
+from Rattle.cell.specs.Restore use
+    decode_bytes as restore_decode_bytes,
+    decode_key_list as restore_decode_key_list
+from Rattle.cell.specs.Provider use
+    greedy_law, greedy_codec, can_admit, dec_offer, dec_key_list, dec_bytes,
+    enc_key_list, dec_key_list-canonical, octets-append-right,
+    build_receipt, build_receipt_go, build_receipt-some, admission_of_can_admit,
+    observed_offer
+
+abbrev pub decode_offer : Key → Option (Library × Key)
+decode_offer [] = none
+decode_offer (tag ∷ rest) =
+    cond (eqb tag 67)
+        (elim (restore_decode_key_list rest) [
+          | none ↦ none
+          | some p1 ↦ elim (restore_decode_bytes p1.1) [
+              | none ↦ none
+              | some p2 ↦ elim p2.1 [
+                  | [] ↦ some (p1.0, p2.0)
+                  | _ ∷ _ ↦ none
+                ]
+            ]
+        ])
+        none
+
+pub decode_offer-eq-dec_offer : (raw : Key) →
+    ((xs : Key) → Octets xs → length xs < U64_LIMIT → restore_decode_key_list xs ≡ dec_key_list xs) →
+    ((xs : Key) → Octets xs → length xs < U64_LIMIT → restore_decode_bytes xs ≡ dec_bytes xs) →
+    Octets raw → length raw < U64_LIMIT →
+    decode_offer raw ≡ dec_offer raw
+decode_offer-eq-dec_offer [] _ _ _ _ = refl
+decode_offer-eq-dec_offer (tag ∷ rest) eq_kl eq_b oct_raw len_raw =
+    let ct : (tag ≡ 67) ⊎ (tag ≢ 67) = omega in
+    elim ct [
+      | inr nt ↦ grind only nt
+      | inl et ↦
+          let oct_rest : Octets rest = λ x hx. oct_raw x (inr hx) in
+          let len_rest : length rest < U64_LIMIT = omega only len_raw in
+          let hkl : restore_decode_key_list rest ≡ dec_key_list rest = eq_kl rest oct_rest len_rest in
+          go_kl (dec_key_list rest) refl hkl oct_rest len_rest et
+    ]
+  where
+    go_kl : (okl : Option (Library × Key)) →
+        dec_key_list rest ≡ okl →
+        restore_decode_key_list rest ≡ dec_key_list rest →
+        Octets rest → length rest < U64_LIMIT → tag ≡ 67 →
+        decode_offer (tag ∷ rest) ≡ dec_offer (tag ∷ rest)
+    go_kl none eq1 hkl _ _ et = grind only (et, eq1, hkl)
+    go_kl (some (b, tail)) eq1 hkl oct_rest len_rest et =
+        let can = dec_key_list-canonical rest b tail eq1 in
+        let oct_tail : Octets tail =
+            octets-append-right (enc_key_list b) tail (subst Octets can.0 oct_rest) in
+        let len_eq : length rest ≡ length (enc_key_list b) + length tail =
+            ap length can.0 ∙ length-append (enc_key_list b) tail in
+        let len_tail : length tail < U64_LIMIT = omega only (len_rest, len_eq) in
+        let hb : restore_decode_bytes tail ≡ dec_bytes tail = eq_b tail oct_tail len_tail in
+        grind only (et, eq1, hkl, hb)
+
+pub build_receipt-none : (l : Library) (k : Key) → can_admit l k ≡ false → build_receipt l k ≡ none
+build_receipt-none l k eq = go (can_admit l k) refl eq
+  where
+    go : (b : Bool) (p : can_admit l k ≡ b) → b ≡ false → build_receipt_go l k b p ≡ none
+    go false _ _ = refl
+    go true _ bad = absurd (true≢false bad)
+
+pub fresh_of_can_admit : (l : Library) (k : Key) → can_admit l k ≡ true → Has k l → ⊥
+fresh_of_can_admit l k ca = (admission_of_can_admit l k ca).fresh
+
+pub admit_refuse_none : (l : Library) (raw : Key) →
+    dec_offer raw ≡ none →
+    Admit greedy_law l (greedy_codec.offer raw) l false
+admit_refuse_none l raw h =
+    let off_eq : greedy_codec.offer raw ≡ none = observed_offer raw ∙ grind only h in
+    subst (λ o. Admit greedy_law l o l false) (sym off_eq) (refl, refl)
+
+pub admit_refuse_base : (l : Library) (raw : Key) (base : Library) (k : Key) →
+    dec_offer raw ≡ some (base, k) →
+    (base ≡ l → ⊥) →
+    Admit greedy_law l (greedy_codec.offer raw) l false
+admit_refuse_base l raw base k dec neq =
+    let d : Offer greedy_law = record { base = base; member = k; receipt = build_receipt base k } in
+    let off_eq : greedy_codec.offer raw ≡ some d = observed_offer raw ∙ grind only dec in
+    subst (λ o. Admit greedy_law l o l false) (sym off_eq) (refl, λ elig. neq elig.0)
+
+pub admit_refuse_can_admit : (l : Library) (raw : Key) (base : Library) (k : Key) →
+    dec_offer raw ≡ some (base, k) →
+    base ≡ l →
+    can_admit l k ≡ false →
+    Admit greedy_law l (greedy_codec.offer raw) l false
+admit_refuse_can_admit l raw base k dec beq ca_false =
+    let d : Offer greedy_law = record { base = base; member = k; receipt = build_receipt base k } in
+    let off_eq : greedy_codec.offer raw ≡ some d = observed_offer raw ∙ grind only dec in
+    let ca_base : can_admit base k ≡ false = subst (λ x. can_admit x k ≡ false) (sym beq) ca_false in
+    let rec_none : build_receipt base k ≡ none = build_receipt-none base k ca_base in
+    subst (λ o. Admit greedy_law l o l false) (sym off_eq)
+        (refl, λ elig. some-ne-none elig.1.0 (sym elig.1.1 ∙ rec_none))
+
+pub admit_accept : (l : Library) (raw : Key) (base : Library) (k : Key) →
+    dec_offer raw ≡ some (base, k) →
+    base ≡ l →
+    can_admit l k ≡ true →
+    Admit greedy_law l (greedy_codec.offer raw) (k ∷ l) true
+admit_accept l raw base k dec beq ca_true =
+    let d : Offer greedy_law = record { base = base; member = k; receipt = build_receipt base k } in
+    let off_eq : greedy_codec.offer raw ≡ some d = observed_offer raw ∙ grind only dec in
+    let ca_base : can_admit base k ≡ true = subst (λ x. can_admit x k ≡ true) (sym beq) ca_true in
+    let br = build_receipt-some base k ca_base in
+    let elig : Eligible greedy_law l d = (beq, (br.0, br.1)) in
+    subst (λ o. Admit greedy_law l o (k ∷ l) true) (sym off_eq) (elig, refl)
+
+pub admit_accept_extend :
+    (l : Library) (raw : Key) (base : Library) (k : Key) (next : Library) (ok : Bool) →
+    dec_offer raw ≡ some (base, k) →
+    base ≡ l →
+    can_admit l k ≡ true →
+    ((ok ≡ true) ↔ ((base ≡ l) × (Has k l → ⊥))) →
+    (ok ≡ true → next ≡ k ∷ l) →
+    (ok ≡ false → next ≡ l) →
+    (ok ≡ true) × (next ≡ k ∷ l) × Admit greedy_law l (greedy_codec.offer raw) next ok
+admit_accept_extend l raw base k next ok dec beq ca_true ext_iff ext_true _ =
+    let fresh : Has k l → ⊥ = fresh_of_can_admit l k ca_true in
+    let ok_true : ok ≡ true = ext_iff.1 (beq, fresh) in
+    let next_eq : next ≡ k ∷ l = ext_true ok_true in
+    let adm : Admit greedy_law l (greedy_codec.offer raw) (k ∷ l) true =
+        admit_accept l raw base k dec beq ca_true in
+    (ok_true, next_eq,
+     subst (λ b. Admit greedy_law l (greedy_codec.offer raw) next b) (sym ok_true)
+         (subst (λ n. Admit greedy_law l (greedy_codec.offer raw) n true) (sym next_eq) adm))

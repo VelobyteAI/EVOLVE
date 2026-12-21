@@ -1,0 +1,762 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Region ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    region-skip_nat-loop-pos-init-goal,
+    region-skip_nat-loop-pos-preserved-goal,
+    region-skip_nat-returns-then-byte-ne0-clause-skip_false-goal,
+    region-skip_nat-returns-then-byte-ne0-clause-skip_true-goal,
+    region-skip_nat-returns-then-byte-lt128-clause-skip_false-goal,
+    region-skip_nat-returns-then-byte-lt128-clause-skip_true-goal,
+    region-skip_nat-returns-clause-skip_false-goal,
+    region-skip_nat-returns-clause-skip_true-goal,
+    region-skip_nat_list-returns-else-decode_varint-clause-skip_false-goal,
+    region-skip_nat_list-returns-else-decode_varint-clause-skip_true-goal,
+    region-skip_nat_list-returns-then-count-len-clause-skip_false-goal,
+    region-skip_nat_list-returns-then-count-len-clause-skip_true-goal,
+    region-skip_nat_list-loop-i-init-goal,
+    region-skip_nat_list-returns-clause-skip_true-goal,
+    region-skip_nat_key_list-returns-else-decode_varint-clause-skip_false-goal,
+    region-skip_nat_key_list-returns-else-decode_varint-clause-skip_true-goal,
+    region-skip_nat_key_list-returns-then-count-len-clause-skip_false-goal,
+    region-skip_nat_key_list-returns-then-count-len-clause-skip_true-goal,
+    region-skip_nat_key_list-loop-i-init-goal,
+    region-skip_nat_key_list-returns-clause-skip_true-goal,
+    region-slice_copy-loop-i-preserved-goal,
+    region-decode_region-returns-in_err-site_count-clause-decode_none-goal,
+    region-decode_region-returns-in_err-site_count-clause-decode_some-goal,
+    region-decode_region-returns-then-site_count-len-clause-decode_none-goal,
+    region-decode_region-returns-then-site_count-len-clause-decode_some-goal,
+    region-decode_region-loop-i-init-goal,
+    region-decode_region-loop-i-preserved-goal,
+    region-decode_region-returns-in_err-use_count-clause-decode_none-goal,
+    region-decode_region-returns-in_err-use_count-clause-decode_some-goal,
+    region-decode_region-returns-then-use_count-len-clause-decode_none-goal,
+    region-decode_region-returns-then-use_count-len-clause-decode_some-goal,
+    region-decode_region-loop-j-init-goal,
+    region-decode_region-loop-j-preserved-goal,
+    region-decode_region-returns-clause-decode_some-goal,
+    region-decode_region-returns-clause-decode_spans-goal
+from Rattle.cell.specs.Model use Key, Site, Use
+from Rattle.cell.specs.Interface use Region
+from Rattle.cell.specs.Unsigned use U64_LIMIT
+from Rattle.cell.specs.CodecBridge use decode_varint-to-dec_varint
+from Rattle.cell.specs.Provider use
+    dec_varint, dec_nat_items, dec_nat_list, dec_nat_list_items, dec_nat_key_list,
+    dec_site_step, dec_use_step, dec_region_step, enc_site, enc_use
+from Rattle.cell.specs.RegionBody use
+    varint_tail_ok, varint_tail_ok-init, varint_tail_ok-end,
+    varint_tail_ok-small-ok, varint_tail_ok-small-zero, varint_tail_ok-step,
+    list_tail_ok, list_tail_ok-init, list_tail_ok-done,
+    dec_nat_items-overlong, dec_nat_list_items-overlong, dec_varint-overlarge-fails,
+    dec_site_step-canonical, dec_use_step-canonical, span-of-canonical,
+    enc_site-inj, enc_use-inj, map-inj,
+    sites_loop_ok, uses_loop_ok,
+    sites_loop_ok-init, sites_loop_ok-step,
+    uses_loop_ok-init, uses_loop_ok-step, uses_loop_ok-done,
+    region_sites_overlarge-fails, region_sites_varint_none-fails,
+    region_uses_overlarge-fails, region_uses_varint_none-fails
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop, drop-length, get_elem?, get_elem?-eq-get_or, get_or-drop, length, length-drop, take
+from std.Bool use Bool, true, false, true≢false
+from std.List use List, [], ◌++◌, ◌∷◌, map
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+get_elem?-drop-eq : (xs : Key) (pos i val : ℕ) →
+    pos + i < length xs →
+    get_elem? xs (pos + i) ≡ some val →
+    get_elem? (drop pos xs) i ≡ some val
+get_elem?-drop-eq xs pos i val bound at =
+    let i-lt : i < length (drop pos xs) = omega only (bound, length-drop pos xs) in
+    get_elem?-eq-get_or (drop pos xs) 0 i-lt
+    ∙ ap some (get_or-drop pos xs i 0)
+    ∙ sym (get_elem?-eq-get_or xs 0 bound)
+    ∙ at
+
+iff-false-of-none : {A : Type 0} {lhs : Option A} →
+    lhs ≡ none →
+    (false ≡ false → lhs ≡ none) × (lhs ≡ none → false ≡ false)
+iff-false-of-none eq = ((λ _. eq), (λ _. refl))
+
+iff-true-pair-of-none : {A : Type 0} {rest : Key} {lhs : Option (A × Key)} →
+    lhs ≡ none →
+    (false ≡ true → (x : A) × (lhs ≡ some (x, rest))) ×
+    (((x : A) × (lhs ≡ some (x, rest))) → false ≡ true)
+iff-true-pair-of-none eq =
+    ((λ bad. absurd (true≢false (sym bad))),
+     (λ p. absurd (some-ne-none _ (sym p.1 ∙ eq))))
+
+iff-reg-none-of-none : {A : Type 0} {lhs : Option A} {rhs : Option (Region × Key)} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-reg-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+iff-reg-some-of-none : {A : Type 0} {lhs : Option A} {rhs : Option (Region × Key)} (r : Region) (rest : Key)
+    (mk : List Key → List Key → A) →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ some (mk (map enc_site r.sites) (map enc_use r.occurrences)) → rhs ≡ some (r, rest)) ×
+    (rhs ≡ some (r, rest) → lhs ≡ some (mk (map enc_site r.sites) (map enc_use r.occurrences)))
+iff-reg-some-of-none _ _ _ eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym bad ∙ eq1))),
+     (λ bad. absurd (some-ne-none _ (sym bad ∙ eq2))))
+
+pub region-skip_nat-loop-pos-init {𝓁} : region-skip_nat-loop-pos-init-goal {𝓁}
+region-skip_nat-loop-pos-init known =
+    (omega,
+     known.requires.valid_cursor,
+     varint_tail_ok-init (drop known.args.pos.old known.args.input.now))
+
+pub region-skip_nat-loop-pos-preserved {𝓁} : region-skip_nat-loop-pos-preserved-goal {𝓁}
+region-skip_nat-loop-pos-preserved known =
+    let cons_eq : drop known.loop-pos.pos known.args.input.now
+        ≡ known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+            (known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now) =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            cons_eq known.loop-pos.invariant.2 in
+    (omega only (known.loop-pos.invariant.0),
+     omega only (known.loop-pos-test.is, known.len.ensures.value),
+     varint_tail_ok-step known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+         (drop (known.loop-pos.pos + 1) known.args.input.now) known.element-input.value
+         known.if-byte-lt128.is known.ranges-byte.byte inv')
+
+pub region-skip_nat-returns-then-byte-ne0-clause-skip_false {𝓁} :
+    region-skip_nat-returns-then-byte-ne0-clause-skip_false-goal {𝓁}
+region-skip_nat-returns-then-byte-ne0-clause-skip_false known =
+    let cons_eq : drop known.loop-pos.pos known.args.input.now
+        ≡ known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+            (known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now) =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            cons_eq known.loop-pos.invariant.2 in
+    let branch : (known.loop-pos.first ≡ true) ⊎ (known.element-input.value ≢ 0) =
+        elim known.after-if-first-then-byte-lt128.branch [
+          | inl way ↦ inl way.if-first.is
+          | inr way ↦ inr way.if-byte-ne0.is
+        ] in
+    let ok = varint_tail_ok-small-ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+        (drop (known.loop-pos.pos + 1) known.args.input.now) known.element-input.value
+        known.if-byte-lt128.is branch inv' in
+    ((λ bad. absurd (true≢false bad)),
+     (λ dv_none. absurd (some-ne-none _ (sym ok.1 ∙ dv_none))))
+
+pub region-skip_nat-returns-then-byte-ne0-clause-skip_true {𝓁} :
+    region-skip_nat-returns-then-byte-ne0-clause-skip_true-goal {𝓁}
+region-skip_nat-returns-then-byte-ne0-clause-skip_true known =
+    let cons_eq : drop known.loop-pos.pos known.args.input.now
+        ≡ known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+            (known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now) =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            cons_eq known.loop-pos.invariant.2 in
+    let branch : (known.loop-pos.first ≡ true) ⊎ (known.element-input.value ≢ 0) =
+        elim known.after-if-first-then-byte-lt128.branch [
+          | inl way ↦ inl way.if-first.is
+          | inr way ↦ inr way.if-byte-ne0.is
+        ] in
+    let ok = varint_tail_ok-small-ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+        (drop (known.loop-pos.pos + 1) known.args.input.now) known.element-input.value
+        known.if-byte-lt128.is branch inv' in
+    let ok' : (n : ℕ) × (dec_varint (drop known.args.pos.old known.args.input.now) ≡ some (n, drop known.args.pos.new known.args.input.now)) =
+        (ok.0, ok.1 ∙ ap (λ p. some (ok.0, drop p known.args.input.now)) (sym known.end-pos)) in
+    ((λ _. ok'),
+     (λ _. refl))
+
+pub region-skip_nat-returns-then-byte-lt128-clause-skip_false {𝓁} :
+    region-skip_nat-returns-then-byte-lt128-clause-skip_false-goal {𝓁}
+region-skip_nat-returns-then-byte-lt128-clause-skip_false known =
+    let cons_eq : drop known.loop-pos.pos known.args.input.now
+        ≡ known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+            (known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now) =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            cons_eq known.loop-pos.invariant.2 in
+    let dn = varint_tail_ok-small-zero known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+        (drop (known.loop-pos.pos + 1) known.args.input.now) known.element-input.value
+        known.if-byte-lt128.is known.if-first.is known.if-byte-ne0.is inv' in
+    ((λ _. dn), (λ _. refl))
+
+pub region-skip_nat-returns-then-byte-lt128-clause-skip_true {𝓁} :
+    region-skip_nat-returns-then-byte-lt128-clause-skip_true-goal {𝓁}
+region-skip_nat-returns-then-byte-lt128-clause-skip_true known =
+    let cons_eq : drop known.loop-pos.pos known.args.input.now
+        ≡ known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now =
+        drop_next known.args.input.now known.loop-pos.pos known.element-input.is in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+            (known.element-input.value ∷ drop (known.loop-pos.pos + 1) known.args.input.now) =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            cons_eq known.loop-pos.invariant.2 in
+    let dn = varint_tail_ok-small-zero known.loop-pos.first (drop known.args.pos.old known.args.input.now)
+        (drop (known.loop-pos.pos + 1) known.args.input.now) known.element-input.value
+        known.if-byte-lt128.is known.if-first.is known.if-byte-ne0.is inv' in
+    ((λ bad. absurd (true≢false (sym bad))),
+     (λ p. absurd (some-ne-none _ (sym p.1 ∙ dn))))
+
+pub region-skip_nat-returns-clause-skip_false {𝓁} :
+    region-skip_nat-returns-clause-skip_false-goal {𝓁}
+region-skip_nat-returns-clause-skip_false known =
+    let peq : known.loop-pos.pos ≡ length known.args.input.now =
+        omega only (known.loop-pos.invariant.1, known.loop-pos-test.is, known.len.ensures.value) in
+    let dnil : drop known.loop-pos.pos known.args.input.now ≡ [] =
+        ap (λ k. drop k known.args.input.now) peq ∙ drop-length known.args.input.now in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now) [] =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            dnil known.loop-pos.invariant.2 in
+    let dn = varint_tail_ok-end known.loop-pos.first (drop known.args.pos.old known.args.input.now) inv' in
+    ((λ _. dn), (λ _. refl))
+
+pub region-skip_nat-returns-clause-skip_true {𝓁} :
+    region-skip_nat-returns-clause-skip_true-goal {𝓁}
+region-skip_nat-returns-clause-skip_true known =
+    let peq : known.loop-pos.pos ≡ length known.args.input.now =
+        omega only (known.loop-pos.invariant.1, known.loop-pos-test.is, known.len.ensures.value) in
+    let dnil : drop known.loop-pos.pos known.args.input.now ≡ [] =
+        ap (λ k. drop k known.args.input.now) peq ∙ drop-length known.args.input.now in
+    let inv' : varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now) [] =
+        subst (varint_tail_ok known.loop-pos.first (drop known.args.pos.old known.args.input.now))
+            dnil known.loop-pos.invariant.2 in
+    let dn = varint_tail_ok-end known.loop-pos.first (drop known.args.pos.old known.args.input.now) inv' in
+    ((λ bad. absurd (true≢false (sym bad))),
+     (λ p. absurd (some-ne-none _ (sym p.1 ∙ dn))))
+
+pub region-skip_nat_list-returns-else-decode_varint-clause-skip_false {𝓁} :
+    region-skip_nat_list-returns-else-decode_varint-clause-skip_false-goal {𝓁}
+region-skip_nat_list-returns-else-decode_varint-clause-skip_false known =
+    let len_bound : length (drop known.args.pos.old known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.args.pos.old known.args.input.now) in
+    let uv_none = known.decode_varint-count.ensures.decode_none.0 known.in-None.is in
+    let dnl_none : dec_nat_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_list in
+        dec_varint-overlarge-fails dec_nat_items dec_nat_items-overlong
+            (drop known.args.pos.old known.args.input.now) len_bound uv_none in
+    iff-false-of-none dnl_none
+
+pub region-skip_nat_list-returns-else-decode_varint-clause-skip_true {𝓁} :
+    region-skip_nat_list-returns-else-decode_varint-clause-skip_true-goal {𝓁}
+region-skip_nat_list-returns-else-decode_varint-clause-skip_true known =
+    let len_bound : length (drop known.args.pos.old known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.args.pos.old known.args.input.now) in
+    let uv_none = known.decode_varint-count.ensures.decode_none.0 known.in-None.is in
+    let dnl_none : dec_nat_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_list in
+        dec_varint-overlarge-fails dec_nat_items dec_nat_items-overlong
+            (drop known.args.pos.old known.args.input.now) len_bound uv_none in
+    iff-true-pair-of-none dnl_none
+
+pub region-skip_nat_list-returns-then-count-len-clause-skip_false {𝓁} :
+    region-skip_nat_list-returns-then-count-len-clause-skip_false-goal {𝓁}
+region-skip_nat_list-returns-then-count-len-clause-skip_false known =
+    let uv_some = (known.decode_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in-Some.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint.new known.args.input.now) < known.in-Some.field-0 =
+        omega only (known.if-count-len.is, known.len.ensures.value,
+                    known.decode_varint-count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    let dnl_none : dec_nat_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_list in
+        grind only (dv, dec_nat_items-overlong known.in-Some.field-0
+            (drop known.borrow-decode_varint.new known.args.input.now) tail_lt) in
+    iff-false-of-none dnl_none
+
+pub region-skip_nat_list-returns-then-count-len-clause-skip_true {𝓁} :
+    region-skip_nat_list-returns-then-count-len-clause-skip_true-goal {𝓁}
+region-skip_nat_list-returns-then-count-len-clause-skip_true known =
+    let uv_some = (known.decode_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in-Some.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint.new known.args.input.now) < known.in-Some.field-0 =
+        omega only (known.if-count-len.is, known.len.ensures.value,
+                    known.decode_varint-count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    let dnl_none : dec_nat_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_list in
+        grind only (dv, dec_nat_items-overlong known.in-Some.field-0
+            (drop known.borrow-decode_varint.new known.args.input.now) tail_lt) in
+    iff-true-pair-of-none dnl_none
+
+pub region-skip_nat_list-loop-i-init {𝓁} : region-skip_nat_list-loop-i-init-goal {𝓁}
+region-skip_nat_list-loop-i-init known =
+    let uv_some = (known.decode_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in-Some.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let sub0 : known.in-Some.field-0 - 0 ≡ known.in-Some.field-0 = omega in
+    let eq_start : dec_nat_list (drop known.args.pos.old known.args.input.now)
+        ≡ dec_nat_items (known.in-Some.field-0 - 0) (drop known.borrow-decode_varint.new known.args.input.now) =
+        unfold dec_nat_list in grind only (dv, sub0) in
+    (omega,
+     known.decode_varint-count.ensures.monotonic,
+     known.decode_varint-count.ensures.no_overrun,
+     list_tail_ok-init dec_nat_list dec_nat_items
+         (drop known.args.pos.old known.args.input.now)
+         (drop known.borrow-decode_varint.new known.args.input.now)
+         (known.in-Some.field-0 - 0) eq_start)
+
+pub region-skip_nat_list-returns-clause-skip_true {𝓁} :
+    region-skip_nat_list-returns-clause-skip_true-goal {𝓁}
+region-skip_nat_list-returns-clause-skip_true known =
+    let sub0 : known.in-Some.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let inv0 : list_tail_ok dec_nat_list dec_nat_items
+        (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) =
+        subst (λ k. list_tail_ok dec_nat_list dec_nat_items
+            (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now))
+            sub0 known.loop-i.invariant.3 in
+    let ok = list_tail_ok-done dec_nat_list dec_nat_items
+        (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now) refl inv0 in
+    let ok' : (ns : List ℕ) × (dec_nat_list (drop known.args.pos.old known.args.input.now) ≡ some (ns, drop known.args.pos.new known.args.input.now)) =
+        (ok.0, ok.1 ∙ ap (λ p. some (ok.0, drop p known.args.input.now)) (sym known.end-pos)) in
+    ((λ _. ok'), (λ _. refl))
+
+pub region-skip_nat_key_list-returns-else-decode_varint-clause-skip_false {𝓁} :
+    region-skip_nat_key_list-returns-else-decode_varint-clause-skip_false-goal {𝓁}
+region-skip_nat_key_list-returns-else-decode_varint-clause-skip_false known =
+    let len_bound : length (drop known.args.pos.old known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.args.pos.old known.args.input.now) in
+    let uv_none = known.decode_varint-count.ensures.decode_none.0 known.in-None.is in
+    let dnkl_none : dec_nat_key_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_key_list in
+        dec_varint-overlarge-fails dec_nat_list_items dec_nat_list_items-overlong
+            (drop known.args.pos.old known.args.input.now) len_bound uv_none in
+    iff-false-of-none dnkl_none
+
+pub region-skip_nat_key_list-returns-else-decode_varint-clause-skip_true {𝓁} :
+    region-skip_nat_key_list-returns-else-decode_varint-clause-skip_true-goal {𝓁}
+region-skip_nat_key_list-returns-else-decode_varint-clause-skip_true known =
+    let len_bound : length (drop known.args.pos.old known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.args.pos.old known.args.input.now) in
+    let uv_none = known.decode_varint-count.ensures.decode_none.0 known.in-None.is in
+    let dnkl_none : dec_nat_key_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_key_list in
+        dec_varint-overlarge-fails dec_nat_list_items dec_nat_list_items-overlong
+            (drop known.args.pos.old known.args.input.now) len_bound uv_none in
+    iff-true-pair-of-none dnkl_none
+
+pub region-skip_nat_key_list-returns-then-count-len-clause-skip_false {𝓁} :
+    region-skip_nat_key_list-returns-then-count-len-clause-skip_false-goal {𝓁}
+region-skip_nat_key_list-returns-then-count-len-clause-skip_false known =
+    let uv_some = (known.decode_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in-Some.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint.new known.args.input.now) < known.in-Some.field-0 =
+        omega only (known.if-count-len.is, known.len.ensures.value,
+                    known.decode_varint-count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    let dnkl_none : dec_nat_key_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_key_list in
+        grind only (dv, dec_nat_list_items-overlong known.in-Some.field-0
+            (drop known.borrow-decode_varint.new known.args.input.now) tail_lt) in
+    iff-false-of-none dnkl_none
+
+pub region-skip_nat_key_list-returns-then-count-len-clause-skip_true {𝓁} :
+    region-skip_nat_key_list-returns-then-count-len-clause-skip_true-goal {𝓁}
+region-skip_nat_key_list-returns-then-count-len-clause-skip_true known =
+    let uv_some = (known.decode_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in-Some.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint.new known.args.input.now) < known.in-Some.field-0 =
+        omega only (known.if-count-len.is, known.len.ensures.value,
+                    known.decode_varint-count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    let dnkl_none : dec_nat_key_list (drop known.args.pos.old known.args.input.now) ≡ none =
+        unfold dec_nat_key_list in
+        grind only (dv, dec_nat_list_items-overlong known.in-Some.field-0
+            (drop known.borrow-decode_varint.new known.args.input.now) tail_lt) in
+    iff-true-pair-of-none dnkl_none
+
+pub region-skip_nat_key_list-loop-i-init {𝓁} : region-skip_nat_key_list-loop-i-init-goal {𝓁}
+region-skip_nat_key_list-loop-i-init known =
+    let uv_some = (known.decode_varint-count.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in-Some.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let sub0 : known.in-Some.field-0 - 0 ≡ known.in-Some.field-0 = omega in
+    let eq_start : dec_nat_key_list (drop known.args.pos.old known.args.input.now)
+        ≡ dec_nat_list_items (known.in-Some.field-0 - 0) (drop known.borrow-decode_varint.new known.args.input.now) =
+        unfold dec_nat_key_list in grind only (dv, sub0) in
+    (omega,
+     known.decode_varint-count.ensures.monotonic,
+     known.decode_varint-count.ensures.no_overrun,
+     list_tail_ok-init dec_nat_key_list dec_nat_list_items
+         (drop known.args.pos.old known.args.input.now)
+         (drop known.borrow-decode_varint.new known.args.input.now)
+         (known.in-Some.field-0 - 0) eq_start)
+
+pub region-skip_nat_key_list-returns-clause-skip_true {𝓁} :
+    region-skip_nat_key_list-returns-clause-skip_true-goal {𝓁}
+region-skip_nat_key_list-returns-clause-skip_true known =
+    let sub0 : known.in-Some.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let inv0 : list_tail_ok dec_nat_key_list dec_nat_list_items
+        (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) =
+        subst (λ k. list_tail_ok dec_nat_key_list dec_nat_list_items
+            (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now))
+            sub0 known.loop-i.invariant.3 in
+    let ok = list_tail_ok-done dec_nat_key_list dec_nat_list_items
+        (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now) refl inv0 in
+    let ok' : (ks : List Key) × (dec_nat_key_list (drop known.args.pos.old known.args.input.now) ≡ some (ks, drop known.args.pos.new known.args.input.now)) =
+        (ok.0, ok.1 ∙ ap (λ p. some (ok.0, drop p known.args.input.now)) (sym known.end-pos)) in
+    ((λ _. ok'), (λ _. refl))
+
+pub region-slice_copy-loop-i-preserved {𝓁} : region-slice_copy-loop-i-preserved-goal {𝓁}
+region-slice_copy-loop-i-preserved known =
+    let at-drop : get_elem? (drop known.args.start known.args.input.now) known.loop-i.i ≡ some known.element-input.value =
+        get_elem?-drop-eq known.args.input.now known.args.start known.loop-i.i known.element-input.value
+            (omega only (known.loop-i.invariant.1, known.loop-i-test.is))
+            known.element-input.is in
+    let step-take : take known.i.result (drop known.args.start known.args.input.now)
+        ≡ take known.loop-i.i (drop known.args.start known.args.input.now) ++ [ known.element-input.value ] =
+        ap (λ k. take k (drop known.args.start known.args.input.now)) known.i.is
+        ∙ take_next (drop known.args.start known.args.input.now) known.loop-i.i at-drop in
+    let out-eq : known.borrow-push.new ≡ take known.i.result (drop known.args.start known.args.input.now) =
+        known.push.ensures.value
+        ∙ ap (λ t. t ++ [ known.element-input.value ]) known.loop-i.invariant.2
+        ∙ sym step-take in
+    (omega only (known.loop-i-test.is, known.i.is),
+     known.loop-i.invariant.1,
+     out-eq)
+
+pub region-decode_region-returns-in_err-site_count-clause-decode_none {𝓁} :
+    region-decode_region-returns-in_err-site_count-clause-decode_none-goal {𝓁}
+region-decode_region-returns-in_err-site_count-clause-decode_none known =
+    let len_bound : length (drop known.args.pos.old known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.args.pos.old known.args.input.now) in
+    let uv_none = known.decode_varint-site_count.ensures.decode_none.0 known.in_err-site_count.is in
+    iff-reg-none-of-none refl
+        (region_sites_varint_none-fails (drop known.args.pos.old known.args.input.now) len_bound uv_none)
+
+pub region-decode_region-returns-in_err-site_count-clause-decode_some {𝓁} :
+    region-decode_region-returns-in_err-site_count-clause-decode_some-goal {𝓁}
+region-decode_region-returns-in_err-site_count-clause-decode_some known =
+    let len_bound : length (drop known.args.pos.old known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.args.pos.old known.args.input.now) in
+    let uv_none = known.decode_varint-site_count.ensures.decode_none.0 known.in_err-site_count.is in
+    let dr_none = region_sites_varint_none-fails (drop known.args.pos.old known.args.input.now) len_bound uv_none in
+    λ r. iff-reg-some-of-none r (drop known.args.pos.new known.args.input.now)
+        (λ s u. record { sites = s; uses = u }) refl dr_none
+
+pub region-decode_region-returns-then-site_count-len-clause-decode_none {𝓁} :
+    region-decode_region-returns-then-site_count-len-clause-decode_none-goal {𝓁}
+region-decode_region-returns-then-site_count-len-clause-decode_none known =
+    let uv_some = (known.decode_varint-site_count.ensures.decode_some known.in_ok-site_count.field-0).0
+        known.in_ok-site_count.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in_ok-site_count.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint.new known.args.input.now) < known.in_ok-site_count.field-0 =
+        omega only (known.if-site_count-len.is, known.len.ensures.value,
+                    known.decode_varint-site_count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    iff-reg-none-of-none refl
+        (region_sites_overlarge-fails (drop known.args.pos.old known.args.input.now)
+            (drop known.borrow-decode_varint.new known.args.input.now) known.in_ok-site_count.field-0 dv tail_lt)
+
+pub region-decode_region-returns-then-site_count-len-clause-decode_some {𝓁} :
+    region-decode_region-returns-then-site_count-len-clause-decode_some-goal {𝓁}
+region-decode_region-returns-then-site_count-len-clause-decode_some known =
+    let uv_some = (known.decode_varint-site_count.ensures.decode_some known.in_ok-site_count.field-0).0
+        known.in_ok-site_count.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in_ok-site_count.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint.new known.args.input.now) < known.in_ok-site_count.field-0 =
+        omega only (known.if-site_count-len.is, known.len.ensures.value,
+                    known.decode_varint-site_count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    let dr_none = region_sites_overlarge-fails (drop known.args.pos.old known.args.input.now)
+        (drop known.borrow-decode_varint.new known.args.input.now) known.in_ok-site_count.field-0 dv tail_lt in
+    λ r. iff-reg-some-of-none r (drop known.args.pos.new known.args.input.now)
+        (λ s u. record { sites = s; uses = u }) refl dr_none
+
+pub region-decode_region-loop-i-init {𝓁} : region-decode_region-loop-i-init-goal {𝓁}
+region-decode_region-loop-i-init known =
+    let uv_some = (known.decode_varint-site_count.ensures.decode_some known.in_ok-site_count.field-0).0
+        known.in_ok-site_count.is in
+    let dv = decode_varint-to-dec_varint (drop known.args.pos.old known.args.input.now)
+        known.in_ok-site_count.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let sub0 : known.in_ok-site_count.field-0 - 0 ≡ known.in_ok-site_count.field-0 = omega in
+    let sl_init = sites_loop_ok-init (drop known.args.pos.old known.args.input.now)
+        (drop known.borrow-decode_varint.new known.args.input.now) known.in_ok-site_count.field-0 dv in
+    let sl_init' : sites_loop_ok (drop known.args.pos.old known.args.input.now)
+        (known.in_ok-site_count.field-0 - 0) (drop known.borrow-decode_varint.new known.args.input.now)
+        known.new-sites.result =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now)
+            k (drop known.borrow-decode_varint.new known.args.input.now) known.new-sites.result)
+            (sym sub0)
+            (subst (λ s. sites_loop_ok (drop known.args.pos.old known.args.input.now)
+                known.in_ok-site_count.field-0 (drop known.borrow-decode_varint.new known.args.input.now) s)
+                (sym known.new-sites.ensures.value) sl_init) in
+    (omega,
+     known.decode_varint-site_count.ensures.monotonic,
+     known.decode_varint-site_count.ensures.no_overrun,
+     sl_init')
+
+pub region-decode_region-loop-i-preserved {𝓁} : region-decode_region-loop-i-preserved-goal {𝓁}
+region-decode_region-loop-i-preserved known =
+    let rem_eq : known.in_ok-site_count.field-0 - known.loop-i.i
+        ≡ suc (known.in_ok-site_count.field-0 - known.i.result) =
+        omega only (known.loop-i-test.is, known.i.is) in
+    let inv_suc : sites_loop_ok (drop known.args.pos.old known.args.input.now)
+        (suc (known.in_ok-site_count.field-0 - known.i.result))
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites)
+            rem_eq known.loop-i.invariant.3 in
+    let ds_pair = known.skip_site.ensures.skip_true.0 known.if-not-skip_site.is in
+    let can = dec_site_step-canonical (drop known.loop-i.pos known.args.input.now)
+        ds_pair.0 (drop known.borrow-skip_site.new known.args.input.now) ds_pair.1 in
+    let span_eq : known.slice_copy.result ≡ enc_site ds_pair.0 =
+        known.slice_copy.ensures.value
+        ∙ span-of-canonical known.args.input.now (enc_site ds_pair.0)
+            (drop known.borrow-skip_site.new known.args.input.now)
+            known.loop-i.pos known.borrow-skip_site.new
+            known.skip_site.ensures.monotonic known.skip_site.ensures.no_overrun can in
+    let step_inv = sites_loop_ok-step (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-skip_site.new known.args.input.now)
+        (known.in_ok-site_count.field-0 - known.i.result)
+        ds_pair.0 [] known.slice_copy.result known.loop-i.sites
+        ds_pair.1 span_eq inv_suc in
+    let step_inv' : sites_loop_ok (drop known.args.pos.old known.args.input.now)
+        (known.in_ok-site_count.field-0 - known.i.result)
+        (drop known.borrow-skip_site.new known.args.input.now) known.borrow-push.new =
+        subst (λ s. sites_loop_ok (drop known.args.pos.old known.args.input.now)
+            (known.in_ok-site_count.field-0 - known.i.result)
+            (drop known.borrow-skip_site.new known.args.input.now) s)
+            (sym known.push.ensures.value) step_inv in
+    (omega only (known.loop-i-test.is, known.i.is),
+     omega only (known.loop-i.invariant.1, known.skip_site.ensures.monotonic),
+     known.skip_site.ensures.no_overrun,
+     step_inv')
+
+pub region-decode_region-returns-in_err-use_count-clause-decode_none {𝓁} :
+    region-decode_region-returns-in_err-use_count-clause-decode_none-goal {𝓁}
+region-decode_region-returns-in_err-use_count-clause-decode_none known =
+    let sub0 : known.in_ok-site_count.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let sites_inv : sites_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites)
+            sub0 known.loop-i.invariant.3 in
+    let len_bound : length (drop known.loop-i.pos known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.loop-i.pos known.args.input.now) in
+    let uv_none = known.decode_varint-use_count.ensures.decode_none.0 known.in_err-use_count.is in
+    iff-reg-none-of-none refl
+        (region_uses_varint_none-fails (drop known.args.pos.old known.args.input.now)
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites
+            len_bound sites_inv uv_none)
+
+pub region-decode_region-returns-in_err-use_count-clause-decode_some {𝓁} :
+    region-decode_region-returns-in_err-use_count-clause-decode_some-goal {𝓁}
+region-decode_region-returns-in_err-use_count-clause-decode_some known =
+    let sub0 : known.in_ok-site_count.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let sites_inv : sites_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites)
+            sub0 known.loop-i.invariant.3 in
+    let len_bound : length (drop known.loop-i.pos known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.wide_words.address_space,
+                    length-drop known.loop-i.pos known.args.input.now) in
+    let uv_none = known.decode_varint-use_count.ensures.decode_none.0 known.in_err-use_count.is in
+    let dr_none = region_uses_varint_none-fails (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites
+        len_bound sites_inv uv_none in
+    λ r. iff-reg-some-of-none r (drop known.args.pos.new known.args.input.now)
+        (λ s u. record { sites = s; uses = u }) refl dr_none
+
+pub region-decode_region-returns-then-use_count-len-clause-decode_none {𝓁} :
+    region-decode_region-returns-then-use_count-len-clause-decode_none-goal {𝓁}
+region-decode_region-returns-then-use_count-len-clause-decode_none known =
+    let sub0 : known.in_ok-site_count.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let sites_inv : sites_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites)
+            sub0 known.loop-i.invariant.3 in
+    let uv_some = (known.decode_varint-use_count.ensures.decode_some known.in_ok-use_count.field-0).0
+        known.in_ok-use_count.is in
+    let dv = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-use_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint-2.new known.args.input.now) < known.in_ok-use_count.field-0 =
+        omega only (known.if-use_count-len.is, known.len-2.ensures.value,
+                    known.decode_varint-use_count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint-2.new known.args.input.now) in
+    iff-reg-none-of-none refl
+        (region_uses_overlarge-fails (drop known.args.pos.old known.args.input.now)
+            (drop known.loop-i.pos known.args.input.now)
+            (drop known.borrow-decode_varint-2.new known.args.input.now)
+            known.in_ok-use_count.field-0 known.loop-i.sites sites_inv dv tail_lt)
+
+pub region-decode_region-returns-then-use_count-len-clause-decode_some {𝓁} :
+    region-decode_region-returns-then-use_count-len-clause-decode_some-goal {𝓁}
+region-decode_region-returns-then-use_count-len-clause-decode_some known =
+    let sub0 : known.in_ok-site_count.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let sites_inv : sites_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites)
+            sub0 known.loop-i.invariant.3 in
+    let uv_some = (known.decode_varint-use_count.ensures.decode_some known.in_ok-use_count.field-0).0
+        known.in_ok-use_count.is in
+    let dv = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-use_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_some in
+    let tail_lt : length (drop known.borrow-decode_varint-2.new known.args.input.now) < known.in_ok-use_count.field-0 =
+        omega only (known.if-use_count-len.is, known.len-2.ensures.value,
+                    known.decode_varint-use_count.ensures.no_overrun,
+                    length-drop known.borrow-decode_varint-2.new known.args.input.now) in
+    let dr_none = region_uses_overlarge-fails (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        known.in_ok-use_count.field-0 known.loop-i.sites sites_inv dv tail_lt in
+    λ r. iff-reg-some-of-none r (drop known.args.pos.new known.args.input.now)
+        (λ s u. record { sites = s; uses = u }) refl dr_none
+
+pub region-decode_region-loop-j-init {𝓁} : region-decode_region-loop-j-init-goal {𝓁}
+region-decode_region-loop-j-init known =
+    let sub0_i : known.in_ok-site_count.field-0 - known.loop-i.i ≡ 0 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let sites_inv : sites_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-i.pos known.args.input.now) known.loop-i.sites =
+        subst (λ k. sites_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-i.pos known.args.input.now) known.loop-i.sites)
+            sub0_i known.loop-i.invariant.3 in
+    let uv_some = (known.decode_varint-use_count.ensures.decode_some known.in_ok-use_count.field-0).0
+        known.in_ok-use_count.is in
+    let dv = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-use_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_some in
+    let sub0_j : known.in_ok-use_count.field-0 - 0 ≡ known.in_ok-use_count.field-0 = omega in
+    let ul_init = uses_loop_ok-init (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        known.in_ok-use_count.field-0 known.loop-i.sites sites_inv dv in
+    let ul_init' : uses_loop_ok (drop known.args.pos.old known.args.input.now)
+        (known.in_ok-use_count.field-0 - 0) (drop known.borrow-decode_varint-2.new known.args.input.now)
+        known.loop-i.sites known.new-uses.result =
+        subst (λ k. uses_loop_ok (drop known.args.pos.old known.args.input.now)
+            k (drop known.borrow-decode_varint-2.new known.args.input.now)
+            known.loop-i.sites known.new-uses.result)
+            (sym sub0_j)
+            (subst (λ u. uses_loop_ok (drop known.args.pos.old known.args.input.now)
+                known.in_ok-use_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now)
+                known.loop-i.sites u)
+                (sym known.new-uses.ensures.value) ul_init) in
+    (omega,
+     omega only (known.loop-i.invariant.1, known.decode_varint-use_count.ensures.monotonic),
+     known.decode_varint-use_count.ensures.no_overrun,
+     ul_init')
+
+pub region-decode_region-loop-j-preserved {𝓁} : region-decode_region-loop-j-preserved-goal {𝓁}
+region-decode_region-loop-j-preserved known =
+    let rem_eq : known.in_ok-use_count.field-0 - known.loop-j.j
+        ≡ suc (known.in_ok-use_count.field-0 - known.j.result) =
+        omega only (known.loop-j-test.is, known.j.is) in
+    let inv_suc : uses_loop_ok (drop known.args.pos.old known.args.input.now)
+        (suc (known.in_ok-use_count.field-0 - known.j.result))
+        (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses =
+        subst (λ k. uses_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses)
+            rem_eq known.loop-j.invariant.3 in
+    let du_pair = known.skip_use.ensures.skip_true.0 known.if-not-skip_use.is in
+    let can = dec_use_step-canonical (drop known.loop-j.pos known.args.input.now)
+        du_pair.0 (drop known.borrow-skip_use.new known.args.input.now) du_pair.1 in
+    let span_eq : known.slice_copy-2.result ≡ enc_use du_pair.0 =
+        known.slice_copy-2.ensures.value
+        ∙ span-of-canonical known.args.input.now (enc_use du_pair.0)
+            (drop known.borrow-skip_use.new known.args.input.now)
+            known.loop-j.pos known.borrow-skip_use.new
+            known.skip_use.ensures.monotonic known.skip_use.ensures.no_overrun can in
+    let step_inv = uses_loop_ok-step (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-j.pos known.args.input.now)
+        (drop known.borrow-skip_use.new known.args.input.now)
+        (known.in_ok-use_count.field-0 - known.j.result)
+        du_pair.0 known.slice_copy-2.result known.loop-i.sites known.loop-j.uses
+        du_pair.1 span_eq inv_suc in
+    let step_inv' : uses_loop_ok (drop known.args.pos.old known.args.input.now)
+        (known.in_ok-use_count.field-0 - known.j.result)
+        (drop known.borrow-skip_use.new known.args.input.now) known.loop-i.sites known.borrow-push-2.new =
+        subst (λ u. uses_loop_ok (drop known.args.pos.old known.args.input.now)
+            (known.in_ok-use_count.field-0 - known.j.result)
+            (drop known.borrow-skip_use.new known.args.input.now) known.loop-i.sites u)
+            (sym known.push-2.ensures.value) step_inv in
+    (omega only (known.loop-j-test.is, known.j.is),
+     omega only (known.loop-j.invariant.1, known.skip_use.ensures.monotonic),
+     known.skip_use.ensures.no_overrun,
+     step_inv')
+
+pub region-decode_region-returns-clause-decode_some {𝓁} :
+    region-decode_region-returns-clause-decode_some-goal {𝓁}
+region-decode_region-returns-clause-decode_some known =
+    let sub0 : known.in_ok-use_count.field-0 - known.loop-j.j ≡ 0 =
+        omega only (known.loop-j.invariant.0, known.loop-j-test.is) in
+    let u_inv : uses_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses =
+        subst (λ k. uses_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses)
+            sub0 known.loop-j.invariant.3 in
+    let done = uses_loop_ok-done (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses u_inv in
+    let dec_eq : dec_region_step (drop known.args.pos.old known.args.input.now)
+        ≡ some (done.0, drop known.args.pos.new known.args.input.now) =
+        done.1 ∙ ap (λ p. some (done.0, drop p known.args.input.now)) (sym known.end-pos) in
+    λ r.
+        ((λ h.
+            let eqp = some_inj.0 h in
+            let hs_map : map enc_site done.0.sites ≡ map enc_site r.sites =
+                sym done.2 ∙ ap (λ z. z.sites) eqp in
+            let hu_map : map enc_use done.0.occurrences ≡ map enc_use r.occurrences =
+                sym done.3 ∙ ap (λ z. z.uses) eqp in
+            let hs : done.0.sites ≡ r.sites = map-inj enc_site enc_site-inj done.0.sites r.sites hs_map in
+            let hu : done.0.occurrences ≡ r.occurrences = map-inj enc_use enc_use-inj done.0.occurrences r.occurrences hu_map in
+            let hr : done.0 ≡ r = λ i. record { sites = hs i; occurrences = hu i } in
+            dec_eq ∙ ap (λ reg. some (reg, drop known.args.pos.new known.args.input.now)) hr),
+         (λ h.
+            let eqp = some_inj.0 (sym dec_eq ∙ h) in
+            let hr : done.0 ≡ r = ap (λ z. z.0) eqp in
+            let hs : known.loop-i.sites ≡ map enc_site r.sites =
+                done.2 ∙ ap (λ reg. map enc_site reg.sites) hr in
+            let hu : known.loop-j.uses ≡ map enc_use r.occurrences =
+                done.3 ∙ ap (λ reg. map enc_use reg.occurrences) hr in
+            λ i. some (record { sites = hs i; uses = hu i })))
+
+pub region-decode_region-returns-clause-decode_spans {𝓁} :
+    region-decode_region-returns-clause-decode_spans-goal {𝓁}
+region-decode_region-returns-clause-decode_spans known =
+    let sub0 : known.in_ok-use_count.field-0 - known.loop-j.j ≡ 0 =
+        omega only (known.loop-j.invariant.0, known.loop-j-test.is) in
+    let u_inv : uses_loop_ok (drop known.args.pos.old known.args.input.now) 0
+        (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses =
+        subst (λ k. uses_loop_ok (drop known.args.pos.old known.args.input.now) k
+            (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses)
+            sub0 known.loop-j.invariant.3 in
+    let done = uses_loop_ok-done (drop known.args.pos.old known.args.input.now)
+        (drop known.loop-j.pos known.args.input.now) known.loop-i.sites known.loop-j.uses u_inv in
+    let dec_eq : dec_region_step (drop known.args.pos.old known.args.input.now)
+        ≡ some (done.0, drop known.args.pos.new known.args.input.now) =
+        done.1 ∙ ap (λ p. some (done.0, drop p known.args.input.now)) (sym known.end-pos) in
+    λ sites uses h.
+        let eqp = some_inj.0 h in
+        let hs : known.loop-i.sites ≡ sites = ap (λ z. z.sites) eqp in
+        let hu : known.loop-j.uses ≡ uses = ap (λ z. z.uses) eqp in
+        (done.0, dec_eq, sym hs ∙ done.2, sym hu ∙ done.3)

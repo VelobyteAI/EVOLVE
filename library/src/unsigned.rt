@@ -1,0 +1,89 @@
+ghost { from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from native.List use length, drop };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost {
+    from Rattle.cell.specs.Unsigned use
+        decode_varint as spec_decode_varint,
+        decode_varint_aux as spec_decode_varint_aux,
+        decode_varint_exact as spec_decode_varint_exact
+};
+
+fn decode_varint_aux(input: &[u8], pos: &mut usize, rem: usize) -> Option<usize>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_rem { rem ≤ 9 }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures aux_none {
+        result ≡ None ↔
+        spec_decode_varint_aux rem (drop pos.old input.now) ≡ none
+    }
+    ensures aux_some {
+        (n : ℕ) →
+            (result ≡ Some n) ↔
+            (spec_decode_varint_aux rem (drop pos.old input.now) ≡ some (n, drop pos.new input.now))
+    }
+    ensures aux_bound {
+        (n : ℕ) → result ≡ Some n → n < 2 ^ (7 * rem + 1)
+    }
+    spec { λ run. total (λ _ _ _ _. no_effects) requires run ensures }
+{
+    if *pos >= input.len() {
+        return None;
+    }
+    let byte = input[*pos] as usize;
+    *pos += 1;
+    if rem == 0 {
+        if byte == 1 {
+            return Some(1);
+        }
+        return None;
+    }
+    if byte < 128 {
+        if rem == 9 || byte != 0 {
+            return Some(byte);
+        }
+        return None;
+    }
+    let tail = decode_varint_aux(input, pos, rem - 1)?;
+    Some((byte - 128) + 128 * tail)
+}
+
+pub fn decode_varint(input: &[u8], pos: &mut usize) -> Option<usize>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures decode_none {
+        result ≡ None ↔
+        spec_decode_varint (drop pos.old input.now) ≡ none
+    }
+    ensures decode_some {
+        (n : ℕ) →
+            (result ≡ Some n) ↔
+            (spec_decode_varint (drop pos.old input.now) ≡ some (n, drop pos.new input.now))
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    decode_varint_aux(input, pos, 9)
+}
+
+pub fn decode_varint_exact(input: &[u8]) -> Option<usize>
+    ensures exact_none {
+        result ≡ None ↔
+        spec_decode_varint_exact input.now ≡ none
+    }
+    ensures exact_some {
+        (n : ℕ) →
+            (result ≡ Some n) ↔
+            (spec_decode_varint_exact input.now ≡ some n)
+    }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    let mut pos = 0;
+    let v = decode_varint(input, &mut pos)?;
+    if pos != input.len() {
+        return None;
+    }
+    Some(v)
+}

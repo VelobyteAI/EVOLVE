@@ -1,0 +1,124 @@
+use std::vec::Vec;
+use crate::environment::{ParsedEnv, decode_env};
+use crate::region::{ParsedRegion, decode_region};
+use crate::restore::decode_bytes;
+
+ghost { from std.List use map };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Provider use QueryData, dec_query as spec_dec_query, enc_site, enc_use };
+
+pub const MAGIC_QUERY: u8 = 0x51;
+pub const QUERY_FULL: u8 = 1;
+pub const QUERY_SCOPED: u8 = 2;
+#[derive(Clone, Drop)]
+pub struct ParsedQuery {
+    pub env_bytes: Vec<u8>,
+    pub env: ParsedEnv,
+    pub full: bool,
+    pub universal: bool,
+    pub scope: ParsedRegion,
+    pub window: ParsedRegion,
+}
+
+
+pub fn decode_query(input: &[u8]) -> Option<ParsedQuery>
+    ensures decode_none {
+        result ≡ None ↔
+        spec_dec_query input.now ≡ none
+    }
+    ensures decode_spans {
+        (pq : types.request-ParsedQuery) →
+            result ≡ Some pq →
+            (q : QueryData) ×
+            (spec_dec_query input.now ≡ some q) ×
+            (pq.env_bytes ≡ q.env_bytes) ×
+            (pq.full ≡ q.full) ×
+            (pq.universal ≡ q.universal) ×
+            (pq.env.max_start ≡ q.env.max_start) ×
+            (pq.env.facts ≡ map (λ f. record {
+                producer_member = f.producer.member;
+                producer_param = f.producer.values;
+                output_port = f.output;
+                consumer_member = f.consumer.member;
+                consumer_param = f.consumer.values;
+                input_port = f.input;
+                statement = f.statement;
+                generation = f.generation;
+            }) q.env.facts) ×
+            (pq.env.seals ≡ map (λ s. record {
+                member = s.member;
+                param = s.param;
+            }) q.env.seals) ×
+            (pq.scope.sites ≡ map enc_site q.scope.sites) ×
+            (pq.scope.uses ≡ map enc_use q.scope.occurrences) ×
+            (pq.window.sites ≡ map enc_site q.window.sites) ×
+            (pq.window.uses ≡ map enc_use q.window.occurrences)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() < 2 || input[0] != MAGIC_QUERY {
+        return None;
+    }
+    let mode = input[1];
+    let mut pos = 2;
+    let env_bytes = decode_bytes(input, &mut pos)?;
+    if mode == QUERY_FULL {
+        if pos != input.len() {
+            return None;
+        }
+        let env = decode_env(env_bytes.as_slice())?;
+        return Some(ParsedQuery {
+            env_bytes,
+            env,
+            full: true,
+            universal: true,
+            scope: ParsedRegion {
+                sites: Vec::new(),
+                uses: Vec::new(),
+            },
+            window: ParsedRegion {
+                sites: Vec::new(),
+                uses: Vec::new(),
+            },
+        });
+    }
+    if mode == QUERY_SCOPED {
+        if pos >= input.len() {
+            return None;
+        }
+        let full_byte = input[pos];
+        pos += 1;
+        if full_byte > 1 {
+            return None;
+        }
+        let scope = decode_region(input, &mut pos)?;
+        let Some(window) = decode_region(input, &mut pos) else {
+            let ParsedRegion { sites: _, uses: _ } = scope;
+            return None;
+        };
+        if pos != input.len() {
+            let ParsedRegion { sites: _, uses: _ } = scope;
+            let ParsedRegion { sites: _, uses: _ } = window;
+            return None;
+        }
+        let Some(env) = decode_env(env_bytes.as_slice()) else {
+            let ParsedRegion { sites: _, uses: _ } = scope;
+            let ParsedRegion { sites: _, uses: _ } = window;
+            return None;
+        };
+        return Some(ParsedQuery {
+            env_bytes,
+            env,
+            full: full_byte == 1,
+            universal: false,
+            scope,
+            window,
+        });
+    }
+    None
+}
+
+

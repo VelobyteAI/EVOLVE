@@ -1,0 +1,144 @@
+use std::vec::Vec;
+
+ghost { from native.List use get_elem?, get_or };
+ghost { from std.List use ◌∷◌, foldr };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Unsigned use encode_varint as spec_encode_varint };
+
+pub const RESULT_UNBOUND: u8 = 0;
+pub const RESULT_NO_MATCH: u8 = 1;
+pub const RESULT_MATCH: u8 = 2;
+
+#[derive(Clone, Copy, Drop)]
+pub enum LookupOutcome {
+    Unbound,
+    NotFound,
+    Found(usize),
+}
+
+pub fn lookup_member(active: bool, members: &[Vec<u8>], target: &[u8], start: usize) -> LookupOutcome
+    ensures unbound { active ≡ false → result ≡ types.lookup-LookupOutcome.Unbound }
+    ensures bound { active ≡ true → result ≢ types.lookup-LookupOutcome.Unbound }
+    ensures hit {
+        (i : ℕ) →
+            (result ≡ types.lookup-LookupOutcome.Found i ↔
+                ((active ≡ true)
+                 × (start ≤ i)
+                 × (i < length members.now)
+                 × (get_elem? members.now i ≡ Some target.now)
+                 × ((j : ℕ) → start ≤ j → j < i → get_elem? members.now j ≢ Some target.now)))
+    }
+    ensures miss {
+        active ≡ true →
+            (result ≡ types.lookup-LookupOutcome.NotFound ↔
+                ((j : ℕ) → start ≤ j → j < length members.now → get_elem? members.now j ≢ Some target.now))
+    }
+    spec { λ run. total (λ _ _ _ _ _. no_effects) requires run ensures }
+{
+    if !active {
+        return LookupOutcome::Unbound;
+    }
+    let mut i = start;
+    while i < members.len() {
+        if members[i].as_slice() == target {
+            return LookupOutcome::Found(i);
+        }
+        i += 1;
+    }
+    LookupOutcome::NotFound
+}
+
+pub fn encode_varint(mut n: usize, out: &mut Vec<u8>)
+    ensures prefix { take (length out.old) out.new ≡ out.old }
+    ensures nonempty { length out.old < length out.new }
+    ensures canonical {
+        let added = drop (length out.old) out.new in
+        (1 < length added → 1 ≤ get_or added (length added - 1) 0)
+        × (get_or added (length added - 1) 0 < 128)
+        × ((i : ℕ) → i + 1 < length added → 128 ≤ get_or added i 0)
+        × (foldr (λ b acc. b % 128 + 128 * acc) 0 added ≡ n)
+    }
+    ensures exact { out.new ≡ out.old ++ spec_encode_varint n }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte + 0x80);
+    }
+}
+
+pub fn encode_lookup(outcome: LookupOutcome) -> Vec<u8>
+    requires {
+        (i : ℕ) → outcome ≡ types.lookup-LookupOutcome.Found i → i + 1 < 2 ^ usize_bits
+    }
+    ensures unbound { outcome ≡ types.lookup-LookupOutcome.Unbound → result ≡ [ 0 ] }
+    ensures not_found { outcome ≡ types.lookup-LookupOutcome.NotFound → result ≡ [ 1 ] }
+    ensures found {
+        (i : ℕ) → outcome ≡ types.lookup-LookupOutcome.Found i →
+            (2 ≤ length result)
+            × (get_elem? result 0 ≡ Some 2)
+            × (let tail = drop 1 result in
+               (1 < length tail → 1 ≤ get_or tail (length tail - 1) 0)
+               × (get_or tail (length tail - 1) 0 < 128)
+               × ((k : ℕ) → k + 1 < length tail → 128 ≤ get_or tail k 0)
+               × (foldr (λ b acc. b % 128 + 128 * acc) 0 tail ≡ i + 1))
+    }
+    ensures found_exact {
+        (i : ℕ) → outcome ≡ types.lookup-LookupOutcome.Found i →
+            result ≡ 2 ∷ spec_encode_varint (i + 1)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    match outcome {
+        LookupOutcome::Unbound => {
+            out.push(RESULT_UNBOUND);
+        }
+        LookupOutcome::NotFound => {
+            out.push(RESULT_NO_MATCH);
+        }
+        LookupOutcome::Found(i) => {
+            out.push(RESULT_MATCH);
+            encode_varint(i + 1, &mut out);
+        }
+    }
+    out
+}
+
+pub fn lookup_bytes(active: bool, members: &[Vec<u8>], target: &[u8], start: usize) -> Vec<u8>
+    ensures unbound { active ≡ false → result ≡ [ 0 ] }
+    ensures no_match {
+        active ≡ true →
+            (result ≡ [ 1 ] ↔
+                ((j : ℕ) → start ≤ j → j < length members.now → get_elem? members.now j ≢ Some target.now))
+    }
+    ensures matched {
+        (i : ℕ) →
+            ((active ≡ true)
+             × (start ≤ i)
+             × (i < length members.now)
+             × (get_elem? members.now i ≡ Some target.now)
+             × ((j : ℕ) → start ≤ j → j < i → get_elem? members.now j ≢ Some target.now)) →
+            ((2 ≤ length result)
+             × (get_elem? result 0 ≡ Some 2)
+             × (foldr (λ b acc. b % 128 + 128 * acc) 0 (drop 1 result) ≡ i + 1))
+    }
+    ensures matched_exact {
+        (i : ℕ) →
+            ((active ≡ true)
+             × (start ≤ i)
+             × (i < length members.now)
+             × (get_elem? members.now i ≡ Some target.now)
+             × ((j : ℕ) → start ≤ j → j < i → get_elem? members.now j ≢ Some target.now)) →
+            result ≡ 2 ∷ spec_encode_varint (i + 1)
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    encode_lookup(lookup_member(active, members, target, start))
+}

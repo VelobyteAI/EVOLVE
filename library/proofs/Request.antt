@@ -1,0 +1,410 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Request ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleChecker.Goals.EachItem use EachItem
+from Rattle.cell.crate.needs use
+    request-decode_query-returns-in_err-env_bytes-clause-decode_none-goal,
+    request-decode_query-returns-then-pos-len-clause-decode_none-goal,
+    request-decode_query-returns-in_err-env-clause-decode_none-goal,
+    request-decode_query-returns-then-mode-eq1-clause-decode_none-goal,
+    request-decode_query-returns-then-mode-eq1-clause-decode_spans-goal,
+    request-decode_query-returns-then-pos-len-2-clause-decode_none-goal,
+    request-decode_query-returns-then-full_byte-gt1-clause-decode_none-goal,
+    request-decode_query-returns-in_err-scope-clause-decode_none-goal,
+    request-decode_query-returns-else-decode_region-clause-decode_none-goal,
+    request-decode_query-returns-then-pos-len-3-clause-decode_none-goal,
+    request-decode_query-returns-else-decode_env-clause-decode_none-goal,
+    request-decode_query-returns-then-mode-eq2-clause-decode_none-goal,
+    request-decode_query-returns-then-mode-eq2-clause-decode_spans-goal
+from Rattle.cell.specs.Model use Key, Octets
+from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow
+from Rattle.cell.specs.Provider use
+    QueryData, empty_region,
+    dec_bytes, dec_env, dec_query
+from Rattle.cell.specs.EvidenceBody use bridge-dec_bytes-none, bridge-dec_bytes-some
+from Rattle.cell.specs.RequestBody use
+    dec_query-fail-bytes, dec_query-fail-env,
+    dec_query-full-fail-tail, dec_query-full-ok,
+    dec_query-scoped-fail-eof, dec_query-scoped-fail-fb,
+    dec_query-scoped-fail-scope, dec_query-scoped-fail-window,
+    dec_query-scoped-fail-tail, dec_query-scoped-ok
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.Bool use eqb
+from native.List use drop, drop-length, get_elem?, length, length-drop
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+each-to-octets : (xs : Key) → EachItem {0, 0} ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+each-to-octets [] _ _ bad = absurd bad
+each-to-octets (x ∷ xs) ei z (inl eq) =
+    let hx : x < 2 ^ 8 = ei 0 x refl in
+    omega only (eq, hx)
+each-to-octets (_ ∷ xs) ei z (inr tl) =
+    each-to-octets xs (λ i item eq. ei (suc i) item eq) z tl
+
+len-u64-bound : (n addr : ℕ) → addr ≡ 2 ^ 64 → 2 * n < addr → n < U64_LIMIT
+len-u64-bound n _ eq lt = subst (λ u. n < u) (sym u64_limit_pow) (omega only (eq, lt))
+
+nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+input-split2 : (xs : Key) (tag mode : ℕ) →
+    get_elem? xs 0 ≡ some tag →
+    get_elem? xs 1 ≡ some mode →
+    xs ≡ tag ∷ mode ∷ drop 2 xs
+input-split2 xs tag mode g0 g1 =
+    drop_next xs 0 g0 ∙ ap (λ tl. tag ∷ tl) (drop_next xs 1 g1)
+
+db-with-fb : (xs eb : Key) (pos1 pos2 fb : ℕ) →
+    dec_bytes (drop 2 xs) ≡ some (eb, drop pos1 xs) →
+    get_elem? xs pos1 ≡ some fb →
+    pos2 ≡ pos1 + 1 →
+    dec_bytes (drop 2 xs) ≡ some (eb, fb ∷ drop pos2 xs)
+db-with-fb xs eb pos1 pos2 fb db g_fb pos_eq =
+    let fb_cons : drop pos1 xs ≡ fb ∷ drop pos2 xs =
+        drop_next xs pos1 g_fb ∙ ap (λ p. fb ∷ drop p xs) (sym pos_eq) in
+    db ∙ ap (λ tl. some (eb, tl)) fb_cons
+
+dec-query-at-split : (xs : Key) (tag mode : ℕ) (o : Option QueryData) →
+    get_elem? xs 0 ≡ some tag →
+    get_elem? xs 1 ≡ some mode →
+    dec_query (tag ∷ mode ∷ drop 2 xs) ≡ o →
+    dec_query xs ≡ o
+dec-query-at-split xs tag mode o g0 g1 dq =
+    subst (λ k. dec_query k ≡ o) (sym (input-split2 xs tag mode g0 g1)) dq
+
+iff-none-of-none {ℓ} : {A : Type 0} {B : Type ℓ} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+iff-none-of-some {ℓ} : {A : Type 0} {B : Type ℓ} {x : A} {y : B} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ some x → rhs ≡ some y →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-some eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym eq1 ∙ bad))),
+     (λ bad. absurd (some-ne-none _ (sym eq2 ∙ bad))))
+
+pub request-decode_query-returns-in_err-env_bytes-clause-decode_none {𝓁} :
+    request-decode_query-returns-in_err-env_bytes-clause-decode_none-goal {𝓁}
+request-decode_query-returns-in_err-env_bytes-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let len_lt = len-u64-bound (length xs) _ known.wide_words.address_space known.ranges.input-length in
+    let db = bridge-dec_bytes-none xs 2 ok_xs len_lt
+        (known.decode_bytes-env_bytes.ensures.decode_none.0 known.in_err-env_bytes.is) in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-fail-bytes known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.if-input-ne81.is db) in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-then-pos-len-clause-decode_none {𝓁} :
+    request-decode_query-returns-then-pos-len-clause-decode_none-goal {𝓁}
+request-decode_query-returns-then-pos-len-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let tail_pos : 0 < length (drop known.borrow-decode_bytes.new xs) =
+        omega only (known.decode_bytes-env_bytes.ensures.no_overrun,
+                    known.if-pos-len.is,
+                    known.len-then-mode-eq1.ensures.value,
+                    length-drop known.borrow-decode_bytes.new xs) in
+    let tl_cons = nonempty-of-pos-len (drop known.borrow-decode_bytes.new xs) tail_pos in
+    let db' = db ∙ ap (λ tl. some (known.in_ok-env_bytes.field-0, tl)) tl_cons.2 in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-full-fail-tail known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.in_ok-env_bytes.field-0 tl_cons.0 tl_cons.1 known.if-input-ne81.is known.if-mode-eq1.is db') in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-in_err-env-clause-decode_none {𝓁} :
+    request-decode_query-returns-in_err-env-clause-decode_none-goal {𝓁}
+request-decode_query-returns-in_err-env-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let de = subst (λ k. dec_env k ≡ none) known.as_slice.ensures.value
+        (known.decode_env-env.ensures.decode_none.0 known.in_err-env.is) in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-fail-env known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.in_ok-env_bytes.field-0 (drop known.borrow-decode_bytes.new xs)
+            known.if-input-ne81.is db de) in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-then-mode-eq1-clause-decode_none {𝓁} :
+    request-decode_query-returns-then-mode-eq1-clause-decode_none-goal {𝓁}
+request-decode_query-returns-then-mode-eq1-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let end_nil : drop known.borrow-decode_bytes.new xs ≡ [] =
+        ap (λ k. drop k xs) (known.if-pos-len.is ∙ known.len-then-mode-eq1.ensures.value) ∙ drop-length xs in
+    let db' = db ∙ ap (λ tl. some (known.in_ok-env_bytes.field-0, tl)) end_nil in
+    let env_sp = known.decode_env-env.ensures.decode_spans known.in_ok-env.field-0 known.in_ok-env.is in
+    let de = subst (λ k. dec_env k ≡ some env_sp.0) known.as_slice.ensures.value env_sp.1 in
+    let qd : QueryData = record {
+        env_bytes = known.in_ok-env_bytes.field-0;
+        env = env_sp.0;
+        full = true;
+        universal = true;
+        scope = empty_region;
+        window = empty_region;
+    } in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value (some qd)
+        known.element-input.is known.element-input-2.is
+        (dec_query-full-ok known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.in_ok-env_bytes.field-0 env_sp.0 known.if-input-ne81.is known.if-mode-eq1.is db' de) in
+    iff-none-of-some refl dq
+
+pub request-decode_query-returns-then-mode-eq1-clause-decode_spans {𝓁} :
+    request-decode_query-returns-then-mode-eq1-clause-decode_spans-goal {𝓁}
+request-decode_query-returns-then-mode-eq1-clause-decode_spans known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let end_nil : drop known.borrow-decode_bytes.new xs ≡ [] =
+        ap (λ k. drop k xs) (known.if-pos-len.is ∙ known.len-then-mode-eq1.ensures.value) ∙ drop-length xs in
+    let db' = db ∙ ap (λ tl. some (known.in_ok-env_bytes.field-0, tl)) end_nil in
+    let env_sp = known.decode_env-env.ensures.decode_spans known.in_ok-env.field-0 known.in_ok-env.is in
+    let de = subst (λ k. dec_env k ≡ some env_sp.0) known.as_slice.ensures.value env_sp.1 in
+    let qd : QueryData = record {
+        env_bytes = known.in_ok-env_bytes.field-0;
+        env = env_sp.0;
+        full = true;
+        universal = true;
+        scope = empty_region;
+        window = empty_region;
+    } in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value (some qd)
+        known.element-input.is known.element-input-2.is
+        (dec_query-full-ok known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.in_ok-env_bytes.field-0 env_sp.0 known.if-input-ne81.is known.if-mode-eq1.is db' de) in
+    λ pq h.
+        let eqp = some_inj.0 h in
+        (qd,
+         dq,
+         sym (ap (λ z. z.env_bytes) eqp),
+         sym (ap (λ z. z.full) eqp),
+         sym (ap (λ z. z.universal) eqp),
+         sym (ap (λ z. z.env.max_start) eqp) ∙ env_sp.2,
+         sym (ap (λ z. z.env.facts) eqp) ∙ env_sp.3,
+         sym (ap (λ z. z.env.seals) eqp) ∙ env_sp.4,
+         sym (ap (λ z. z.scope.sites) eqp) ∙ known.new.ensures.value,
+         sym (ap (λ z. z.scope.uses) eqp) ∙ known.new-then-mode-eq1.ensures.value,
+         sym (ap (λ z. z.window.sites) eqp) ∙ known.new-then-mode-eq1-2.ensures.value,
+         sym (ap (λ z. z.window.uses) eqp) ∙ known.new-then-mode-eq1-3.ensures.value)
+
+pub request-decode_query-returns-then-pos-len-2-clause-decode_none {𝓁} :
+    request-decode_query-returns-then-pos-len-2-clause-decode_none-goal {𝓁}
+request-decode_query-returns-then-pos-len-2-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let pos_eq : known.borrow-decode_bytes.new ≡ length xs =
+        omega only (known.decode_bytes-env_bytes.ensures.no_overrun,
+                    known.if-pos-len-then-mode-eq2.is,
+                    known.len-then-mode-eq2.ensures.value) in
+    let end_nil : drop known.borrow-decode_bytes.new xs ≡ [] =
+        ap (λ k. drop k xs) pos_eq ∙ drop-length xs in
+    let db' = db ∙ ap (λ tl. some (known.in_ok-env_bytes.field-0, tl)) end_nil in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-fail-eof known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.in_ok-env_bytes.field-0 known.if-input-ne81.is known.if-mode-eq2.is db') in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-then-full_byte-gt1-clause-decode_none {𝓁} :
+    request-decode_query-returns-then-full_byte-gt1-clause-decode_none-goal {𝓁}
+request-decode_query-returns-then-full_byte-gt1-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let db' = db-with-fb xs known.in_ok-env_bytes.field-0 known.borrow-decode_bytes.new known.pos.result
+        known.element-input-3.value db known.element-input-3.is known.pos.is in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-fail-fb known.element-input.value known.element-input-2.value
+            known.element-input-3.value (drop 2 xs) known.in_ok-env_bytes.field-0 (drop known.pos.result xs)
+            known.if-input-ne81.is known.if-mode-eq2.is (omega only known.if-full_byte-gt1.is) db') in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-in_err-scope-clause-decode_none {𝓁} :
+    request-decode_query-returns-in_err-scope-clause-decode_none-goal {𝓁}
+request-decode_query-returns-in_err-scope-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let db' = db-with-fb xs known.in_ok-env_bytes.field-0 known.borrow-decode_bytes.new known.pos.result
+        known.element-input-3.value db known.element-input-3.is known.pos.is in
+    let ds = known.decode_region-scope.ensures.decode_none.0 known.in_err-scope.is in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-fail-scope known.element-input.value known.element-input-2.value
+            known.element-input-3.value (drop 2 xs) known.in_ok-env_bytes.field-0 (drop known.pos.result xs)
+            known.if-input-ne81.is known.if-mode-eq2.is (omega only known.if-full_byte-gt1.is) db' ds) in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-else-decode_region-clause-decode_none {𝓁} :
+    request-decode_query-returns-else-decode_region-clause-decode_none-goal {𝓁}
+request-decode_query-returns-else-decode_region-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let db' = db-with-fb xs known.in_ok-env_bytes.field-0 known.borrow-decode_bytes.new known.pos.result
+        known.element-input-3.value db known.element-input-3.is known.pos.is in
+    let sc_sp = known.decode_region-scope.ensures.decode_spans
+        known.in_ok-scope.field-0.sites known.in_ok-scope.field-0.uses known.in_ok-scope.is in
+    let dw = known.decode_region-window.ensures.decode_none.0 known.in-None.is in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-fail-window known.element-input.value known.element-input-2.value
+            known.element-input-3.value (drop 2 xs) known.in_ok-env_bytes.field-0
+            (drop known.pos.result xs) (drop known.borrow-decode_region.new xs) sc_sp.0
+            known.if-input-ne81.is known.if-mode-eq2.is (omega only known.if-full_byte-gt1.is) db' sc_sp.1 dw) in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-then-pos-len-3-clause-decode_none {𝓁} :
+    request-decode_query-returns-then-pos-len-3-clause-decode_none-goal {𝓁}
+request-decode_query-returns-then-pos-len-3-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let db' = db-with-fb xs known.in_ok-env_bytes.field-0 known.borrow-decode_bytes.new known.pos.result
+        known.element-input-3.value db known.element-input-3.is known.pos.is in
+    let sc_sp = known.decode_region-scope.ensures.decode_spans
+        known.in_ok-scope.field-0.sites known.in_ok-scope.field-0.uses known.in_ok-scope.is in
+    let wn_sp = known.decode_region-window.ensures.decode_spans
+        known.in-Some.field-0.sites known.in-Some.field-0.uses known.in-Some.is in
+    let tail_pos : 0 < length (drop known.borrow-decode_region-then-mode-eq2.new xs) =
+        omega only (known.decode_region-window.ensures.no_overrun,
+                    known.if-pos-len-then-mode-eq2-2.is,
+                    known.len-then-mode-eq2-2.ensures.value,
+                    length-drop known.borrow-decode_region-then-mode-eq2.new xs) in
+    let tl_cons = nonempty-of-pos-len (drop known.borrow-decode_region-then-mode-eq2.new xs) tail_pos in
+    let dw' = wn_sp.1 ∙ ap (λ tl. some (wn_sp.0, tl)) tl_cons.2 in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-fail-tail known.element-input.value known.element-input-2.value
+            known.element-input-3.value tl_cons.0 (drop 2 xs) known.in_ok-env_bytes.field-0
+            (drop known.pos.result xs) (drop known.borrow-decode_region.new xs) tl_cons.1 sc_sp.0 wn_sp.0
+            known.if-input-ne81.is known.if-mode-eq2.is (omega only known.if-full_byte-gt1.is) db' sc_sp.1 dw') in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-else-decode_env-clause-decode_none {𝓁} :
+    request-decode_query-returns-else-decode_env-clause-decode_none-goal {𝓁}
+request-decode_query-returns-else-decode_env-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let de = subst (λ k. dec_env k ≡ none) known.as_slice-then-mode-eq2.ensures.value
+        (known.decode_env-env-then-mode-eq2.ensures.decode_none.0 known.in-None-decode_env.is) in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value none
+        known.element-input.is known.element-input-2.is
+        (dec_query-fail-env known.element-input.value known.element-input-2.value (drop 2 xs)
+            known.in_ok-env_bytes.field-0 (drop known.borrow-decode_bytes.new xs)
+            known.if-input-ne81.is db de) in
+    iff-none-of-none refl dq
+
+pub request-decode_query-returns-then-mode-eq2-clause-decode_none {𝓁} :
+    request-decode_query-returns-then-mode-eq2-clause-decode_none-goal {𝓁}
+request-decode_query-returns-then-mode-eq2-clause-decode_none known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let db' = db-with-fb xs known.in_ok-env_bytes.field-0 known.borrow-decode_bytes.new known.pos.result
+        known.element-input-3.value db known.element-input-3.is known.pos.is in
+    let sc_sp = known.decode_region-scope.ensures.decode_spans
+        known.in_ok-scope.field-0.sites known.in_ok-scope.field-0.uses known.in_ok-scope.is in
+    let wn_sp = known.decode_region-window.ensures.decode_spans
+        known.in-Some.field-0.sites known.in-Some.field-0.uses known.in-Some.is in
+    let end_nil : drop known.borrow-decode_region-then-mode-eq2.new xs ≡ [] =
+        ap (λ k. drop k xs) (known.if-pos-len-then-mode-eq2-2.is ∙ known.len-then-mode-eq2-2.ensures.value)
+        ∙ drop-length xs in
+    let dw' = wn_sp.1 ∙ ap (λ tl. some (wn_sp.0, tl)) end_nil in
+    let env_sp = known.decode_env-env-then-mode-eq2.ensures.decode_spans
+        known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
+    let de = subst (λ k. dec_env k ≡ some env_sp.0) known.as_slice-then-mode-eq2.ensures.value env_sp.1 in
+    let qd : QueryData = record {
+        env_bytes = known.in_ok-env_bytes.field-0;
+        env = env_sp.0;
+        full = eqb known.element-input-3.value 1;
+        universal = false;
+        scope = sc_sp.0;
+        window = wn_sp.0;
+    } in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value (some qd)
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-ok known.element-input.value known.element-input-2.value known.element-input-3.value
+            (drop 2 xs) known.in_ok-env_bytes.field-0 (drop known.pos.result xs)
+            (drop known.borrow-decode_region.new xs) env_sp.0 sc_sp.0 wn_sp.0
+            known.if-input-ne81.is known.if-mode-eq2.is (omega only known.if-full_byte-gt1.is)
+            db' de sc_sp.1 dw') in
+    iff-none-of-some refl dq
+
+pub request-decode_query-returns-then-mode-eq2-clause-decode_spans {𝓁} :
+    request-decode_query-returns-then-mode-eq2-clause-decode_spans-goal {𝓁}
+request-decode_query-returns-then-mode-eq2-clause-decode_spans known =
+    let xs = known.args.input.now in
+    let ok_xs = each-to-octets xs known.ranges.input-items in
+    let db = bridge-dec_bytes-some xs 2 known.borrow-decode_bytes.new known.in_ok-env_bytes.field-0 ok_xs
+        ((known.decode_bytes-env_bytes.ensures.decode_some known.in_ok-env_bytes.field-0).0 known.in_ok-env_bytes.is) in
+    let db' = db-with-fb xs known.in_ok-env_bytes.field-0 known.borrow-decode_bytes.new known.pos.result
+        known.element-input-3.value db known.element-input-3.is known.pos.is in
+    let sc_sp = known.decode_region-scope.ensures.decode_spans
+        known.in_ok-scope.field-0.sites known.in_ok-scope.field-0.uses known.in_ok-scope.is in
+    let wn_sp = known.decode_region-window.ensures.decode_spans
+        known.in-Some.field-0.sites known.in-Some.field-0.uses known.in-Some.is in
+    let end_nil : drop known.borrow-decode_region-then-mode-eq2.new xs ≡ [] =
+        ap (λ k. drop k xs) (known.if-pos-len-then-mode-eq2-2.is ∙ known.len-then-mode-eq2-2.ensures.value)
+        ∙ drop-length xs in
+    let dw' = wn_sp.1 ∙ ap (λ tl. some (wn_sp.0, tl)) end_nil in
+    let env_sp = known.decode_env-env-then-mode-eq2.ensures.decode_spans
+        known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
+    let de = subst (λ k. dec_env k ≡ some env_sp.0) known.as_slice-then-mode-eq2.ensures.value env_sp.1 in
+    let qd : QueryData = record {
+        env_bytes = known.in_ok-env_bytes.field-0;
+        env = env_sp.0;
+        full = eqb known.element-input-3.value 1;
+        universal = false;
+        scope = sc_sp.0;
+        window = wn_sp.0;
+    } in
+    let dq = dec-query-at-split xs known.element-input.value known.element-input-2.value (some qd)
+        known.element-input.is known.element-input-2.is
+        (dec_query-scoped-ok known.element-input.value known.element-input-2.value known.element-input-3.value
+            (drop 2 xs) known.in_ok-env_bytes.field-0 (drop known.pos.result xs)
+            (drop known.borrow-decode_region.new xs) env_sp.0 sc_sp.0 wn_sp.0
+            known.if-input-ne81.is known.if-mode-eq2.is (omega only known.if-full_byte-gt1.is)
+            db' de sc_sp.1 dw') in
+    λ pq h.
+        let eqp = some_inj.0 h in
+        (qd,
+         dq,
+         sym (ap (λ z. z.env_bytes) eqp),
+         sym (ap (λ z. z.full) eqp),
+         sym (ap (λ z. z.universal) eqp),
+         sym (ap (λ z. z.env.max_start) eqp) ∙ env_sp.2,
+         sym (ap (λ z. z.env.facts) eqp) ∙ env_sp.3,
+         sym (ap (λ z. z.env.seals) eqp) ∙ env_sp.4,
+         sym (ap (λ z. z.scope.sites) eqp) ∙ sc_sp.2,
+         sym (ap (λ z. z.scope.uses) eqp) ∙ sc_sp.3,
+         sym (ap (λ z. z.window.sites) eqp) ∙ wn_sp.2,
+         sym (ap (λ z. z.window.uses) eqp) ∙ wn_sp.3)

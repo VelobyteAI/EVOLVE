@@ -1,0 +1,119 @@
+from Rattle.cell.specs.Model use
+    Law, Library, Key, Use, Proposition, Claim, List, Has, TrueAt, Opportunity,
+    ℕ, [], ◌∷◌, ◌≡◌, ◌↔◌, ◌⊎◌, refl, sym, subst, inl, inr
+from Rattle.cell.specs.Model.Claim use assertion, executable
+from Rattle.cell.specs.Rules use
+    Derives, Match, Closed, Valid, sound, reuse, Gain, Nontrivial, Supports
+from Rattle.cell.specs.Rules.Derives use apply
+from Rattle.cell.specs.Knowledge use All, Denotes, Joint, row, project, exact
+from native.List use get_elem?
+from std.Option use some
+from std.Path use ◌∙◌
+
+pub record Schema (A : Type 0) : Type 1 where
+  pub scope : Key → A → Type 0
+  pub inputs : Key → A → List Claim
+  pub outputs : Key → A → List Proposition
+  pub witness : Key → A → Key
+  pub Value : Key → A → Type 0
+  pub decode : (e : Key) (a : A) → Key → Value e a
+  pub part : (e : Key) (a : A) → ℕ → Value e a → Type 0
+
+mod _ (p : Law) {A : Type 0} (s : Schema A) where
+  abbrev pub Part : Key → A → ℕ → Proposition → Type 0
+  Part e a i j = (j.witness ≡ s.witness e a) × TrueAt p.caller e (assertion j) ×
+      Denotes p e j (s.part e a i (s.decode e a j.witness))
+
+  abbrev pub Theorem : Type 0
+  Theorem = (e : Key) (a : A) → s.scope e a →
+      All (TrueAt p.caller e) (s.inputs e a) →
+      (i : ℕ) (j : Proposition) → get_elem? (s.outputs e a) i ≡ some j →
+      Part e a i j
+
+  pub record Declaration (e : Key) (u : Use) (j : Proposition) : Type 0 where
+    pub free : j.subjects ≡ []
+    pub denotes : Denotes p e j Theorem
+    pub result : p.conclusion e u ≡ assertion j
+    pub no_inputs : p.premises e u ≡ []
+
+  pub introduce : (e : Key) (u : Use) (j : Proposition) →
+      Declaration e u j → Theorem → TrueAt p.caller e (p.conclusion e u)
+  introduce e u j h proof = subst (TrueAt p.caller e) (sym h.result)
+      (h.denotes.1 proof, λ subject used. absurd (subst (Has subject) h.free used))
+
+  pub specialize : (e : Key) (a : A) (j : Proposition) → s.scope e a → Denotes p e j Theorem →
+      All (TrueAt p.caller e) (assertion j ∷ s.inputs e a) →
+      (i : ℕ) (out : Proposition) → get_elem? (s.outputs e a) i ≡ some out →
+      Part e a i out
+  specialize e a j scope meaning facts =
+      meaning.0 (facts _ (inl refl)).0 e a scope (λ c used. facts c (inr used))
+
+  pub jointly : Theorem → (e : Key) (a : A) → s.scope e a →
+      All (TrueAt p.caller e) (s.inputs e a) →
+      (w : s.Value e a) × (w ≡ s.decode e a (s.witness e a)) ×
+      ((i : ℕ) (j : Proposition) → get_elem? (s.outputs e a) i ≡ some j → s.part e a i w)
+  jointly theorem e a scope facts = (s.decode e a (s.witness e a), refl, all)
+    where
+      all : (i : ℕ) (j : Proposition) → get_elem? (s.outputs e a) i ≡ some j →
+          s.part e a i (s.decode e a (s.witness e a))
+      all i j h =
+          let proof = theorem e a scope facts i j h in
+          subst (λ k. s.part e a i (s.decode e a k)) proof.0 (proof.2.0 proof.1.0)
+
+  pub gain : (l : Library) (e goal : Key) (u : Use) (j : Proposition) →
+      Declaration e u j → Match p (u.member ∷ l) e u →
+      Opportunity p e (assertion j) goal → (Supports p l e goal → ⊥) → Gain p l u.member
+  gain l e goal u j h declared useful before = record {
+    context = e;
+    goal = goal;
+    legal = declared.1.1;
+    occurrence = u;
+    subject = refl;
+    available = (declared, λ need used. absurd (subst (Has need) h.no_inputs used));
+    distinct = subst (Nontrivial p e) (sym h.result) tt;
+    useful = subst (λ x. Opportunity p e x goal) (sym h.result) useful;
+    before = before;
+  }
+
+  pub obtain : (l : Library) (e : Key) (j : Proposition) → Valid p l →
+      Denotes p e j Theorem → Derives p l e (assertion j) → Theorem
+  obtain l e j v meaning proof = meaning.0 (sound p l e v _ proof).0
+
+  abbrev pub Published : Library → Use → Proposition → Type 0
+  Published l u j = (e : Key) → p.authorized e → Declaration e u j × Match p l e u
+
+  pub future : (l : Library) (u : Use) (j : Proposition) → Published l u j →
+      (e : Key) → p.authorized e → Derives p l e (assertion j)
+  future l u j stored e live =
+      let ready = stored e live in
+      subst (Derives p l e) ready.0.result (apply u ready.1
+          (λ c need. absurd (subst (Has c) ready.0.no_inputs need)))
+
+  pub record Instance (l : Library) (e : Key) (u : Use) (j : Proposition) (a : A) : Type 0 where
+    pub applicable : s.scope e a
+    pub denotes : Denotes p e j Theorem
+    pub parts : Joint p l e u
+    pub requires : parts.premises ≡ assertion j ∷ s.inputs e a
+    pub provides : parts.conclusions ≡ s.outputs e a
+    pub witness : parts.witness ≡ s.witness e a
+
+  mod _ (l : Library) (e : Key) (u : Use) (j : Proposition) (a : A) (b : Instance l e u j a) where
+    pub use_theorem : Valid p l → Derives p l e (assertion j) → All (Derives p l e) (s.inputs e a) →
+        (i : ℕ) (out : Proposition) → get_elem? (s.outputs e a) i ≡ some out →
+        (out.witness ≡ s.witness e a) × Derives p l e (assertion out)
+    use_theorem valid proof actual i out here =
+        let result = project p l e u b.parts valid (subst (All (Derives p l e)) (sym b.requires) all)
+              i out (subst (λ xs. get_elem? xs i ≡ some out) (sym b.provides) here) in
+        (result.0 ∙ b.witness, result.1)
+      where
+        all : All (Derives p l e) (assertion j ∷ s.inputs e a)
+        all c (inl h) = subst (Derives p l e) (sym h) proof
+        all c (inr h) = actual c h
+
+    pub blocked : (need : Claim) → Has need (s.inputs e a) → (Derives p l e need → ⊥) →
+        (i : ℕ) (out : Proposition) → get_elem? (s.outputs e a) i ≡ some out →
+        Closed p l e (row u i) → ⊥
+    blocked need premise absent i out here chosen =
+        let parent = exact p l e u b.parts i out
+              (subst (λ xs. get_elem? xs i ≡ some out) (sym b.provides) here) chosen in
+        absent (parent.1 need (subst (Has need) (sym (b.parts.needs ∙ b.requires)) (inr premise)))

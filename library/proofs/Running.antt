@@ -1,0 +1,140 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Running ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌^◌
+from native.List use drop, get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleChecker.Goals.EachItem {0} use EachItem
+from Rattle.cell.crate.needs use
+    running-run_selection-drop-pin-allowed-goal,
+    running-run_selection-returns-then-deref-eq0-goal,
+    running-run_selection-drop-pin-allowed-2-goal,
+    running-run_selection-returns-goal
+from Rattle.cell.crate.proofs.Invocation use
+    read_pin, invoke_pin, invoke_pin_unbound, bound_pin_observation
+from Rattle.cell.types use bootstrap-GreedyPin
+from Rattle.cell.specs.Model use Has, Key, Library, Octets
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Provider use
+    bind_eval, bind_eval-sound, dec_archive, eval_matcher,
+    find_lookup_go, greedy_codec, greedy_law, observed_select
+from Rattle.cell.specs.RunningBody use
+    run_selection_spec, bind_det, find_lookup_go_head
+from Rattle.core.specs.Lemmas.Auto use with_elements
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+pin_read_eq_bind_eval : (l : Library) → Valid greedy_law l →
+    (sel env : Key) (pin : bootstrap-GreedyPin) →
+    Bind greedy_law l (greedy_codec.select sel) env (read_pin pin) →
+    EachItem ℕ (λ item. item < 2 ^ 8) env →
+    read_pin pin ≡ bind_eval l sel env
+pin_read_eq_bind_eval l v sel env pin hbind env_items =
+    let ok_env = octets-of-each_item env env_items in
+    let eval_sound : Bind greedy_law l (greedy_codec.select sel) env (bind_eval l sel env) =
+        subst (λ s. Bind greedy_law l s env (bind_eval l sel env)) (sym (observed_select sel))
+            (bind_eval-sound l sel env v ok_env) in
+    bind_det greedy_law l (greedy_codec.select sel) env (read_pin pin) (bind_eval l sel env) hbind eval_sound
+
+pub running-run_selection-drop-pin-allowed {𝓁} :
+    running-run_selection-drop-pin-allowed-goal {𝓁}
+running-run_selection-drop-pin-allowed known = grind
+
+pub running-run_selection-drop-pin-allowed-2 {𝓁} :
+    running-run_selection-drop-pin-allowed-2-goal {𝓁}
+running-run_selection-drop-pin-allowed-2 known = grind
+
+pub running-run_selection-returns-then-deref-eq0 {𝓁} :
+    running-run_selection-returns-then-deref-eq0-goal {𝓁}
+running-run_selection-returns-then-deref-eq0 known =
+    let l = known.args.l.now.members in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let inp = known.args.input.now in
+    let pin = known.bind-pin.result in
+    let out = known.invoke_bytes-out.result in
+    let hbind : Bind greedy_law l (greedy_codec.select sel) env (read_pin pin) =
+        known.bind-pin.ensures.value in
+    let ok_in : Octets inp = octets-of-each_item inp known.ranges.input-items in
+    let read_eq : read_pin pin ≡ bind_eval l sel env =
+        pin_read_eq_bind_eval l known.requires.valid sel env pin hbind known.ranges.environment-items in
+    let out_eq : out ≡ invoke_pin pin inp = known.invoke_bytes-out.ensures.value in
+    elim (read_pin pin) as (λ r. read_pin pin ≡ r → none ≡ run_selection_spec l sel env inp) [
+      | none ↦ λ hr.
+          let be_none : bind_eval l sel env ≡ none = sym read_eq ∙ hr in
+          sym (unfold run_selection_spec in grind only be_none)
+      | some a ↦ λ hr.
+          let obs = bound_pin_observation l known.requires.valid sel env pin a hbind hr inp ok_in in
+          let shape : (b : ℕ) × (tl : Key) × (out ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2)) =
+              elim (dec_archive inp) as (λ oa. dec_archive inp ≡ oa →
+                  (b : ℕ) × (tl : Key) × (out ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2))) [
+                | none ↦ λ da. (1, [], out_eq ∙ obs.on_malformed_input da, inl refl)
+                | some members ↦ λ da.
+                    let hd = find_lookup_go_head obs.member_data.target obs.start_val (drop obs.start_val members) in
+                    (hd.0, hd.1, out_eq ∙ obs.on_archive_input members da ∙ hd.2, hd.3)
+              ] refl in
+          let b = shape.0 in
+          let tl = shape.1 in
+          let out_cons = shape.2 in
+          let b_ok = shape.3 in
+          elim known.after-if-len-eq0-2.branch [
+            | inl way ↦
+                let len_eq : known.len.result ≡ suc (length tl) =
+                    known.len.ensures.value ∙ ap length out_cons in
+                absurd (omega only (way.if-len-eq0.is, len_eq))
+            | inr way ↦
+                let at0_out : get_elem? out 0 ≡ some b = ap (λ xs. get_elem? xs 0) out_cons in
+                let at0_sl : get_elem? out 0 ≡ some way.element-value.value =
+                    grind (with_elements, way.deref.ensures.value, way.element-value.is) in
+                let b_eq : b ≡ way.element-value.value = some_inj.0 (sym at0_out ∙ at0_sl) in
+                absurd (omega only (b_ok, b_eq, way.if-deref-eq0.is))
+          ]
+    ] refl
+
+pub running-run_selection-returns {𝓁} :
+    running-run_selection-returns-goal {𝓁}
+running-run_selection-returns known =
+    let l = known.args.l.now.members in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let inp = known.args.input.now in
+    let pin = known.bind-pin.result in
+    let out = known.invoke_bytes-out.result in
+    let hbind : Bind greedy_law l (greedy_codec.select sel) env (read_pin pin) =
+        known.bind-pin.ensures.value in
+    let ok_in : Octets inp = octets-of-each_item inp known.ranges.input-items in
+    let read_eq : read_pin pin ≡ bind_eval l sel env =
+        pin_read_eq_bind_eval l known.requires.valid sel env pin hbind known.ranges.environment-items in
+    let out_eq : out ≡ invoke_pin pin inp = known.invoke_bytes-out.ensures.value in
+    elim (read_pin pin) as (λ r. read_pin pin ≡ r → some out ≡ run_selection_spec l sel env inp) [
+      | none ↦ λ hr.
+          let out_zero : out ≡ [ 0 ] = out_eq ∙ invoke_pin_unbound pin inp hr in
+          let at0_out : get_elem? out 0 ≡ some 0 = ap (λ xs. get_elem? xs 0) out_zero in
+          let at0_sl : get_elem? out 0 ≡ some known.element-value.value =
+              grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+          let v0 : known.element-value.value ≡ 0 = some_inj.0 (sym at0_sl ∙ at0_out) in
+          absurd (known.if-deref-eq0.is v0)
+      | some a ↦ λ hr.
+          let be_some : bind_eval l sel env ≡ some a = sym read_eq ∙ hr in
+          let obs = bound_pin_observation l known.requires.valid sel env pin a hbind hr inp ok_in in
+          let choice_eq : a.choice ≡ obs.sel.root = ap (λ z. z.choice) obs.artifact_eq ∙ obs.perm.exact in
+          let out_eval : out ≡ eval_matcher a.choice inp =
+              out_eq ∙ obs.matches_eval ∙ ap (λ u. eval_matcher u inp) (sym choice_eq) in
+          let spec_some : run_selection_spec l sel env inp ≡ some (eval_matcher a.choice inp) =
+              unfold run_selection_spec in grind only be_some in
+          ap some out_eval ∙ sym spec_some
+    ] refl

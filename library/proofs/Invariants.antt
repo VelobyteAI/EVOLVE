@@ -1,0 +1,379 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.cell.crate.given use session-process_stream-given
+from Rattle.cell.specs.FramingBody use stream_header
+from Rattle.cell.specs.SessionBody use init_state, state_of_fields, ValidState, Steps
+from Rattle.cell.crate.given use
+    picking-find_first_flag-given, picking-find_in_rows-given
+from Rattle.cell.types use readout-DecodedTagRow
+from Rattle.cell.specs.PickingBody use mask_matches, find_flag_idx
+from Rattle.cell.crate.given use readout-decode_page-given
+from Rattle.cell.specs.ReadoutBody use page_loop_ok
+from Rattle.cell.crate.given use environment-decode_env-given
+from Rattle.cell.specs.EnvironmentBody use project_fact, project_seal, facts_tail_ok, seals_tail_ok, collect_ok
+from Rattle.cell.specs.Model use Key, Fact, true
+from Rattle.cell.specs.Provider use RawSeal
+from Rattle.cell.crate.given use
+    validation-has_covering_member_from-given,
+    validation-has_member_from-given,
+    validation-validate_library-given
+from Rattle.cell.specs.Provider use
+    MemberData, has_covering_member, has_key, valid_library_bool
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.given use
+    freeze-encode_bytes-given, freeze-encode_key_list-given, lookup-encode_varint-given,
+    lookup-lookup_member-given
+from Rattle.cell.specs.Unsigned use decode_varint, encode_varint
+from RattleGenerated.Prelude use Some, drop, length, take, ◌∷◌, ◌++◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?, get_or
+from std.List use List, [], foldr, map
+from Rattle.cell.crate.given use fact-eq_bytes-given, fact-has_fact-given, membership-eq_key_list-given, membership-has_member-given, membership-has_seal-given
+from std.Option use none, some
+from Rattle.cell.crate.given use extend-copy_bytes-given, extend-extend_snapshot-given
+use Rattle.cell.crate.given as given
+from Rattle.cell.crate.given use restore-decode_bytes-given, restore-decode_key_list-given, member-is_canonical_varint-given
+from Rattle.cell.specs.Restore use decode_key_list, decode_key_list_n
+from Rattle.cell.crate.given use region-skip_nat-given, region-skip_nat_list-given, region-skip_nat_key_list-given, region-slice_copy-given, region-decode_region-given, anchors-encode_nat_list-given, reply-query_store-given
+from Rattle.cell.specs.Provider use dec_nat_items, dec_nat_list, dec_nat_list_items, dec_nat_key_list, enc_varint, enc_nat_items, dec_fact_items, dec_seal_items, QueryData, dec_query, dec_member, enc_page_entries, build_page_entries, build_page, build_flags_up_to
+from Rattle.cell.specs.RegionBody use varint_tail_ok, list_tail_ok, sites_loop_ok, uses_loop_ok
+
+abbrev pub lookup-lookup_member {𝓁} : lookup-lookup_member-given {𝓁, _}
+lookup-lookup_member = record {
+  loop-i = λ now.
+    (now.start ≤ now.i)
+    × ((j : ℕ) → now.start ≤ j → j < now.i → get_elem? now.members.now j ≢ Some now.target.now);
+  loop-i-measure = λ now. length now.members - now.i;
+}
+
+abbrev pub lookup-encode_varint {𝓁} : lookup-encode_varint-given {𝓁, _}
+lookup-encode_varint = record {
+  loop-n = λ now.
+    let base = length now.args.out.old in
+    let added = drop base now.out.old in
+    (base ≤ length now.out.old)
+    × (take base now.out.old ≡ now.args.out.old)
+    × (1 ≤ length added → 1 ≤ now.n)
+    × ((i : ℕ) → i < length added → 128 ≤ get_or added i 0)
+    × (foldr (λ b acc. b % 128 + 128 * acc) now.n added ≡ now.args.n)
+    × ((i : ℕ) → i < length added → get_or added i 0 < 256);
+  loop-n-measure = λ now. now.n;
+}
+
+abbrev pub freeze-encode_bytes {𝓁} : freeze-encode_bytes-given {𝓁, _}
+freeze-encode_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.bs.now)
+    × (now.out.old ≡ now.args.out.old ++ encode_varint (length now.bs.now) ++ take now.i now.bs.now);
+  loop-i-measure = λ now. length now.bs - now.i;
+}
+
+abbrev pub freeze-encode_key_list {𝓁} : freeze-encode_key_list-given {𝓁, _}
+freeze-encode_key_list = record {
+  loop-i = λ now.
+    (now.i ≤ length now.xs.now)
+    × (now.out.old ≡ now.args.out.old ++ encode_varint (length now.xs.now)
+        ++ foldr (λ k acc. encode_varint (length k) ++ k ++ acc) [] (take now.i now.xs.now));
+  loop-i-measure = λ now. length now.xs - now.i;
+}
+
+abbrev pub fact-eq_bytes {𝓁} : fact-eq_bytes-given {𝓁, _}
+fact-eq_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now)
+    × (length now.a.now ≡ length now.b.now)
+    × ((j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub fact-has_fact {𝓁} : fact-has_fact-given {𝓁, _}
+fact-has_fact = record {
+  loop-i = λ now.
+    (now.i ≤ length now.facts.now)
+    × ((j : ℕ) → j < now.i → get_elem? now.facts.now j ≢ some now.target.now);
+  loop-i-measure = λ now. length now.facts - now.i;
+}
+abbrev pub membership-eq_key_list {𝓁} : membership-eq_key_list-given {𝓁, _}
+membership-eq_key_list = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now)
+    × (length now.a.now ≡ length now.b.now)
+    × ((j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub membership-has_member {𝓁} : membership-has_member-given {𝓁, _}
+membership-has_member = record {
+  loop-i = λ now.
+    (now.i ≤ length now.members.now)
+    × ((j : ℕ) → j < now.i → get_elem? now.members.now j ≢ some now.target.now);
+  loop-i-measure = λ now. length now.members - now.i;
+}
+
+abbrev pub membership-has_seal {𝓁} : membership-has_seal-given {𝓁, _}
+membership-has_seal = record {
+  loop-i = λ now.
+    (now.i ≤ length now.seals.now)
+    × ((j : ℕ) → j < now.i →
+        get_elem? now.seals.now j ≢ some (record { member = now.member.now; param = now.param.now }));
+  loop-i-measure = λ now. length now.seals - now.i;
+}
+abbrev pub unsigned-decode_varint_aux-size {𝓁} : given.unsigned-decode_varint_aux-size-type {𝓁}
+unsigned-decode_varint_aux-size _ _ rem = rem
+abbrev pub extend-copy_bytes {𝓁} : extend-copy_bytes-given {𝓁, _}
+extend-copy_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.src.now)
+    × (now.out ≡ take now.i now.src.now);
+  loop-i-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub extend-extend_snapshot {𝓁} : extend-extend_snapshot-given {𝓁, _}
+extend-extend_snapshot = record {
+  loop-i = λ now.
+    (now.i ≤ length now.old)
+    × (now.next_members ≡ now.args.member ∷ take now.i now.old);
+  loop-i-measure = λ now. length now.old - now.i;
+}
+abbrev pub restore-decode_bytes {𝓁} : restore-decode_bytes-given {𝓁, _}
+restore-decode_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ now.len)
+    × (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old + now.len ≤ length now.input.now)
+    × (decode_varint (drop now.args.pos.old now.input.now) ≡ some (now.len, drop now.pos.old now.input.now))
+    × (now.out ≡ take now.i (drop now.pos.old now.input.now));
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub restore-decode_key_list {𝓁} : restore-decode_key_list-given {𝓁, _}
+restore-decode_key_list = record {
+  loop-i = λ now.
+    (now.i ≤ now.count)
+    × (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old ≤ length now.input.now)
+    × (decode_key_list (drop now.args.pos.old now.input.now)
+        ≡ elim (decode_key_list_n (now.count - now.i) (drop now.pos.old now.input.now)) [
+            | none ↦ none
+            | some q ↦ some (now.out ++ q.0, q.1)
+          ]);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub member-is_canonical_varint {𝓁} : member-is_canonical_varint-given {𝓁, _}
+member-is_canonical_varint = record {
+  loop-i = λ now.
+    (now.i ≤ now.last_idx)
+    × (now.last_idx + 1 ≡ length now.input.now)
+    × ((j bj : ℕ) → j < now.i → get_elem? now.input.now j ≡ Some bj → 128 ≤ bj);
+  loop-i-measure = λ now. now.last_idx - now.i;
+}
+
+abbrev pub member-check_member_depth-size {𝓁} : given.member-check_member_depth-size-type {𝓁}
+member-check_member_depth-size _ fuel = fuel
+
+abbrev pub region-skip_nat {𝓁} : region-skip_nat-given {𝓁, _}
+region-skip_nat = record {
+  loop-pos = λ now.
+    (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old ≤ length now.input.now)
+    × varint_tail_ok now.first (drop now.args.pos.old now.input.now) (drop now.pos.old now.input.now);
+  loop-pos-measure = λ now. length now.input - now.pos;
+}
+
+abbrev pub region-skip_nat_list {𝓁} : region-skip_nat_list-given {𝓁, _}
+region-skip_nat_list = record {
+  loop-i = λ now.
+    (now.i ≤ now.count)
+    × (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old ≤ length now.input.now)
+    × list_tail_ok dec_nat_list dec_nat_items
+        (drop now.args.pos.old now.input.now) (now.count - now.i) (drop now.pos.old now.input.now);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub region-skip_nat_key_list {𝓁} : region-skip_nat_key_list-given {𝓁, _}
+region-skip_nat_key_list = record {
+  loop-i = λ now.
+    (now.i ≤ now.count)
+    × (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old ≤ length now.input.now)
+    × list_tail_ok dec_nat_key_list dec_nat_list_items
+        (drop now.args.pos.old now.input.now) (now.count - now.i) (drop now.pos.old now.input.now);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub region-slice_copy {𝓁} : region-slice_copy-given {𝓁, _}
+region-slice_copy = record {
+  loop-i = λ now.
+    (now.i ≤ now.len)
+    × (now.start + now.len ≤ length now.input.now)
+    × (now.out ≡ take now.i (drop now.start now.input.now));
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub region-decode_region {𝓁} : region-decode_region-given {𝓁, _}
+region-decode_region = record {
+  loop-i = λ now.
+    (now.i ≤ now.site_count)
+    × (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old ≤ length now.input.now)
+    × sites_loop_ok (drop now.args.pos.old now.input.now) (now.site_count - now.i)
+        (drop now.pos.old now.input.now) now.sites;
+  loop-i-measure = λ now. now.site_count - now.i;
+  loop-j = λ now.
+    (now.j ≤ now.use_count)
+    × (now.args.pos.old ≤ now.pos.old)
+    × (now.pos.old ≤ length now.input.now)
+    × uses_loop_ok (drop now.args.pos.old now.input.now) (now.use_count - now.j)
+        (drop now.pos.old now.input.now) now.sites now.uses;
+  loop-j-measure = λ now. now.use_count - now.j;
+}
+
+abbrev pub validation-has_member_from {𝓁} : validation-has_member_from-given {𝓁, _}
+validation-has_member_from = record {
+  loop-i = λ now.
+    (now.start ≤ now.i)
+    × (now.i ≤ length now.members.now)
+    × (has_key (drop now.start now.members.now) now.target.now
+        ≡ has_key (drop now.i now.members.now) now.target.now);
+  loop-i-measure = λ now. length now.members - now.i;
+}
+
+abbrev pub validation-has_covering_member_from {𝓁} : validation-has_covering_member_from-given {𝓁, _}
+validation-has_covering_member_from = record {
+  loop-i = λ now.
+    let cand : MemberData = record {
+      kind = now.candidate.now.kind;
+      target = now.candidate.now.target;
+      producer_member = now.candidate.now.producer_member;
+      producer_param = now.candidate.now.producer_param;
+      output_port = now.candidate.now.output_port;
+      input_port = now.candidate.now.input_port;
+      statement = now.candidate.now.statement;
+      generation = now.candidate.now.generation;
+    } in
+    (now.start ≤ now.i)
+    × (now.i ≤ length now.members.now)
+    × (has_covering_member (drop now.start now.members.now) cand
+        ≡ has_covering_member (drop now.i now.members.now) cand);
+  loop-i-measure = λ now. length now.members - now.i;
+}
+
+abbrev pub validation-validate_library {𝓁} : validation-validate_library-given {𝓁, _}
+validation-validate_library = record {
+  loop-i = λ now.
+    (now.i ≤ length now.members.now)
+    × (valid_library_bool now.members.now ≡ valid_library_bool (drop now.i now.members.now));
+  loop-i-measure = λ now. length now.members - now.i;
+}
+
+abbrev pub anchors-encode_nat_list {𝓁} : anchors-encode_nat_list-given {𝓁, _}
+anchors-encode_nat_list = record {
+  loop-i = λ now.
+    (now.i ≤ length now.bs.now)
+    × (now.out.old ≡ now.args.out.old ++ enc_varint (length now.bs.now)
+        ++ enc_nat_items (take now.i now.bs.now));
+  loop-i-measure = λ now. length now.bs - now.i;
+}
+
+abbrev pub environment-decode_env {𝓁} : environment-decode_env-given {𝓁, _}
+environment-decode_env = record {
+  loop-i = λ now.
+    (now.i ≤ now.fact_count)
+    × (now.pos ≤ length now.input.now)
+    × facts_tail_ok now.fact_count (drop now.facts_start now.input.now)
+        (now.fact_count - now.i) (drop now.pos now.input.now);
+  loop-i-measure = λ now. now.fact_count - now.i;
+  loop-j = λ now.
+    (now.j ≤ now.seal_count)
+    × (now.pos ≤ length now.input.now)
+    × seals_tail_ok now.seal_count (drop now.seals_start now.input.now)
+        (now.seal_count - now.j) (drop now.pos now.input.now);
+  loop-j-measure = λ now. now.seal_count - now.j;
+  loop-k = λ now.
+    (now.k ≤ now.fact_count)
+    × (now.fpos ≤ length now.input.now)
+    × (all_fs : List Fact) × (end_xs : Key)
+    × (dec_fact_items now.fact_count (drop now.facts_start now.input.now) ≡ some (all_fs, end_xs))
+    × collect_ok dec_fact_items project_fact all_fs end_xs
+        (now.fact_count - now.k) (drop now.fpos now.input.now) now.facts;
+  loop-k-measure = λ now. now.fact_count - now.k;
+  loop-m = λ now.
+    (now.m ≤ now.seal_count)
+    × (now.spos ≤ length now.input.now)
+    × (all_ss : List RawSeal) × (end_xs : Key)
+    × (dec_seal_items now.seal_count (drop now.seals_start now.input.now) ≡ some (all_ss, end_xs))
+    × collect_ok dec_seal_items project_seal all_ss end_xs
+        (now.seal_count - now.m) (drop now.spos now.input.now) now.seals;
+  loop-m-measure = λ now. now.seal_count - now.m;
+}
+
+abbrev pub reply-query_store {𝓁} : reply-query_store-given {𝓁, _}
+reply-query_store = record {
+  loop-i = λ now.
+    (now.i ≤ length now.l.now.members)
+    × ((qd : QueryData) →
+        dec_query now.requirement.now ≡ some qd →
+        now.out ++ enc_page_entries (build_page_entries now.l.now.members qd (drop now.i now.l.now.members))
+        ≡ build_page now.l.now.members qd);
+  loop-i-measure = λ now. length now.l.members - now.i;
+  loop-start = λ now.
+    let md : MemberData = record {
+      kind = now.m.kind;
+      target = now.m.target;
+      producer_member = now.m.producer_member;
+      producer_param = now.m.producer_param;
+      output_port = now.m.output_port;
+      input_port = now.m.input_port;
+      statement = now.m.statement;
+      generation = now.m.generation;
+    } in
+    (now.start ≤ now.row_count)
+    × ((qd : QueryData) →
+        dec_query now.requirement.now ≡ some qd →
+        dec_member now.tag.now ≡ some md →
+        now.flags_buf ≡ build_flags_up_to now.l.now.members qd now.tag.now md now.start);
+  loop-start-measure = λ now. now.row_count - now.start;
+}
+
+abbrev pub readout-decode_page {𝓁} : readout-decode_page-given {𝓁, _}
+readout-decode_page = record {
+  loop-i = λ now.
+    (now.i ≤ now.entry_count)
+    × (now.pos ≤ length now.args.input.now)
+    × page_loop_ok now.args.input.now now.status now.env_bytes now.env.max_start
+        (now.entry_count - now.i) (drop now.pos now.args.input.now)
+        (map (λ r. record { tag = r.tag; flags = r.flags }) now.entries);
+  loop-i-measure = λ now. now.entry_count - now.i;
+}
+abbrev pub picking-find_first_flag {𝓁} : picking-find_first_flag-given {𝓁, _}
+picking-find_first_flag = record {
+  loop-j = λ now.
+    (now.j ≤ length now.choices.now)
+    × (find_flag_idx (λ f. mask_matches f now.mask) 0 now.choices.now
+        ≡ find_flag_idx (λ f. mask_matches f now.mask) now.j (drop now.j now.choices.now));
+  loop-j-measure = λ now. length now.choices - now.j;
+}
+
+abbrev pub picking-find_in_rows {𝓁} : picking-find_in_rows-given {𝓁, _}
+picking-find_in_rows = record {
+  loop-row = λ now.
+    (now.row ≤ length now.rows.now)
+    × ((r : ℕ) (rw : readout-DecodedTagRow) → r < now.row →
+        get_elem? now.rows.now r ≡ some rw →
+        find_flag_idx (λ f. mask_matches f now.mask) 0 rw.flags ≡ none);
+  loop-row-measure = λ now. length now.rows - now.row;
+}
+abbrev pub session-process_stream {𝓁} : session-process_stream-given {𝓁, _}
+session-process_stream = record {
+  loop-pos = λ now.
+    let st = state_of_fields now.sess.store now.sess.last_archive
+        now.sess.last_page now.sess.last_request now.sess.last_selection in
+    (now.pos ≤ length now.args.input.now)
+    × ValidState st
+    × (frames : Key)
+    × (now.out ≡ stream_header ++ frames)
+    × Steps init_state (drop 5 now.args.input.now) st (drop now.pos now.args.input.now) frames;
+  loop-pos-measure = λ now. length now.input - now.pos;
+}

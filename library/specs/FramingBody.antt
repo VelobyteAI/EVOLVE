@@ -1,0 +1,95 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint, decode_varint
+from Rattle.cell.specs.Restore use encode_bytes, decode_bytes
+from Rattle.cell.specs.Provider use enc_varint, enc_bytes
+from Rattle.cell.specs.CodecBridge use enc_bytes-eq, decode_varint-canonical
+
+abbrev pub stream_header : Key
+stream_header = 0x52 ∷ 0x54 ∷ 0x4C ∷ 0x45 ∷ encode_varint 1
+
+abbrev pub stream_header_enc : Key
+stream_header_enc = 0x52 ∷ 0x54 ∷ 0x4C ∷ 0x45 ∷ enc_varint 1
+
+pub stream_header-eq : stream_header_enc ≡ stream_header
+stream_header-eq = refl
+
+abbrev pub encode_frame : ℕ → ℕ → Key → Key
+encode_frame op status payload = op ∷ status ∷ encode_bytes payload
+
+abbrev pub enc_frame : ℕ → ℕ → Key → Key
+enc_frame op status payload = op ∷ status ∷ enc_bytes payload
+
+pub enc_frame-eq : (op status : ℕ) (payload : Key) → length payload < U64_LIMIT →
+    enc_frame op status payload ≡ encode_frame op status payload
+unfolding enc_frame encode_frame
+enc_frame-eq op status payload bound =
+    ap (λ bs. op ∷ status ∷ bs) (enc_bytes-eq payload bound)
+
+abbrev pub decode_byte : Key → Option (ℕ × Key)
+decode_byte [] = none
+decode_byte (b ∷ rest) = some (b, rest)
+
+abbrev pub decode_stream_header : Key → Option Key
+decode_stream_header (b0 ∷ b1 ∷ b2 ∷ b3 ∷ rest) =
+    cond (eqb b0 0x52 && eqb b1 0x54 && eqb b2 0x4C && eqb b3 0x45)
+        (elim (decode_varint rest) [
+          | none ↦ none
+          | some p ↦ cond (eqb p.0 1) (some p.1) none
+        ])
+        none
+decode_stream_header _ = none
+
+pub decode_stream_header-stream_header : (rest : Key) →
+    decode_stream_header (stream_header ++ rest) ≡ some rest
+unfolding decode_stream_header stream_header encode_varint
+decode_stream_header-stream_header rest = refl
+
+pub decode_stream_header-canonical : (xs rest : Key) →
+    decode_stream_header xs ≡ some rest →
+    xs ≡ stream_header ++ rest
+unfolding decode_stream_header stream_header
+decode_stream_header-canonical [] _ h = absurd (some-ne-none _ (sym h))
+decode_stream_header-canonical (_ ∷ []) _ h = absurd (some-ne-none _ (sym h))
+decode_stream_header-canonical (_ ∷ _ ∷ []) _ h = absurd (some-ne-none _ (sym h))
+decode_stream_header-canonical (_ ∷ _ ∷ _ ∷ []) _ h = absurd (some-ne-none _ (sym h))
+decode_stream_header-canonical (b0 ∷ b1 ∷ b2 ∷ b3 ∷ tl) rest h =
+    let m0 : (b0 ≡ 0x52) ⊎ (b0 ≢ 0x52) = omega in
+    let m1 : (b1 ≡ 0x54) ⊎ (b1 ≢ 0x54) = omega in
+    let m2 : (b2 ≡ 0x4C) ⊎ (b2 ≢ 0x4C) = omega in
+    let m3 : (b3 ≡ 0x45) ⊎ (b3 ≢ 0x45) = omega in
+    elim m0 [
+      | inr n0 ↦ absurd (some-ne-none _ (sym h ∙ grind only n0))
+      | inl e0 ↦ elim m1 [
+          | inr n1 ↦ absurd (some-ne-none _ (sym h ∙ grind only (e0, n1)))
+          | inl e1 ↦ elim m2 [
+              | inr n2 ↦ absurd (some-ne-none _ (sym h ∙ grind only (e0, e1, n2)))
+              | inl e2 ↦ elim m3 [
+                  | inr n3 ↦ absurd (some-ne-none _ (sym h ∙ grind only (e0, e1, e2, n3)))
+                  | inl e3 ↦
+                      elim (decode_varint tl) as (λ o. decode_varint tl ≡ o → decode_stream_header (b0 ∷ b1 ∷ b2 ∷ b3 ∷ tl) ≡ some rest → b0 ∷ b1 ∷ b2 ∷ b3 ∷ tl ≡ 0x52 ∷ 0x54 ∷ 0x4C ∷ 0x45 ∷ encode_varint 1 ++ rest) [
+                        | none ↦ λ eq h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e0, e1, e2, e3, eq)))
+                        | some p ↦ λ eq h2.
+                            let v1 : (p.0 ≡ 1) ⊎ (p.0 ≢ 1) = omega in
+                            elim v1 [
+                              | inr nv ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (e0, e1, e2, e3, eq, nv)))
+                              | inl ev ↦
+                                  let pr : p.1 ≡ rest = some_inj.0 (sym (grind only (e0, e1, e2, e3, eq, ev)) ∙ h2) in
+                                  let eq' : decode_varint tl ≡ some (1, rest) =
+                                      eq ∙ (λ i. some (ev i, pr i)) in
+                                  let can : tl ≡ encode_varint 1 ++ rest =
+                                      decode_varint-canonical tl 1 rest eq' in
+                                  λ i. e0 i ∷ e1 i ∷ e2 i ∷ e3 i ∷ can i
+                            ]
+                      ] refl h
+                ]
+            ]
+        ]
+    ]

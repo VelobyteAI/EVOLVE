@@ -1,0 +1,39 @@
+use std::vec::Vec;
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from std.List use List };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.AdmissionBody use decode_offer as spec_decode_offer };
+pub const MAGIC_CONTRIBUTION: u8 = 0x43;
+#[derive(Clone, Drop)]
+pub struct ParsedOffer {
+    pub base: Vec<Vec<u8>>,
+    pub member: Vec<u8>,
+}
+
+pub use crate::restore::{decode_archive, decode_bytes, decode_key_list};
+pub fn decode_offer(input: &[u8]) -> Option<ParsedOffer>
+    ensures decode_none {
+        result ≡ None ↔
+        spec_decode_offer input.now ≡ none
+    }
+    ensures decode_some {
+        (base : List (List ℕ)) (member : List ℕ) →
+            (result ≡ Some (record { base = base; member = member })) ↔
+            (spec_decode_offer input.now ≡ some (base, member))
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 || input[0] != MAGIC_CONTRIBUTION {
+        return None;
+    }
+    let mut pos = 1;
+    let base = decode_key_list(input, &mut pos)?;
+    let member = decode_bytes(input, &mut pos)?;
+    if pos != input.len() {
+        return None;
+    }
+    Some(ParsedOffer { base, member })
+}

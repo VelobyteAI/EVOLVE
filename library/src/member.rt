@@ -1,0 +1,221 @@
+use std::vec::Vec;
+use crate::Origin;
+pub use crate::fact::{ParsedFact, eq_bytes, eq_fact, has_fact};
+pub use crate::freeze::{GreedyArchive, GreedyStore, encode_archive, encode_bytes, encode_key_list};
+pub use crate::lookup::encode_varint;
+pub use crate::membership::{ParsedSeal, eq_key_list, has_member, has_seal};
+ghost { from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌ };
+ghost { from native.Bool use leb, ltb, eqb };
+ghost { from native.Decide use rec };
+ghost { from native.List use length, take, drop };
+ghost { from std.Bool use Bool, true, false, cond, ◌&&◌, ◌||◌ };
+ghost { from std.List use List, [], ◌∷◌, ◌++◌, foldr };
+ghost { from std.Option use Option, none, some };
+ghost { from std.Logic use ◌⊎◌, inl, inr, ◌↔◌ };
+ghost { from std.Path use ◌≡◌, refl, sym, subst, ap, ◌∙◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use assertion, fact, equivalent, executable };
+ghost { from Rattle.cell.specs.Model use assertion_of, capability, agreement, guarantee };
+ghost {
+    from Rattle.cell.specs.Provider use
+        MemberData,
+        dec_member as spec_dec_member,
+        dec_member_go as spec_dec_member_go,
+        dec_varint_exact as spec_dec_varint_exact
+};
+
+pub const TAG_DIRECT: u8 = 1;
+pub const TAG_CONDITIONAL: u8 = 2;
+#[derive(Clone, Drop)]
+pub struct ParsedMember {
+    pub kind: u8,
+    pub target: Vec<u8>,
+    pub producer_member: Vec<u8>,
+    pub producer_param: Vec<u8>,
+    pub output_port: Vec<u8>,
+    pub input_port: Vec<u8>,
+    pub statement: Vec<u8>,
+    pub generation: Vec<u8>,
+}
+
+pub use crate::unsigned::{decode_varint, decode_varint_exact};
+
+pub use crate::restore::{decode_archive, decode_bytes, decode_key_list};
+
+pub fn is_canonical_varint(input: &[u8]) -> bool
+    ensures valid_none { result ≡ false ↔ spec_dec_varint_exact input.now ≡ none }
+    ensures valid_some { result ≡ true ↔ ((n : ℕ) × (spec_dec_varint_exact input.now ≡ some n)) }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    if input.len() == 0 {
+        return false;
+    }
+    let last_idx = input.len() - 1;
+    let mut i = 0;
+    while i < last_idx {
+        if input[i] < 128 {
+            return false;
+        }
+        i += 1;
+    }
+    let last = input[last_idx];
+    if last >= 128 {
+        return false;
+    }
+    if last_idx > 0 && last == 0 {
+        return false;
+    }
+    true
+}
+
+pub fn check_member_depth(input: &[u8], fuel: usize) -> bool
+    requires target64 { usize_bits ≡ 64 }
+    ensures valid_none {
+        result ≡ false ↔ spec_dec_member_go fuel input.now ≡ none
+    }
+    ensures valid_some {
+        result ≡ true ↔ ((m : MemberData) × (spec_dec_member_go fuel input.now ≡ some m))
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 {
+        return false;
+    }
+    let kind = input[0];
+    let mut pos = 1;
+    if kind == TAG_DIRECT {
+        let Some(_) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        return pos == input.len();
+    }
+    if kind == TAG_CONDITIONAL {
+        if fuel == 0 {
+            return false;
+        }
+        let Some(_) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        let Some(producer_member) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        let Some(producer_param) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        let Some(_) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        let Some(_) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        let Some(_) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        let Some(_) = decode_bytes(input, &mut pos) else {
+            return false;
+        };
+        if pos != input.len() {
+            return false;
+        }
+        if !is_canonical_varint(producer_param.as_slice()) {
+            return false;
+        }
+        if producer_member.len() >= input.len() {
+            return false;
+        }
+        return check_member_depth(producer_member.as_slice(), fuel - 1);
+    }
+    false
+}
+
+fn decode_member_depth(input: &[u8], fuel: usize) -> Option<ParsedMember>
+    requires target64 { usize_bits ≡ 64 }
+    ensures decode_none {
+        result ≡ None ↔ spec_dec_member_go fuel input.now ≡ none
+    }
+    ensures decode_some {
+        (m : MemberData) →
+            ((pm : types.member-ParsedMember) × (result ≡ Some pm) ×
+             (pm.kind ≡ m.kind) × (pm.target ≡ m.target) ×
+             (pm.producer_member ≡ m.producer_member) × (pm.producer_param ≡ m.producer_param) ×
+             (pm.output_port ≡ m.output_port) × (pm.input_port ≡ m.input_port) ×
+             (pm.statement ≡ m.statement) × (pm.generation ≡ m.generation)) ↔
+            (spec_dec_member_go fuel input.now ≡ some m)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if input.len() == 0 {
+        return None;
+    }
+    let kind = input[0];
+    let mut pos = 1;
+    if kind == TAG_DIRECT {
+        let target = decode_bytes(input, &mut pos)?;
+        if pos != input.len() {
+            return None;
+        }
+        return Some(ParsedMember {
+            kind,
+            target,
+            producer_member: Vec::new(),
+            producer_param: Vec::new(),
+            output_port: Vec::new(),
+            input_port: Vec::new(),
+            statement: Vec::new(),
+            generation: Vec::new(),
+        });
+    }
+    if kind == TAG_CONDITIONAL {
+        if fuel == 0 {
+            return None;
+        }
+        let target = decode_bytes(input, &mut pos)?;
+        let producer_member = decode_bytes(input, &mut pos)?;
+        let producer_param = decode_bytes(input, &mut pos)?;
+        let output_port = decode_bytes(input, &mut pos)?;
+        let input_port = decode_bytes(input, &mut pos)?;
+        let statement = decode_bytes(input, &mut pos)?;
+        let generation = decode_bytes(input, &mut pos)?;
+        if pos != input.len() {
+            return None;
+        }
+        if !is_canonical_varint(producer_param.as_slice()) {
+            return None;
+        }
+        if producer_member.len() >= input.len() {
+            return None;
+        }
+        if !check_member_depth(producer_member.as_slice(), fuel - 1) {
+            return None;
+        }
+        return Some(ParsedMember {
+            kind,
+            target,
+            producer_member,
+            producer_param,
+            output_port,
+            input_port,
+            statement,
+            generation,
+        });
+    }
+    None
+}
+
+pub fn decode_member(input: &[u8]) -> Option<ParsedMember>
+    ensures decode_none {
+        result ≡ None ↔ spec_dec_member input.now ≡ none
+    }
+    ensures decode_some {
+        (m : MemberData) →
+            ((pm : types.member-ParsedMember) × (result ≡ Some pm) ×
+             (pm.kind ≡ m.kind) × (pm.target ≡ m.target) ×
+             (pm.producer_member ≡ m.producer_member) × (pm.producer_param ≡ m.producer_param) ×
+             (pm.output_port ≡ m.output_port) × (pm.input_port ≡ m.input_port) ×
+             (pm.statement ≡ m.statement) × (pm.generation ≡ m.generation)) ↔
+            (spec_dec_member input.now ≡ some m)
+    }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    decode_member_depth(input, input.len())
+}

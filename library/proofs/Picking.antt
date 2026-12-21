@@ -1,0 +1,538 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Picking ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, bit_and, bit_or, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    picking-varint_bytes-returns-clause-provider-goal,
+    picking-encode_selection_point-returns-clause-provider-goal,
+    picking-find_first_flag-returns-then-choices-mask-clause-none_iff-goal,
+    picking-find_first_flag-returns-then-choices-mask-clause-some_iff-goal,
+    picking-find_first_flag-loop-j-preserved-goal,
+    picking-find_in_rows-returns-in-Some-clause-none_iff-goal,
+    picking-find_in_rows-returns-in-Some-clause-some_iff-goal,
+    picking-find_in_rows-returns-clause-none_iff-goal,
+    picking-find_in_rows-returns-clause-some_iff-goal,
+    picking-find_with_mask-returns-clause-none_iff-goal,
+    picking-find_with_mask-returns-clause-some_iff-goal,
+    picking-select_from_descriptor-returns-in-Some-clause-select_none-goal,
+    picking-select_from_descriptor-returns-in-Some-clause-select_some-goal,
+    picking-select_from_descriptor-returns-in-Some-clause-select_rule-goal,
+    picking-select_from_descriptor-returns-then-conditional_only-clause-select_none-goal,
+    picking-select_from_descriptor-returns-then-conditional_only-clause-select_some-goal,
+    picking-select_from_descriptor-returns-then-conditional_only-clause-select_rejected-goal,
+    picking-select_from_descriptor-returns-clause-select_none-goal,
+    picking-select_from_descriptor-returns-clause-select_some-goal,
+    picking-select_from_descriptor-returns-clause-select_rule-goal,
+    picking-select_from_descriptor-returns-clause-select_rejected-goal
+from Rattle.cell.specs.CodecBridge use dec_archive-eq, encode_varint-eq
+from Rattle.cell.specs.Model use Has, Key, Octets
+from Rattle.cell.specs.PickingBody use
+    find_entry_choice, find_flag_idx, find_with_mask_spec, find_with_mask_spec-to-select,
+    mask_matches, select_from_descriptor_spec, select_from_descriptor_spec-none,
+    select_from_descriptor_spec-sound
+from Rattle.cell.specs.Provider use
+    PageEntry, dec_archive, enc_bytes, enc_key_list, enc_selection_point, enc_varint, eq_key
+from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint, u64_limit_pow
+from Rattle.cell.specs.ValidationBody use drop-cons, eq_key-of-iff
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.cell.types use readout-DecodedTagRow
+from RattleChecker.Goals.EachItem {0} use EachItem
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, true≢false
+from std.List use List, [], append_assoc, cons≢nil, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+dec_archive-of-slice : (xs : Key) →
+    EachItem ℕ (λ item. item < 2 ^ 8) xs →
+    length xs < U64_LIMIT →
+    dec_archive xs ≡ Rattle.cell.specs.Restore.decode_archive xs
+dec_archive-of-slice xs items len_lt =
+    dec_archive-eq xs (octets-of-each_item xs items) len_lt
+
+map-length : {A B : Type 0} (f : A → B) (xs : List A) → length (map f xs) ≡ length xs
+map-length _ [] = refl
+map-length f (_ ∷ xs) = ap suc (map-length f xs)
+
+drop-ge-nil : {A : Type 0} (n : ℕ) (xs : List A) → length xs ≤ n → drop n xs ≡ []
+drop-ge-nil zero [] _ = refl
+drop-ge-nil (suc _) [] _ = refl
+drop-ge-nil zero (_ ∷ _) h = absurd (omega only h)
+drop-ge-nil (suc n) (_ ∷ xs) h = drop-ge-nil n xs (omega only h)
+
+row_match_of_map :
+    (rows : List readout-DecodedTagRow) (es : List PageEntry) (row : ℕ) (rw : readout-DecodedTagRow) →
+    rows ≡ map (λ e. record { tag = e.tag; flags = e.flags }) es →
+    get_elem? rows row ≡ some rw →
+    (e : PageEntry) × (get_elem? es row ≡ some e) × (e.tag ≡ rw.tag) × (e.flags ≡ rw.flags)
+row_match_of_map _ [] _ _ hmap gr =
+    absurd (some-ne-none _ (sym gr ∙ ap (λ rs. get_elem? rs _) hmap))
+row_match_of_map _ (e ∷ _) zero rw hmap gr =
+    let eqr : record { tag = e.tag; flags = e.flags } ≡ rw =
+        some_inj.0 (sym (ap (λ rs. get_elem? rs 0) hmap) ∙ gr) in
+    (e, refl, ap (λ r. r.tag) eqr, ap (λ r. r.flags) eqr)
+row_match_of_map (_ ∷ rows) (e ∷ es) (suc r) rw hmap gr =
+    let htail : rows ≡ map (λ x. record { tag = x.tag; flags = x.flags }) es =
+        ap (drop 1) hmap in
+    row_match_of_map rows es r rw htail gr
+row_match_of_map [] (_ ∷ _) (suc _) _ hmap _ =
+    absurd (cons≢nil (sym hmap))
+
+find_entry_choice-from-rows :
+    (pred : ℕ → Bool) (rows : List readout-DecodedTagRow) (es : List PageEntry) (row : ℕ) →
+    rows ≡ map (λ e. record { tag = e.tag; flags = e.flags }) es →
+    row ≤ length rows →
+    ((r : ℕ) (rw : readout-DecodedTagRow) → r < row →
+        get_elem? rows r ≡ some rw → find_flag_idx pred 0 rw.flags ≡ none) →
+    find_entry_choice pred es ≡ find_entry_choice pred (drop row es)
+find_entry_choice-from-rows _ _ _ zero _ _ _ = refl
+find_entry_choice-from-rows _ [] [] (suc _) _ le _ = absurd (omega only le)
+find_entry_choice-from-rows _ (_ ∷ _) [] (suc _) hmap _ _ =
+    absurd (cons≢nil hmap)
+find_entry_choice-from-rows _ [] (_ ∷ _) (suc _) hmap _ _ =
+    absurd (cons≢nil (sym hmap))
+find_entry_choice-from-rows pred (_ ∷ rows) (e ∷ es) (suc r) hmap le miss =
+    let rw0 : readout-DecodedTagRow = record { tag = e.tag; flags = e.flags } in
+    let g0 : get_elem? (_ ∷ rows) 0 ≡ some rw0 =
+        ap (λ rs. get_elem? rs 0) hmap in
+    let fn0 : find_flag_idx pred 0 e.flags ≡ none = miss 0 rw0 (omega) g0 in
+    let htail : rows ≡ map (λ x. record { tag = x.tag; flags = x.flags }) es =
+        ap (drop 1) hmap in
+    let ih = find_entry_choice-from-rows pred rows es r htail (omega only le)
+        (λ k rk lt gk. miss (suc k) rk (omega only lt) gk) in
+    unfold find_entry_choice in (grind only fn0 ∙ ih)
+
+pub picking-varint_bytes-returns-clause-provider {𝓁} : picking-varint_bytes-returns-clause-provider-goal {𝓁}
+picking-varint_bytes-returns-clause-provider known =
+    let u64_eq : 2 ^ 64 ≡ U64_LIMIT = sym u64_limit_pow in
+    let n_u64 : known.args.n < U64_LIMIT =
+        omega only (known.ranges.n, known.wide_words.address_space, u64_eq) in
+    known.encode_varint.ensures.exact
+    ∙ ap (λ t. t ++ encode_varint known.args.n) known.new-out.ensures.value
+    ∙ encode_varint-eq known.args.n n_u64
+
+pub picking-encode_selection_point-returns-clause-provider {𝓁} :
+    picking-encode_selection_point-returns-clause-provider-goal {𝓁}
+unfolding enc_selection_point
+picking-encode_selection_point-returns-clause-provider known =
+    let s0 : known.borrow-push.new ≡ [ 0x59 ] =
+        known.push.ensures.value ∙ ap (λ t. t ++ [ 0x59 ]) known.new-out.ensures.value in
+    let k_snap = enc_key_list known.args.snapshot.now in
+    let k_rm = enc_bytes known.args.root_member.now in
+    let k_rp = enc_bytes known.args.root_param.now in
+    let k_am = enc_bytes known.args.artifact_member.now in
+    let k_ap = enc_bytes known.args.artifact_param.now in
+    let k_req = enc_bytes known.args.request.now in
+    let s1 = known.encode_key_list.ensures.provider ∙ ap (λ t. t ++ k_snap) s0 in
+    let s2 = known.encode_bytes.ensures.provider ∙ ap (λ t. t ++ k_rm) s1 in
+    let s3 = known.encode_bytes-2.ensures.provider ∙ ap (λ t. t ++ k_rp) s2 in
+    let s4 = known.encode_bytes-3.ensures.provider ∙ ap (λ t. t ++ k_am) s3 in
+    let s5 = known.encode_bytes-4.ensures.provider ∙ ap (λ t. t ++ k_ap) s4 in
+    let s6 = known.encode_bytes-5.ensures.provider ∙ ap (λ t. t ++ k_req) s5 in
+    s6
+    ∙ append_assoc (((((0x59 ∷ k_snap) ++ k_rm) ++ k_rp) ++ k_am)) k_ap k_req
+    ∙ append_assoc ((((0x59 ∷ k_snap) ++ k_rm) ++ k_rp)) k_am (k_ap ++ k_req)
+    ∙ append_assoc (((0x59 ∷ k_snap) ++ k_rm)) k_rp (k_am ++ (k_ap ++ k_req))
+    ∙ append_assoc (0x59 ∷ k_snap) k_rm (k_rp ++ (k_am ++ (k_ap ++ k_req)))
+    ∙ append_assoc [ 0x59 ] k_snap (k_rm ++ (k_rp ++ (k_am ++ (k_ap ++ k_req))))
+
+pub picking-find_first_flag-returns-then-choices-mask-clause-none_iff {𝓁} :
+    picking-find_first_flag-returns-then-choices-mask-clause-none_iff-goal {𝓁}
+unfolding mask_matches find_flag_idx
+picking-find_first_flag-returns-then-choices-mask-clause-none_iff known =
+    let dnext : drop known.loop-j.j known.args.choices.now
+        ≡ known.element-choices.value ∷ drop (suc known.loop-j.j) known.args.choices.now =
+        drop-cons known.args.choices.now known.loop-j.j known.element-choices.value known.element-choices.is in
+    let hit : find_flag_idx (λ f. mask_matches f known.args.mask) 0 known.args.choices.now ≡ some known.loop-j.j =
+        known.loop-j.invariant.1
+        ∙ ap (find_flag_idx (λ f. mask_matches f known.args.mask) known.loop-j.j) dnext
+        ∙ grind only known.if-choices-mask.is in
+    ((λ bad. absurd (some-ne-none _ bad)),
+     (λ bad. absurd (some-ne-none _ (sym hit ∙ bad))))
+
+pub picking-find_first_flag-returns-then-choices-mask-clause-some_iff {𝓁} :
+    picking-find_first_flag-returns-then-choices-mask-clause-some_iff-goal {𝓁}
+unfolding mask_matches find_flag_idx
+picking-find_first_flag-returns-then-choices-mask-clause-some_iff known =
+    let dnext : drop known.loop-j.j known.args.choices.now
+        ≡ known.element-choices.value ∷ drop (suc known.loop-j.j) known.args.choices.now =
+        drop-cons known.args.choices.now known.loop-j.j known.element-choices.value known.element-choices.is in
+    let hit : find_flag_idx (λ f. mask_matches f known.args.mask) 0 known.args.choices.now ≡ some known.loop-j.j =
+        known.loop-j.invariant.1
+        ∙ ap (find_flag_idx (λ f. mask_matches f known.args.mask) known.loop-j.j) dnext
+        ∙ grind only known.if-choices-mask.is in
+    λ j.
+        ((λ h. subst (λ k. find_flag_idx (λ f. mask_matches f known.args.mask) 0 known.args.choices.now ≡ some k) (some_inj.0 h) hit),
+         (λ h. ap some (some_inj.0 (sym hit ∙ h))))
+
+pub picking-find_first_flag-loop-j-preserved {𝓁} :
+    picking-find_first_flag-loop-j-preserved-goal {𝓁}
+unfolding mask_matches find_flag_idx
+picking-find_first_flag-loop-j-preserved known =
+    let dnext : drop known.loop-j.j known.args.choices.now
+        ≡ known.element-choices.value ∷ drop (suc known.loop-j.j) known.args.choices.now =
+        drop-cons known.args.choices.now known.loop-j.j known.element-choices.value known.element-choices.is in
+    let idx_eq : suc known.loop-j.j ≡ known.j.result = omega only known.j.is in
+    let step : find_flag_idx (λ f. mask_matches f known.args.mask) 0 known.args.choices.now
+        ≡ find_flag_idx (λ f. mask_matches f known.args.mask) known.j.result (drop known.j.result known.args.choices.now) =
+        known.loop-j.invariant.1
+        ∙ ap (find_flag_idx (λ f. mask_matches f known.args.mask) known.loop-j.j) dnext
+        ∙ grind only known.if-choices-mask.is
+        ∙ (λ i. find_flag_idx (λ f. mask_matches f known.args.mask) (idx_eq i) (drop (idx_eq i) known.args.choices.now)) in
+    (omega only (known.loop-j-test.is, known.len.ensures.value, known.j.is),
+     step)
+
+pub picking-find_in_rows-returns-in-Some-clause-none_iff {𝓁} :
+    picking-find_in_rows-returns-in-Some-clause-none_iff-goal {𝓁}
+unfolding find_entry_choice
+picking-find_in_rows-returns-in-Some-clause-none_iff known pd_entries hmap =
+    let rm = row_match_of_map known.args.rows.now pd_entries known.loop-row.row known.element-rows.value hmap known.element-rows.is in
+    let de = drop-cons pd_entries known.loop-row.row rm.0 rm.1 in
+    let fj = (known.find_first_flag.ensures.some_iff known.in-Some.field-0).0 known.in-Some.is in
+    let fj' : find_flag_idx (λ f. mask_matches f known.args.mask) 0 rm.0.flags ≡ some known.in-Some.field-0 =
+        subst (λ cs. find_flag_idx (λ f. mask_matches f known.args.mask) 0 cs ≡ some known.in-Some.field-0)
+            (known.as_slice.ensures.value ∙ sym rm.3) fj in
+    let inv = find_entry_choice-from-rows (λ f. mask_matches f known.args.mask)
+        known.args.rows.now pd_entries known.loop-row.row hmap known.loop-row.invariant.0 known.loop-row.invariant.1 in
+    let hit : find_entry_choice (λ f. mask_matches f known.args.mask) pd_entries ≡ some (rm.0.tag, known.in-Some.field-0) =
+        inv ∙ ap (find_entry_choice (λ f. mask_matches f known.args.mask)) de ∙ grind only fj' in
+    ((λ bad. absurd (some-ne-none _ bad)),
+     (λ bad. absurd (some-ne-none _ (sym hit ∙ bad))))
+
+pub picking-find_in_rows-returns-in-Some-clause-some_iff {𝓁} :
+    picking-find_in_rows-returns-in-Some-clause-some_iff-goal {𝓁}
+unfolding find_entry_choice
+picking-find_in_rows-returns-in-Some-clause-some_iff known pd_entries hmap =
+    let rm = row_match_of_map known.args.rows.now pd_entries known.loop-row.row known.element-rows.value hmap known.element-rows.is in
+    let de = drop-cons pd_entries known.loop-row.row rm.0 rm.1 in
+    let fj = (known.find_first_flag.ensures.some_iff known.in-Some.field-0).0 known.in-Some.is in
+    let fj' : find_flag_idx (λ f. mask_matches f known.args.mask) 0 rm.0.flags ≡ some known.in-Some.field-0 =
+        subst (λ cs. find_flag_idx (λ f. mask_matches f known.args.mask) 0 cs ≡ some known.in-Some.field-0)
+            (known.as_slice.ensures.value ∙ sym rm.3) fj in
+    let inv = find_entry_choice-from-rows (λ f. mask_matches f known.args.mask)
+        known.args.rows.now pd_entries known.loop-row.row hmap known.loop-row.invariant.0 known.loop-row.invariant.1 in
+    let hit : find_entry_choice (λ f. mask_matches f known.args.mask) pd_entries ≡ some (rm.0.tag, known.in-Some.field-0) =
+        inv ∙ ap (find_entry_choice (λ f. mask_matches f known.args.mask)) de ∙ grind only fj' in
+    let tag_eq : known.as_slice-tag.result.now ≡ rm.0.tag =
+        known.as_slice-tag.ensures.value ∙ sym rm.2 in
+    let p1_eq : known.as_slice-in-Some.result.now ≡ enc_varint known.in-Some.field-0 =
+        known.as_slice-in-Some.ensures.value ∙ known.varint_bytes-value.ensures.provider in
+    let p2_eq : known.as_slice-in-Some-2.result.now ≡ enc_varint known.in-Some.field-0 =
+        known.as_slice-in-Some-2.ensures.value ∙ known.varint_bytes-value.ensures.provider in
+    let enc_eq : known.encode_selection_point.result
+        ≡ enc_selection_point known.args.entries.now rm.0.tag (enc_varint known.in-Some.field-0)
+            rm.0.tag (enc_varint known.in-Some.field-0) known.args.request.now =
+        known.encode_selection_point.ensures.provider
+        ∙ (λ i. enc_selection_point known.args.entries.now (tag_eq i) (p1_eq i) (tag_eq i) (p2_eq i) known.args.request.now) in
+    let rhs_eq : elim (find_entry_choice (λ f. mask_matches f known.args.mask) pd_entries)
+        [ | none ↦ none
+          | some p ↦ some (enc_selection_point known.args.entries.now p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) ]
+        ≡ some known.encode_selection_point.result =
+        grind only (hit, enc_eq) in
+    λ sel.
+        ((λ h. subst (λ k. _ ≡ some k) (some_inj.0 h) rhs_eq),
+         (λ h. ap some (some_inj.0 (sym rhs_eq ∙ h))))
+
+pub picking-find_in_rows-returns-clause-none_iff {𝓁} :
+    picking-find_in_rows-returns-clause-none_iff-goal {𝓁}
+unfolding find_entry_choice
+picking-find_in_rows-returns-clause-none_iff known pd_entries hmap =
+    let len_eq : length known.args.rows.now ≡ length pd_entries =
+        ap length hmap ∙ map-length (λ e. record { tag = e.tag; flags = e.flags }) pd_entries in
+    let le_pd : length pd_entries ≤ known.loop-row.row =
+        omega only (known.loop-row-test.is, known.len.ensures.value, len_eq) in
+    let dnil : drop known.loop-row.row pd_entries ≡ [] =
+        drop-ge-nil known.loop-row.row pd_entries le_pd in
+    let inv = find_entry_choice-from-rows (λ f. mask_matches f known.args.mask)
+        known.args.rows.now pd_entries known.loop-row.row hmap known.loop-row.invariant.0 known.loop-row.invariant.1 in
+    let miss : find_entry_choice (λ f. mask_matches f known.args.mask) pd_entries ≡ none =
+        inv ∙ ap (find_entry_choice (λ f. mask_matches f known.args.mask)) dnil in
+    ((λ _. miss), (λ _. refl))
+
+pub picking-find_in_rows-returns-clause-some_iff {𝓁} :
+    picking-find_in_rows-returns-clause-some_iff-goal {𝓁}
+unfolding find_entry_choice
+picking-find_in_rows-returns-clause-some_iff known pd_entries hmap =
+    let len_eq : length known.args.rows.now ≡ length pd_entries =
+        ap length hmap ∙ map-length (λ e. record { tag = e.tag; flags = e.flags }) pd_entries in
+    let le_pd : length pd_entries ≤ known.loop-row.row =
+        omega only (known.loop-row-test.is, known.len.ensures.value, len_eq) in
+    let dnil : drop known.loop-row.row pd_entries ≡ [] =
+        drop-ge-nil known.loop-row.row pd_entries le_pd in
+    let inv = find_entry_choice-from-rows (λ f. mask_matches f known.args.mask)
+        known.args.rows.now pd_entries known.loop-row.row hmap known.loop-row.invariant.0 known.loop-row.invariant.1 in
+    let miss : find_entry_choice (λ f. mask_matches f known.args.mask) pd_entries ≡ none =
+        inv ∙ ap (find_entry_choice (λ f. mask_matches f known.args.mask)) dnil in
+    let rhs_none : elim (find_entry_choice (λ f. mask_matches f known.args.mask) pd_entries)
+        [ | none ↦ none
+          | some p ↦ some (enc_selection_point known.args.entries.now p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) ]
+        ≡ none =
+        ap (λ o. elim o [ | none ↦ none | some p ↦ some (enc_selection_point known.args.entries.now p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) ]) miss in
+    λ sel.
+        ((λ bad. absurd (some-ne-none sel (sym bad))),
+         (λ bad. absurd (some-ne-none sel (sym bad ∙ rhs_none))))
+
+pub picking-find_with_mask-returns-clause-none_iff {𝓁} :
+    picking-find_with_mask-returns-clause-none_iff-goal {𝓁}
+unfolding find_with_mask_spec
+picking-find_with_mask-returns-clause-none_iff known =
+    let qd_sp = known.decode_query-q.ensures.decode_spans known.in_ok-q.field-0 known.in_ok-q.is in
+    let pd_sp = known.decode_page-view.ensures.decode_spans known.in_ok-view.field-0 known.in_ok-view.is in
+    elim known.after-if-view_status-eq2.branch [
+      | inl way ↦
+          let env_eq : pd_sp.0.env_bytes ≡ qd_sp.0.env_bytes =
+              sym pd_sp.3 ∙ sym way.as_slice.ensures.value
+              ∙ way.eq_bytes.ensures.value.0 way.if-eq_bytes.is
+              ∙ way.as_slice-then-view_status-eq1.ensures.value ∙ qd_sp.2 in
+          let ek : eq_key pd_sp.0.env_bytes qd_sp.0.env_bytes ≡ true =
+              sym (eq_key-of-iff pd_sp.0.env_bytes qd_sp.0.env_bytes true (λ _. env_eq, λ _. refl)) in
+          elim way.after-match-decode_archive.branch [
+            | inl wok ↦
+                let dec_r = (way.decode_archive.ensures.decode_some wok.in-Some.field-0).0 wok.in-Some.is in
+                let dec_p = dec_archive-of-slice known.args.snapshot.now known.ranges.snapshot-items
+                    (omega only (known.ranges.snapshot-length, known.target-width, u64_limit-ge-addr)) ∙ dec_r in
+                let hmap = wok.as_slice-in-Some.ensures.value ∙ pd_sp.7 in
+                let niff = wok.find_in_rows-res.ensures.none_iff pd_sp.0.entries hmap in
+                let res_eq = way.res-is ∙ wok.res-is in
+                ((λ hr.
+                    let hr' = sym res_eq ∙ hr in
+                    let hfe = niff.0 hr' in
+                    grind only (qd_sp.1, pd_sp.1, ek, dec_p, hfe)),
+                 (λ hs.
+                    let hfe : find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries ≡ none =
+                        elim (find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries)
+                            as (λ o. find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries ≡ o →
+                                find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.mask ≡ none →
+                                find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries ≡ none) [
+                          | none ↦ λ eq _. eq
+                          | some p ↦ λ eq h2. absurd (some-ne-none (enc_selection_point wok.in-Some.field-0 p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) (sym (grind only (qd_sp.1, pd_sp.1, ek, dec_p, eq)) ∙ h2))
+                        ] refl hs in
+                    res_eq ∙ niff.1 hfe))
+            | inr werr ↦
+                let dec_r = way.decode_archive.ensures.decode_none.0 werr.in-None.is in
+                let dec_p = dec_archive-of-slice known.args.snapshot.now known.ranges.snapshot-items
+                    (omega only (known.ranges.snapshot-length, known.target-width, u64_limit-ge-addr)) ∙ dec_r in
+                let res_eq = way.res-is ∙ werr.res-is in
+                ((λ _. grind only (qd_sp.1, pd_sp.1, ek, dec_p)),
+                 (λ _. res_eq))
+          ]
+      | inr way ↦
+          elim way.not-then-view_status-eq1.branch [
+            | inl wbad ↦
+                absurd (elim pd_sp.0.full as (λ fl. pd_sp.0.full ≡ fl → ⊥) [
+                  | true ↦ λ efl. wbad.if-view_status-eq2.is (pd_sp.2 ∙ grind only efl)
+                  | false ↦ λ efl. wbad.if-view_status-eq1.is (pd_sp.2 ∙ grind only efl)
+                ] refl)
+            | inr wne ↦
+                let env_ne : pd_sp.0.env_bytes ≡ qd_sp.0.env_bytes → ⊥ = λ heq.
+                    let bt = wne.eq_bytes.ensures.value.1
+                        (wne.as_slice.ensures.value ∙ pd_sp.3 ∙ heq ∙ sym qd_sp.2 ∙ sym wne.as_slice-then-view_status-eq1.ensures.value) in
+                    true≢false (sym bt ∙ wne.if-eq_bytes.is) in
+                let ek : eq_key pd_sp.0.env_bytes qd_sp.0.env_bytes ≡ false =
+                    sym (eq_key-of-iff pd_sp.0.env_bytes qd_sp.0.env_bytes false
+                        ((λ bad. absurd (true≢false (sym bad))),
+                         (λ bad. absurd (env_ne bad)))) in
+                ((λ _. grind only (qd_sp.1, pd_sp.1, ek)),
+                 (λ _. way.res-is))
+          ]
+    ]
+
+pub picking-find_with_mask-returns-clause-some_iff {𝓁} :
+    picking-find_with_mask-returns-clause-some_iff-goal {𝓁}
+unfolding find_with_mask_spec
+picking-find_with_mask-returns-clause-some_iff known sel =
+    let qd_sp = known.decode_query-q.ensures.decode_spans known.in_ok-q.field-0 known.in_ok-q.is in
+    let pd_sp = known.decode_page-view.ensures.decode_spans known.in_ok-view.field-0 known.in_ok-view.is in
+    elim known.after-if-view_status-eq2.branch [
+      | inl way ↦
+          let env_eq : pd_sp.0.env_bytes ≡ qd_sp.0.env_bytes =
+              sym pd_sp.3 ∙ sym way.as_slice.ensures.value
+              ∙ way.eq_bytes.ensures.value.0 way.if-eq_bytes.is
+              ∙ way.as_slice-then-view_status-eq1.ensures.value ∙ qd_sp.2 in
+          let ek : eq_key pd_sp.0.env_bytes qd_sp.0.env_bytes ≡ true =
+              sym (eq_key-of-iff pd_sp.0.env_bytes qd_sp.0.env_bytes true (λ _. env_eq, λ _. refl)) in
+          elim way.after-match-decode_archive.branch [
+            | inl wok ↦
+                let dec_r = (way.decode_archive.ensures.decode_some wok.in-Some.field-0).0 wok.in-Some.is in
+                let dec_p = dec_archive-of-slice known.args.snapshot.now known.ranges.snapshot-items
+                    (omega only (known.ranges.snapshot-length, known.target-width, u64_limit-ge-addr)) ∙ dec_r in
+                let hmap = wok.as_slice-in-Some.ensures.value ∙ pd_sp.7 in
+                let hent = wok.as_slice-in-Some-2.ensures.value in
+                let siff = wok.find_in_rows-res.ensures.some_iff pd_sp.0.entries hmap sel in
+                let res_eq = way.res-is ∙ wok.res-is in
+                ((λ hr.
+                    let hs = siff.0 (sym res_eq ∙ hr) in
+                    let hs' = subst (λ es. elim (find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries)
+                        [ | none ↦ none | some p ↦ some (enc_selection_point es p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) ] ≡ some sel) hent hs in
+                    grind only (qd_sp.1, pd_sp.1, ek, dec_p) ∙ hs'),
+                 (λ hs.
+                    let hs' : elim (find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries)
+                        [ | none ↦ none | some p ↦ some (enc_selection_point wok.in-Some.field-0 p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) ] ≡ some sel =
+                        sym (grind only (qd_sp.1, pd_sp.1, ek, dec_p)) ∙ hs in
+                    let hs'' = subst (λ es. elim (find_entry_choice (λ f. mask_matches f known.args.mask) pd_sp.0.entries)
+                        [ | none ↦ none | some p ↦ some (enc_selection_point es p.0 (enc_varint p.1) p.0 (enc_varint p.1) known.args.request.now) ] ≡ some sel) (sym hent) hs' in
+                    res_eq ∙ siff.1 hs''))
+            | inr werr ↦
+                let dec_r = way.decode_archive.ensures.decode_none.0 werr.in-None.is in
+                let dec_p = dec_archive-of-slice known.args.snapshot.now known.ranges.snapshot-items
+                    (omega only (known.ranges.snapshot-length, known.target-width, u64_limit-ge-addr)) ∙ dec_r in
+                let res_eq = way.res-is ∙ werr.res-is in
+                ((λ hr. absurd (some-ne-none sel (sym (sym res_eq ∙ hr)))),
+                 (λ hs. absurd (some-ne-none sel (sym hs ∙ grind only (qd_sp.1, pd_sp.1, ek, dec_p)))))
+          ]
+      | inr way ↦
+          elim way.not-then-view_status-eq1.branch [
+            | inl wbad ↦
+                absurd (elim pd_sp.0.full as (λ fl. pd_sp.0.full ≡ fl → ⊥) [
+                  | true ↦ λ efl. wbad.if-view_status-eq2.is (pd_sp.2 ∙ grind only efl)
+                  | false ↦ λ efl. wbad.if-view_status-eq1.is (pd_sp.2 ∙ grind only efl)
+                ] refl)
+            | inr wne ↦
+                let env_ne : pd_sp.0.env_bytes ≡ qd_sp.0.env_bytes → ⊥ = λ heq.
+                    let bt = wne.eq_bytes.ensures.value.1
+                        (wne.as_slice.ensures.value ∙ pd_sp.3 ∙ heq ∙ sym qd_sp.2 ∙ sym wne.as_slice-then-view_status-eq1.ensures.value) in
+                    true≢false (sym bt ∙ wne.if-eq_bytes.is) in
+                let ek : eq_key pd_sp.0.env_bytes qd_sp.0.env_bytes ≡ false =
+                    sym (eq_key-of-iff pd_sp.0.env_bytes qd_sp.0.env_bytes false
+                        ((λ bad. absurd (true≢false (sym bad))),
+                         (λ bad. absurd (env_ne bad)))) in
+                ((λ hr. absurd (some-ne-none sel (sym (sym way.res-is ∙ hr)))),
+                 (λ hs. absurd (some-ne-none sel (sym hs ∙ grind only (qd_sp.1, pd_sp.1, ek)))))
+          ]
+    ]
+
+pub picking-select_from_descriptor-returns-in-Some-clause-select_none {𝓁} :
+    picking-select_from_descriptor-returns-in-Some-clause-select_none-goal {𝓁}
+picking-select_from_descriptor-returns-in-Some-clause-select_none known =
+    let m7 : known.cond_mask.result ≡ 7 = known.cond_mask.is in
+    let h7 : find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now 7 ≡ some known.in-Some.field-0 =
+        subst (λ m. find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now m ≡ some known.in-Some.field-0)
+            m7 ((known.find_with_mask.ensures.some_iff known.in-Some.field-0).0 known.in-Some.is) in
+    let hspec : select_from_descriptor_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only
+        ≡ some known.in-Some.field-0 =
+        sym (find_with_mask_spec-to-select known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only)
+        ∙ grind only h7 in
+    ((λ bad. absurd (some-ne-none _ bad)),
+     (λ bad. absurd (some-ne-none _ (sym hspec ∙ bad))))
+
+pub picking-select_from_descriptor-returns-in-Some-clause-select_some {𝓁} :
+    picking-select_from_descriptor-returns-in-Some-clause-select_some-goal {𝓁}
+picking-select_from_descriptor-returns-in-Some-clause-select_some known sel =
+    let m7 : known.cond_mask.result ≡ 7 = known.cond_mask.is in
+    let h7 : find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now 7 ≡ some known.in-Some.field-0 =
+        subst (λ m. find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now m ≡ some known.in-Some.field-0)
+            m7 ((known.find_with_mask.ensures.some_iff known.in-Some.field-0).0 known.in-Some.is) in
+    let hspec : select_from_descriptor_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only
+        ≡ some known.in-Some.field-0 =
+        sym (find_with_mask_spec-to-select known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only)
+        ∙ grind only h7 in
+    ((λ h. subst (λ k. _ ≡ some k) (some_inj.0 h) hspec),
+     (λ h. ap some (some_inj.0 (sym hspec ∙ h))))
+
+pub picking-select_from_descriptor-returns-in-Some-clause-select_rule {𝓁} :
+    picking-select_from_descriptor-returns-in-Some-clause-select_rule-goal {𝓁}
+picking-select_from_descriptor-returns-in-Some-clause-select_rule known sel h =
+    let hspec = (picking-select_from_descriptor-returns-in-Some-clause-select_some known sel).0 h in
+    select_from_descriptor_spec-sound known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only sel hspec
+
+pub picking-select_from_descriptor-returns-then-conditional_only-clause-select_none {𝓁} :
+    picking-select_from_descriptor-returns-then-conditional_only-clause-select_none-goal {𝓁}
+picking-select_from_descriptor-returns-then-conditional_only-clause-select_none known =
+    let m7 : known.cond_mask.result ≡ 7 = known.cond_mask.is in
+    let h7 : find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now 7 ≡ none =
+        subst (λ m. find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now m ≡ none)
+            m7 (known.find_with_mask.ensures.none_iff.0 known.in-None.is) in
+    let hspec : select_from_descriptor_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only ≡ none =
+        sym (find_with_mask_spec-to-select known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only)
+        ∙ grind only (h7, known.if-conditional_only.is) in
+    ((λ _. hspec), (λ _. refl))
+
+pub picking-select_from_descriptor-returns-then-conditional_only-clause-select_some {𝓁} :
+    picking-select_from_descriptor-returns-then-conditional_only-clause-select_some-goal {𝓁}
+picking-select_from_descriptor-returns-then-conditional_only-clause-select_some known sel =
+    let m7 : known.cond_mask.result ≡ 7 = known.cond_mask.is in
+    let h7 : find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now 7 ≡ none =
+        subst (λ m. find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now m ≡ none)
+            m7 (known.find_with_mask.ensures.none_iff.0 known.in-None.is) in
+    let hspec : select_from_descriptor_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only ≡ none =
+        sym (find_with_mask_spec-to-select known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only)
+        ∙ grind only (h7, known.if-conditional_only.is) in
+    ((λ bad. absurd (some-ne-none sel (sym bad))),
+     (λ bad. absurd (some-ne-none sel (sym bad ∙ hspec))))
+
+pub picking-select_from_descriptor-returns-then-conditional_only-clause-select_rejected {𝓁} :
+    picking-select_from_descriptor-returns-then-conditional_only-clause-select_rejected-goal {𝓁}
+picking-select_from_descriptor-returns-then-conditional_only-clause-select_rejected known h =
+    let hspec = (picking-select_from_descriptor-returns-then-conditional_only-clause-select_none known).0 h in
+    select_from_descriptor_spec-none known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only hspec
+
+pub picking-select_from_descriptor-returns-clause-select_none {𝓁} :
+    picking-select_from_descriptor-returns-clause-select_none-goal {𝓁}
+picking-select_from_descriptor-returns-clause-select_none known =
+    let m7 : known.cond_mask.result ≡ 7 = known.cond_mask.is in
+    let m3 : known.any_mask.result ≡ 3 = known.any_mask.is in
+    let h7 : find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now 7 ≡ none =
+        subst (λ m. find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now m ≡ none)
+            m7 (known.find_with_mask.ensures.none_iff.0 known.in-None.is) in
+    let bridge : select_from_descriptor_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only
+        ≡ find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now known.any_mask.result =
+        sym (find_with_mask_spec-to-select known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only)
+        ∙ grind only (h7, known.if-conditional_only.is, m3) in
+    ((λ hr. bridge ∙ known.find_with_mask-2.ensures.none_iff.0 hr),
+     (λ hs. known.find_with_mask-2.ensures.none_iff.1 (sym bridge ∙ hs)))
+
+pub picking-select_from_descriptor-returns-clause-select_some {𝓁} :
+    picking-select_from_descriptor-returns-clause-select_some-goal {𝓁}
+picking-select_from_descriptor-returns-clause-select_some known sel =
+    let m7 : known.cond_mask.result ≡ 7 = known.cond_mask.is in
+    let m3 : known.any_mask.result ≡ 3 = known.any_mask.is in
+    let h7 : find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now 7 ≡ none =
+        subst (λ m. find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now m ≡ none)
+            m7 (known.find_with_mask.ensures.none_iff.0 known.in-None.is) in
+    let bridge : select_from_descriptor_spec known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only
+        ≡ find_with_mask_spec known.args.page.now known.args.snapshot.now known.args.request.now known.any_mask.result =
+        sym (find_with_mask_spec-to-select known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only)
+        ∙ grind only (h7, known.if-conditional_only.is, m3) in
+    ((λ hr. bridge ∙ (known.find_with_mask-2.ensures.some_iff sel).0 hr),
+     (λ hs. (known.find_with_mask-2.ensures.some_iff sel).1 (sym bridge ∙ hs)))
+
+pub picking-select_from_descriptor-returns-clause-select_rule {𝓁} :
+    picking-select_from_descriptor-returns-clause-select_rule-goal {𝓁}
+picking-select_from_descriptor-returns-clause-select_rule known sel h =
+    let hspec = (picking-select_from_descriptor-returns-clause-select_some known sel).0 h in
+    select_from_descriptor_spec-sound known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only sel hspec
+
+pub picking-select_from_descriptor-returns-clause-select_rejected {𝓁} :
+    picking-select_from_descriptor-returns-clause-select_rejected-goal {𝓁}
+picking-select_from_descriptor-returns-clause-select_rejected known h =
+    let hspec = (picking-select_from_descriptor-returns-clause-select_none known).0 h in
+    select_from_descriptor_spec-none known.args.page.now known.args.snapshot.now known.args.request.now known.args.conditional_only hspec

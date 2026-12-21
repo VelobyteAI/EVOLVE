@@ -1,0 +1,222 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Framing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.crate.needs use
+    framing-write_stream_header-returns-goal,
+    framing-write_stream_header-returns-clause-provider-goal,
+    framing-read_stream_header-returns-then-version-ne1-clause-parse_err-goal,
+    framing-read_stream_header-returns-then-version-ne1-clause-parse_ok-goal,
+    framing-read_stream_header-returns-clause-ok_cursor-goal,
+    framing-read_stream_header-returns-clause-parse_err-goal,
+    framing-read_stream_header-returns-clause-parse_ok-goal,
+    framing-read_byte-returns-clause-decode_ok-goal,
+    framing-read_blob-returns-clause-advance-goal,
+    framing-emit_frame-returns-goal,
+    framing-emit_frame-returns-clause-provider-goal
+from Rattle.cell.specs.CodecBridge use
+    decode_bytes-length-lt, decode_varint-canonical
+from Rattle.cell.specs.FramingBody use
+    decode_byte, decode_stream_header, enc_frame, encode_frame, stream_header, stream_header_enc
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.Provider use enc_bytes
+from Rattle.cell.specs.Restore use decode_bytes, encode_bytes
+from Rattle.cell.specs.Unsigned use decode_varint, encode_varint
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop, get_elem?, length, length-drop
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+header-prefix-eq : (xs : Key) (b0 b1 b2 b3 : ℕ) →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 82 →
+    get_elem? xs 1 ≡ some b1 → b1 ≡ 84 →
+    get_elem? xs 2 ≡ some b2 → b2 ≡ 76 →
+    get_elem? xs 3 ≡ some b3 → b3 ≡ 69 →
+    xs ≡ 82 ∷ 84 ∷ 76 ∷ 69 ∷ drop 4 xs
+header-prefix-eq xs b0 b1 b2 b3 a0 e0 a1 e1 a2 e2 a3 e3 =
+    let d0 : drop 0 xs ≡ b0 ∷ drop 1 xs = drop_next xs 0 a0 in
+    let d1 : drop 1 xs ≡ b1 ∷ drop 2 xs = drop_next xs 1 a1 in
+    let d2 : drop 2 xs ≡ b2 ∷ drop 3 xs = drop_next xs 2 a2 in
+    let d3 : drop 3 xs ≡ b3 ∷ drop 4 xs = drop_next xs 3 a3 in
+    d0
+    ∙ ap (λ b. b ∷ drop 1 xs) e0
+    ∙ ap (λ t. 82 ∷ t) (d1 ∙ ap (λ b. b ∷ drop 2 xs) e1)
+    ∙ ap (λ t. 82 ∷ 84 ∷ t) (d2 ∙ ap (λ b. b ∷ drop 3 xs) e2)
+    ∙ ap (λ t. 82 ∷ 84 ∷ 76 ∷ t) (d3 ∙ ap (λ b. b ∷ drop 4 xs) e3)
+
+header-bad-ver-eq : (xs : Key) (b0 b1 b2 b3 v : ℕ) (tail : Key) →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 82 →
+    get_elem? xs 1 ≡ some b1 → b1 ≡ 84 →
+    get_elem? xs 2 ≡ some b2 → b2 ≡ 76 →
+    get_elem? xs 3 ≡ some b3 → b3 ≡ 69 →
+    decode_varint (drop 4 xs) ≡ some (v, tail) →
+    (v ≡ 1 → ⊥) →
+    decode_stream_header xs ≡ none
+unfolding decode_stream_header
+header-bad-ver-eq xs b0 b1 b2 b3 v tail a0 e0 a1 e1 a2 e2 a3 e3 dv nev =
+    let px = header-prefix-eq xs b0 b1 b2 b3 a0 e0 a1 e1 a2 e2 a3 e3 in
+    ap decode_stream_header px ∙ grind only (dv, nev)
+
+header-ok-eq : (xs : Key) (b0 b1 b2 b3 v : ℕ) (tail : Key) →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 82 →
+    get_elem? xs 1 ≡ some b1 → b1 ≡ 84 →
+    get_elem? xs 2 ≡ some b2 → b2 ≡ 76 →
+    get_elem? xs 3 ≡ some b3 → b3 ≡ 69 →
+    decode_varint (drop 4 xs) ≡ some (v, tail) →
+    v ≡ 1 →
+    decode_stream_header xs ≡ some tail
+unfolding decode_stream_header
+header-ok-eq xs b0 b1 b2 b3 v tail a0 e0 a1 e1 a2 e2 a3 e3 dv ev =
+    let px = header-prefix-eq xs b0 b1 b2 b3 a0 e0 a1 e1 a2 e2 a3 e3 in
+    ap decode_stream_header px ∙ grind only (dv, ev)
+
+pub framing-write_stream_header-returns {𝓁} : framing-write_stream_header-returns-goal {𝓁}
+unfolding stream_header
+framing-write_stream_header-returns known =
+    let p1 = known.push.ensures.value in
+    let p2 = known.push-2.ensures.value ∙ ap (λ t. t ++ [ 84 ]) p1 in
+    let p3 = known.push-3.ensures.value ∙ ap (λ t. t ++ [ 76 ]) p2 in
+    let p4 = known.push-4.ensures.value ∙ ap (λ t. t ++ [ 69 ]) p3 in
+    let ev = known.encode_varint.ensures.exact ∙ ap (λ t. t ++ encode_varint 1) p4 in
+    ev
+    ∙ append_assoc (((known.args.out.old ++ [ 82 ]) ++ [ 84 ]) ++ [ 76 ]) [ 69 ] (encode_varint 1)
+    ∙ append_assoc ((known.args.out.old ++ [ 82 ]) ++ [ 84 ]) [ 76 ] (69 ∷ encode_varint 1)
+    ∙ append_assoc (known.args.out.old ++ [ 82 ]) [ 84 ] (76 ∷ 69 ∷ encode_varint 1)
+    ∙ append_assoc known.args.out.old [ 82 ] (84 ∷ 76 ∷ 69 ∷ encode_varint 1)
+
+pub framing-write_stream_header-returns-clause-provider {𝓁} :
+    framing-write_stream_header-returns-clause-provider-goal {𝓁}
+framing-write_stream_header-returns-clause-provider known =
+    framing-write_stream_header-returns known
+
+pub framing-read_stream_header-returns-then-version-ne1-clause-parse_err {𝓁} :
+    framing-read_stream_header-returns-then-version-ne1-clause-parse_err-goal {𝓁}
+framing-read_stream_header-returns-then-version-ne1-clause-parse_err known =
+    let dv = (known.decode_varint-version.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dec_none = header-bad-ver-eq known.args.input.now
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value
+        known.in-Some.field-0 (drop known.args.pos.new known.args.input.now)
+        known.element-input.is known.if-input-ne82.is
+        known.element-input-2.is known.if-input-ne84.is
+        known.element-input-3.is known.if-input-ne76.is
+        known.element-input-4.is known.if-input-ne69.is
+        dv known.if-version-ne1.is in
+    ((λ _. dec_none), (λ _. refl))
+
+pub framing-read_stream_header-returns-then-version-ne1-clause-parse_ok {𝓁} :
+    framing-read_stream_header-returns-then-version-ne1-clause-parse_ok-goal {𝓁}
+framing-read_stream_header-returns-then-version-ne1-clause-parse_ok known =
+    let dv = (known.decode_varint-version.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dec_none = header-bad-ver-eq known.args.input.now
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value
+        known.in-Some.field-0 (drop known.args.pos.new known.args.input.now)
+        known.element-input.is known.if-input-ne82.is
+        known.element-input-2.is known.if-input-ne84.is
+        known.element-input-3.is known.if-input-ne76.is
+        known.element-input-4.is known.if-input-ne69.is
+        dv known.if-version-ne1.is in
+    grind only dec_none
+
+pub framing-read_stream_header-returns-clause-ok_cursor {𝓁} :
+    framing-read_stream_header-returns-clause-ok_cursor-goal {𝓁}
+framing-read_stream_header-returns-clause-ok_cursor known =
+    let dv = (known.decode_varint-version.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dv1 : decode_varint (drop 4 known.args.input.now) ≡ some (1, drop known.args.pos.new known.args.input.now) =
+        dv ∙ ap (λ v. some (v, drop known.args.pos.new known.args.input.now)) known.if-version-ne1.is in
+    let can : drop 4 known.args.input.now ≡ encode_varint 1 ++ drop known.args.pos.new known.args.input.now =
+        decode_varint-canonical (drop 4 known.args.input.now) 1 (drop known.args.pos.new known.args.input.now) dv1 in
+    let len_eq : length (drop 4 known.args.input.now) ≡ suc (length (drop known.args.pos.new known.args.input.now)) =
+        ap length can in
+    let mono = known.decode_varint-version.ensures.monotonic in
+    let no_ov = known.decode_varint-version.ensures.no_overrun in
+    let pos_eq : known.args.pos.new ≡ 5 =
+        omega only (len_eq, mono, no_ov, length-drop 4 known.args.input.now, length-drop known.args.pos.new known.args.input.now) in
+    λ _. (pos_eq, no_ov)
+
+pub framing-read_stream_header-returns-clause-parse_err {𝓁} :
+    framing-read_stream_header-returns-clause-parse_err-goal {𝓁}
+framing-read_stream_header-returns-clause-parse_err known =
+    let dv = (known.decode_varint-version.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dec_some = header-ok-eq known.args.input.now
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value
+        known.in-Some.field-0 (drop known.args.pos.new known.args.input.now)
+        known.element-input.is known.if-input-ne82.is
+        known.element-input-2.is known.if-input-ne84.is
+        known.element-input-3.is known.if-input-ne76.is
+        known.element-input-4.is known.if-input-ne69.is
+        dv known.if-version-ne1.is in
+    grind only dec_some
+
+pub framing-read_stream_header-returns-clause-parse_ok {𝓁} :
+    framing-read_stream_header-returns-clause-parse_ok-goal {𝓁}
+framing-read_stream_header-returns-clause-parse_ok known =
+    let dv = (known.decode_varint-version.ensures.decode_some known.in-Some.field-0).0 known.in-Some.is in
+    let dec_some = header-ok-eq known.args.input.now
+        known.element-input.value known.element-input-2.value known.element-input-3.value known.element-input-4.value
+        known.in-Some.field-0 (drop known.args.pos.new known.args.input.now)
+        known.element-input.is known.if-input-ne82.is
+        known.element-input-2.is known.if-input-ne84.is
+        known.element-input-3.is known.if-input-ne76.is
+        known.element-input-4.is known.if-input-ne69.is
+        dv known.if-version-ne1.is in
+    grind only dec_some
+
+pub framing-read_byte-returns-clause-decode_ok {𝓁} :
+    framing-read_byte-returns-clause-decode_ok-goal {𝓁}
+unfolding decode_byte
+framing-read_byte-returns-clause-decode_ok known =
+    let dnext : drop known.args.pos.old known.args.input.now
+        ≡ known.element-input.value ∷ drop known.args.pos.new known.args.input.now =
+        drop_next known.args.input.now known.args.pos.old known.element-input.is
+        ∙ ap (λ p. known.element-input.value ∷ drop p known.args.input.now) (sym known.end-pos) in
+    let dec_eq : decode_byte (drop known.args.pos.old known.args.input.now)
+        ≡ some (known.element-input.value, drop known.args.pos.new known.args.input.now) =
+        ap decode_byte dnext in
+    grind only dec_eq
+
+pub framing-read_blob-returns-clause-advance {𝓁} :
+    framing-read_blob-returns-clause-advance-goal {𝓁}
+framing-read_blob-returns-clause-advance known =
+    elim known.match-decode_bytes.branch [
+      | inl way ↦
+          let dec_b = (known.decode_bytes.ensures.decode_some way.in-Some.field-0).0 way.in-Some.is in
+          let lt_drop : length (drop known.args.pos.new known.args.input.now)
+              < length (drop known.args.pos.old known.args.input.now) =
+              decode_bytes-length-lt (drop known.args.pos.old known.args.input.now)
+                  way.in-Some.field-0 (drop known.args.pos.new known.args.input.now) dec_b in
+          let lt : known.args.pos.old < known.args.pos.new =
+              omega only (lt_drop, known.requires.valid_cursor, known.decode_bytes.ensures.no_overrun,
+                  length-drop known.args.pos.old known.args.input.now,
+                  length-drop known.args.pos.new known.args.input.now) in
+          λ _ _. lt
+      | inr way ↦
+          λ bs h. absurd (grind only (way.value-is, h))
+    ]
+
+pub framing-emit_frame-returns {𝓁} : framing-emit_frame-returns-goal {𝓁}
+unfolding encode_frame encode_bytes
+framing-emit_frame-returns known =
+    let p1 = known.push.ensures.value in
+    let p2 = known.push-2.ensures.value ∙ ap (λ t. t ++ [ known.args.status ]) p1 in
+    let v = encode_varint (length known.args.payload.now) in
+    let pay = known.args.payload.now in
+    known.encode_bytes.ensures.value
+    ∙ ap (λ t. t ++ v ++ pay) p2
+    ∙ append_assoc ((known.args.out.old ++ [ known.args.op ]) ++ [ known.args.status ]) v pay
+    ∙ append_assoc (known.args.out.old ++ [ known.args.op ]) [ known.args.status ] (v ++ pay)
+    ∙ append_assoc known.args.out.old [ known.args.op ] (known.args.status ∷ (v ++ pay))
+
+pub framing-emit_frame-returns-clause-provider {𝓁} :
+    framing-emit_frame-returns-clause-provider-goal {𝓁}
+unfolding enc_frame
+framing-emit_frame-returns-clause-provider known =
+    let p1 = known.push.ensures.value in
+    let p2 = known.push-2.ensures.value ∙ ap (λ t. t ++ [ known.args.status ]) p1 in
+    known.encode_bytes.ensures.provider
+    ∙ ap (λ t. t ++ enc_bytes known.args.payload.now) p2
+    ∙ append_assoc (known.args.out.old ++ [ known.args.op ]) [ known.args.status ]
+        (enc_bytes known.args.payload.now)
+    ∙ append_assoc known.args.out.old [ known.args.op ]
+        (known.args.status ∷ enc_bytes known.args.payload.now)

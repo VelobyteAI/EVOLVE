@@ -1,0 +1,227 @@
+use std::vec::Vec;
+use crate::readout::{DecodedPage, DecodedTagRow, PAGE_FULL, PAGE_PARTIAL, decode_page};
+use crate::request::{ParsedQuery, decode_query};
+use crate::restore::decode_archive;
+use crate::environment::ParsedEnv;
+use crate::fact::eq_bytes;
+use crate::region::ParsedRegion;
+use crate::lookup::encode_varint;
+use crate::freeze::{encode_bytes, encode_key_list};
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from native.List use length };
+ghost { from std.List use List, map };
+ghost { from std.Option use none, some };
+ghost { from std.Logic use ◌↔◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Unsigned use encode_varint as spec_encode_varint };
+ghost {
+    from Rattle.cell.specs.Provider use
+        PageEntry,
+        enc_varint as spec_enc_varint,
+        enc_selection_point as spec_enc_selection_point
+};
+ghost {
+    from Rattle.cell.specs.PickingBody use
+        mask_matches as spec_mask_matches,
+        find_flag_idx as spec_find_flag_idx,
+        find_entry_choice as spec_find_entry_choice,
+        find_with_mask_spec as spec_find_with_mask,
+        select_from_descriptor_spec as spec_select_from_descriptor,
+        SelectedCandidate as spec_selected_candidate,
+        SelectionRejected as spec_selection_rejected
+};
+
+pub const MAGIC_SELECTION_POINT: u8 = 0x59;
+pub const FLAG_INCLUDED: u8 = 0x01;
+pub const FLAG_SELECTABLE: u8 = 0x02;
+pub const FLAG_HAS_PREMISE: u8 = 0x04;
+pub fn varint_bytes(n: usize) -> Vec<u8>
+    ensures exact { result ≡ spec_encode_varint n }
+    ensures provider { result ≡ spec_enc_varint n }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    encode_varint(n, &mut out);
+    out
+}
+
+pub fn encode_selection_point(
+    snapshot: &[Vec<u8>],
+    root_member: &[u8],
+    root_param: &[u8],
+    artifact_member: &[u8],
+    artifact_param: &[u8],
+    request: &[u8],
+) -> Vec<u8>
+    ensures provider {
+        result ≡ spec_enc_selection_point
+            snapshot.now
+            root_member.now
+            root_param.now
+            artifact_member.now
+            artifact_param.now
+            request.now
+    }
+    spec { λ run. total (λ _ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    out.push(MAGIC_SELECTION_POINT);
+    encode_key_list(snapshot, &mut out);
+    encode_bytes(root_member, &mut out);
+    encode_bytes(root_param, &mut out);
+    encode_bytes(artifact_member, &mut out);
+    encode_bytes(artifact_param, &mut out);
+    encode_bytes(request, &mut out);
+    out
+}
+
+fn find_first_flag(choices: &[u8], mask: u8) -> Option<usize>
+    ensures none_iff {
+        result ≡ None ↔
+        spec_find_flag_idx (λ f. spec_mask_matches f mask) 0 choices.now ≡ none
+    }
+    ensures some_iff {
+        (j : ℕ) →
+            (result ≡ Some j) ↔
+            (spec_find_flag_idx (λ f. spec_mask_matches f mask) 0 choices.now ≡ some j)
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let mut j = 0usize;
+    while j < choices.len() {
+        if (choices[j] & mask) == mask {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_in_rows(
+    rows: &[DecodedTagRow],
+    entries: &[Vec<u8>],
+    request: &[u8],
+    mask: u8,
+) -> Option<Vec<u8>>
+    ensures none_iff {
+        (pd_entries : List PageEntry) →
+            rows.now ≡ map (λ e. record { tag = e.tag; flags = e.flags }) pd_entries →
+            (result ≡ None ↔
+             spec_find_entry_choice (λ f. spec_mask_matches f mask) pd_entries ≡ none)
+    }
+    ensures some_iff {
+        (pd_entries : List PageEntry) →
+            rows.now ≡ map (λ e. record { tag = e.tag; flags = e.flags }) pd_entries →
+            (sel : List ℕ) →
+            (result ≡ Some sel ↔
+             elim (spec_find_entry_choice (λ f. spec_mask_matches f mask) pd_entries) [
+                 | none ↦ none
+                 | some p ↦ some (spec_enc_selection_point entries.now p.0 (spec_enc_varint p.1) p.0 (spec_enc_varint p.1) request.now)
+             ] ≡ some sel)
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut row = 0usize;
+    while row < rows.len() {
+        if let Some(j) = find_first_flag(rows[row].flags.as_slice(), mask) {
+            let tag = rows[row].tag.as_slice();
+            let value = varint_bytes(j);
+            return Some(encode_selection_point(
+                entries,
+                tag,
+                value.as_slice(),
+                tag,
+                value.as_slice(),
+                request,
+            ));
+        }
+        row += 1;
+    }
+    None
+}
+
+fn find_with_mask(page: &[u8], snapshot: &[u8], request: &[u8], mask: u8) -> Option<Vec<u8>>
+    ensures none_iff {
+        result ≡ None ↔
+        spec_find_with_mask page.now snapshot.now request.now mask ≡ none
+    }
+    ensures some_iff {
+        (sel : List ℕ) →
+            (result ≡ Some sel) ↔
+            (spec_find_with_mask page.now snapshot.now request.now mask ≡ some sel)
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let q = decode_query(request)?;
+    let ParsedQuery {
+        env_bytes: q_env_bytes,
+        env: q_env,
+        full: _,
+        universal: _,
+        scope: q_scope,
+        window: q_window,
+    } = q;
+    let ParsedEnv { max_start: _, facts: _, seals: _ } = q_env;
+    let ParsedRegion { sites: _, uses: _ } = q_scope;
+    let ParsedRegion { sites: _, uses: _ } = q_window;
+    let view = decode_page(page)?;
+    let DecodedPage {
+        status: view_status,
+        env_bytes: view_env_bytes,
+        env: view_env,
+        entries: view_entries,
+    } = view;
+    let ParsedEnv { max_start: _, facts: _, seals: _ } = view_env;
+    let mut res = None;
+    if (view_status == PAGE_FULL || view_status == PAGE_PARTIAL)
+        && eq_bytes(view_env_bytes.as_slice(), q_env_bytes.as_slice())
+    {
+        if let Some(entries) = decode_archive(snapshot) {
+            res = find_in_rows(
+                view_entries.as_slice(),
+                entries.as_slice(),
+                request,
+                mask,
+            );
+        }
+    }
+    res
+}
+
+pub fn select_from_descriptor(
+    page: &[u8],
+    snapshot: &[u8],
+    request: &[u8],
+    conditional_only: bool,
+) -> Option<Vec<u8>>
+    ensures select_none {
+        result ≡ None ↔
+        spec_select_from_descriptor page.now snapshot.now request.now conditional_only ≡ none
+    }
+    ensures select_some {
+        (sel : List ℕ) →
+            (result ≡ Some sel) ↔
+            (spec_select_from_descriptor page.now snapshot.now request.now conditional_only ≡ some sel)
+    }
+    ensures select_rule {
+        (sel : List ℕ) →
+            result ≡ Some sel →
+            spec_selected_candidate page.now snapshot.now request.now conditional_only sel
+    }
+    ensures select_rejected {
+        result ≡ None →
+        spec_selection_rejected page.now snapshot.now request.now conditional_only
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let cond_mask = FLAG_HAS_PREMISE | FLAG_SELECTABLE | FLAG_INCLUDED;
+    if let Some(sel) = find_with_mask(page, snapshot, request, cond_mask) {
+        return Some(sel);
+    }
+    if conditional_only {
+        return None;
+    }
+    let any_mask = FLAG_SELECTABLE | FLAG_INCLUDED;
+    find_with_mask(page, snapshot, request, any_mask)
+}

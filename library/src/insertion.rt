@@ -1,0 +1,29 @@
+use crate::freeze::GreedyStore;
+use crate::offer::decode_offer;
+use crate::membership::eq_key_list;
+use crate::validation::can_admit;
+
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Interface use Admit };
+ghost { from Rattle.cell.specs.Provider use greedy_law, greedy_codec };
+
+pub fn admit_store(l: GreedyStore, contribution: &[u8]) -> (GreedyStore, bool)
+    ensures {
+        Admit greedy_law l.members (greedy_codec.offer contribution.now) result.0.members result.1
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(offer) = decode_offer(contribution) else {
+        return (l, false);
+    };
+    if !eq_key_list(offer.base.as_slice(), l.members.as_slice()) {
+        return (l, false);
+    }
+    if !can_admit(l.members.as_slice(), offer.member.as_slice()) {
+        return (l, false);
+    }
+    let GreedyStore { members } = l;
+    let (next_members, ok) =
+        crate::extend::extend_snapshot(members, offer.base.as_slice(), offer.member);
+    (GreedyStore { members: next_members }, ok)
+}

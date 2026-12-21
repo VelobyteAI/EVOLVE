@@ -1,0 +1,443 @@
+from RattleGenerated.Prelude use Err, ThisTarget
+mod ReplyClaims ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.cell.crate.needs use
+    session-handle_query-returns-in_err-requirement-clause-err_step-goal,
+    session-handle_query-returns-else-store-clause-err_step-goal,
+    session-handle_query-returns-clause-ok_step-goal,
+    session-handle_select-returns-in_err-conditional_only-clause-err_step-goal,
+    session-handle_select-returns-else-store-clause-err_step-goal,
+    session-handle_select-returns-else-last_page-clause-err_step-goal,
+    session-handle_select-returns-else-last_request-clause-err_step-goal,
+    session-handle_select-returns-clause-ok_step-goal,
+    session-handle_bind_exec-returns-in_err-sel_bytes-clause-err_step-goal,
+    session-handle_bind_exec-returns-in_err-env_bytes-clause-err_step-goal,
+    session-handle_bind_exec-returns-in_err-exec_input-clause-err_step-goal,
+    session-handle_bind_exec-returns-else-store-clause-err_step-goal,
+    session-handle_bind_exec-returns-clause-ok_step-goal
+from Rattle.cell.specs.Access use Shown
+from Rattle.cell.specs.FramingBody use encode_frame
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.PickingBody use
+    SelectedCandidate, SelectionRejected, select_from_descriptor_spec
+from Rattle.cell.specs.Provider use
+    enc_archive, greedy_codec, greedy_law, greedy_report_bytes, greedy_view, rendered_page
+from Rattle.cell.specs.Restore use decode_bytes
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.RunningBody use run_selection_spec
+from Rattle.cell.specs.SessionBody use
+    InputSourceOk, OP_BIND_EXEC, OP_QUERY, OP_SELECT, SelSourceOk, SelectKindOk,
+    SessionState, StepErr, StepOk, ValidState, bool_byte,
+    err_bind_exec_env, err_bind_exec_input, err_bind_exec_no_store, err_bind_exec_sel,
+    err_query_no_store, err_query_truncated,
+    err_select_kind, err_select_no_page, err_select_no_store,
+    state_of_fields,
+    step_bind_exec_none, step_bind_exec_some,
+    step_query,
+    step_select_none, step_select_some
+from native.List use drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub session-handle_query-returns-in_err-requirement-clause-err_step {𝓁} :
+    session-handle_query-returns-in_err-requirement-clause-err_step-goal {𝓁}
+session-handle_query-returns-in_err-requirement-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let code_eq : known.in_err-requirement.field-0 ≡ code = grind only heq in
+    let rb_err : known.read_blob-requirement.result ≡ Err code =
+        subst (λ c. known.read_blob-requirement.result ≡ Err c) code_eq known.in_err-requirement.is in
+    let code2 : code ≡ 2 = known.read_blob-requirement.ensures.err_code code rb_err in
+    let rb_err2 : known.read_blob-requirement.result ≡ Err 2 =
+        subst (λ c. known.read_blob-requirement.result ≡ Err c) code2 rb_err in
+    let dec_none : decode_bytes rem ≡ none = known.read_blob-requirement.ensures.decode_err.0 rb_err2 in
+    (known.end-out, subst (StepErr st (OP_QUERY ∷ rem)) (sym code2) (err_query_truncated st rem dec_none))
+
+pub session-handle_query-returns-else-store-clause-err_step {𝓁} :
+    session-handle_query-returns-else-store-clause-err_step-goal {𝓁}
+session-handle_query-returns-else-store-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let dec_some : decode_bytes rem ≡ some (known.in_ok-requirement.field-0, rem') =
+        (known.read_blob-requirement.ensures.decode_ok known.in_ok-requirement.field-0).0 known.in_ok-requirement.is in
+    let st_none : st.store ≡ none =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-None.is in
+    let code5 : 5 ≡ code = grind only heq in
+    (known.end-out, subst (StepErr st (OP_QUERY ∷ rem)) code5
+        (err_query_no_store st rem known.in_ok-requirement.field-0 rem' dec_some st_none))
+
+pub session-handle_query-returns-clause-ok_step {𝓁} :
+    session-handle_query-returns-clause-ok_step-goal {𝓁}
+session-handle_query-returns-clause-ok_step known _ =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+        known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let req = known.in_ok-requirement.field-0 in
+    let current = known.in-Some.field-0.members in
+    let page_bytes = known.query-page.result.0.bytes in
+    let complete = known.query-page.result.1 in
+    let frame = encode_frame OP_QUERY (bool_byte complete) page_bytes in
+    let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+        known.emit_frame.ensures.value
+        ∙ ap (λ b. known.args.out.old ++ encode_frame 4 b known.descriptor-desc.result.now) known.bool_byte.ensures.value
+        ∙ ap (λ p. known.args.out.old ++ encode_frame 4 (bool_byte complete) p) known.descriptor-desc.ensures.value in
+    let dec_some : decode_bytes rem ≡ some (req, rem') =
+        (known.read_blob-requirement.ensures.decode_ok req).0 known.in_ok-requirement.is in
+    let hstore : st_old.store ≡ some current =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-Some.is in
+    let req_eq : known.as_slice.result.now ≡ req = known.as_slice.ensures.value in
+    let hshown : Shown greedy_law greedy_codec greedy_view current req (greedy_codec.query req)
+        (greedy_report_bytes page_bytes) page_bytes complete =
+        subst (λ r. Shown greedy_law greedy_codec greedy_view current r (greedy_codec.query r)
+            (greedy_report_bytes page_bytes) page_bytes complete)
+            req_eq known.query-page.ensures.value.0 in
+    let hrendered : page_bytes ≡ rendered_page current req =
+        subst (λ r. page_bytes ≡ rendered_page current r)
+            req_eq known.query-page.ensures.value.1 in
+    let step0 = step_query st_old rem req rem' page_bytes current complete dec_some hstore hshown hrendered in
+    let page_eq : page_bytes ≡ known.copy_bytes.result =
+        sym known.descriptor-desc.ensures.value ∙ sym known.copy_bytes.ensures.value in
+    let st_expected : SessionState = record {
+        store = some current;
+        last_archive = st_old.last_archive;
+        last_page = some page_bytes;
+        last_request = some req;
+        last_selection = st_old.last_selection;
+    } in
+    let st_eq : st_expected ≡ st_new =
+        (λ i. record {
+            store = sym hstore i;
+            last_archive = known.args.sess.old.last_archive;
+            last_page = some (page_eq i);
+            last_request = some req;
+            last_selection = known.args.sess.old.last_selection;
+          })
+        ∙ ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
+            (sym known.end-sess) in
+    let step = subst (λ st. StepOk st_old (OP_QUERY ∷ rem) st rem' frame) st_eq step0 in
+    let valid_new : ValidState st_new =
+        subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
+            (hstore ∙ ap (λ z. z.store) st_eq)
+            known.requires.valid_state in
+    (frame, out_eq, step, valid_new)
+
+pub session-handle_select-returns-in_err-conditional_only-clause-err_step {𝓁} :
+    session-handle_select-returns-in_err-conditional_only-clause-err_step-goal {𝓁}
+session-handle_select-returns-in_err-conditional_only-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let code_eq : known.in_err-conditional_only.field-0 ≡ code = grind only heq in
+    let err_r : known.read_select_kind-conditional_only.result ≡ Err code =
+        subst (λ c. known.read_select_kind-conditional_only.result ≡ Err c) code_eq known.in_err-conditional_only.is in
+    let err_k = known.read_select_kind-conditional_only.ensures.err_kind code err_r in
+    (known.end-out, err_select_kind st rem code err_k)
+
+pub session-handle_select-returns-else-store-clause-err_step {𝓁} :
+    session-handle_select-returns-else-store-clause-err_step-goal {𝓁}
+session-handle_select-returns-else-store-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let cond_only = known.in_ok-conditional_only.field-0 in
+    let ok_k : SelectKindOk rem cond_only rem' =
+        known.read_select_kind-conditional_only.ensures.ok_kind cond_only known.in_ok-conditional_only.is in
+    let st_none : st.store ≡ none =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-None.is in
+    let code5 : 5 ≡ code = grind only heq in
+    (known.end-out, subst (StepErr st (OP_SELECT ∷ rem)) code5
+        (err_select_no_store st rem rem' cond_only ok_k st_none))
+
+pub session-handle_select-returns-else-last_page-clause-err_step {𝓁} :
+    session-handle_select-returns-else-last_page-clause-err_step-goal {𝓁}
+session-handle_select-returns-else-last_page-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let cond_only = known.in_ok-conditional_only.field-0 in
+    let current = known.in-Some.field-0.members in
+    let ok_k : SelectKindOk rem cond_only rem' =
+        known.read_select_kind-conditional_only.ensures.ok_kind cond_only known.in_ok-conditional_only.is in
+    let hstore : st.store ≡ some current =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-Some.is in
+    let code7 : 7 ≡ code = grind only heq in
+    (known.end-out, subst (StepErr st (OP_SELECT ∷ rem)) code7
+        (err_select_no_page st rem rem' current cond_only ok_k hstore (inl known.in-None-last_page.is)))
+
+pub session-handle_select-returns-else-last_request-clause-err_step {𝓁} :
+    session-handle_select-returns-else-last_request-clause-err_step-goal {𝓁}
+session-handle_select-returns-else-last_request-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let cond_only = known.in_ok-conditional_only.field-0 in
+    let current = known.in-Some.field-0.members in
+    let ok_k : SelectKindOk rem cond_only rem' =
+        known.read_select_kind-conditional_only.ensures.ok_kind cond_only known.in_ok-conditional_only.is in
+    let hstore : st.store ≡ some current =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-Some.is in
+    let code7 : 7 ≡ code = grind only heq in
+    (known.end-out, subst (StepErr st (OP_SELECT ∷ rem)) code7
+        (err_select_no_page st rem rem' current cond_only ok_k hstore (inr known.in-None-last_request.is)))
+
+pub session-handle_select-returns-clause-ok_step {𝓁} :
+    session-handle_select-returns-clause-ok_step-goal {𝓁}
+session-handle_select-returns-clause-ok_step known _ =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+        known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let cond_only = known.in_ok-conditional_only.field-0 in
+    let current = known.in-Some.field-0.members in
+    let page_bytes = known.in-Some-last_page.field-0 in
+    let req_bytes = known.in-Some-last_request.field-0 in
+    let ok_k : SelectKindOk rem cond_only rem' =
+        known.read_select_kind-conditional_only.ensures.ok_kind cond_only known.in_ok-conditional_only.is in
+    let hstore : st_old.store ≡ some current =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-Some.is in
+    let hpage : st_old.last_page ≡ some page_bytes = known.in-Some-last_page.is in
+    let hreq : st_old.last_request ≡ some req_bytes = known.in-Some-last_request.is in
+    let pg_eq : known.as_slice.result.now ≡ page_bytes = known.as_slice.ensures.value in
+    let fr_eq : known.as_slice-2.result.now ≡ enc_archive current =
+        known.as_slice-2.ensures.value ∙ known.freeze-frozen.ensures.value in
+    let rq_eq : known.as_slice-3.result.now ≡ req_bytes = known.as_slice-3.ensures.value in
+    elim known.match-sel_opt.branch [
+      | inl way ↦
+          let sel = way.in-Some-sel_opt.field-0 in
+          let frame = encode_frame OP_SELECT 1 sel in
+          let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+              way.emit_frame.ensures.value
+              ∙ ap (λ s. known.args.out.old ++ encode_frame 5 1 s) way.as_slice-in-Some.ensures.value in
+          let spec_some0 = (known.select_from_descriptor-sel_opt.ensures.select_some sel).0 way.in-Some-sel_opt.is in
+          let spec_some : select_from_descriptor_spec page_bytes (enc_archive current) req_bytes cond_only ≡ some sel =
+              (λ i. select_from_descriptor_spec (sym pg_eq i) (sym fr_eq i) (sym rq_eq i) cond_only) ∙ spec_some0 in
+          let cand0 = known.select_from_descriptor-sel_opt.ensures.select_rule sel way.in-Some-sel_opt.is in
+          let cand : SelectedCandidate page_bytes (enc_archive current) req_bytes cond_only sel =
+              subst (λ p. SelectedCandidate p (enc_archive current) req_bytes cond_only sel) pg_eq
+                  (subst (λ f. SelectedCandidate known.as_slice.result.now f req_bytes cond_only sel) fr_eq
+                      (subst (λ r. SelectedCandidate known.as_slice.result.now known.as_slice-2.result.now r cond_only sel) rq_eq cand0)) in
+          let step0 = step_select_some st_old rem rem' page_bytes req_bytes sel current cond_only
+              ok_k hstore hpage hreq spec_some cand in
+          let st_expected : SessionState = record {
+              store = some current;
+              last_archive = st_old.last_archive;
+              last_page = some page_bytes;
+              last_request = some req_bytes;
+              last_selection = some sel;
+          } in
+          let st_eq : st_expected ≡ st_new =
+              (λ i. record {
+                  store = sym hstore i;
+                  last_archive = known.args.sess.old.last_archive;
+                  last_page = sym hpage i;
+                  last_request = sym hreq i;
+                  last_selection = sym way.sess-last_selection-is i;
+                })
+              ∙ ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
+                  (sym known.end-sess) in
+          let step = subst (λ st. StepOk st_old (OP_SELECT ∷ rem) st rem' frame) st_eq step0 in
+          let valid_new : ValidState st_new =
+              subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
+                  (hstore ∙ ap (λ z. z.store) st_eq)
+                  known.requires.valid_state in
+          (frame, out_eq, step, valid_new)
+      | inr way ↦
+          let frame = encode_frame OP_SELECT 0 [] in
+          let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+              way.emit_frame-in-None.ensures.value in
+          let spec_none0 = known.select_from_descriptor-sel_opt.ensures.select_none.0 way.in-None-sel_opt.is in
+          let spec_none : select_from_descriptor_spec page_bytes (enc_archive current) req_bytes cond_only ≡ none =
+              (λ i. select_from_descriptor_spec (sym pg_eq i) (sym fr_eq i) (sym rq_eq i) cond_only) ∙ spec_none0 in
+          let rej0 = known.select_from_descriptor-sel_opt.ensures.select_rejected way.in-None-sel_opt.is in
+          let rej : SelectionRejected page_bytes (enc_archive current) req_bytes cond_only =
+              subst (λ p. SelectionRejected p (enc_archive current) req_bytes cond_only) pg_eq
+                  (subst (λ f. SelectionRejected known.as_slice.result.now f req_bytes cond_only) fr_eq
+                      (subst (λ r. SelectionRejected known.as_slice.result.now known.as_slice-2.result.now r cond_only) rq_eq rej0)) in
+          let step0 = step_select_none st_old rem rem' page_bytes req_bytes current cond_only
+              ok_k hstore hpage hreq spec_none rej in
+          let st_expected : SessionState = record {
+              store = some current;
+              last_archive = st_old.last_archive;
+              last_page = some page_bytes;
+              last_request = some req_bytes;
+              last_selection = none;
+          } in
+          let st_eq : st_expected ≡ st_new =
+              (λ i. record {
+                  store = sym hstore i;
+                  last_archive = known.args.sess.old.last_archive;
+                  last_page = sym hpage i;
+                  last_request = sym hreq i;
+                  last_selection = sym way.sess-last_selection-is i;
+                })
+              ∙ ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
+                  (sym known.end-sess) in
+          let step = subst (λ st. StepOk st_old (OP_SELECT ∷ rem) st rem' frame) st_eq step0 in
+          let valid_new : ValidState st_new =
+              subst (λ s. elim s [ | none ↦ Unit | some l ↦ Valid greedy_law l ])
+                  (hstore ∙ ap (λ z. z.store) st_eq)
+                  known.requires.valid_state in
+          (frame, out_eq, step, valid_new)
+    ]
+
+pub session-handle_bind_exec-returns-in_err-sel_bytes-clause-err_step {𝓁} :
+    session-handle_bind_exec-returns-in_err-sel_bytes-clause-err_step-goal {𝓁}
+session-handle_bind_exec-returns-in_err-sel_bytes-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let code_eq : known.in_err-sel_bytes.field-0 ≡ code = grind only heq in
+    let err_r : known.read_sel_source-sel_bytes.result ≡ Err code =
+        subst (λ c. known.read_sel_source-sel_bytes.result ≡ Err c) code_eq known.in_err-sel_bytes.is in
+    let err_s = known.read_sel_source-sel_bytes.ensures.err_src code err_r in
+    (known.end-out, err_bind_exec_sel st rem code err_s)
+
+pub session-handle_bind_exec-returns-in_err-env_bytes-clause-err_step {𝓁} :
+    session-handle_bind_exec-returns-in_err-env_bytes-clause-err_step-goal {𝓁}
+session-handle_bind_exec-returns-in_err-env_bytes-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_sel_source.new known.args.input.now in
+    let sel_bytes = known.in_ok-sel_bytes.field-0 in
+    let ok_sel : SelSourceOk st rem sel_bytes r1 =
+        known.read_sel_source-sel_bytes.ensures.ok_src sel_bytes known.in_ok-sel_bytes.is in
+    let code_eq : known.in_err-env_bytes.field-0 ≡ code = grind only heq in
+    let err_r : known.read_blob-env_bytes.result ≡ Err code =
+        subst (λ c. known.read_blob-env_bytes.result ≡ Err c) code_eq known.in_err-env_bytes.is in
+    let code2 : code ≡ 2 = known.read_blob-env_bytes.ensures.err_code code err_r in
+    let err_r2 : known.read_blob-env_bytes.result ≡ Err 2 =
+        subst (λ c. known.read_blob-env_bytes.result ≡ Err c) code2 err_r in
+    let dec_none : decode_bytes r1 ≡ none = known.read_blob-env_bytes.ensures.decode_err.0 err_r2 in
+    (known.end-out, subst (StepErr st (OP_BIND_EXEC ∷ rem)) (sym code2)
+        (err_bind_exec_env st rem sel_bytes r1 ok_sel dec_none))
+
+pub session-handle_bind_exec-returns-in_err-exec_input-clause-err_step {𝓁} :
+    session-handle_bind_exec-returns-in_err-exec_input-clause-err_step-goal {𝓁}
+session-handle_bind_exec-returns-in_err-exec_input-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_sel_source.new known.args.input.now in
+    let r2 = drop known.borrow-read_blob.new known.args.input.now in
+    let sel_bytes = known.in_ok-sel_bytes.field-0 in
+    let env_bytes = known.in_ok-env_bytes.field-0 in
+    let ok_sel : SelSourceOk st rem sel_bytes r1 =
+        known.read_sel_source-sel_bytes.ensures.ok_src sel_bytes known.in_ok-sel_bytes.is in
+    let dec_env : decode_bytes r1 ≡ some (env_bytes, r2) =
+        (known.read_blob-env_bytes.ensures.decode_ok env_bytes).0 known.in_ok-env_bytes.is in
+    let code_eq : known.in_err-exec_input.field-0 ≡ code = grind only heq in
+    let err_r : known.read_input_source-exec_input.result ≡ Err code =
+        subst (λ c. known.read_input_source-exec_input.result ≡ Err c) code_eq known.in_err-exec_input.is in
+    let err_inp = known.read_input_source-exec_input.ensures.err_src code err_r in
+    (known.end-out, err_bind_exec_input st rem sel_bytes r1 env_bytes r2 code ok_sel dec_env err_inp)
+
+pub session-handle_bind_exec-returns-else-store-clause-err_step {𝓁} :
+    session-handle_bind_exec-returns-else-store-clause-err_step-goal {𝓁}
+session-handle_bind_exec-returns-else-store-clause-err_step known code heq =
+    let st = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_sel_source.new known.args.input.now in
+    let r2 = drop known.borrow-read_blob.new known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let sel_bytes = known.in_ok-sel_bytes.field-0 in
+    let env_bytes = known.in_ok-env_bytes.field-0 in
+    let exec_input = known.in_ok-exec_input.field-0 in
+    let ok_sel : SelSourceOk st rem sel_bytes r1 =
+        known.read_sel_source-sel_bytes.ensures.ok_src sel_bytes known.in_ok-sel_bytes.is in
+    let dec_env : decode_bytes r1 ≡ some (env_bytes, r2) =
+        (known.read_blob-env_bytes.ensures.decode_ok env_bytes).0 known.in_ok-env_bytes.is in
+    let ok_inp : InputSourceOk st r2 exec_input rem' =
+        known.read_input_source-exec_input.ensures.ok_src exec_input known.in_ok-exec_input.is in
+    let st_none : st.store ≡ none =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-None.is in
+    let code5 : 5 ≡ code = grind only heq in
+    (known.end-out, subst (StepErr st (OP_BIND_EXEC ∷ rem)) code5
+        (err_bind_exec_no_store st rem sel_bytes r1 env_bytes r2 exec_input rem' ok_sel dec_env ok_inp st_none))
+
+pub session-handle_bind_exec-returns-clause-ok_step {𝓁} :
+    session-handle_bind_exec-returns-clause-ok_step-goal {𝓁}
+session-handle_bind_exec-returns-clause-ok_step known _ =
+    let st_old = state_of_fields known.args.sess.old.store known.args.sess.old.last_archive
+        known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection in
+    let st_new = state_of_fields known.args.sess.new.store known.args.sess.new.last_archive
+        known.args.sess.new.last_page known.args.sess.new.last_request known.args.sess.new.last_selection in
+    let rem = drop known.args.pos.old known.args.input.now in
+    let r1 = drop known.borrow-read_sel_source.new known.args.input.now in
+    let r2 = drop known.borrow-read_blob.new known.args.input.now in
+    let rem' = drop known.args.pos.new known.args.input.now in
+    let sel_bytes = known.in_ok-sel_bytes.field-0 in
+    let env_bytes = known.in_ok-env_bytes.field-0 in
+    let exec_input = known.in_ok-exec_input.field-0 in
+    let current = known.in-Some.field-0.members in
+    let ok_sel : SelSourceOk st_old rem sel_bytes r1 =
+        known.read_sel_source-sel_bytes.ensures.ok_src sel_bytes known.in_ok-sel_bytes.is in
+    let dec_env : decode_bytes r1 ≡ some (env_bytes, r2) =
+        (known.read_blob-env_bytes.ensures.decode_ok env_bytes).0 known.in_ok-env_bytes.is in
+    let ok_inp : InputSourceOk st_old r2 exec_input rem' =
+        known.read_input_source-exec_input.ensures.ok_src exec_input known.in_ok-exec_input.is in
+    let hstore : st_old.store ≡ some current =
+        ap (λ s. (state_of_fields s known.args.sess.old.last_archive
+            known.args.sess.old.last_page known.args.sess.old.last_request known.args.sess.old.last_selection).store)
+            known.in-Some.is in
+    let run_eq : known.run_selection.result ≡ run_selection_spec current sel_bytes env_bytes exec_input =
+        known.run_selection.ensures.value
+        ∙ (λ i. run_selection_spec current (known.as_slice.ensures.value i)
+            (known.as_slice-2.ensures.value i) (known.as_slice-3.ensures.value i)) in
+    let st_eq : st_old ≡ st_new =
+        ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
+            (sym known.end-sess) in
+    let valid_new : ValidState st_new = subst ValidState st_eq known.requires.valid_state in
+    elim known.match-run_selection.branch [
+      | inl way ↦
+          let code = way.in-Some-run_selection.field-0 in
+          let frame = encode_frame OP_BIND_EXEC 1 code in
+          let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+              way.emit_frame.ensures.value
+              ∙ ap (λ c. known.args.out.old ++ encode_frame 6 1 c) way.as_slice-in-Some.ensures.value in
+          let spec_some : run_selection_spec current sel_bytes env_bytes exec_input ≡ some code =
+              sym run_eq ∙ way.in-Some-run_selection.is in
+          let step0 = step_bind_exec_some st_old rem sel_bytes r1 env_bytes r2 exec_input rem' code current
+              ok_sel dec_env ok_inp hstore spec_some in
+          let step = subst (λ st. StepOk st_old (OP_BIND_EXEC ∷ rem) st rem' frame) st_eq step0 in
+          (frame, out_eq, step, valid_new)
+      | inr way ↦
+          let frame = encode_frame OP_BIND_EXEC 0 [] in
+          let out_eq : known.args.out.new ≡ known.args.out.old ++ frame =
+              way.emit_frame-in-None.ensures.value in
+          let spec_none : run_selection_spec current sel_bytes env_bytes exec_input ≡ none =
+              sym run_eq ∙ way.in-None-run_selection.is in
+          let step0 = step_bind_exec_none st_old rem sel_bytes r1 env_bytes r2 exec_input rem' current
+              ok_sel dec_env ok_inp hstore spec_none in
+          let step = subst (λ st. StepOk st_old (OP_BIND_EXEC ∷ rem) st rem' frame) st_eq step0 in
+          (frame, out_eq, step, valid_new)
+    ]

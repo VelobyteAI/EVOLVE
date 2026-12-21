@@ -1,0 +1,362 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Unsigned ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cell.specs.Model use Key
+from Rattle.cell.specs.Unsigned use decode_varint, decode_varint_aux, decode_varint_exact
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.cell.crate.needs use
+    unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_some-goal,
+    unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_some-goal,
+    unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_some-goal,
+    unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_some-goal,
+    unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_some-goal,
+    unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_some-goal,
+    unsigned-decode_varint_aux-returns-clause-aux_none-goal,
+    unsigned-decode_varint_aux-returns-clause-aux_some-goal,
+    unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_none-goal,
+    unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_some-goal,
+    unsigned-decode_varint_exact-returns-clause-exact_none-goal,
+    unsigned-decode_varint_exact-returns-clause-exact_some-goal
+from native.List use drop, drop-length, get_elem?, length, length-drop
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+aux-zero-ok : (b : ℕ) (rest : Key) → b ≡ 1 → decode_varint_aux 0 (b ∷ rest) ≡ some (1, rest)
+aux-zero-ok _ _ eq = grind only eq
+
+aux-zero-bad : (b : ℕ) (rest : Key) → (b ≡ 1 → ⊥) → decode_varint_aux 0 (b ∷ rest) ≡ none
+aux-zero-bad _ _ ne = grind only ne
+
+aux-small-ok : (rem b : ℕ) (rest : Key) → 1 ≤ rem → b < 128 →
+    ((rem ≡ 9) ⊎ ((rem ≢ 9) × (b ≢ 0))) →
+    decode_varint_aux rem (b ∷ rest) ≡ some (b, rest)
+aux-small-ok zero _ _ h _ _ = absurd (omega only h)
+aux-small-ok (suc r) _ _ _ lt (inl eq9) =
+    let r8 : r ≡ 8 = omega only eq9 in
+    grind only (lt, r8)
+aux-small-ok (suc r) _ _ _ lt (inr (ne9 , neb0)) =
+    let rne8 : r ≢ 8 = λ h. ne9 (omega only h) in
+    grind only (lt, rne8, neb0)
+
+aux-small-zero : (rem b : ℕ) (rest : Key) → 1 ≤ rem → rem ≢ 9 → b ≡ 0 →
+    decode_varint_aux rem (b ∷ rest) ≡ none
+aux-small-zero zero _ _ h _ _ = absurd (omega only h)
+aux-small-zero (suc r) _ _ _ ne9 b0 =
+    let rne8 : r ≢ 8 = λ h. ne9 (omega only h) in
+    grind only (rne8, b0)
+
+aux-cont-none : (rem b : ℕ) (rest : Key) → 1 ≤ rem → 128 ≤ b → b < 256 →
+    decode_varint_aux (rem - 1) rest ≡ none →
+    decode_varint_aux rem (b ∷ rest) ≡ none
+aux-cont-none zero _ _ h _ _ _ = absurd (omega only h)
+aux-cont-none (suc r) _ rest _ ge128 lt256 h =
+    let sub1 : suc r - 1 ≡ r = omega in
+    let h' : decode_varint_aux r rest ≡ none = subst (λ k. decode_varint_aux k rest ≡ none) sub1 h in
+    grind only (ge128, lt256, h')
+
+aux-cont-some : (rem b : ℕ) (rest : Key) (v : ℕ) (tail : Key) → 1 ≤ rem → 128 ≤ b → b < 256 →
+    decode_varint_aux (rem - 1) rest ≡ some (v, tail) →
+    decode_varint_aux rem (b ∷ rest) ≡ some ((b - 128) + 128 * v, tail)
+aux-cont-some zero _ _ _ _ h _ _ _ = absurd (omega only h)
+aux-cont-some (suc r) _ rest v tail _ ge128 lt256 h =
+    let sub1 : suc r - 1 ≡ r = omega in
+    let h' : decode_varint_aux r rest ≡ some (v, tail) =
+        subst (λ k. decode_varint_aux k rest ≡ some (v, tail)) sub1 h in
+    grind only (ge128, lt256, h')
+
+iff-none-of-some {ℓ} : {A : Type ℓ} {x : ℕ} {y : A} {lhs : Option ℕ} {rhs : Option A} →
+    lhs ≡ some x → rhs ≡ some y →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-some eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym eq1 ∙ bad))),
+     (λ bad. absurd (some-ne-none _ (sym eq2 ∙ bad))))
+
+iff-some-of-some : {x : ℕ} {rest : Key} {lhs : Option ℕ} {rhs : Option (ℕ × Key)} →
+    lhs ≡ some x → rhs ≡ some (x, rest) →
+    (n : ℕ) → (lhs ≡ some n → rhs ≡ some (n, rest)) × (rhs ≡ some (n, rest) → lhs ≡ some n)
+iff-some-of-some {x} {rest} eq1 eq2 n =
+    ((λ h. subst (λ k. _ ≡ some (k, rest)) (some_inj.0 (sym eq1 ∙ h)) eq2),
+     (λ h. subst (λ k. _ ≡ some k) (ap (λ p. p.0) (some_inj.0 (sym eq2 ∙ h))) eq1))
+
+iff-none-of-none {ℓ} : {A : Type ℓ} {lhs : Option ℕ} {rhs : Option A} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+iff-some-of-none : {rest : Key} {lhs : Option ℕ} {rhs : Option (ℕ × Key)} →
+    lhs ≡ none → rhs ≡ none →
+    (n : ℕ) → (lhs ≡ some n → rhs ≡ some (n, rest)) × (rhs ≡ some (n, rest) → lhs ≡ some n)
+iff-some-of-none {rest} eq1 eq2 n =
+    ((λ bad. absurd (some-ne-none n (sym bad ∙ eq1))),
+     (λ bad. absurd (some-ne-none (n, rest) (sym bad ∙ eq2))))
+
+drop-byte : (xs : Key) (pos b elem : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem →
+    drop pos xs ≡ b ∷ drop (pos + 1) xs
+drop-byte xs pos _ _ at beq =
+    drop_next xs pos at ∙ ap (λ v. v ∷ drop (pos + 1) xs) (sym beq)
+
+aux-nil-eq : (xs : Key) (pos rem : ℕ) →
+    pos ≤ length xs → length xs ≤ pos →
+    decode_varint_aux rem (drop pos xs) ≡ none
+aux-nil-eq xs pos rem le ge =
+    let eq-pos : pos ≡ length xs = omega only (le, ge) in
+    ap (decode_varint_aux rem) (ap (λ k. drop k xs) eq-pos ∙ drop-length xs)
+
+aux-zero-ok-eq : (xs : Key) (pos pos' rem b elem : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem → rem ≡ 0 → b ≡ 1 → pos' ≡ pos + 1 →
+    decode_varint_aux rem (drop pos xs) ≡ some (1, drop pos' xs)
+aux-zero-ok-eq xs pos pos' rem b elem at beq r0 b1 endp =
+    let eq-rem = ap (λ r. decode_varint_aux r (drop pos xs)) r0
+          ∙ ap (decode_varint_aux 0) (drop-byte xs pos b elem at beq)
+          ∙ aux-zero-ok b (drop (pos + 1) xs) b1 in
+    subst (λ p. decode_varint_aux rem (drop pos xs) ≡ some (1, drop p xs)) (sym endp) eq-rem
+
+aux-zero-bad-eq : (xs : Key) (pos rem b elem : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem → rem ≡ 0 → (b ≡ 1 → ⊥) →
+    decode_varint_aux rem (drop pos xs) ≡ none
+aux-zero-bad-eq xs pos rem b elem at beq r0 bne1 =
+    ap (λ r. decode_varint_aux r (drop pos xs)) r0
+    ∙ ap (decode_varint_aux 0) (drop-byte xs pos b elem at beq)
+    ∙ aux-zero-bad b (drop (pos + 1) xs) bne1
+
+aux-small-ok-eq : (xs : Key) (pos pos' rem b elem : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem → ¬ (rem ≡ 0) → b < 128 →
+    ((rem ≡ 9) ⊎ ((rem ≢ 9) × (b ≢ 0))) → pos' ≡ pos + 1 →
+    decode_varint_aux rem (drop pos xs) ≡ some (b, drop pos' xs)
+aux-small-ok-eq xs pos pos' rem b elem at beq rne0 blt branch endp =
+    let eq-rem = ap (decode_varint_aux rem) (drop-byte xs pos b elem at beq)
+          ∙ aux-small-ok rem b (drop (pos + 1) xs) (omega only rne0) blt branch in
+    subst (λ p. decode_varint_aux rem (drop pos xs) ≡ some (b, drop p xs)) (sym endp) eq-rem
+
+aux-small-zero-eq : (xs : Key) (pos rem b elem : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem → ¬ (rem ≡ 0) → rem ≢ 9 → b ≡ 0 →
+    decode_varint_aux rem (drop pos xs) ≡ none
+aux-small-zero-eq xs pos rem b elem at beq rne0 rne9 b0 =
+    ap (decode_varint_aux rem) (drop-byte xs pos b elem at beq)
+    ∙ aux-small-zero rem b (drop (pos + 1) xs) (omega only rne0) rne9 b0
+
+aux-cont-none-eq : (xs : Key) (pos rem b elem : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem → elem < 256 →
+    ¬ (rem ≡ 0) → 128 ≤ b →
+    decode_varint_aux (rem - 1) (drop (pos + 1) xs) ≡ none →
+    decode_varint_aux rem (drop pos xs) ≡ none
+aux-cont-none-eq xs pos rem b elem at beq elt rne0 bge tnone =
+    ap (decode_varint_aux rem) (drop-byte xs pos b elem at beq)
+    ∙ aux-cont-none rem b (drop (pos + 1) xs) (omega only rne0) bge (omega only (beq, elt)) tnone
+
+aux-cont-some-eq : (xs : Key) (pos pos' rem b elem v : ℕ) →
+    get_elem? xs pos ≡ some elem → b ≡ elem → elem < 256 →
+    ¬ (rem ≡ 0) → 128 ≤ b →
+    decode_varint_aux (rem - 1) (drop (pos + 1) xs) ≡ some (v, drop pos' xs) →
+    decode_varint_aux rem (drop pos xs) ≡ some ((b - 128) + 128 * v, drop pos' xs)
+aux-cont-some-eq xs pos pos' rem b elem v at beq elt rne0 bge tsome =
+    ap (decode_varint_aux rem) (drop-byte xs pos b elem at beq)
+    ∙ aux-cont-some rem b (drop (pos + 1) xs) v (drop pos' xs)
+        (omega only rne0) bge (omega only (beq, elt)) tsome
+
+nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+iff-exact-some-of-none : {lhs rhs : Option ℕ} → lhs ≡ none → rhs ≡ none →
+    (n : ℕ) → (lhs ≡ some n → rhs ≡ some n) × (rhs ≡ some n → lhs ≡ some n)
+iff-exact-some-of-none eq1 eq2 n =
+    ((λ bad. absurd (some-ne-none n (sym bad ∙ eq1))),
+     (λ bad. absurd (some-ne-none n (sym bad ∙ eq2))))
+
+iff-exact-some-of-some : {x : ℕ} {lhs rhs : Option ℕ} → lhs ≡ some x → rhs ≡ some x →
+    (n : ℕ) → (lhs ≡ some n → rhs ≡ some n) × (rhs ≡ some n → lhs ≡ some n)
+iff-exact-some-of-some {lhs = lhs} {rhs = rhs} eq1 eq2 n =
+    ((λ h. subst (λ k. rhs ≡ some k) (some_inj.0 (sym eq1 ∙ h)) eq2),
+     (λ h. subst (λ k. lhs ≡ some k) (some_inj.0 (sym eq2 ∙ h)) eq1))
+
+exact-cons-eq : (xs : Key) (pos len v : ℕ) →
+    pos ≤ length xs → ¬ (pos ≡ len) → len ≡ length xs →
+    decode_varint xs ≡ some (v, drop pos xs) →
+    decode_varint_exact xs ≡ none
+exact-cons-eq xs pos len v le ne len-eq dec-eq =
+    let len-pos : 0 < length (drop pos xs) = omega only (length-drop pos xs, le, ne, len-eq) in
+    let parts = nonempty-of-pos-len (drop pos xs) len-pos in
+    let eq-cons : decode_varint xs ≡ some (v, parts.0 ∷ parts.1) =
+        subst (λ r. decode_varint xs ≡ some (v, r)) parts.2 dec-eq in
+    grind only eq-cons
+
+exact-nil-eq : (xs : Key) (pos len v : ℕ) →
+    pos ≡ len → len ≡ length xs →
+    decode_varint xs ≡ some (v, drop pos xs) →
+    decode_varint_exact xs ≡ some v
+exact-nil-eq xs pos len v peq len-eq dec-eq =
+    let eq-nil : drop pos xs ≡ [] = ap (λ k. drop k xs) (peq ∙ len-eq) ∙ drop-length xs in
+    let eq-fin : decode_varint xs ≡ some (v, []) =
+        subst (λ r. decode_varint xs ≡ some (v, r)) eq-nil dec-eq in
+    grind only eq-fin
+
+pub unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_none known =
+    iff-none-of-none refl
+        (aux-nil-eq known.args.input.now known.args.pos.old known.args.rem
+            known.requires.valid_cursor (omega only (known.if-pos-len.is, known.len.ensures.value)))
+
+pub unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-pos-len-clause-aux_some known =
+    iff-some-of-none refl
+        (aux-nil-eq known.args.input.now known.args.pos.old known.args.rem
+            known.requires.valid_cursor (omega only (known.if-pos-len.is, known.len.ensures.value)))
+
+pub unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_none known =
+    iff-none-of-some refl
+        (aux-zero-ok-eq known.args.input.now known.args.pos.old known.args.pos.new known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-byte-eq1.is known.end-pos)
+
+pub unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-byte-eq1-clause-aux_some known =
+    iff-some-of-some refl
+        (aux-zero-ok-eq known.args.input.now known.args.pos.old known.args.pos.new known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-byte-eq1.is known.end-pos)
+
+pub unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_none known =
+    iff-none-of-none refl
+        (aux-zero-bad-eq known.args.input.now known.args.pos.old known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-byte-eq1.is)
+
+pub unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-rem-eq0-clause-aux_some known =
+    iff-some-of-none refl
+        (aux-zero-bad-eq known.args.input.now known.args.pos.old known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-byte-eq1.is)
+
+pub unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_none known =
+    let branch : (known.args.rem ≡ 9) ⊎ ((known.args.rem ≢ 9) × (known.byte.result ≢ 0)) =
+        elim known.after-if-rem-eq9-then-byte-lt128.branch [
+          | inl way ↦ inl way.if-rem-eq9.is
+          | inr way ↦ inr (way.if-rem-eq9.is , way.if-byte-ne0.is)
+        ] in
+    iff-none-of-some refl
+        (aux-small-ok-eq known.args.input.now known.args.pos.old known.args.pos.new known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-byte-lt128.is branch known.end-pos)
+
+pub unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-byte-ne0-clause-aux_some known =
+    let branch : (known.args.rem ≡ 9) ⊎ ((known.args.rem ≢ 9) × (known.byte.result ≢ 0)) =
+        elim known.after-if-rem-eq9-then-byte-lt128.branch [
+          | inl way ↦ inl way.if-rem-eq9.is
+          | inr way ↦ inr (way.if-rem-eq9.is , way.if-byte-ne0.is)
+        ] in
+    iff-some-of-some refl
+        (aux-small-ok-eq known.args.input.now known.args.pos.old known.args.pos.new known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-byte-lt128.is branch known.end-pos)
+
+pub unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_none known =
+    iff-none-of-none refl
+        (aux-small-zero-eq known.args.input.now known.args.pos.old known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-rem-eq9.is known.if-byte-ne0.is)
+
+pub unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-then-byte-lt128-clause-aux_some known =
+    iff-some-of-none refl
+        (aux-small-zero-eq known.args.input.now known.args.pos.old known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.if-rem-eq0.is known.if-rem-eq9.is known.if-byte-ne0.is)
+
+pub unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_none known =
+    iff-none-of-none refl
+        (aux-cont-none-eq known.args.input.now known.args.pos.old known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.ranges-input.value known.if-rem-eq0.is known.if-byte-lt128.is
+            (known.decode_varint_aux-tail.ensures.aux_none.0 known.in_err-tail.is))
+
+pub unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-in_err-tail-clause-aux_some known =
+    iff-some-of-none refl
+        (aux-cont-none-eq known.args.input.now known.args.pos.old known.args.rem
+            known.byte.result known.element-input.value known.element-input.is known.byte.is
+            known.ranges-input.value known.if-rem-eq0.is known.if-byte-lt128.is
+            (known.decode_varint_aux-tail.ensures.aux_none.0 known.in_err-tail.is))
+
+pub unsigned-decode_varint_aux-returns-clause-aux_none {𝓁} :
+    unsigned-decode_varint_aux-returns-clause-aux_none-goal {𝓁}
+unsigned-decode_varint_aux-returns-clause-aux_none known =
+    iff-none-of-some refl
+        (aux-cont-some-eq known.args.input.now known.args.pos.old known.args.pos.new known.args.rem
+            known.byte.result known.element-input.value known.in_ok-tail.field-0
+            known.element-input.is known.byte.is known.ranges-input.value known.if-rem-eq0.is
+            known.if-byte-lt128.is
+            ((known.decode_varint_aux-tail.ensures.aux_some known.in_ok-tail.field-0).0 known.in_ok-tail.is))
+
+pub unsigned-decode_varint_aux-returns-clause-aux_some {𝓁} :
+    unsigned-decode_varint_aux-returns-clause-aux_some-goal {𝓁}
+unsigned-decode_varint_aux-returns-clause-aux_some known =
+    iff-some-of-some refl
+        (aux-cont-some-eq known.args.input.now known.args.pos.old known.args.pos.new known.args.rem
+            known.byte.result known.element-input.value known.in_ok-tail.field-0
+            known.element-input.is known.byte.is known.ranges-input.value known.if-rem-eq0.is
+            known.if-byte-lt128.is
+            ((known.decode_varint_aux-tail.ensures.aux_some known.in_ok-tail.field-0).0 known.in_ok-tail.is))
+
+pub unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_none {𝓁} :
+    unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_none-goal {𝓁}
+unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_none known =
+    iff-none-of-none refl
+        (exact-cons-eq known.args.input.now known.borrow-decode_varint.new known.len.result
+            known.in_ok-v.field-0 known.decode_varint-v.ensures.no_overrun
+            known.if-pos-len.is known.len.ensures.value
+            ((known.decode_varint-v.ensures.decode_some known.in_ok-v.field-0).0 known.in_ok-v.is))
+
+pub unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_some {𝓁} :
+    unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_some-goal {𝓁}
+unsigned-decode_varint_exact-returns-then-pos-len-clause-exact_some known =
+    iff-exact-some-of-none refl
+        (exact-cons-eq known.args.input.now known.borrow-decode_varint.new known.len.result
+            known.in_ok-v.field-0 known.decode_varint-v.ensures.no_overrun
+            known.if-pos-len.is known.len.ensures.value
+            ((known.decode_varint-v.ensures.decode_some known.in_ok-v.field-0).0 known.in_ok-v.is))
+
+pub unsigned-decode_varint_exact-returns-clause-exact_none {𝓁} :
+    unsigned-decode_varint_exact-returns-clause-exact_none-goal {𝓁}
+unsigned-decode_varint_exact-returns-clause-exact_none known =
+    iff-none-of-some refl
+        (exact-nil-eq known.args.input.now known.borrow-decode_varint.new known.len.result
+            known.in_ok-v.field-0 known.if-pos-len.is known.len.ensures.value
+            ((known.decode_varint-v.ensures.decode_some known.in_ok-v.field-0).0 known.in_ok-v.is))
+
+pub unsigned-decode_varint_exact-returns-clause-exact_some {𝓁} :
+    unsigned-decode_varint_exact-returns-clause-exact_some-goal {𝓁}
+unsigned-decode_varint_exact-returns-clause-exact_some known =
+    iff-exact-some-of-some refl
+        (exact-nil-eq known.args.input.now known.borrow-decode_varint.new known.len.result
+            known.in_ok-v.field-0 known.if-pos-len.is known.len.ensures.value
+            ((known.decode_varint-v.ensures.decode_some known.in_ok-v.field-0).0 known.in_ok-v.is))

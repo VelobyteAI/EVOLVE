@@ -1,0 +1,633 @@
+use std::vec::Vec;
+use crate::{Cell, Origin};
+use crate::bootstrap::{
+    Greedy, GreedyArchive, GreedyPage, GreedyStore, clone_bytes,
+};
+use crate::cell_impl::LibraryCell;
+use crate::framing::{
+    ERR_BAD_MODE, ERR_EMPTY_STREAM, ERR_NO_ARCHIVE, ERR_NO_PAGE, ERR_NO_SELECTION, ERR_NO_STORE,
+    ERR_UNKNOWN_OP, OP_ADMIT, OP_BIND_EXEC, OP_ERROR, OP_FREEZE, OP_QUERY, OP_RESTORE, OP_SELECT,
+    SELECT_ANY, SELECT_CONDITIONAL, SRC_INLINE, SRC_LAST, emit_frame, read_blob, read_byte,
+    read_stream_header, write_stream_header,
+};
+use crate::picking::select_from_descriptor;
+use crate::running::run_selection;
+
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from native.List use length, drop };
+ghost { from std.Bool use Bool };
+ghost { from std.List use ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Key };
+ghost { use Rattle.cell.specs.SessionBody as SessionBody };
+
+struct Session {
+    store: Option<GreedyStore>,
+    last_archive: Option<Vec<u8>>,
+    last_page: Option<Vec<u8>>,
+    last_request: Option<Vec<u8>>,
+    last_selection: Option<Vec<u8>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self)
+        spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
+}
+
+fn bool_byte(flag: bool) -> u8
+    ensures value { result ≡ SessionBody.bool_byte flag }
+    spec { λ run. total (λ _ _. no_effects) requires run ensures }
+{
+    if flag { 1 } else { 0 }
+}
+
+fn read_archive_source(
+    sess: &Session,
+    input: &[u8],
+    pos: &mut usize,
+) -> Result<Vec<u8>, u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_src {
+        (bs : Key) → result ≡ Ok bs →
+        SessionBody.ArchiveSourceOk
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+            (drop pos.old input.now) bs (drop pos.new input.now)
+    }
+    ensures err_src {
+        (code : ℕ) → result ≡ Err code →
+        SessionBody.ArchiveSourceErr
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+            (drop pos.old input.now) code
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let src_mode = read_byte(input, pos)?;
+    if src_mode == SRC_LAST {
+        match &sess.last_archive {
+            Some(prev) => Ok(clone_bytes(prev.as_slice())),
+            None => Err(ERR_NO_ARCHIVE),
+        }
+    } else if src_mode == SRC_INLINE {
+        read_blob(input, pos)
+    } else {
+        Err(ERR_BAD_MODE)
+    }
+}
+
+fn read_select_kind(input: &[u8], pos: &mut usize) -> Result<bool, u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_kind {
+        (cond_only : Bool) → result ≡ Ok cond_only →
+        SessionBody.SelectKindOk (drop pos.old input.now) cond_only (drop pos.new input.now)
+    }
+    ensures err_kind {
+        (code : ℕ) → result ≡ Err code →
+        SessionBody.SelectKindErr (drop pos.old input.now) code
+    }
+    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+{
+    let sel_kind = read_byte(input, pos)?;
+    if sel_kind == SELECT_ANY {
+        Ok(false)
+    } else if sel_kind == SELECT_CONDITIONAL {
+        Ok(true)
+    } else {
+        Err(ERR_BAD_MODE)
+    }
+}
+
+fn read_sel_source(
+    sess: &Session,
+    input: &[u8],
+    pos: &mut usize,
+) -> Result<Vec<u8>, u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_src {
+        (bs : Key) → result ≡ Ok bs →
+        SessionBody.SelSourceOk
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+            (drop pos.old input.now) bs (drop pos.new input.now)
+    }
+    ensures err_src {
+        (code : ℕ) → result ≡ Err code →
+        SessionBody.SelSourceErr
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+            (drop pos.old input.now) code
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let sel_mode = read_byte(input, pos)?;
+    if sel_mode == SRC_LAST {
+        match &sess.last_selection {
+            Some(prev) => Ok(clone_bytes(prev.as_slice())),
+            None => Err(ERR_NO_SELECTION),
+        }
+    } else if sel_mode == SRC_INLINE {
+        read_blob(input, pos)
+    } else {
+        Err(ERR_BAD_MODE)
+    }
+}
+
+fn read_input_source(
+    sess: &Session,
+    input: &[u8],
+    pos: &mut usize,
+) -> Result<Vec<u8>, u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_src {
+        (bs : Key) → result ≡ Ok bs →
+        SessionBody.InputSourceOk
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+            (drop pos.old input.now) bs (drop pos.new input.now)
+    }
+    ensures err_src {
+        (code : ℕ) → result ≡ Err code →
+        SessionBody.InputSourceErr
+            (SessionBody.state_of_fields sess.now.store sess.now.last_archive
+                sess.now.last_page sess.now.last_request sess.now.last_selection)
+            (drop pos.old input.now) code
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let input_mode = read_byte(input, pos)?;
+    if input_mode == SRC_LAST {
+        match &sess.store {
+            Some(current) => {
+                let GreedyArchive { bytes } = Greedy::freeze(current);
+                Ok(bytes)
+            }
+            None => Err(ERR_NO_STORE),
+        }
+    } else if input_mode == SRC_INLINE {
+        read_blob(input, pos)
+    } else {
+        Err(ERR_BAD_MODE)
+    }
+}
+
+fn handle_restore(
+    sess: &mut Session,
+    input: &[u8],
+    pos: &mut usize,
+    out: &mut Vec<u8>,
+) -> Result<(), u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        SessionBody.StepOk
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_RESTORE ∷ drop pos.old input.now)
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+            (drop pos.new input.now)
+            frame ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        SessionBody.StepErr
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_RESTORE ∷ drop pos.old input.now)
+            code
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let archive_bytes = read_archive_source(sess, input, pos)?;
+    sess.last_page = None;
+    sess.last_request = None;
+    sess.last_selection = None;
+    let arch = GreedyArchive {
+        bytes: archive_bytes,
+    };
+    match Greedy::restore(&arch) {
+        Some(restored) => {
+            let frozen = Greedy::freeze(&restored);
+            sess.last_archive = Some(clone_bytes(frozen.bytes.as_slice()));
+            sess.store = Some(restored);
+            emit_frame(OP_RESTORE, 1, frozen.bytes.as_slice(), out);
+            let GreedyArchive { bytes: _ } = frozen;
+        }
+        None => {
+            sess.store = None;
+            sess.last_archive = None;
+            emit_frame(OP_RESTORE, 0, &[], out);
+        }
+    }
+    let GreedyArchive { bytes: _ } = arch;
+    Ok(())
+}
+
+fn handle_admit(
+    sess: &mut Session,
+    input: &[u8],
+    pos: &mut usize,
+    out: &mut Vec<u8>,
+) -> Result<(), u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        SessionBody.StepOk
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_ADMIT ∷ drop pos.old input.now)
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+            (drop pos.new input.now)
+            frame ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        SessionBody.StepErr
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_ADMIT ∷ drop pos.old input.now)
+            code
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let contrib = read_blob(input, pos)?;
+    let Some(current) = sess.store.take() else {
+        return Err(ERR_NO_STORE);
+    };
+    sess.last_page = None;
+    sess.last_request = None;
+    sess.last_selection = None;
+    let (next_store, admitted) = <LibraryCell as Cell<Greedy>>::admit(current, contrib.as_slice());
+    let frozen = Greedy::freeze(&next_store);
+    sess.last_archive = Some(clone_bytes(frozen.bytes.as_slice()));
+    sess.store = Some(next_store);
+    emit_frame(OP_ADMIT, bool_byte(admitted), frozen.bytes.as_slice(), out);
+    let GreedyArchive { bytes: _ } = frozen;
+    Ok(())
+}
+
+fn handle_freeze(sess: &mut Session, out: &mut Vec<u8>) -> Result<(), u8>
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        ((rem : Key) →
+            SessionBody.StepOk
+                (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                    sess.old.last_page sess.old.last_request sess.old.last_selection)
+                (SessionBody.OP_FREEZE ∷ rem)
+                (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                    sess.new.last_page sess.new.last_request sess.new.last_selection)
+                rem
+                frame) ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        ((rem : Key) →
+            SessionBody.StepErr
+                (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                    sess.old.last_page sess.old.last_request sess.old.last_selection)
+                (SessionBody.OP_FREEZE ∷ rem)
+                code)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(current) = &sess.store else {
+        return Err(ERR_NO_STORE);
+    };
+    let frozen = Greedy::freeze(current);
+    sess.last_archive = Some(clone_bytes(frozen.bytes.as_slice()));
+    emit_frame(OP_FREEZE, 1, frozen.bytes.as_slice(), out);
+    let GreedyArchive { bytes: _ } = frozen;
+    Ok(())
+}
+
+fn handle_query(
+    sess: &mut Session,
+    input: &[u8],
+    pos: &mut usize,
+    out: &mut Vec<u8>,
+) -> Result<(), u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        SessionBody.StepOk
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_QUERY ∷ drop pos.old input.now)
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+            (drop pos.new input.now)
+            frame ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        SessionBody.StepErr
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_QUERY ∷ drop pos.old input.now)
+            code
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let requirement = read_blob(input, pos)?;
+    let Some(current) = &sess.store else {
+        return Err(ERR_NO_STORE);
+    };
+    let (page, complete) = <LibraryCell as Cell<Greedy>>::query(current, requirement.as_slice());
+    let desc = Greedy::descriptor(&page);
+    sess.last_page = Some(clone_bytes(desc));
+    sess.last_request = Some(requirement);
+    emit_frame(OP_QUERY, bool_byte(complete), desc, out);
+    let GreedyPage { bytes: _ } = page;
+    Ok(())
+}
+
+fn handle_select(
+    sess: &mut Session,
+    input: &[u8],
+    pos: &mut usize,
+    out: &mut Vec<u8>,
+) -> Result<(), u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        SessionBody.StepOk
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_SELECT ∷ drop pos.old input.now)
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+            (drop pos.new input.now)
+            frame ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        SessionBody.StepErr
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_SELECT ∷ drop pos.old input.now)
+            code
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let conditional_only = read_select_kind(input, pos)?;
+    let Some(current) = &sess.store else {
+        return Err(ERR_NO_STORE);
+    };
+    let Some(page_bytes) = &sess.last_page else {
+        return Err(ERR_NO_PAGE);
+    };
+    let Some(request_bytes) = &sess.last_request else {
+        return Err(ERR_NO_PAGE);
+    };
+    let frozen = Greedy::freeze(current);
+    let sel_opt = select_from_descriptor(
+        page_bytes.as_slice(),
+        frozen.bytes.as_slice(),
+        request_bytes.as_slice(),
+        conditional_only,
+    );
+    let GreedyArchive { bytes: _ } = frozen;
+    match sel_opt {
+        Some(sel) => {
+            emit_frame(OP_SELECT, 1, sel.as_slice(), out);
+            sess.last_selection = Some(sel);
+        }
+        None => {
+            sess.last_selection = None;
+            emit_frame(OP_SELECT, 0, &[], out);
+        }
+    }
+    Ok(())
+}
+
+fn handle_bind_exec(
+    sess: &mut Session,
+    input: &[u8],
+    pos: &mut usize,
+    out: &mut Vec<u8>,
+) -> Result<(), u8>
+    requires valid_cursor { pos.old ≤ length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures monotonic { pos.old ≤ pos.new }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        SessionBody.StepOk
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_BIND_EXEC ∷ drop pos.old input.now)
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+            (drop pos.new input.now)
+            frame ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        SessionBody.StepErr
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (SessionBody.OP_BIND_EXEC ∷ drop pos.old input.now)
+            code
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let sel_bytes = read_sel_source(sess, input, pos)?;
+    let env_bytes = read_blob(input, pos)?;
+    let exec_input = read_input_source(sess, input, pos)?;
+    let Some(current) = &sess.store else {
+        return Err(ERR_NO_STORE);
+    };
+    match run_selection(
+        current,
+        sel_bytes.as_slice(),
+        env_bytes.as_slice(),
+        exec_input.as_slice(),
+    ) {
+        Some(code) => emit_frame(OP_BIND_EXEC, 1, code.as_slice(), out),
+        None => emit_frame(OP_BIND_EXEC, 0, &[], out),
+    }
+    Ok(())
+}
+
+fn step_command(
+    sess: &mut Session,
+    input: &[u8],
+    pos: &mut usize,
+    out: &mut Vec<u8>,
+) -> Result<(), u8>
+    requires valid_cursor { pos.old < length input.now }
+    requires valid_state {
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+    }
+    ensures no_overrun { pos.new ≤ length input.now }
+    ensures advance { result ≡ Ok tt → pos.old < pos.new }
+    ensures ok_step {
+        result ≡ Ok tt →
+        (frame : Key) ×
+        (out.new ≡ out.old ++ frame) ×
+        SessionBody.StepOk
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (drop pos.old input.now)
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+            (drop pos.new input.now)
+            frame ×
+        SessionBody.ValidState
+            (SessionBody.state_of_fields sess.new.store sess.new.last_archive
+                sess.new.last_page sess.new.last_request sess.new.last_selection)
+    }
+    ensures err_step {
+        (code : ℕ) → result ≡ Err code →
+        (out.new ≡ out.old) ×
+        SessionBody.StepErr
+            (SessionBody.state_of_fields sess.old.store sess.old.last_archive
+                sess.old.last_page sess.old.last_request sess.old.last_selection)
+            (drop pos.old input.now)
+            code
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let op = read_byte(input, pos)?;
+    if op == OP_RESTORE {
+        handle_restore(sess, input, pos, out)
+    } else if op == OP_ADMIT {
+        handle_admit(sess, input, pos, out)
+    } else if op == OP_FREEZE {
+        handle_freeze(sess, out)
+    } else if op == OP_QUERY {
+        handle_query(sess, input, pos, out)
+    } else if op == OP_SELECT {
+        handle_select(sess, input, pos, out)
+    } else if op == OP_BIND_EXEC {
+        handle_bind_exec(sess, input, pos, out)
+    } else {
+        Err(ERR_UNKNOWN_OP)
+    }
+}
+
+pub fn process_stream(input: &[u8]) -> (Vec<u8>, u8)
+    ensures processed { SessionBody.Processed input.now result.0 result.1 }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    write_stream_header(&mut out);
+    if input.len() == 0 {
+        emit_frame(OP_ERROR, ERR_EMPTY_STREAM, &[], &mut out);
+        return (out, ERR_EMPTY_STREAM);
+    }
+    let mut pos = 0usize;
+    if let Err(code) = read_stream_header(input, &mut pos) {
+        emit_frame(OP_ERROR, code, &[], &mut out);
+        return (out, code);
+    }
+    if pos >= input.len() {
+        emit_frame(OP_ERROR, ERR_EMPTY_STREAM, &[], &mut out);
+        return (out, ERR_EMPTY_STREAM);
+    }
+    let mut sess = Session {
+        store: None,
+        last_archive: None,
+        last_page: None,
+        last_request: None,
+        last_selection: None,
+    };
+    while pos < input.len() {
+        if let Err(code) = step_command(&mut sess, input, &mut pos, &mut out) {
+            emit_frame(OP_ERROR, code, &[], &mut out);
+            return (out, code);
+        }
+    }
+    (out, 0)
+}

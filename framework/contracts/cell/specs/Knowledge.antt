@@ -1,0 +1,155 @@
+from Rattle.cell.specs.Model use
+    Law, Library, Key, Use, Fact, Subset, Subject, Proposition, Claim, List, Has, TrueAt, Bool, true,
+    ℕ, [], ◌∷◌, ◌↔◌, ◌≡◌, refl, sym, subst, inl, inr
+from Rattle.cell.specs.Model.Claim use assertion, fact, equivalent, executable
+from Rattle.cell.specs.Rules use Derives, Match, Closed, Valid, sound
+from Rattle.cell.specs.Rules.Derives use apply, given, identity, flip, join, plug
+from Rattle.cell.specs.Search use Query, Page, Response, Active, Cold, Included
+from Rattle.cell.specs.Search.Question use offers, known, missing, selected, established
+from native.List use get_elem?
+from std.Option use some
+
+abbrev pub All : (Claim → Type 0) → List Claim → Type 0
+All holds xs = (j : Claim) → Has j xs → holds j
+
+abbrev pub Denotes : Law → Key → Proposition → Type 0 → Type 0
+Denotes p e j a = p.caller.interprets e j ↔ a
+
+mod _ (p : Law) (l : Library) (e : Key) (v : Valid p l) where
+  pub read : (j : Proposition) (a : Type 0) → Denotes p e j a →
+      Derives p l e (assertion j) → a
+  read j a meaning proof = meaning.0 (sound p l e v (assertion j) proof).0
+
+  pub scoped : (j : Proposition) → Derives p l e (assertion j) →
+      (s : Subject) → Has s j.subjects → p.caller.current e s
+  scoped j proof = (sound p l e v (assertion j) proof).1
+
+  pub stale : (j : Proposition) (s : Subject) → Has s j.subjects →
+      (p.caller.current e s → ⊥) → Derives p l e (assertion j) → ⊥
+  stale j s used withdrawn proof = withdrawn (scoped j proof s used)
+
+abbrev Origin : Law → Library → Key → Claim → Type 0
+Origin p l e (assertion j) = (u : Use) × Closed p l e u × (p.conclusion e u ≡ assertion j)
+Origin p l e _ = Unit
+
+introduced : (p : Law) (l : Library) (e : Key) (j : Claim) →
+    Derives p l e j → Origin p l e j
+introduced p l e _ (given _ _) = tt
+introduced p l e _ (identity _ _) = tt
+introduced p l e _ (flip _) = tt
+introduced p l e _ (join _ _) = tt
+introduced p l e _ (plug _ _ _ _) = tt
+introduced p l e _ (apply u m needs) = by_use (p.conclusion e u) refl
+  where
+    by_use : (c : Claim) → p.conclusion e u ≡ c → Origin p l e c
+    by_use (assertion j) eq = (u, (m, needs), eq)
+    by_use (fact _) _ = tt
+    by_use (equivalent _ _) _ = tt
+    by_use (executable _) _ = tt
+
+pub anchor : (p : Law) (l : Library) (e : Key) (u : Use) (j : Proposition) →
+    Match p l e u →
+    ((other : Use) → Match p l e other → p.conclusion e other ≡ assertion j →
+      Subset (p.premises e u) (p.premises e other)) →
+    Derives p l e (assertion j) → Closed p l e u
+anchor p l e u j m covers proof =
+    let origin = introduced p l e _ proof in
+    (m, λ need used. origin.1.1 need (covers origin.0 origin.1.0 origin.2 need used))
+
+abbrev pub row : Use → ℕ → Use
+row u i = record u { values = i ∷ u.values }
+
+abbrev pub Contents : Law → Key → Key → List Proposition → Type 0
+Contents p e witness xs = (i : ℕ) (j : Proposition) → get_elem? xs i ≡ some j →
+    (j.witness ≡ witness) × TrueAt p.caller e (assertion j)
+
+pub record Joint (p : Law) (l : Library) (e : Key) (u : Use) : Type 0 where
+  pub premises : List Claim
+  pub conclusions : List Proposition
+  pub packet : Proposition
+  pub witness : Key
+  pub parent : Match p l e u
+  pub needs : p.premises e u ≡ premises
+  pub result : p.conclusion e u ≡ assertion packet
+  pub meaning : Denotes p e packet (Contents p e witness conclusions)
+  pub anchored : Derives p l e (assertion packet) → Closed p l e u
+  pub shared : (i : ℕ) (j : Proposition) → get_elem? conclusions i ≡ some j →
+      Match p l e (row u i) × (p.premises e (row u i) ≡ assertion packet ∷ []) ×
+      (p.conclusion e (row u i) ≡ assertion j)
+
+mod _ (p : Law) (l : Library) (e : Key) (u : Use) (r : Joint p l e u) where
+  pub combine : All (Derives p l e) r.premises → Derives p l e (assertion r.packet)
+  combine proof = subst (Derives p l e) r.result
+      (apply u r.parent (subst (All (Derives p l e)) (sym r.needs) proof))
+
+  pub exact : (i : ℕ) (j : Proposition) → get_elem? r.conclusions i ≡ some j →
+      Closed p l e (row u i) → Closed p l e u
+  exact i j here chosen = r.anchored (chosen.1 _ (subst (Has (assertion r.packet))
+      (sym (r.shared i j here).1) (inl refl)))
+
+  pub routed : (f : Fact) → Has (fact f) r.premises → f.consumer ≡ u
+  routed f used = (r.parent.2 f (subst (Has (fact f)) (sym r.needs) used)).0
+
+  pub project : Valid p l → All (Derives p l e) r.premises →
+      (i : ℕ) (j : Proposition) → get_elem? r.conclusions i ≡ some j →
+      (j.witness ≡ r.witness) × Derives p l e (assertion j)
+  project v proof i j h =
+      let part = r.shared i j h in
+      let checked = r.meaning.0 (sound p l e v _ (combine proof)).0 in
+      ((checked i j h).0, subst (Derives p l e) part.2
+          (apply (row u i) part.0 (subst (All (Derives p l e)) (sym part.1) one)))
+    where
+      one : All (Derives p l e) (assertion r.packet ∷ [])
+      one c (inl eq) = subst (Derives p l e) (sym eq) (combine proof)
+      one c (inr impossible) = absurd impossible
+
+  pub joint_truth : Valid p l → All (Derives p l e) r.premises →
+      Contents p e r.witness r.conclusions
+  joint_truth v proof = r.meaning.0 (sound p l e v _ (combine proof)).0
+
+  pub discover : (q : Query) (page : Page) (complete : Bool) → Response p l q page complete →
+      e ≡ q.context → (i : ℕ) (j : Proposition) → get_elem? r.conclusions i ≡ some j →
+      Included q (row u i) → page (row u i) (offers (assertion j))
+  discover q page complete h ctx i j used scope =
+      (h.1 (row u i) (offers (assertion j))).1
+        ((scope, subst (λ a. Match p l a (row u i)) ctx (r.shared i j used).0),
+          subst (λ a. p.conclusion a (row u i) ≡ assertion j) ctx (r.shared i j used).2)
+
+mod _ (p : Law) (l : Library) (q : Query) (page : Page) (complete : Bool)
+    (h : Response p l q page complete) (u : Use) where
+  pub routes : (j : Claim) →
+      page u (offers j) ↔ (Active p l q u × (p.conclusion q.context u ≡ j))
+  routes j = h.1 u (offers j)
+
+  pub sufficient : (j : Claim) → page u (offers j) →
+      All (Derives p l q.context) (p.premises q.context u) →
+      page u selected × Derives p l q.context j
+  sufficient j offered proof =
+      let site = (routes j).0 offered in
+      ((h.1 u selected).1 (site.0, (site.0.1, proof)),
+       subst (Derives p l q.context) site.1 (apply u site.0.1 proof))
+
+  pub forward : (j : Claim) → Active p l q u → Has j (p.premises q.context u) →
+      Derives p l q.context j → page u (known j)
+  forward j m need proof = (h.1 u (known j)).1 (m, (need, proof))
+
+  pub back : (j : Claim) → page u selected → Has j (p.premises q.context u) → page u (known j)
+  back j chosen need =
+      let ready = (h.1 u selected).0 chosen in
+      forward j ready.0 need (ready.1.1 j need)
+
+  pub unavailable : (j : Claim) → page u (missing j) → page u selected → ⊥
+  unavailable j absent ready =
+      let blocked = (h.1 u (missing j)).0 absent in
+      blocked.1.1 (((h.1 u selected).0 ready).1.1 j blocked.1.0)
+
+  pub on_subject : (j : Proposition) (s : Subject) → Active p l q u →
+      Has s j.subjects → u ≡ s.owner → Derives p l q.context (assertion j) →
+      page u (established (assertion j))
+  on_subject j s m present eq proof =
+      (h.1 u (established (assertion j))).1 (m, ((s, present, eq), proof))
+
+  pub outside : (Included q u → ⊥) → (j : Claim) →
+      (page u (known j) → ⊥) × (page u (missing j) → ⊥)
+  outside suspended j = (λ x. suspended (((h.1 u (known j)).0 x).0.0),
+      λ x. suspended (((h.1 u (missing j)).0 x).0.0))

@@ -1,0 +1,56 @@
+from Rattle.cell.specs.Model use
+    Law, Key, Use, Site, Library, Seal, List, ℕ, Live, ◌≡◌, refl, sym
+from Rattle.cell.specs.Layers use Revision, View, Edit, Checked
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Binding use Selection, Permission, Bound, Option, some, none
+from Rattle.cell.specs.Lowering use Inputs, Receptive, Fulfills, optimized
+from native.List use get_elem?
+from std.Option use some_inj, none-ne-some
+from std.Path use ap, ◌∙◌
+
+pub record Slot (A : Type 0) : Type 0 where
+  pub occurrence : Key
+  pub producer : A
+  pub output : Key
+  pub consumer : Use
+  pub input : Key
+  pub generation : Key
+
+abbrev pub Projection : Type 0 → Type 0 → Type 0
+Projection A B = Key → Revision → A → Option (List (Slot B))
+
+mod _ {A B : Type 0} (ports : Projection A B) (e : Key) (g : Revision) (want : List (Slot B)) where
+  abbrev pub Exact : A → Type 0
+  Exact a = ports e g a ≡ some want
+
+  abbrev pub Choice : (A → Type 0) → Option A → Type 0
+  Choice legal none = (a : A) → legal a → Exact a → ⊥
+  Choice legal (some a) = legal a × Exact a
+
+  pub agrees : (a : A) (actual : List (Slot B)) → ports e g a ≡ some actual →
+      Exact a → actual ≡ want
+  agrees a actual read checked = some_inj.0 (sym read ∙ checked)
+
+  pub every_position : (a : A) (actual : List (Slot B)) → ports e g a ≡ some actual →
+      Exact a → (i : ℕ) → get_elem? actual i ≡ get_elem? want i
+  every_position a actual read h i = ap (λ xs. get_elem? xs i) (agrees a actual read h)
+
+  pub mismatch : (a : A) (actual : List (Slot B)) (i : ℕ) →
+      ports e g a ≡ some actual → (get_elem? actual i ≡ get_elem? want i → ⊥) → Exact a → ⊥
+  mismatch a actual i read differs h = differs (every_position a actual read h i)
+
+  pub malformed : (a : A) → ports e g a ≡ none → Exact a → ⊥
+  malformed a bad h = none-ne-some want (sym bad ∙ h)
+
+abbrev pub Ready : Law → Library → Key → View → Revision → Selection → Type 0
+Ready p l e v t s = Permission p l s e × (s.root ≡ v.root t)
+
+pub composed : {B : Type 0} → (p : Law) (l : Library) (d : Inputs) (valid : Valid p l) (respond : Receptive p d)
+    (b : Site) (e : Key) (v : View) (g t : Revision) (steps : List (List Edit))
+    (ports : Projection Selection B) (want : List (Slot B)) (s : Selection) (a : Seal) →
+    (v.root g).site ≡ b → Live p.caller e (v.root g) → Checked p l e v g steps t →
+    Choice ports e t want (Ready p l e v t) (some s) → Bound p l s e (some a) →
+    (ports e t s ≡ some want) × Fulfills p l d valid respond b s e a
+composed p l d valid respond b e v g t steps ports want s a boundary live checked chosen bound =
+    (chosen.1, optimized p l d valid respond b s e a v g t steps boundary live checked
+      chosen.0.1 bound)

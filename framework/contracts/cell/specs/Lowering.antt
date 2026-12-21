@@ -1,0 +1,98 @@
+from Rattle.cell.specs.Model use
+    Law, Key, Library, List, Live, Same, Site, Seal, Run, Correct, Realizes, Subset, ℕ, ◌<◌, ◌≡◌, refl, subst, sym
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Binding use
+    Selection, Permission, Option, some, none, Bound, realized, execution, rebase, unchanged_pin
+from native.Nat use not-suc-le-zero
+from Rattle.cell.specs.Layers use View, Revision, Edit, Checked, preserves
+from std.Path use ap, ◌∙◌
+
+abbrev pub Prefix : ℕ → Run → Run → Type 0
+Prefix n r t = (i : ℕ) → i < n → r i ≡ t i
+
+pub record Inputs : Type 1 where
+  pub legal : Site → Key → Run → Type 0
+  pub arrivals : Run → Run
+  pub causal : (n : ℕ) (r t : Run) → Prefix n r t → Prefix n (arrivals r) (arrivals t)
+  pub example : (b : Site) × (e : Key) × (i : Run) × legal b e i
+
+abbrev pub Receptive : Law → Inputs → Type 0
+Receptive p d = (e : Key) (a : Seal) → p.caller.verdict e a →
+    (r : Run) → p.caller.executes e a r → (n : ℕ) (i : Run) →
+    d.legal a.choice.site e i → Prefix n (d.arrivals r) i →
+    (t : Run) × p.caller.executes e a t × (d.arrivals t ≡ i) × Prefix n r t
+
+pub record Defaults (p : Law) (l : Library) (d : Inputs) : Type 0 where
+  pub lower : Site → Key → Option Selection
+  pub total : (b : Site) (e : Key) (i : Run) → d.legal b e i →
+      (s : Selection) × (lower b e ≡ some s) × (s.root.site ≡ b) × Permission p l s e
+
+abbrev carry : Library → Option Selection → Option Selection
+carry n none = none
+carry n (some s) = some (rebase n s)
+
+pub retain : (p : Law) (l n : Library) (d : Inputs) → Subset l n → Defaults p l d → Defaults p n d
+retain p l n d sub h = record {
+  lower = λ b e. carry n (h.lower b e);
+  total = lift;
+}
+  where
+    lift : (b : Site) (e : Key) (i : Run) → d.legal b e i →
+        (s : Selection) × (carry n (h.lower b e) ≡ some s) × (s.root.site ≡ b) × Permission p n s e
+    lift b e i ok = (rebase n x.0, (λ j. carry n (x.1 j)), x.2, unchanged_pin p l n x.0 e x.3 sub)
+      where
+        x : (s : Selection) × (h.lower b e ≡ some s) × (s.root.site ≡ b) × Permission p l s e
+        x = h.total b e i ok
+
+mod _ (p : Law) (l : Library) (d : Inputs) (valid : Valid p l) (respond : Receptive p d) where
+  pub serves : (s : Selection) (e : Key) (a : Seal) → Bound p l s e (some a) →
+      (i : Run) → d.legal s.root.site e i →
+      (r : Run) × p.caller.executes e a r × (d.arrivals r ≡ i) × Correct p.caller e s.root r
+  serves s e a h i legal = (run.0, run.1, run.2, execution p l s e a valid h run.0 run.1)
+    where
+      proof : Realizes p.caller e a
+      proof = realized p l s e a valid h
+      run : (t : Run) × p.caller.executes e a t × (d.arrivals t ≡ i) × Prefix 0 proof.exists.0 t
+      run = respond e a proof.checked proof.exists.0 proof.exists.1 0 i
+        (subst (λ z. d.legal z.choice.site e i) (sym h.1)
+          (subst (λ u. d.legal u.site e i) (sym h.0.exact) legal))
+        (λ n impossible. absurd (not-suc-le-zero impossible))
+
+  pub baseline : (h : Defaults p l d) (b : Site) (e : Key) (i : Run) → d.legal b e i →
+      (s : Selection) × (h.lower b e ≡ some s) × (s.root.site ≡ b) × Permission p l s e ×
+      ((j : Run) → d.legal b e j →
+        (r : Run) × p.caller.executes e s.artifact r × (d.arrivals r ≡ j) × Correct p.caller e s.root r)
+  baseline h b e i legal = (x.0, x.1, x.2, x.3, λ j ok.
+      serves x.0 e x.0.artifact (x.3, refl) j (subst (λ site. d.legal site e j) (sym x.2) ok))
+    where
+      x : (s : Selection) × (h.lower b e ≡ some s) × (s.root.site ≡ b) × Permission p l s e
+      x = h.total b e i legal
+
+  abbrev pub Fulfills : Site → Selection → Key → Seal → Type 0
+  Fulfills b s e a =
+      (s.root.site ≡ b) ×
+      ((r : Run) → p.caller.executes e a r → Correct p.caller e (record s.root { site = b }) r) ×
+      ((i : Run) → d.legal b e i → (r : Run) × p.caller.executes e a r × (d.arrivals r ≡ i))
+
+  pub requested : (b : Site) (s : Selection) (e : Key) (a : Seal) → s.root.site ≡ b →
+      Bound p l s e (some a) → Fulfills b s e a
+  requested b s e a eq h = (eq, all, each)
+    where
+      all : (r : Run) → p.caller.executes e a r → Correct p.caller e (record s.root { site = b }) r
+      all r x = subst (λ site. Correct p.caller e (record s.root { site = site }) r)
+          eq (execution p l s e a valid h r x)
+      each : (i : Run) → d.legal b e i → (r : Run) × p.caller.executes e a r × (d.arrivals r ≡ i)
+      each i legal = (x.0, x.1, x.2)
+        where
+          x : (r : Run) × p.caller.executes e a r × (d.arrivals r ≡ i) × Correct p.caller e s.root r
+          x = serves s e a h i (subst (λ site. d.legal site e i) (sym eq) legal)
+
+  pub optimized : (b : Site) (s : Selection) (e : Key) (a : Seal)
+      (v : View) (g t : Revision) (steps : List (List Edit)) →
+      (v.root g).site ≡ b → Live p.caller e (v.root g) → Checked p l e v g steps t →
+      s.root ≡ v.root t → Bound p l s e (some a) → Fulfills b s e a
+  optimized b s e a v g t steps origin live checked pinned h =
+      requested b s e a (ap (λ u. u.site) pinned ∙ sym kept.0 ∙ origin) h
+    where
+      kept : Same p.caller e (v.root g) (v.root t)
+      kept = preserves p l e v valid g t steps live checked

@@ -1,0 +1,91 @@
+from Rattle.cell.specs.Model use
+    Key, Octets, List, Library, Site, Use, Law, Claim, Seal, Has, Bool, true, false, [], ◌∷◌, ◌≡◌, ◌⊎◌, ◌↔◌, refl, sym, subst
+from Rattle.cell.specs.Rules use Valid, Admission, Derives, Closed, Match
+from Rattle.cell.specs.Extension use Transition, Eligible, Offer, accepted
+from Rattle.cell.specs.Search use Response, Page, Query, Question
+from Rattle.cell.specs.Binding use Bound, Option, some, none, Permission, Selection
+from std.Option use some-ne-none, some_inj
+from std.Bool use true≢false
+from std.Path use ap, ◌∙◌
+
+pub record Region : Type 0 where
+  pub sites : List Site
+  pub occurrences : List Use
+
+abbrev pub Within : Region → Use → Type 0
+Within r u = Has u.site r.sites ⊎ Has u r.occurrences
+
+pub record Codec (p : Law) : Type 1 where
+  pub offer : Key → Option (Offer p)
+  pub query : Key → Option Query
+  pub select : Key → Option Selection
+  pub normalized : (e : Key) (a b : Use) → ((test : Key) → p.exposes e a test ↔ p.exposes e b test) →
+      p.profile e a ≡ p.profile e b
+  pub certified : (l : Library) (k bytes : Key) → Valid p l →
+      p.packet bytes l k ↔
+      ((d : Offer p) × (offer bytes ≡ some d) × (d.member ≡ k) × Eligible p l d)
+  pub reachable : (l : Library) (k : Key) → Valid p l → Admission p l k →
+      (bytes : Key) × Octets bytes × p.packet bytes l k
+  pub environment : (e : Key) → p.authorized e → Octets e
+  pub answerable : (e : Key) → p.authorized e →
+      (bytes : Key) × Octets bytes × (q : Query) × (query bytes ≡ some q) ×
+      (q.context ≡ e) × (q.full ≡ true) × ((u : Use) → q.scope u)
+  pub scoped : (e : Key) → p.authorized e → (scope window : Region) (full : Bool) →
+      (bytes : Key) × Octets bytes × (q : Query) × (query bytes ≡ some q) ×
+      (q.context ≡ e) × (q.full ≡ full) ×
+      ((u : Use) → q.scope u ↔ Within scope u) × ((u : Use) → q.window u ↔ Within window u)
+  pub exact : (bytes : Key) (s : Selection) → select bytes ≡ some s →
+      p.selection bytes s.snapshot s.root s.artifact
+  pub restorable : (l : Library) (s : Selection) (e : Key) → Valid p l → Permission p l s e →
+      (bytes : Key) × Octets bytes × (select bytes ≡ some s)
+
+abbrev pub Admit : (p : Law) → Library → Option (Offer p) → Library → Bool → Type 0
+Admit p l none next b = (next ≡ l) × (b ≡ false)
+Admit p l (some d) next b = Transition p l d next b
+
+abbrev pub QueryResult : Law → Library → Option Query → Page → Bool → Type 0
+QueryResult p l none page b = (b ≡ false) × ((u : Use) (x : Question) → page u x → ⊥)
+QueryResult p l (some q) page b = Response p l q page b
+
+abbrev pub Bind : Law → Library → Option Selection → Key → Option Seal → Type 0
+Bind p l none e result = result ≡ none
+Bind p l (some s) e result = Bound p l s e result
+
+mod _ (p : Law) (c : Codec p) (l : Library) (v : Valid p l) (bytes : Key) where
+  pub issued : (next : Library) → Admit p l (c.offer bytes) next true →
+      (k : Key) × p.packet bytes l k × Admission p l k × (next ≡ k ∷ l)
+  issued next = check (c.offer bytes) refl
+    where
+      check : (o : Option (Offer p)) → c.offer bytes ≡ o → Admit p l o next true →
+          (k : Key) × p.packet bytes l k × Admission p l k × (next ≡ k ∷ l)
+      check none _ h = absurd (true≢false h.1)
+      check (some d) eq h =
+          (d.member, (c.certified l d.member bytes v).1 (d, eq, refl, h.0), accepted p l d next h, h.1)
+
+  pub refused : (next : Library) → Admit p l (c.offer bytes) next false →
+      (next ≡ l) × ((k : Key) → p.packet bytes l k → ⊥)
+  refused next h = (fixed (c.offer bytes) h, denied)
+    where
+      fixed : (o : Option (Offer p)) → Admit p l o next false → next ≡ l
+      fixed none t = t.0
+      fixed (some _) t = t.0
+      denied : (k : Key) → p.packet bytes l k → ⊥
+      denied k pkt =
+          let d = (c.certified l k bytes v).0 pkt in
+          let t = subst (λ o. Admit p l o next false) d.1 h in
+          t.1 d.3
+
+  pub unique : (n : Library) (k i : Key) → Valid p n →
+      p.packet bytes l k → p.packet bytes n i → (l ≡ n) × (k ≡ i)
+  unique n k i w a b =
+      let x = (c.certified l k bytes v).0 a in
+      let y = (c.certified n i bytes w).0 b in
+      let same = some_inj.0 (sym x.1 ∙ y.1) in
+      (sym x.3.0 ∙ ap (λ d. d.base) same ∙ y.3.0,
+       sym x.2 ∙ ap (λ d. d.member) same ∙ y.2)
+
+pub unsupported : (p : Law) (l n : Library) (d : Offer p) (ok : Bool) →
+    d.receipt ≡ none → Transition p l d n ok → (ok ≡ false) × (n ≡ l)
+unsupported p l n d true empty t =
+    absurd (some-ne-none t.0.1.0 (sym t.0.1.1 ∙ empty))
+unsupported p l n d false _ t = (refl, t.0)

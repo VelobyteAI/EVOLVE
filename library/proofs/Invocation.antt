@@ -1,0 +1,215 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Invocation ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from native.List use drop
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.types use bootstrap-GreedyPin
+from Rattle.cell.crate.impls use bootstrap-impl-Origin-for-Greedy-read
+from Rattle.cell.crate.needs use
+    bootstrap-invoke_bytes-returns-else-decode_varint_exact-goal,
+    bootstrap-invoke_bytes-returns-goal
+from Rattle.cell.specs.Model use Key, Library, Seal, Octets
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint_exact as unsigned_decode_varint_exact
+from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.CodecBridge use
+    decode_varint_exact-bound,
+    decode_varint_exact-to-dec_varint_exact,
+    dec_varint_exact-to-decode_varint_exact
+from Rattle.cell.specs.ExecutionBody use run_lookup_target, eval_matcher_decoded
+from Rattle.cell.specs.Binding use Selection, Permission
+from Rattle.cell.specs.InvocationBody use
+    invoke_spec, read_pin_fields,
+    invoke_spec_inactive, invoke_spec_malformed_member, invoke_spec_malformed_param,
+    invoke_spec_out_of_range, invoke_spec_of_read_none, invoke_spec_active,
+    invoke_spec_active_malformed_input, invoke_spec_active_archive,
+    permission_params_fit,
+    BoundObservationFields, bind_invocation_fields, bind_out_of_range_denied
+from Rattle.cell.specs.Provider use
+    MAX_START, MemberData, dec_member, dec_varint_exact, dec_archive,
+    enc_varint, find_lookup_go, eval_matcher, make_use, greedy_law, greedy_codec
+
+pub bootstrap-invoke_bytes-returns-else-decode_varint_exact {𝓁} :
+    bootstrap-invoke_bytes-returns-else-decode_varint_exact-goal {𝓁}
+bootstrap-invoke_bytes-returns-else-decode_varint_exact known =
+    let pin = known.args.pin.now in
+    let input = known.args.input.now in
+    let act_t : pin.active ≡ true = sym known.pin_active.ensures.value ∙ known.if-not-pin_active.is in
+    let uv_none : unsigned_decode_varint_exact pin.param ≡ none =
+        subst (λ k. unsigned_decode_varint_exact k ≡ none) known.as_slice-2.ensures.value
+            (known.decode_varint_exact-start.ensures.exact_none.0 known.in-None-decode_varint_exact.is) in
+    let out_zero : known.encode_lookup-else-decode_varint_exact.result ≡ [ 0 ] =
+        known.encode_lookup-else-decode_varint_exact.ensures.unbound refl in
+    let rhs_zero : cond pin.active
+            (elim (dec_member pin.member) [
+                | none ↦ [ 0 ]
+                | some _ ↦ elim (dec_varint_exact pin.param) [
+                    | none ↦ [ 0 ]
+                    | some st ↦ cond (ltb st U64_LIMIT)
+                        (eval_matcher (make_use pin.member pin.param) input)
+                        [ 0 ]
+                ]
+            ])
+            [ 0 ] ≡ [ 0 ] =
+        elim (dec_varint_exact pin.param) as (λ ov. dec_varint_exact pin.param ≡ ov → invoke_spec pin.active pin.member pin.param input ≡ [ 0 ]) [
+            | none ↦ λ ev. invoke_spec_malformed_param pin.active pin.member pin.param input ev
+            | some st ↦ λ ev.
+                let cases : (st < U64_LIMIT) ⊎ (U64_LIMIT ≤ st) = omega in
+                elim cases [
+                    | inl fit ↦
+                        let bad = dec_varint_exact-to-decode_varint_exact pin.param st fit ev in
+                        absurd (some-ne-none st (sym bad ∙ uv_none))
+                    | inr over ↦
+                        invoke_spec_out_of_range pin.active pin.member pin.param input st ev over
+                ]
+        ] refl in
+    out_zero ∙ sym rhs_zero
+
+pub bootstrap-invoke_bytes-returns {𝓁} :
+    bootstrap-invoke_bytes-returns-goal {𝓁}
+bootstrap-invoke_bytes-returns known =
+    let pin = known.args.pin.now in
+    let input = known.args.input.now in
+    let act_t : pin.active ≡ true = sym known.pin_active.ensures.value ∙ known.if-not-pin_active.is in
+    let m_pair : (m : MemberData) × (dec_member pin.member ≡ some m) × (known.in-Some.field-0.target ≡ m.target) =
+        elim (dec_member pin.member) as (λ om. dec_member pin.member ≡ om →
+            (m : MemberData) × (dec_member pin.member ≡ some m) × (known.in-Some.field-0.target ≡ m.target)) [
+            | none ↦ λ em.
+                let res_none = known.decode_member-m.ensures.decode_none.1
+                    (subst (λ k. dec_member k ≡ none) (sym known.as_slice.ensures.value) em) in
+                absurd (some-ne-none known.in-Some.field-0 (sym known.in-Some.is ∙ res_none))
+            | some m ↦ λ em.
+                let w = (known.decode_member-m.ensures.decode_some m).1
+                    (subst (λ k. dec_member k ≡ some m) (sym known.as_slice.ensures.value) em) in
+                let pm_eq : w.0 ≡ known.in-Some.field-0 = some_inj.0 (sym w.1 ∙ known.in-Some.is) in
+                let tgt_eq : known.in-Some.field-0.target ≡ m.target =
+                    sym (ap (λ p. p.target) pm_eq) ∙ w.3 in
+                (m, em, tgt_eq)
+        ] refl in
+    let m = m_pair.0 in
+    let dm = m_pair.1 in
+    let tgt_eq = m_pair.2 in
+    let st = known.in-Some-decode_varint_exact.field-0 in
+    let uv_some : unsigned_decode_varint_exact pin.param ≡ some st =
+        subst (λ k. unsigned_decode_varint_exact k ≡ some st) known.as_slice-2.ensures.value
+            ((known.decode_varint_exact-start.ensures.exact_some st).0 known.in-Some-decode_varint_exact.is) in
+    let dv : dec_varint_exact pin.param ≡ some st =
+        decode_varint_exact-to-dec_varint_exact pin.param st uv_some in
+    let fit : st < U64_LIMIT =
+        decode_varint_exact-bound pin.param st uv_some in
+    let full_tgt : known.as_slice-3.result.now ≡ m.target =
+        known.as_slice-3.ensures.value ∙ tgt_eq in
+    let res_eq : known.run_lookup.result ≡ run_lookup_target m.target st input =
+        unfold run_lookup_target in
+        known.run_lookup.ensures.value
+        ∙ ap (λ t. elim (dec_archive input) [ | none ↦ [ 1 ] | some members ↦ find_lookup_go t st (drop st members) ]) full_tgt in
+    let eval_eq : eval_matcher (make_use pin.member pin.param) input ≡ run_lookup_target m.target st input =
+        eval_matcher_decoded (make_use pin.member pin.param) m st input dm dv in
+    let spec_eq : invoke_spec pin.active pin.member pin.param input ≡ eval_matcher (make_use pin.member pin.param) input =
+        ap (λ b. invoke_spec b pin.member pin.param input) act_t
+        ∙ invoke_spec_active pin.member pin.param input m st dm dv fit in
+    res_eq ∙ sym eval_eq ∙ sym spec_eq
+
+abbrev pub read_pin : bootstrap-GreedyPin → Option Seal
+read_pin pin = bootstrap-impl-Origin-for-Greedy-read pin
+
+abbrev pub invoke_pin : bootstrap-GreedyPin → Key → Key
+invoke_pin pin input = invoke_spec pin.active pin.member pin.param input
+
+pub invoke_pin_inactive : (pin : bootstrap-GreedyPin) (input : Key) →
+    pin.active ≡ false → invoke_pin pin input ≡ [ 0 ]
+invoke_pin_inactive pin input h =
+    ap (λ b. invoke_spec b pin.member pin.param input) h
+    ∙ invoke_spec_inactive pin.member pin.param input
+
+pub invoke_pin_malformed_member : (pin : bootstrap-GreedyPin) (input : Key) →
+    dec_member pin.member ≡ none → invoke_pin pin input ≡ [ 0 ]
+invoke_pin_malformed_member pin input =
+    invoke_spec_malformed_member pin.active pin.member pin.param input
+
+pub invoke_pin_malformed_param : (pin : bootstrap-GreedyPin) (input : Key) →
+    dec_varint_exact pin.param ≡ none → invoke_pin pin input ≡ [ 0 ]
+invoke_pin_malformed_param pin input =
+    invoke_spec_malformed_param pin.active pin.member pin.param input
+
+pub invoke_pin_out_of_range : (pin : bootstrap-GreedyPin) (input : Key) (st : ℕ) →
+    dec_varint_exact pin.param ≡ some st → U64_LIMIT ≤ st → invoke_pin pin input ≡ [ 0 ]
+invoke_pin_out_of_range pin input st =
+    invoke_spec_out_of_range pin.active pin.member pin.param input st
+
+pub invoke_pin_unbound : (pin : bootstrap-GreedyPin) (input : Key) →
+    read_pin pin ≡ none → invoke_pin pin input ≡ [ 0 ]
+invoke_pin_unbound pin input =
+    invoke_spec_of_read_none pin.active pin.caller pin.member pin.param input
+
+pub invoke_pin_active : (pin : bootstrap-GreedyPin) (input : Key) (m : MemberData) (st : ℕ) →
+    pin.active ≡ true →
+    dec_member pin.member ≡ some m →
+    dec_varint_exact pin.param ≡ some st →
+    st < U64_LIMIT →
+    invoke_pin pin input ≡ eval_matcher (make_use pin.member pin.param) input
+invoke_pin_active pin input m st act dm dv fit =
+    ap (λ b. invoke_spec b pin.member pin.param input) act
+    ∙ invoke_spec_active pin.member pin.param input m st dm dv fit
+
+pub invoke_pin_active_malformed_input : (pin : bootstrap-GreedyPin) (input : Key) (m : MemberData) (st : ℕ) →
+    pin.active ≡ true →
+    dec_member pin.member ≡ some m →
+    dec_varint_exact pin.param ≡ some st →
+    st < U64_LIMIT →
+    dec_archive input ≡ none →
+    invoke_pin pin input ≡ [ 1 ]
+invoke_pin_active_malformed_input pin input m st act dm dv fit da =
+    ap (λ b. invoke_spec b pin.member pin.param input) act
+    ∙ invoke_spec_active_malformed_input pin.member pin.param input m st dm dv fit da
+
+pub invoke_pin_active_archive : (pin : bootstrap-GreedyPin) (input : Key) (m : MemberData) (st : ℕ) (members : Library) →
+    pin.active ≡ true →
+    dec_member pin.member ≡ some m →
+    dec_varint_exact pin.param ≡ some st →
+    st < U64_LIMIT →
+    dec_archive input ≡ some members →
+    invoke_pin pin input ≡ find_lookup_go m.target st (drop st members)
+invoke_pin_active_archive pin input m st members act dm dv fit da =
+    ap (λ b. invoke_spec b pin.member pin.param input) act
+    ∙ invoke_spec_active_archive pin.member pin.param input m st members dm dv fit da
+
+pub bound_pin_exact_observation : (l : Library) → Valid greedy_law l →
+    (selection environment : Key) (pin : bootstrap-GreedyPin) (a : Seal) →
+    Bind greedy_law l (greedy_codec.select selection) environment (read_pin pin) →
+    read_pin pin ≡ some a →
+    (input : Key) → Octets input →
+    (output : Key) → output ≡ invoke_pin pin input →
+    BoundObservationFields l selection environment pin.active pin.caller pin.member pin.param a input output
+bound_pin_exact_observation l v selection environment pin a hbind hread input ok_in output hout =
+    bind_invocation_fields l v selection environment pin.active pin.caller pin.member pin.param a hbind hread input ok_in output hout
+
+pub bound_pin_observation : (l : Library) → Valid greedy_law l →
+    (selection environment : Key) (pin : bootstrap-GreedyPin) (a : Seal) →
+    Bind greedy_law l (greedy_codec.select selection) environment (read_pin pin) →
+    read_pin pin ≡ some a →
+    (input : Key) → Octets input →
+    BoundObservationFields l selection environment pin.active pin.caller pin.member pin.param a input (invoke_pin pin input)
+bound_pin_observation l v selection environment pin a hbind hread input ok_in =
+    bound_pin_exact_observation l v selection environment pin a hbind hread input ok_in (invoke_pin pin input) refl
+
+pub pin_permission_params_fit : (l : Library) (s : Selection) (e : Key) →
+    Permission greedy_law l s e →
+    (st : ℕ) × (s.root.values ≡ enc_varint st) × (dec_varint_exact s.root.values ≡ some st)
+        × (st ≤ MAX_START) × (st < U64_LIMIT)
+pin_permission_params_fit = permission_params_fit
+
+pub bound_pin_out_of_range_denied : (l : Library) (selection environment : Key)
+    (pin : bootstrap-GreedyPin) (a : Seal) (st : ℕ) →
+    Bind greedy_law l (greedy_codec.select selection) environment (read_pin pin) →
+    read_pin pin ≡ some a →
+    dec_varint_exact pin.param ≡ some st →
+    U64_LIMIT ≤ st → ⊥
+bound_pin_out_of_range_denied l selection environment pin a st hbind hread dv over =
+    bind_out_of_range_denied l selection environment pin.active pin.caller pin.member pin.param a st hbind hread dv over

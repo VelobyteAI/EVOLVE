@@ -1,0 +1,390 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.List use drop
+from std.Bool use Bool, true, false, cond, true≢false
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Use, Claim, Seal, Run, Octets, Has, Realizes, Correct, Sees
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Unsigned use U64_LIMIT
+from Rattle.cell.specs.Binding use Selection, Permission, Bound, realized, execution
+from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.ExecutionBody use run_lookup_target, eval_matcher_decoded
+from Rattle.cell.specs.Provider use
+    MAX_START, MemberData, EnvData,
+    dec_member, dec_varint_exact, dec_varint_exact-enc_varint, dec_archive,
+    dec_varint, dec_fact_items, dec_seal_items, dec_env,
+    enc_varint, find_lookup_go, eval_matcher, make_use, make_seal, site_of,
+    greedy_law, greedy_codec, applies_fn, runs_fn
+
+abbrev pub invoke_spec : Bool → Key → Key → Key → Key
+invoke_spec active member param input =
+    cond active
+        (elim (dec_member member) [
+            | none ↦ [ 0 ]
+            | some _ ↦ elim (dec_varint_exact param) [
+                | none ↦ [ 0 ]
+                | some st ↦ cond (ltb st U64_LIMIT)
+                    (eval_matcher (make_use member param) input)
+                    [ 0 ]
+            ]
+        ])
+        [ 0 ]
+
+abbrev pub read_pin_fields : Bool → Key → Key → Key → Option Seal
+read_pin_fields active caller member param =
+    cond active
+        (elim (dec_member member) [
+            | none ↦ none
+            | some _ ↦ elim (dec_varint_exact param) [
+                | none ↦ none
+                | some _ ↦ some (make_seal caller member param)
+            ]
+        ])
+        none
+
+pub invoke_spec_inactive : (member param input : Key) →
+    invoke_spec false member param input ≡ [ 0 ]
+unfolding invoke_spec
+invoke_spec_inactive _ _ _ = refl
+
+pub invoke_spec_malformed_member : (active : Bool) (member param input : Key) →
+    dec_member member ≡ none →
+    invoke_spec active member param input ≡ [ 0 ]
+unfolding invoke_spec
+invoke_spec_malformed_member false _ _ _ _ = refl
+invoke_spec_malformed_member true _ _ _ dm = grind only dm
+
+pub invoke_spec_malformed_param : (active : Bool) (member param input : Key) →
+    dec_varint_exact param ≡ none →
+    invoke_spec active member param input ≡ [ 0 ]
+unfolding invoke_spec
+invoke_spec_malformed_param false _ _ _ _ = refl
+invoke_spec_malformed_param true member param input dv =
+    elim (dec_member member) as (λ om. dec_member member ≡ om → invoke_spec true member param input ≡ [ 0 ]) [
+        | none ↦ λ eq. grind only eq
+        | some _ ↦ λ eq. grind only (eq, dv)
+    ] refl
+
+pub invoke_spec_out_of_range : (active : Bool) (member param input : Key) (st : ℕ) →
+    dec_varint_exact param ≡ some st →
+    U64_LIMIT ≤ st →
+    invoke_spec active member param input ≡ [ 0 ]
+unfolding invoke_spec
+invoke_spec_out_of_range false _ _ _ _ _ _ = refl
+invoke_spec_out_of_range true member param input st dv over =
+    elim (dec_member member) as (λ om. dec_member member ≡ om → invoke_spec true member param input ≡ [ 0 ]) [
+        | none ↦ λ eq. grind only eq
+        | some _ ↦ λ eq. grind only (eq, dv, over)
+    ] refl
+
+pub invoke_spec_of_read_none : (active : Bool) (caller member param input : Key) →
+    read_pin_fields active caller member param ≡ none →
+    invoke_spec active member param input ≡ [ 0 ]
+unfolding read_pin_fields
+invoke_spec_of_read_none false _ member param input _ = invoke_spec_inactive member param input
+invoke_spec_of_read_none true caller member param input h =
+    elim (dec_member member) as (λ om. dec_member member ≡ om → read_pin_fields true caller member param ≡ none → invoke_spec true member param input ≡ [ 0 ]) [
+        | none ↦ λ em _. invoke_spec_malformed_member true member param input em
+        | some _ ↦ λ em h2.
+            elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → read_pin_fields true caller member param ≡ none → invoke_spec true member param input ≡ [ 0 ]) [
+                | none ↦ λ ev _. invoke_spec_malformed_param true member param input ev
+                | some st ↦ λ ev h3. absurd (some-ne-none (make_seal caller member param) (sym (grind only (em, ev)) ∙ h3))
+            ] refl h2
+    ] refl h
+
+pub invoke_spec_active : (member param input : Key) (m : MemberData) (st : ℕ) →
+    dec_member member ≡ some m →
+    dec_varint_exact param ≡ some st →
+    st < U64_LIMIT →
+    invoke_spec true member param input ≡ eval_matcher (make_use member param) input
+unfolding invoke_spec
+invoke_spec_active _ _ _ _ _ dm dv fit =
+    grind only (dm, dv, fit)
+
+pub invoke_spec_active_malformed_input : (member param input : Key) (m : MemberData) (st : ℕ) →
+    dec_member member ≡ some m →
+    dec_varint_exact param ≡ some st →
+    st < U64_LIMIT →
+    dec_archive input ≡ none →
+    invoke_spec true member param input ≡ [ 1 ]
+unfolding invoke_spec
+invoke_spec_active_malformed_input member param input m st dm dv fit da =
+    invoke_spec_active member param input m st dm dv fit
+    ∙ eval_matcher_decoded (make_use member param) m st input dm dv
+    ∙ unfold run_lookup_target in grind only da
+
+pub invoke_spec_active_archive : (member param input : Key) (m : MemberData) (st : ℕ) (members : Library) →
+    dec_member member ≡ some m →
+    dec_varint_exact param ≡ some st →
+    st < U64_LIMIT →
+    dec_archive input ≡ some members →
+    invoke_spec true member param input ≡ find_lookup_go m.target st (drop st members)
+unfolding invoke_spec
+invoke_spec_active_archive member param input m st members dm dv fit da =
+    invoke_spec_active member param input m st dm dv fit
+    ∙ eval_matcher_decoded (make_use member param) m st input dm dv
+    ∙ unfold run_lookup_target in grind only da
+
+pub dec_env_max_start : (e : Key) (env : EnvData) →
+    dec_env e ≡ some env → env.max_start ≤ MAX_START
+unfolding dec_env
+dec_env_max_start [] _ h = absurd (some-ne-none _ (sym h))
+dec_env_max_start (tag ∷ rest) env h =
+    let ct : (tag ≡ 0x45) ⊎ (tag ≢ 0x45) = omega in
+    elim ct [
+        | inr nt ↦ absurd (some-ne-none _ (sym h ∙ grind only nt))
+        | inl et ↦
+            elim (dec_varint rest) as (λ o1. dec_varint rest ≡ o1 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ MAX_START) [
+                | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1)))
+                | some p_ms ↦ λ e1 h2.
+                    let cle : (p_ms.0 ≤ MAX_START) ⊎ (MAX_START < p_ms.0) = omega in
+                    elim cle [
+                        | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1, gt)))
+                        | inl le ↦
+                            elim (dec_varint p_ms.1) as (λ o2. dec_varint p_ms.1 ≡ o2 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ MAX_START) [
+                                | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (et, e1, le, e2)))
+                                | some p_fc ↦ λ e2 h3.
+                                    elim (dec_fact_items p_fc.0 p_fc.1) as (λ o3. dec_fact_items p_fc.0 p_fc.1 ≡ o3 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ MAX_START) [
+                                        | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (et, e1, le, e2, e3)))
+                                        | some p_fs ↦ λ e3 h4.
+                                            elim (dec_varint p_fs.1) as (λ o4. dec_varint p_fs.1 ≡ o4 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ MAX_START) [
+                                                | none ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (et, e1, le, e2, e3, e4)))
+                                                | some p_sc ↦ λ e4 h5.
+                                                    elim (dec_seal_items p_sc.0 p_sc.1) as (λ o5. dec_seal_items p_sc.0 p_sc.1 ≡ o5 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ MAX_START) [
+                                                        | none ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (et, e1, le, e2, e3, e4, e5)))
+                                                        | some p_ss ↦ λ e5 h6.
+                                                            elim p_ss.1 as (λ tl. p_ss.1 ≡ tl → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ MAX_START) [
+                                                                | _ ∷ _ ↦ λ etl h7. absurd (some-ne-none _ (sym h7 ∙ grind only (et, e1, le, e2, e3, e4, e5, etl)))
+                                                                | [] ↦ λ etl h7.
+                                                                    let env0 : EnvData = record {
+                                                                        max_start = p_ms.0;
+                                                                        facts = p_fs.0;
+                                                                        seals = p_ss.0;
+                                                                    } in
+                                                                    let step : dec_env (tag ∷ rest) ≡ some env0 =
+                                                                        grind only (et, e1, le, e2, e3, e4, e5, etl) in
+                                                                    let eq_env : env0 ≡ env = some_inj.0 (sym step ∙ h7) in
+                                                                    subst (λ z. z.max_start ≤ MAX_START) eq_env le
+                                                            ] refl h6
+                                                    ] refl h5
+                                            ] refl h4
+                                    ] refl h3
+                            ] refl h2
+                    ]
+            ] refl h
+    ]
+
+pub permission_params_fit : (l : Library) (s : Selection) (e : Key) →
+    Permission greedy_law l s e →
+    (st : ℕ) × (s.root.values ≡ enc_varint st) × (dec_varint_exact s.root.values ≡ some st)
+        × (st ≤ MAX_START) × (st < U64_LIMIT)
+permission_params_fit _ s e perm =
+    let app = perm.available.0.1.0 in
+    let env = app.2.0 in
+    let de = app.2.1 in
+    let st = app.2.2 in
+    let val_eq = app.2.3 in
+    let st_le_env = app.2.4 in
+    let env_le_max = dec_env_max_start e env de in
+    let st_le_max : st ≤ MAX_START = omega only (st_le_env, env_le_max) in
+    let st_lt_u64 : st < U64_LIMIT = omega only st_le_max in
+    let dv : dec_varint_exact s.root.values ≡ some st =
+        ap dec_varint_exact val_eq ∙ dec_varint_exact-enc_varint st in
+    (st, val_eq, dv, st_le_max, st_lt_u64)
+
+seal_of : Seal → Claim → Seal
+seal_of _ (executable a) = a
+seal_of d _ = d
+
+executable_inj : (a b : Seal) → executable a ≡ executable b → a ≡ b
+unfolding seal_of
+executable_inj a b eq = ap (seal_of a) eq
+
+pub read_pin_fields_some : (active : Bool) (caller member param : Key) (a : Seal) →
+    read_pin_fields active caller member param ≡ some a →
+    (active ≡ true)
+    × ((m : MemberData) × (dec_member member ≡ some m))
+    × ((st : ℕ) × (dec_varint_exact param ≡ some st))
+    × (make_seal caller member param ≡ a)
+read_pin_fields_some false _ _ _ _ h = absurd (some-ne-none _ (sym h))
+read_pin_fields_some true caller member param a h =
+    elim (dec_member member) as (λ om. dec_member member ≡ om → read_pin_fields true caller member param ≡ some a →
+        (true ≡ true) × ((m : MemberData) × (dec_member member ≡ some m))
+        × ((st : ℕ) × (dec_varint_exact param ≡ some st)) × (make_seal caller member param ≡ a)) [
+        | none ↦ λ em h2. absurd (some-ne-none _ (sym h2 ∙ grind only em))
+        | some m ↦ λ em h2.
+            elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → read_pin_fields true caller member param ≡ some a →
+                (true ≡ true) × ((m0 : MemberData) × (dec_member member ≡ some m0))
+                × ((st : ℕ) × (dec_varint_exact param ≡ some st)) × (make_seal caller member param ≡ a)) [
+                | none ↦ λ ev h3. absurd (some-ne-none _ (sym h3 ∙ grind only (em, ev)))
+                | some st ↦ λ ev h3.
+                    let eq_a : make_seal caller member param ≡ a =
+                        some_inj.0 (sym (grind only (em, ev)) ∙ h3) in
+                    (refl, (m, em), (st, ev), eq_a)
+            ] refl h2
+    ] refl h
+
+pub bind_read_fields_some : (l : Library) (selection environment : Key)
+    (active : Bool) (caller member param : Key) (a : Seal) →
+    Bind greedy_law l (greedy_codec.select selection) environment (read_pin_fields active caller member param) →
+    read_pin_fields active caller member param ≡ some a →
+    (s : Selection) × (greedy_codec.select selection ≡ some s) × Permission greedy_law l s environment × (a ≡ s.artifact)
+bind_read_fields_some l selection environment active caller member param a hbind hread =
+    go (greedy_codec.select selection) refl hbind
+  where
+    go : (os : Option Selection) → greedy_codec.select selection ≡ os →
+        Bind greedy_law l os environment (read_pin_fields active caller member param) →
+        (s : Selection) × (greedy_codec.select selection ≡ some s) × Permission greedy_law l s environment × (a ≡ s.artifact)
+    go none _ bad = absurd (some-ne-none a (sym hread ∙ bad))
+    go (some s) eqs b =
+        let b' : Bound greedy_law l s environment (some a) =
+            subst (Bound greedy_law l s environment) hread b in
+        (s, eqs, b'.0, b'.1)
+
+pub record BoundObservationFields (l : Library) (selection environment : Key)
+    (active : Bool) (caller member param : Key) (a : Seal) (input output : Key) : Type 0 where
+  pub sel : Selection
+  pub decoded_selection : greedy_codec.select selection ≡ some sel
+  pub perm : Permission greedy_law l sel environment
+  pub artifact_eq : a ≡ sel.artifact
+  pub active_true : active ≡ true
+  pub caller_eq : caller ≡ environment
+  pub member_eq : member ≡ sel.root.member
+  pub param_eq : param ≡ sel.root.values
+  pub use_eq : make_use member param ≡ sel.root
+  pub seal_eq : a ≡ make_seal environment sel.root.member sel.root.values
+  pub member_data : MemberData
+  pub decoded_member : dec_member member ≡ some member_data
+  pub start_val : ℕ
+  pub decoded_param : dec_varint_exact param ≡ some start_val
+  pub param_canonical : param ≡ enc_varint start_val
+  pub param_le_max : start_val ≤ MAX_START
+  pub param_fits : start_val < U64_LIMIT
+  pub matches_eval : output ≡ eval_matcher sel.root input
+  pub observed : Sees greedy_law.caller environment sel.root input output
+  pub run : Run
+  pub run_input : run 0 ≡ input
+  pub run_output : run 1 ≡ output
+  pub run_runs : greedy_law.caller.runs environment sel.root run
+  pub run_executes : greedy_law.caller.executes environment a run
+  pub run_correct : Correct greedy_law.caller environment sel.root run
+  pub realizes : Realizes greedy_law.caller environment a
+  pub on_malformed_input : dec_archive input ≡ none → output ≡ [ 1 ]
+  pub on_archive_input : (members : Library) → dec_archive input ≡ some members →
+      output ≡ find_lookup_go member_data.target start_val (drop start_val members)
+
+pub bind_invocation_fields : (l : Library) → Valid greedy_law l →
+    (selection environment : Key) →
+    (active : Bool) (caller member param : Key) (a : Seal) →
+    Bind greedy_law l (greedy_codec.select selection) environment (read_pin_fields active caller member param) →
+    read_pin_fields active caller member param ≡ some a →
+    (input : Key) → Octets input →
+    (output : Key) → output ≡ invoke_spec active member param input →
+    BoundObservationFields l selection environment active caller member param a input output
+bind_invocation_fields l v selection environment active caller member param a hbind hread input ok_in output hout =
+    let bs = bind_read_fields_some l selection environment active caller member param a hbind hread in
+    let s = bs.0 in
+    let eqs = bs.1 in
+    let perm = bs.2 in
+    let a_art = bs.3 in
+    let rf = read_pin_fields_some active caller member param a hread in
+    let act_t = rf.0 in
+    let m = rf.1.0 in
+    let dm = rf.1.1 in
+    let seal_pin_a = rf.3 in
+    let art_seal : make_seal environment s.root.member s.root.values ≡ s.artifact =
+        executable_inj (make_seal environment s.root.member s.root.values) s.artifact perm.pinned in
+    let a_seal : a ≡ make_seal environment s.root.member s.root.values = a_art ∙ sym art_seal in
+    let pin_eq : make_seal caller member param ≡ make_seal environment s.root.member s.root.values =
+        seal_pin_a ∙ a_seal in
+    let c_eq : caller ≡ environment = ap (λ z. z.caller) pin_eq in
+    let m_eq : member ≡ s.root.member = ap (λ z. z.closure) pin_eq in
+    let p_eq : param ≡ s.root.values = ap (λ z. z.recipe) pin_eq in
+    let fit = permission_params_fit l s environment perm in
+    let st = fit.0 in
+    let dv_param : dec_varint_exact param ≡ some st = ap dec_varint_exact p_eq ∙ fit.2 in
+    let param_canon : param ≡ enc_varint st = p_eq ∙ fit.1 in
+    let app = perm.available.0.1.0 in
+    let u_eq : make_use member param ≡ s.root =
+        λ i. record { member = m_eq i; site = (ap site_of m_eq ∙ sym app.1) i; values = p_eq i } in
+    let out_eval : output ≡ eval_matcher s.root input =
+        hout
+        ∙ ap (λ b. invoke_spec b member param input) act_t
+        ∙ invoke_spec_active member param input m st dm dv_param fit.4
+        ∙ ap (λ u. eval_matcher u input) u_eq in
+    let r : Run = λ n. cond (eqb n 0) input output in
+    let r_runs : greedy_law.caller.runs environment s.root r = (app, ok_in, out_eval) in
+    let choice_eq : a.choice ≡ s.root = ap (λ z. z.choice) a_art ∙ perm.exact in
+    let r_runs_a : runs_fn environment a.choice r = subst (λ u. runs_fn environment u r) (sym choice_eq) r_runs in
+    let a_exec_seal : a ≡ make_seal environment a.choice.member a.choice.values =
+        a_seal ∙ ap (λ u. make_seal environment u.member u.values) (sym choice_eq) in
+    let r_exec : greedy_law.caller.executes environment a r = (a_exec_seal, r_runs_a) in
+    let bound_s : Bound greedy_law l s environment (some a) = (perm, a_art) in
+    let r_corr : Correct greedy_law.caller environment s.root r =
+        execution greedy_law l s environment a v bound_s r r_exec in
+    let real_a : Realizes greedy_law.caller environment a =
+        realized greedy_law l s environment a v bound_s in
+    let mal_in : dec_archive input ≡ none → output ≡ [ 1 ] = λ da.
+        hout
+        ∙ ap (λ b. invoke_spec b member param input) act_t
+        ∙ invoke_spec_active_malformed_input member param input m st dm dv_param fit.4 da in
+    let ok_in_arch : (members : Library) → dec_archive input ≡ some members →
+        output ≡ find_lookup_go m.target st (drop st members) = λ members da.
+        hout
+        ∙ ap (λ b. invoke_spec b member param input) act_t
+        ∙ invoke_spec_active_archive member param input m st members dm dv_param fit.4 da in
+    record {
+        sel = s;
+        decoded_selection = eqs;
+        perm = perm;
+        artifact_eq = a_art;
+        active_true = act_t;
+        caller_eq = c_eq;
+        member_eq = m_eq;
+        param_eq = p_eq;
+        use_eq = u_eq;
+        seal_eq = a_seal;
+        member_data = m;
+        decoded_member = dm;
+        start_val = st;
+        decoded_param = dv_param;
+        param_canonical = param_canon;
+        param_le_max = fit.3;
+        param_fits = fit.4;
+        matches_eval = out_eval;
+        observed = (r, r_runs, refl, refl);
+        run = r;
+        run_input = refl;
+        run_output = refl;
+        run_runs = r_runs;
+        run_executes = r_exec;
+        run_correct = r_corr;
+        realizes = real_a;
+        on_malformed_input = mal_in;
+        on_archive_input = ok_in_arch;
+    }
+
+pub bind_out_of_range_denied : (l : Library) (selection environment : Key)
+    (active : Bool) (caller member param : Key) (a : Seal) (st : ℕ) →
+    Bind greedy_law l (greedy_codec.select selection) environment (read_pin_fields active caller member param) →
+    read_pin_fields active caller member param ≡ some a →
+    dec_varint_exact param ≡ some st →
+    U64_LIMIT ≤ st → ⊥
+bind_out_of_range_denied l selection environment active caller member param a st hbind hread dv over =
+    let bs = bind_read_fields_some l selection environment active caller member param a hbind hread in
+    let perm = bs.2 in
+    let a_art = bs.3 in
+    let rf = read_pin_fields_some active caller member param a hread in
+    let art_seal : make_seal environment bs.0.root.member bs.0.root.values ≡ bs.0.artifact =
+        executable_inj (make_seal environment bs.0.root.member bs.0.root.values) bs.0.artifact perm.pinned in
+    let pin_eq : make_seal caller member param ≡ make_seal environment bs.0.root.member bs.0.root.values =
+        rf.3 ∙ a_art ∙ sym art_seal in
+    let p_eq : param ≡ bs.0.root.values = ap (λ z. z.recipe) pin_eq in
+    let fit = permission_params_fit l bs.0 environment perm in
+    let dv_fit : dec_varint_exact param ≡ some fit.0 = ap dec_varint_exact p_eq ∙ fit.2 in
+    let st_eq : st ≡ fit.0 = some_inj.0 (sym dv ∙ dv_fit) in
+    omega only (over, fit.4, st_eq)

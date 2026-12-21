@@ -1,0 +1,121 @@
+from Rattle.cell.specs.Model use
+    Key, Library, Law, Use, Claim, Has, Bool, true, false, ◌≡◌, ◌↔◌, refl, ◌⊎◌, inl, inr, subst, sym
+from Rattle.cell.specs.Search use Active, Query, Page, Cold, Response, Relevant
+from Rattle.cell.specs.Search.Question use missing, selected
+from Rattle.cell.specs.Incremental use Stable, Delta, unchanged, Patch, incremental
+from Rattle.cell.specs.Rules use Derives
+from std.Bool use Bool-discrete, true≢false
+from std.List use List-discrete
+from native.Decide use ℕ_discrete
+use std.Logic.Dec
+
+pub record Incidence (p : Law) (l : Library) (q : Query) : Type 1 where
+  pub position : Use → Key → Type 0
+  pub anchors : (u : Use) → Active p l q u → (k : Key) × position u k
+  pub postings : Key → Use → Type 0
+  pub indexed : (u : Use) (k : Key) → position u k ↔ postings k u
+  pub version : Key → Key
+  pub readers : Claim → Use → Type 0
+  pub tracked : (u : Use) (j : Claim) →
+      (Has j (p.premises q.context u) ⊎ Relevant u j) ↔ readers j u
+  pub holds : Claim → Bool
+  pub justified : (j : Claim) → (holds j ≡ true) ↔ Derives p l q.context j
+
+mod _ (p : Law) (l : Library) (q : Query) (index : Incidence p l q) where
+  abbrev pub Indexed : Page
+  Indexed u x = ((k : Key) × index.postings k u) × Cold p l q u x
+
+  pub discover : Response p l q Indexed q.full
+  discover = (refl, λ u x. (λ hit. hit.1, λ h. (lookup u h.0, h)))
+    where
+      lookup : (u : Use) → Active p l q u → (k : Key) × index.postings k u
+      lookup u a = (k.0, (index.indexed u k.0).0 k.1)
+        where
+          k : (z : Key) × index.position u z
+          k = index.anchors u a
+
+  pub blocked : (u : Use) (j : Claim) → Cold p l q u (missing j) →
+      index.readers j u × Indexed u (missing j) × (Indexed u selected → ⊥)
+  blocked u j h = ((index.tracked u j).0 (inl h.1.0), (discover.1 u (missing j)).1 h,
+      λ hit. h.1.1 (hit.1.1.1 j h.1.0))
+
+must : (b : Bool) → (b ≡ false → ⊥) → b ≡ true
+must true _ = refl
+must false refute = absurd (refute refl)
+
+pub revisit : (p : Law) (l n : Library) (q r : Query) (d : Delta p l n q r)
+    (u : Use) →
+    ((Cold p l q (d.previous u) selected ↔ Cold p n r u selected) → ⊥) →
+    d.affected u ≡ true
+revisit p l n q r d u differs = must (d.affected u) λ clear.
+    differs (unchanged p l n q r (d.previous u) u (d.rename u) (d.certificate u clear) selected)
+
+recover : {A : Type 0} → Dec A → ((A → ⊥) → ⊥) → A
+recover (yes x) _ = x
+recover (no refute) h = absurd (h refute)
+
+pub record Structure (p : Law) (l n : Library) (q r : Query) (v u : Use) (f : Claim → Claim) : Type 0 where
+  pub active : Active p l q v ↔ Active p n r u
+  pub result : (j : Claim) → (p.conclusion q.context v ≡ f j) ↔ (p.conclusion r.context u ≡ j)
+  pub needs : (j : Claim) → Has (f j) (p.premises q.context v) ↔ Has j (p.premises r.context u)
+  pub all : (i : Claim) → Has i (p.premises q.context v) → (j : Claim) × (f j ≡ i)
+  pub related : (j : Claim) → Relevant v (f j) ↔ Relevant u j
+
+mod _ (p : Law) (l n : Library) (q r : Query) (old : Incidence p l q) (new : Incidence p n r)
+    (previous : Use → Use) (rename : Use → Claim → Claim) where
+  abbrev pub Impact : Use → Type 0
+  Impact u =
+      ((k : Key) × (old.postings k (previous u) ⊎ new.postings k u) ×
+       (old.version k ≡ new.version k → ⊥)) ⊎
+      ((j : Claim) × (old.readers (rename u j) (previous u) ⊎ new.readers j u) ×
+       (old.holds (rename u j) ≡ new.holds j → ⊥))
+
+  abbrev pub Local : Type 0
+  Local = (u : Use) →
+      ((k : Key) → (old.position (previous u) k ⊎ new.position u k) → old.version k ≡ new.version k) →
+      Structure p l n q r (previous u) u (rename u)
+
+  pub untouched : Local → (u : Use) → (Impact u → ⊥) → Stable p l n q r (previous u) u (rename u)
+  untouched local u clean = record {
+    active = shape.active;
+    result = shape.result;
+    needs = shape.needs;
+    all = shape.all;
+    related = shape.related;
+    evidence = proof;
+  }
+    where
+      same : (k : Key) → (old.position (previous u) k ⊎ new.position u k) → old.version k ≡ new.version k
+      same k (inl h) = recover (List-discrete ℕ_discrete _ _) λ neq.
+          clean (inl (k, inl ((old.indexed (previous u) k).0 h), neq))
+      same k (inr h) = recover (List-discrete ℕ_discrete _ _) λ neq.
+          clean (inl (k, inr ((new.indexed u k).0 h), neq))
+      shape : Structure p l n q r (previous u) u (rename u)
+      shape = local u same
+      proof : (j : Claim) → (Has j (p.premises r.context u) ⊎ Relevant u j) →
+          Derives p l q.context (rename u j) ↔ Derives p n r.context j
+      proof j read =
+          (λ h. (new.justified j).0 (subst (λ x. x ≡ true) eq ((old.justified (rename u j)).1 h)),
+           λ h. (old.justified (rename u j)).0 (subst (λ x. x ≡ true) (sym eq) ((new.justified j).1 h)))
+        where
+          eq : old.holds (rename u j) ≡ new.holds j
+          eq = recover (Bool-discrete _ _) λ neq. clean (inr (j, inr ((new.tracked u j).0 read), neq))
+
+  pub derive : Local → (affected : Use → Bool) → ((u : Use) → (affected u ≡ true) ↔ Impact u) →
+      Delta p l n q r
+  derive local affected exact = record {
+    previous = previous;
+    rename = rename;
+    affected = affected;
+    certificate = λ u clean. untouched local u (λ h. true≢false (subst (λ b. b ≡ false) ((exact u).1 h) clean));
+  }
+  pub refresh : (local : Local) (affected : Use → Bool) →
+      (exact : (u : Use) → (affected u ≡ true) ↔ Impact u) →
+      (prior : Page) (b : Bool) → Response p l q prior b →
+      Response p n r (Patch p l n q r (derive local affected exact) prior) r.full
+  refresh local affected exact prior b h =
+      incremental p l n q r (derive local affected exact) prior b h
+
+  pub reconsider : (u : Use) (j : Claim) → Has j (p.premises r.context u) →
+      (old.holds (rename u j) ≡ new.holds j → ⊥) → Impact u
+  reconsider u j need changed = inr (j, inr ((new.tracked u j).0 (inl need)), changed)

@@ -1,0 +1,280 @@
+use std::vec::Vec;
+use crate::freeze::{GreedyStore, encode_bytes};
+use crate::page::GreedyPage;
+use crate::member::{ParsedMember, TAG_CONDITIONAL, TAG_DIRECT, decode_member};
+use crate::anchors::within_member;
+use crate::request::{ParsedQuery, decode_query};
+use crate::environment::ParsedEnv;
+use crate::region::ParsedRegion;
+use crate::fact::{ParsedFact, has_fact};
+use crate::lookup::encode_varint;
+use crate::extend::copy_bytes as clone_bytes;
+use crate::membership::has_member;
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from native.Bool use eqb };
+ghost { from std.Bool use cond };
+ghost { from std.List use map };
+ghost { from std.Option use none, some };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Rules use Valid };
+ghost { from Rattle.cell.specs.Access use Shown };
+ghost {
+    from Rattle.cell.specs.Provider use
+        QueryData,
+        greedy_law, greedy_codec, greedy_view, greedy_report_bytes,
+        enc_varint, enc_site, enc_use, dec_env, dec_member,
+        flag_for_use as spec_flag_for_use, rendered_page
+};
+
+pub const MAGIC_PAGE: u8 = 0x50;
+pub const PAGE_INVALID: u8 = 0;
+pub const PAGE_PARTIAL: u8 = 1;
+pub const PAGE_FULL: u8 = 2;
+
+pub const FLAG_INCLUDED: u8 = 0x01;
+pub const FLAG_SELECTABLE: u8 = 0x02;
+pub const FLAG_HAS_PREMISE: u8 = 0x04;
+pub const FLAG_PREMISE_KNOWN: u8 = 0x08;
+pub const FLAG_PREMISE_MISSING: u8 = 0x10;
+
+pub fn varint_bytes(n: usize) -> Vec<u8>
+    ensures value { result ≡ enc_varint n }
+    spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    encode_varint(n, &mut out);
+    out
+}
+
+pub fn required_fact(member_bytes: &[u8], m: &ParsedMember, param_bytes: &[u8]) -> Option<ParsedFact>
+    ensures value {
+        result ≡ cond (eqb m.now.kind 2)
+            (Some (record {
+                producer_member = m.now.producer_member;
+                producer_param = m.now.producer_param;
+                output_port = m.now.output_port;
+                consumer_member = member_bytes.now;
+                consumer_param = param_bytes.now;
+                input_port = m.now.input_port;
+                statement = m.now.statement;
+                generation = m.now.generation;
+            }))
+            None
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if m.kind != TAG_CONDITIONAL {
+        return None;
+    }
+    Some(make_required_fact(member_bytes, m, param_bytes))
+}
+
+pub fn flag_for_use(
+    members: &[Vec<u8>],
+    q: &ParsedQuery,
+    tag: &[u8],
+    m: &ParsedMember,
+    start: usize,
+) -> u8
+    ensures value {
+        (qd : QueryData) →
+        (dec_member tag.now ≡ some (record {
+            kind = m.now.kind;
+            target = m.now.target;
+            producer_member = m.now.producer_member;
+            producer_param = m.now.producer_param;
+            output_port = m.now.output_port;
+            input_port = m.now.input_port;
+            statement = m.now.statement;
+            generation = m.now.generation;
+        })) →
+        (dec_env qd.env_bytes ≡ some qd.env) →
+        (q.now.full ≡ qd.full) →
+        (q.now.universal ≡ qd.universal) →
+        (q.now.env.facts ≡ map (λ f. record {
+            producer_member = f.producer.member;
+            producer_param = f.producer.values;
+            output_port = f.output;
+            consumer_member = f.consumer.member;
+            consumer_param = f.consumer.values;
+            input_port = f.input;
+            statement = f.statement;
+            generation = f.generation;
+        }) qd.env.facts) →
+        (q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+        (q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
+        (q.now.window.sites ≡ map enc_site qd.window.sites) →
+        (q.now.window.uses ≡ map enc_use qd.window.occurrences) →
+        result ≡ spec_flag_for_use members.now qd tag.now (record {
+            kind = m.now.kind;
+            target = m.now.target;
+            producer_member = m.now.producer_member;
+            producer_param = m.now.producer_param;
+            output_port = m.now.output_port;
+            input_port = m.now.input_port;
+            statement = m.now.statement;
+            generation = m.now.generation;
+        }) start
+    }
+    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let param = varint_bytes(start);
+    let inc = if q.universal {
+        true
+    } else if !within_member(&q.scope, tag, m, param.as_slice()) {
+        false
+    } else if q.full {
+        true
+    } else {
+        within_member(&q.window, tag, m, param.as_slice())
+    };
+    let mut flags: u8 = 0;
+    if inc {
+        flags += FLAG_INCLUDED;
+    }
+    if m.kind == TAG_DIRECT {
+        if inc {
+            flags += FLAG_SELECTABLE;
+        }
+    } else {
+        flags += FLAG_HAS_PREMISE;
+        let dep_ok = has_member(members, m.producer_member.as_slice());
+        let fact_ok = match required_fact(tag, m, param.as_slice()) {
+            Some(req) => {
+                let found = has_fact(q.env.facts.as_slice(), &req);
+                let ParsedFact {
+                    producer_member: _,
+                    producer_param: _,
+                    output_port: _,
+                    consumer_member: _,
+                    consumer_param: _,
+                    input_port: _,
+                    statement: _,
+                    generation: _,
+                } = req;
+                found
+            }
+            None => false,
+        };
+        if fact_ok {
+            flags += FLAG_PREMISE_KNOWN;
+            if inc && dep_ok {
+                flags += FLAG_SELECTABLE;
+            }
+        } else {
+            flags += FLAG_PREMISE_MISSING;
+        }
+    }
+    flags
+}
+
+pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
+    requires valid { Valid greedy_law l.now.members }
+    ensures shown {
+        Shown greedy_law greedy_codec greedy_view
+            l.now.members requirement.now (greedy_codec.query requirement.now)
+            (greedy_report_bytes result.0.bytes) result.0.bytes result.1
+    }
+    ensures rendered {
+        result.0.bytes ≡ rendered_page l.now.members requirement.now
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(q) = decode_query(requirement) else {
+        let mut bad = Vec::new();
+        bad.push(MAGIC_PAGE);
+        bad.push(PAGE_INVALID);
+        return (GreedyPage { bytes: bad }, false);
+    };
+    let mut out = Vec::new();
+    out.push(MAGIC_PAGE);
+    out.push(if q.full { PAGE_FULL } else { PAGE_PARTIAL });
+    encode_bytes(q.env_bytes.as_slice(), &mut out);
+    encode_varint(l.members.len(), &mut out);
+    let row_count = q.env.max_start + 1;
+    let mut i = 0;
+    while i < l.members.len() {
+        let tag = l.members[i].as_slice();
+        encode_bytes(tag, &mut out);
+        let Some(m) = decode_member(tag) else {
+            let ParsedQuery {
+                env_bytes: _,
+                env,
+                full: _,
+                universal: _,
+                scope,
+                window,
+            } = q;
+            let ParsedRegion { sites: _, uses: _ } = scope;
+            let ParsedRegion { sites: _, uses: _ } = window;
+            let ParsedEnv { max_start: _, facts: _, seals: _ } = env;
+            let mut bad = Vec::new();
+            bad.push(MAGIC_PAGE);
+            bad.push(PAGE_INVALID);
+            return (GreedyPage { bytes: bad }, false);
+        };
+        let mut flags_buf = Vec::new();
+        let mut start = 0;
+        while start < row_count {
+            flags_buf.push(flag_for_use(l.members.as_slice(), &q, tag, &m, start));
+            start += 1;
+        }
+        let ParsedMember {
+            kind: _,
+            target: _,
+            producer_member: _,
+            producer_param: _,
+            output_port: _,
+            input_port: _,
+            statement: _,
+            generation: _,
+        } = m;
+        encode_bytes(flags_buf.as_slice(), &mut out);
+        i += 1;
+    }
+    let q_full = q.full;
+    let ParsedQuery {
+        env_bytes: _,
+        env,
+        full: _,
+        universal: _,
+        scope,
+        window,
+    } = q;
+    let ParsedRegion { sites: _, uses: _ } = scope;
+    let ParsedRegion { sites: _, uses: _ } = window;
+    let ParsedEnv { max_start: _, facts: _, seals: _ } = env;
+    (GreedyPage { bytes: out }, q_full)
+}
+pub fn make_required_fact(
+    member_bytes: &[u8],
+    m: &ParsedMember,
+    param_bytes: &[u8],
+) -> ParsedFact
+    ensures value {
+        result ≡ record {
+            producer_member = m.now.producer_member;
+            producer_param = m.now.producer_param;
+            output_port = m.now.output_port;
+            consumer_member = member_bytes.now;
+            consumer_param = param_bytes.now;
+            input_port = m.now.input_port;
+            statement = m.now.statement;
+            generation = m.now.generation;
+        }
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    ParsedFact {
+        producer_member: clone_bytes(m.producer_member.as_slice()),
+        producer_param: clone_bytes(m.producer_param.as_slice()),
+        output_port: clone_bytes(m.output_port.as_slice()),
+        consumer_member: clone_bytes(member_bytes),
+        consumer_param: clone_bytes(param_bytes),
+        input_port: clone_bytes(m.input_port.as_slice()),
+        statement: clone_bytes(m.statement.as_slice()),
+        generation: clone_bytes(m.generation.as_slice()),
+    }
+}

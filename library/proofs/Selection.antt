@@ -1,0 +1,676 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Selection ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleSpecs.ThisTarget use usize_bits
+from RattleChecker.Goals.EachItem use EachItem
+from Rattle.cell.crate.needs use
+    selection-decode_selection-returns-in_err-snapshot-clause-decode_none-goal,
+    selection-decode_selection-returns-in_err-root_member-clause-decode_none-goal,
+    selection-decode_selection-returns-in_err-root_param-clause-decode_none-goal,
+    selection-decode_selection-returns-in_err-artifact_member-clause-decode_none-goal,
+    selection-decode_selection-returns-in_err-artifact_param-clause-decode_none-goal,
+    selection-decode_selection-returns-in_err-request-clause-decode_none-goal,
+    selection-decode_selection-returns-then-pos-len-clause-decode_none-goal,
+    selection-decode_selection-returns-then-not-is_canonical_varint-clause-decode_none-goal,
+    selection-decode_selection-check_member_depth-requires-clause-target64-goal,
+    selection-decode_selection-returns-then-not-check_member_depth-clause-decode_none-goal,
+    selection-decode_selection-returns-then-not-is_canonical_varint-2-clause-decode_none-goal,
+    selection-decode_selection-returns-in_err-q-clause-decode_none-goal,
+    selection-decode_selection-drop-env-facts-allowed-goal,
+    selection-decode_selection-drop-env-seals-allowed-goal,
+    selection-decode_selection-returns-else-decode_member-clause-decode_none-goal,
+    selection-decode_selection-drop-env-facts-allowed-2-goal,
+    selection-decode_selection-drop-env-seals-allowed-2-goal,
+    selection-decode_selection-returns-then-not-scope_ok-clause-decode_none-goal,
+    selection-decode_selection-drop-env-facts-allowed-3-goal,
+    selection-decode_selection-drop-env-seals-allowed-3-goal,
+    selection-decode_selection-returns-clause-decode_none-goal,
+    selection-decode_selection-returns-clause-decode_spans-goal
+from Rattle.cell.specs.Model use Key, Octets
+from Rattle.cell.types use member-ParsedMember, selection-ParsedSelection
+from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow
+from Rattle.cell.specs.Provider use
+    MemberData, SelectionData, dec_member, dec_member_go, dec_varint_exact, dec_query,
+    dec_selection, make_use, site_of_member, within_region_bool
+from Rattle.cell.specs.Anchors use use_of_member-eq-make_use
+from Rattle.cell.specs.EvidenceBody use
+    bridge-dec_bytes-none, bridge-dec_bytes-some
+from Rattle.cell.specs.SelectionBody use
+    bridge-dec_key_list-none, bridge-dec_key_list-some,
+    dec_selection-fail-snapshot, dec_selection-fail-rm, dec_selection-fail-rp,
+    dec_selection-fail-am, dec_selection-fail-ap, dec_selection-fail-req,
+    dec_selection-fail-tail, dec_selection-prefix-eq,
+    dec_selection-fail-rp-val, dec_selection-fail-am-val,
+    dec_selection-fail-ap-val, dec_selection-fail-req-val
+from native.List use drop, length
+from std.Bool use Bool, true, false, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+each-to-octets : (xs : Key) → EachItem {0, 0} ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+each-to-octets [] _ _ bad = absurd bad
+each-to-octets (x ∷ xs) ei z (inl eq) =
+    let hx : x < 2 ^ 8 = ei 0 x refl in
+    omega only (eq, hx)
+each-to-octets (_ ∷ xs) ei z (inr tl) =
+    each-to-octets xs (λ i item eq. ei (suc i) item eq) z tl
+
+len-u64-bound : (n addr : ℕ) → addr ≡ 2 ^ 64 → 2 * n < addr → n < U64_LIMIT
+len-u64-bound n _ eq lt = subst (λ u. n < u) (sym u64_limit_pow) (omega only (eq, lt))
+
+pow2-pos : (n : ℕ) → 1 ≤ 2 ^ n
+pow2-pos zero = omega
+pow2-pos (suc n) =
+    let ih = pow2-pos n in
+    omega only ih
+
+pow2-inj : (a b : ℕ) → 2 ^ a ≡ 2 ^ b → a ≡ b
+pow2-inj zero zero _ = refl
+pow2-inj zero (suc b) h = absurd (omega only (h, pow2-pos b))
+pow2-inj (suc a) zero h = absurd (omega only (h, pow2-pos a))
+pow2-inj (suc a) (suc b) h = ap suc (pow2-inj a b (omega only h))
+
+iff-none-of-none {ℓ} : {A : Type 0} {B : Type ℓ} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+iff-none-of-some {ℓ} : {A : Type 0} {B : Type ℓ} {x : A} {y : B} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ some x → rhs ≡ some y →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-some eq1 eq2 =
+    ((λ bad. absurd (some-ne-none _ (sym eq1 ∙ bad))),
+     (λ bad. absurd (some-ne-none _ (sym eq2 ∙ bad))))
+
+member_check-none : (bs xs : Key) (fuel : ℕ) →
+    xs ≡ bs → fuel ≡ length bs → dec_member_go fuel xs ≡ none → dec_member bs ≡ none
+member_check-none bs xs fuel eq_s eq_f h =
+    subst (λ f. dec_member_go f bs ≡ none) eq_f
+        (subst (λ k. dec_member_go fuel k ≡ none) eq_s h)
+
+member_check-some : (bs xs : Key) (fuel : ℕ) (m : MemberData) →
+    xs ≡ bs → fuel ≡ length bs → dec_member_go fuel xs ≡ some m → dec_member bs ≡ some m
+member_check-some bs xs fuel m eq_s eq_f h =
+    subst (λ f. dec_member_go f bs ≡ some m) eq_f
+        (subst (λ k. dec_member_go fuel k ≡ some m) eq_s h)
+
+abbrev to_member_data : member-ParsedMember → MemberData
+to_member_data pm = record {
+    kind = pm.kind;
+    target = pm.target;
+    producer_member = pm.producer_member;
+    producer_param = pm.producer_param;
+    output_port = pm.output_port;
+    input_port = pm.input_port;
+    statement = pm.statement;
+    generation = pm.generation;
+}
+
+pub selection-decode_selection-returns-in_err-snapshot-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-snapshot-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-snapshot-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let len_lt = len-u64-bound (length known.args.input.now) _ known.wide_words.address_space known.ranges.input-length in
+    let d1 = bridge-dec_key_list-none known.args.input.now 1 ok_xs len_lt
+        (known.decode_key_list-snapshot.ensures.decode_none.0 known.in_err-snapshot.is) in
+    iff-none-of-none refl (dec_selection-fail-snapshot known.args.input.now at89 d1)
+
+pub selection-decode_selection-returns-in_err-root_member-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-root_member-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-root_member-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let len_lt = len-u64-bound (length known.args.input.now) _ known.wide_words.address_space known.ranges.input-length in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-none known.args.input.now known.borrow-decode_key_list.new ok_xs len_lt
+        (known.decode_bytes-root_member.ensures.decode_none.0 known.in_err-root_member.is) in
+    iff-none-of-none refl (dec_selection-fail-rm known.args.input.now _ _ at89 d1 d2)
+
+pub selection-decode_selection-returns-in_err-root_param-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-root_param-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-root_param-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let len_lt = len-u64-bound (length known.args.input.now) _ known.wide_words.address_space known.ranges.input-length in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-none known.args.input.now known.borrow-decode_bytes.new ok_xs len_lt
+        (known.decode_bytes-root_param.ensures.decode_none.0 known.in_err-root_param.is) in
+    iff-none-of-none refl (dec_selection-fail-rp known.args.input.now _ _ _ _ at89 d1 d2 d3)
+
+pub selection-decode_selection-returns-in_err-artifact_member-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-artifact_member-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-artifact_member-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let len_lt = len-u64-bound (length known.args.input.now) _ known.wide_words.address_space known.ranges.input-length in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-none known.args.input.now known.borrow-decode_bytes-2.new ok_xs len_lt
+        (known.decode_bytes-artifact_member.ensures.decode_none.0 known.in_err-artifact_member.is) in
+    iff-none-of-none refl (dec_selection-fail-am known.args.input.now _ _ _ _ _ _ at89 d1 d2 d3 d4)
+
+pub selection-decode_selection-returns-in_err-artifact_param-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-artifact_param-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-artifact_param-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let len_lt = len-u64-bound (length known.args.input.now) _ known.wide_words.address_space known.ranges.input-length in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-none known.args.input.now known.borrow-decode_bytes-3.new ok_xs len_lt
+        (known.decode_bytes-artifact_param.ensures.decode_none.0 known.in_err-artifact_param.is) in
+    iff-none-of-none refl (dec_selection-fail-ap known.args.input.now _ _ _ _ _ _ _ _ at89 d1 d2 d3 d4 d5)
+
+pub selection-decode_selection-returns-in_err-request-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-request-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-request-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let len_lt = len-u64-bound (length known.args.input.now) _ known.wide_words.address_space known.ranges.input-length in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-none known.args.input.now known.borrow-decode_bytes-4.new ok_xs len_lt
+        (known.decode_bytes-request.ensures.decode_none.0 known.in_err-request.is) in
+    iff-none-of-none refl (dec_selection-fail-req known.args.input.now _ _ _ _ _ _ _ _ _ _ at89 d1 d2 d3 d4 d5 d6)
+
+pub selection-decode_selection-returns-then-pos-len-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-then-pos-len-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-then-pos-len-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_ne : known.borrow-decode_bytes-5.new ≢ length known.args.input.now =
+        λ eq. known.if-pos-len.is (eq ∙ sym known.len-2.ensures.value) in
+    iff-none-of-none refl
+        (dec_selection-fail-tail known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+            at89 known.decode_bytes-request.ensures.no_overrun pos_ne d1 d2 d3 d4 d5 d6)
+
+pub selection-decode_selection-returns-then-not-is_canonical_varint-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-then-not-is_canonical_varint-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-then-not-is_canonical_varint-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let vp1_none : dec_varint_exact known.in_ok-root_param.field-0 ≡ none =
+        subst (λ s. dec_varint_exact s ≡ none) known.as_slice.ensures.value
+            (known.is_canonical_varint.ensures.valid_none.0 known.if-not-is_canonical_varint.is) in
+    iff-none-of-none refl
+        (dec_selection-fail-rp-val known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+            at89 pos_eq d1 d2 d3 d4 d5 d6 vp1_none)
+
+pub selection-decode_selection-check_member_depth-requires-clause-target64 {𝓁} :
+    selection-decode_selection-check_member_depth-requires-clause-target64-goal {𝓁}
+selection-decode_selection-check_member_depth-requires-clause-target64 known =
+    pow2-inj usize_bits 64 (sym known.target-width ∙ known.wide_words.address_space)
+
+pub selection-decode_selection-returns-then-not-check_member_depth-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-then-not-check_member_depth-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-then-not-check_member_depth-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let am_none : dec_member known.in_ok-artifact_member.field-0 ≡ none =
+        member_check-none known.in_ok-artifact_member.field-0 known.as_slice-2.result.now known.len-3.result
+            known.as_slice-2.ensures.value known.len-3.ensures.value
+            (known.check_member_depth.ensures.valid_none.0 known.if-not-check_member_depth.is) in
+    iff-none-of-none refl
+        (dec_selection-fail-am-val known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+            at89 pos_eq d1 d2 d3 d4 d5 d6 am_none)
+
+pub selection-decode_selection-returns-then-not-is_canonical_varint-2-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-then-not-is_canonical_varint-2-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-then-not-is_canonical_varint-2-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let vp2_none : dec_varint_exact known.in_ok-artifact_param.field-0 ≡ none =
+        subst (λ s. dec_varint_exact s ≡ none) known.as_slice-3.ensures.value
+            (known.is_canonical_varint-2.ensures.valid_none.0 known.if-not-is_canonical_varint-2.is) in
+    iff-none-of-none refl
+        (dec_selection-fail-ap-val known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+            at89 pos_eq d1 d2 d3 d4 d5 d6 vp2_none)
+
+pub selection-decode_selection-returns-in_err-q-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-in_err-q-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-in_err-q-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let q_none : dec_query known.in_ok-request.field-0 ≡ none =
+        subst (λ s. dec_query s ≡ none) known.as_slice-4.ensures.value
+            (known.decode_query-q.ensures.decode_none.0 known.in_err-q.is) in
+    iff-none-of-none refl
+        (dec_selection-fail-req-val known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+            at89 pos_eq d1 d2 d3 d4 d5 d6 q_none)
+
+pub selection-decode_selection-drop-env-facts-allowed {𝓁} :
+    selection-decode_selection-drop-env-facts-allowed-goal {𝓁}
+selection-decode_selection-drop-env-facts-allowed known = grind
+
+pub selection-decode_selection-drop-env-seals-allowed {𝓁} :
+    selection-decode_selection-drop-env-seals-allowed-goal {𝓁}
+selection-decode_selection-drop-env-seals-allowed known = grind
+
+pub selection-decode_selection-returns-else-decode_member-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-else-decode_member-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-else-decode_member-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let pfx = dec_selection-prefix-eq known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+        at89 pos_eq d1 d2 d3 d4 d5 d6 in
+    let dm1_none : dec_member known.in_ok-root_member.field-0 ≡ none =
+        subst (λ s. dec_member s ≡ none) known.as_slice-5.ensures.value
+            (known.decode_member-root_m.ensures.decode_none.0 known.in-None.is) in
+    iff-none-of-none refl (pfx ∙ grind only dm1_none)
+
+pub selection-decode_selection-drop-env-facts-allowed-2 {𝓁} :
+    selection-decode_selection-drop-env-facts-allowed-2-goal {𝓁}
+selection-decode_selection-drop-env-facts-allowed-2 known = grind
+
+pub selection-decode_selection-drop-env-seals-allowed-2 {𝓁} :
+    selection-decode_selection-drop-env-seals-allowed-2-goal {𝓁}
+selection-decode_selection-drop-env-seals-allowed-2 known = grind
+
+pub selection-decode_selection-returns-then-not-scope_ok-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-then-not-scope_ok-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-then-not-scope_ok-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let pfx = dec_selection-prefix-eq known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+        at89 pos_eq d1 d2 d3 d4 d5 d6 in
+    let rm_pm = known.in-Some.field-0 in
+    let rm_md = to_member_data rm_pm in
+    let dm1_some : dec_member known.in_ok-root_member.field-0 ≡ some rm_md =
+        subst (λ s. dec_member s ≡ some rm_md) known.as_slice-5.ensures.value
+            ((known.decode_member-root_m.ensures.decode_some rm_md).0
+                (rm_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl)) in
+    let vp1 = known.is_canonical_varint.ensures.valid_some.0 known.if-not-is_canonical_varint.is in
+    let vp1_some : dec_varint_exact known.in_ok-root_param.field-0 ≡ some vp1.0 =
+        subst (λ s. dec_varint_exact s ≡ some vp1.0) known.as_slice.ensures.value vp1.1 in
+    let am_p = known.check_member_depth.ensures.valid_some.0 known.if-not-check_member_depth.is in
+    let am_some : dec_member known.in_ok-artifact_member.field-0 ≡ some am_p.0 =
+        member_check-some known.in_ok-artifact_member.field-0 known.as_slice-2.result.now known.len-3.result am_p.0
+            known.as_slice-2.ensures.value known.len-3.ensures.value am_p.1 in
+    let vp2 = known.is_canonical_varint-2.ensures.valid_some.0 known.if-not-is_canonical_varint-2.is in
+    let vp2_some : dec_varint_exact known.in_ok-artifact_param.field-0 ≡ some vp2.0 =
+        subst (λ s. dec_varint_exact s ≡ some vp2.0) known.as_slice-3.ensures.value vp2.1 in
+    let qs = known.decode_query-q.ensures.decode_spans known.in_ok-q.field-0 known.in_ok-q.is in
+    let q_some : dec_query known.in_ok-request.field-0 ≡ some qs.0 =
+        subst (λ s. dec_query s ≡ some qs.0) known.as_slice-4.ensures.value qs.1 in
+    let cond_false : (qs.0.universal || within_region_bool qs.0.scope
+        (make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0)) ≡ false =
+        elim known.if-universal.branch [
+            | inl way ↦
+                absurd (grind only (way.scope_ok-is, known.if-not-scope_ok.is))
+            | inr way ↦
+                let univ_false : qs.0.universal ≡ false = sym qs.4 ∙ way.if-universal.is in
+                let wr_raw = way.within_member-scope_ok.ensures.within_region qs.0.scope qs.8 qs.9 in
+                let u_eq : record {
+                        member = way.as_slice-else-universal.result.now;
+                        site = site_of_member rm_md;
+                        values = way.as_slice-else-universal-2.result.now;
+                    } ≡ make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0 =
+                    (λ i. record {
+                        member = way.as_slice-else-universal.ensures.value i;
+                        site = site_of_member rm_md;
+                        values = way.as_slice-else-universal-2.ensures.value i;
+                    }) ∙ use_of_member-eq-make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0 rm_md dm1_some in
+                let wr_false : within_region_bool qs.0.scope
+                    (make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0) ≡ false =
+                    sym (ap (within_region_bool qs.0.scope) u_eq) ∙ sym wr_raw ∙ sym way.scope_ok-is ∙ known.if-not-scope_ok.is in
+                grind only (univ_false, wr_false)
+        ] in
+    iff-none-of-none refl (pfx ∙ grind only (dm1_some, vp1_some, am_some, vp2_some, q_some, cond_false))
+
+pub selection-decode_selection-drop-env-facts-allowed-3 {𝓁} :
+    selection-decode_selection-drop-env-facts-allowed-3-goal {𝓁}
+selection-decode_selection-drop-env-facts-allowed-3 known = grind
+
+pub selection-decode_selection-drop-env-seals-allowed-3 {𝓁} :
+    selection-decode_selection-drop-env-seals-allowed-3-goal {𝓁}
+selection-decode_selection-drop-env-seals-allowed-3 known = grind
+
+pub selection-decode_selection-returns-clause-decode_none {𝓁} :
+    selection-decode_selection-returns-clause-decode_none-goal {𝓁}
+selection-decode_selection-returns-clause-decode_none known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let pfx = dec_selection-prefix-eq known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+        at89 pos_eq d1 d2 d3 d4 d5 d6 in
+    let rm_pm = known.in-Some.field-0 in
+    let rm_md = to_member_data rm_pm in
+    let dm1_some : dec_member known.in_ok-root_member.field-0 ≡ some rm_md =
+        subst (λ s. dec_member s ≡ some rm_md) known.as_slice-5.ensures.value
+            ((known.decode_member-root_m.ensures.decode_some rm_md).0
+                (rm_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl)) in
+    let vp1 = known.is_canonical_varint.ensures.valid_some.0 known.if-not-is_canonical_varint.is in
+    let vp1_some : dec_varint_exact known.in_ok-root_param.field-0 ≡ some vp1.0 =
+        subst (λ s. dec_varint_exact s ≡ some vp1.0) known.as_slice.ensures.value vp1.1 in
+    let am_p = known.check_member_depth.ensures.valid_some.0 known.if-not-check_member_depth.is in
+    let am_some : dec_member known.in_ok-artifact_member.field-0 ≡ some am_p.0 =
+        member_check-some known.in_ok-artifact_member.field-0 known.as_slice-2.result.now known.len-3.result am_p.0
+            known.as_slice-2.ensures.value known.len-3.ensures.value am_p.1 in
+    let vp2 = known.is_canonical_varint-2.ensures.valid_some.0 known.if-not-is_canonical_varint-2.is in
+    let vp2_some : dec_varint_exact known.in_ok-artifact_param.field-0 ≡ some vp2.0 =
+        subst (λ s. dec_varint_exact s ≡ some vp2.0) known.as_slice-3.ensures.value vp2.1 in
+    let qs = known.decode_query-q.ensures.decode_spans known.in_ok-q.field-0 known.in_ok-q.is in
+    let q_some : dec_query known.in_ok-request.field-0 ≡ some qs.0 =
+        subst (λ s. dec_query s ≡ some qs.0) known.as_slice-4.ensures.value qs.1 in
+    let cond_true : (qs.0.universal || within_region_bool qs.0.scope
+        (make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0)) ≡ true =
+        elim known.if-universal.branch [
+            | inl way ↦
+                let univ_true : qs.0.universal ≡ true = sym qs.4 ∙ way.if-universal.is in
+                grind only univ_true
+            | inr way ↦
+                let wr_raw = way.within_member-scope_ok.ensures.within_region qs.0.scope qs.8 qs.9 in
+                let u_eq : record {
+                        member = way.as_slice-else-universal.result.now;
+                        site = site_of_member rm_md;
+                        values = way.as_slice-else-universal-2.result.now;
+                    } ≡ make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0 =
+                    (λ i. record {
+                        member = way.as_slice-else-universal.ensures.value i;
+                        site = site_of_member rm_md;
+                        values = way.as_slice-else-universal-2.ensures.value i;
+                    }) ∙ use_of_member-eq-make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0 rm_md dm1_some in
+                let wr_true : within_region_bool qs.0.scope
+                    (make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0) ≡ true =
+                    sym (ap (within_region_bool qs.0.scope) u_eq) ∙ sym wr_raw ∙ sym way.scope_ok-is ∙ known.if-not-scope_ok.is in
+                grind only wr_true
+        ] in
+    let dec_some : dec_selection known.args.input.now ≡ some (record {
+            snapshot = known.in_ok-snapshot.field-0;
+            root_member = known.in_ok-root_member.field-0;
+            root_param = known.in_ok-root_param.field-0;
+            artifact_member = known.in_ok-artifact_member.field-0;
+            artifact_param = known.in_ok-artifact_param.field-0;
+            request = known.in_ok-request.field-0;
+            query_data = qs.0;
+        }) = pfx ∙ grind only (dm1_some, vp1_some, am_some, vp2_some, q_some, cond_true) in
+    iff-none-of-some refl dec_some
+
+pub selection-decode_selection-returns-clause-decode_spans {𝓁} :
+    selection-decode_selection-returns-clause-decode_spans-goal {𝓁}
+selection-decode_selection-returns-clause-decode_spans known =
+    let at89 = known.element-input.is ∙ ap some known.if-input-ne89.is in
+    let ok_xs = each-to-octets known.args.input.now known.ranges.input-items in
+    let d1 = bridge-dec_key_list-some known.args.input.now 1 known.borrow-decode_key_list.new
+        known.in_ok-snapshot.field-0 ok_xs
+        ((known.decode_key_list-snapshot.ensures.decode_some known.in_ok-snapshot.field-0).0 known.in_ok-snapshot.is) in
+    let d2 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_key_list.new known.borrow-decode_bytes.new
+        known.in_ok-root_member.field-0 ok_xs
+        ((known.decode_bytes-root_member.ensures.decode_some known.in_ok-root_member.field-0).0 known.in_ok-root_member.is) in
+    let d3 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes.new known.borrow-decode_bytes-2.new
+        known.in_ok-root_param.field-0 ok_xs
+        ((known.decode_bytes-root_param.ensures.decode_some known.in_ok-root_param.field-0).0 known.in_ok-root_param.is) in
+    let d4 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-2.new known.borrow-decode_bytes-3.new
+        known.in_ok-artifact_member.field-0 ok_xs
+        ((known.decode_bytes-artifact_member.ensures.decode_some known.in_ok-artifact_member.field-0).0 known.in_ok-artifact_member.is) in
+    let d5 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-3.new known.borrow-decode_bytes-4.new
+        known.in_ok-artifact_param.field-0 ok_xs
+        ((known.decode_bytes-artifact_param.ensures.decode_some known.in_ok-artifact_param.field-0).0 known.in_ok-artifact_param.is) in
+    let d6 = bridge-dec_bytes-some known.args.input.now known.borrow-decode_bytes-4.new known.borrow-decode_bytes-5.new
+        known.in_ok-request.field-0 ok_xs
+        ((known.decode_bytes-request.ensures.decode_some known.in_ok-request.field-0).0 known.in_ok-request.is) in
+    let pos_eq = known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let pfx = dec_selection-prefix-eq known.args.input.now _ _ _ _ _ _ _ _ _ _ _ known.borrow-decode_bytes-5.new
+        at89 pos_eq d1 d2 d3 d4 d5 d6 in
+    let rm_pm = known.in-Some.field-0 in
+    let rm_md = to_member_data rm_pm in
+    let dm1_some : dec_member known.in_ok-root_member.field-0 ≡ some rm_md =
+        subst (λ s. dec_member s ≡ some rm_md) known.as_slice-5.ensures.value
+            ((known.decode_member-root_m.ensures.decode_some rm_md).0
+                (rm_pm, known.in-Some.is, refl, refl, refl, refl, refl, refl, refl, refl)) in
+    let vp1 = known.is_canonical_varint.ensures.valid_some.0 known.if-not-is_canonical_varint.is in
+    let vp1_some : dec_varint_exact known.in_ok-root_param.field-0 ≡ some vp1.0 =
+        subst (λ s. dec_varint_exact s ≡ some vp1.0) known.as_slice.ensures.value vp1.1 in
+    let am_p = known.check_member_depth.ensures.valid_some.0 known.if-not-check_member_depth.is in
+    let am_some : dec_member known.in_ok-artifact_member.field-0 ≡ some am_p.0 =
+        member_check-some known.in_ok-artifact_member.field-0 known.as_slice-2.result.now known.len-3.result am_p.0
+            known.as_slice-2.ensures.value known.len-3.ensures.value am_p.1 in
+    let vp2 = known.is_canonical_varint-2.ensures.valid_some.0 known.if-not-is_canonical_varint-2.is in
+    let vp2_some : dec_varint_exact known.in_ok-artifact_param.field-0 ≡ some vp2.0 =
+        subst (λ s. dec_varint_exact s ≡ some vp2.0) known.as_slice-3.ensures.value vp2.1 in
+    let qs = known.decode_query-q.ensures.decode_spans known.in_ok-q.field-0 known.in_ok-q.is in
+    let q_some : dec_query known.in_ok-request.field-0 ≡ some qs.0 =
+        subst (λ s. dec_query s ≡ some qs.0) known.as_slice-4.ensures.value qs.1 in
+    let cond_true : (qs.0.universal || within_region_bool qs.0.scope
+        (make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0)) ≡ true =
+        elim known.if-universal.branch [
+            | inl way ↦
+                let univ_true : qs.0.universal ≡ true = sym qs.4 ∙ way.if-universal.is in
+                grind only univ_true
+            | inr way ↦
+                let wr_raw = way.within_member-scope_ok.ensures.within_region qs.0.scope qs.8 qs.9 in
+                let u_eq : record {
+                        member = way.as_slice-else-universal.result.now;
+                        site = site_of_member rm_md;
+                        values = way.as_slice-else-universal-2.result.now;
+                    } ≡ make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0 =
+                    (λ i. record {
+                        member = way.as_slice-else-universal.ensures.value i;
+                        site = site_of_member rm_md;
+                        values = way.as_slice-else-universal-2.ensures.value i;
+                    }) ∙ use_of_member-eq-make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0 rm_md dm1_some in
+                let wr_true : within_region_bool qs.0.scope
+                    (make_use known.in_ok-root_member.field-0 known.in_ok-root_param.field-0) ≡ true =
+                    sym (ap (within_region_bool qs.0.scope) u_eq) ∙ sym wr_raw ∙ sym way.scope_ok-is ∙ known.if-not-scope_ok.is in
+                grind only wr_true
+        ] in
+    let s : SelectionData = record {
+        snapshot = known.in_ok-snapshot.field-0;
+        root_member = known.in_ok-root_member.field-0;
+        root_param = known.in_ok-root_param.field-0;
+        artifact_member = known.in_ok-artifact_member.field-0;
+        artifact_param = known.in_ok-artifact_param.field-0;
+        request = known.in_ok-request.field-0;
+        query_data = qs.0;
+    } in
+    let dec_some : dec_selection known.args.input.now ≡ some s =
+        pfx ∙ grind only (dm1_some, vp1_some, am_some, vp2_some, q_some, cond_true) in
+    λ sd h.
+        let eq_sd : record {
+                snapshot = known.in_ok-snapshot.field-0;
+                root_member = known.in_ok-root_member.field-0;
+                root_param = known.in_ok-root_param.field-0;
+                artifact_member = known.in_ok-artifact_member.field-0;
+                artifact_param = known.in_ok-artifact_param.field-0;
+                request = known.in_ok-request.field-0;
+                query_env_bytes = known.in_ok-q.field-0.env_bytes;
+            } ≡ sd = some_inj.0 h in
+        (s, dec_some,
+         ap (λ r. r.snapshot) (sym eq_sd),
+         ap (λ r. r.root_member) (sym eq_sd),
+         ap (λ r. r.root_param) (sym eq_sd),
+         ap (λ r. r.artifact_member) (sym eq_sd),
+         ap (λ r. r.artifact_param) (sym eq_sd),
+         ap (λ r. r.request) (sym eq_sd),
+         ap (λ r. r.query_env_bytes) (sym eq_sd) ∙ qs.2)

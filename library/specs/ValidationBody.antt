@@ -1,0 +1,59 @@
+from Prim.Native.Nat use ℕ, zero, suc
+from native.Bool use eqb
+from native.List use drop, get_elem?
+from std.Bool use Bool, true, false, true≢false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use none, some, some-ne-none, some_inj
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library
+from Rattle.cell.specs.Provider use
+    MemberData, can_admit, dec_member, eq_key, eq_key-iff, has_covering_member, has_key,
+    member_covers_bool, valid_library_bool
+
+pub drop-cons : {A : Type 0} (xs : List A) (idx : ℕ) (x : A) →
+    get_elem? xs idx ≡ some x →
+    drop idx xs ≡ x ∷ drop (suc idx) xs
+drop-cons [] _ _ h = absurd (some-ne-none _ (sym h))
+drop-cons (_ ∷ ys) zero x h = ap (λ v. v ∷ ys) (some_inj.0 h)
+drop-cons (_ ∷ ys) (suc idx) x h = drop-cons ys idx x h
+
+pub eq_key-of-iff : (a b : Key) (r : Bool) → ((r ≡ true) ↔ (a ≡ b)) → r ≡ eq_key a b
+eq_key-of-iff a b true iff = sym ((eq_key-iff a b).1 (iff.0 refl))
+eq_key-of-iff a b false iff =
+    elim (eq_key a b) as (λ v. eq_key a b ≡ v → false ≡ v) [
+        | true ↦ λ eq. absurd (true≢false (sym (iff.1 ((eq_key-iff a b).0 eq))))
+        | false ↦ λ _. refl
+    ] refl
+
+pub eqb-true : (a b : ℕ) → a ≡ b → eqb a b ≡ true
+eqb-true a b h = grind only h
+
+pub eqb-false : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
+eqb-false a b h = grind only h
+
+pub has_key-cons-eq : (x : Key) (xs : Library) (k : Key) →
+    eq_key k x ≡ true → has_key (x ∷ xs) k ≡ true
+has_key-cons-eq x xs k h = grind only h
+
+pub has_key-cons-ne : (x : Key) (xs : Library) (k : Key) →
+    eq_key k x ≡ false → has_key (x ∷ xs) k ≡ has_key xs k
+has_key-cons-ne x xs k h = grind only h
+
+pub has_covering_member-none : (x : Key) (xs : Library) (c : MemberData) →
+    dec_member x ≡ none → has_covering_member (x ∷ xs) c ≡ true
+has_covering_member-none x xs c h = grind only h
+
+pub has_covering_member-some-hit : (x : Key) (xs : Library) (c m : MemberData) →
+    dec_member x ≡ some m → member_covers_bool m c ≡ true →
+    has_covering_member (x ∷ xs) c ≡ true
+has_covering_member-some-hit x xs c m hm hcov = grind only (hm, hcov)
+
+pub has_covering_member-some-miss : (x : Key) (xs : Library) (c m : MemberData) →
+    dec_member x ≡ some m → member_covers_bool m c ≡ false →
+    has_covering_member (x ∷ xs) c ≡ has_covering_member xs c
+has_covering_member-some-miss x xs c m hm hcov = grind only (hm, hcov)
+
+pub valid_library_bool-step : (x : Key) (xs : Library) →
+    valid_library_bool (x ∷ xs) ≡ (can_admit xs x && valid_library_bool xs)
+valid_library_bool-step x xs = refl

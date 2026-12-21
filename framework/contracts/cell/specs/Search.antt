@@ -1,0 +1,56 @@
+from Rattle.cell.specs.Model use
+    Key, Subject, Library, Use, Claim, Law, Has, TrueAt, Bool, true, false, ◌≡◌, ◌↔◌, ◌⊎◌, inl, inr, refl, sym
+from Rattle.cell.specs.Model.Claim use assertion, fact, equivalent, executable
+from Rattle.cell.specs.Rules use Match, Closed, Derives, Valid, reuse
+
+pub record Query : Type 1 where
+  pub context : Key
+  pub scope : Use → Type 0
+  pub window : Use → Type 0
+  pub full : Bool
+
+pub data Question : Type 0 where
+  offers : Claim → Question
+  selected : Question
+  known : Claim → Question
+  missing : Claim → Question
+  established : Claim → Question
+
+abbrev pub Page : Type 1
+Page = Use → Question → Type 0
+
+abbrev pub Relevant : Use → Claim → Type 0
+Relevant u (assertion j) = (s : Subject) × Has s j.subjects × (u ≡ s.owner)
+Relevant u (fact f) = (u ≡ f.producer) ⊎ (u ≡ f.consumer)
+Relevant u (equivalent a b) = (u ≡ a) ⊎ (u ≡ b)
+Relevant u (executable a) = u ≡ a.choice
+
+abbrev pub Detail : Law → Library → Key → Use → Question → Type 0
+Detail p l e u (offers j) = p.conclusion e u ≡ j
+Detail p l e u selected = Closed p l e u
+Detail p l e u (known j) = Has j (p.premises e u) × Derives p l e j
+Detail p l e u (missing j) = Has j (p.premises e u) × (Derives p l e j → ⊥)
+Detail p l e u (established j) = Relevant u j × Derives p l e j
+
+abbrev pub Included : Query → Use → Type 0
+Included q u = q.scope u × ((q.full ≡ true) ⊎ q.window u)
+
+abbrev pub Active : Law → Library → Query → Use → Type 0
+Active p l q u = Included q u × Match p l q.context u
+
+abbrev pub Cold : Law → Library → Query → Page
+Cold p l q u question = Active p l q u × Detail p l q.context u question
+
+abbrev pub Response : Law → Library → Query → Page → Bool → Type 0
+Response p l q page complete = (complete ≡ q.full) ×
+    ((u : Use) (x : Question) → page u x ↔ Cold p l q u x)
+
+pub selectable : (p : Law) (l : Library) (q : Query) (page : Page) (b : Bool) (u : Use) →
+    Valid p l → Response p l q page b → page u selected → TrueAt p.caller q.context (p.conclusion q.context u)
+selectable p l q page b u valid answer hit =
+    reuse p l q.context u valid ((answer.1 u selected).0 hit).1
+
+pub exhaustive : (p : Law) (l : Library) (q : Query) (page : Page) (u : Use) →
+    Response p l q page true → q.scope u → Closed p l q.context u → page u selected
+exhaustive p l q page u answer wanted ready =
+    (answer.1 u selected).1 (((wanted, inl (sym answer.0)), ready.0), ready)

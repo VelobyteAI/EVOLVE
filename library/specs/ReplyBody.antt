@@ -1,0 +1,249 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Fact, Has
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Provider use
+    EnvData, MemberData, QueryData, PageEntry,
+    greedy_law, dec_varint, dec_varint_exact, dec_bytes, dec_member,
+    dec_fact_step, dec_fact_items, dec_seal_items, dec_env,
+    enc_varint, enc_bytes, enc_page_entries, enc_page,
+    build_page_entries, build_flags_up_to, make_use,
+    valid-entries-tags
+
+pub dec_env-max_start : (eb : Key) (env : EnvData) → dec_env eb ≡ some env → env.max_start ≤ 65535
+unfolding dec_env
+dec_env-max_start [] _ h = absurd (some-ne-none _ (sym h))
+dec_env-max_start (tag ∷ rest) env h =
+    let ct : (tag ≡ 0x45) ⊎ (tag ≢ 0x45) = omega in
+    elim ct [
+      | inr nt ↦ absurd (some-ne-none _ (sym h ∙ grind only nt))
+      | inl et ↦
+          elim (dec_varint rest) as (λ o1. dec_varint rest ≡ o1 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ 65535) [
+            | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1)))
+            | some p_ms ↦ λ e1 h2.
+                let cle : (p_ms.0 ≤ 65535) ⊎ (65535 < p_ms.0) = omega in
+                elim cle [
+                  | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1, gt)))
+                  | inl le ↦
+                      elim (dec_varint p_ms.1) as (λ o2. dec_varint p_ms.1 ≡ o2 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ 65535) [
+                        | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (et, e1, le, e2)))
+                        | some p_fc ↦ λ e2 h3.
+                            elim (dec_fact_items p_fc.0 p_fc.1) as (λ o3. dec_fact_items p_fc.0 p_fc.1 ≡ o3 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ 65535) [
+                              | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (et, e1, le, e2, e3)))
+                              | some p_fs ↦ λ e3 h4.
+                                  elim (dec_varint p_fs.1) as (λ o4. dec_varint p_fs.1 ≡ o4 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ 65535) [
+                                    | none ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (et, e1, le, e2, e3, e4)))
+                                    | some p_sc ↦ λ e4 h5.
+                                        elim (dec_seal_items p_sc.0 p_sc.1) as (λ o5. dec_seal_items p_sc.0 p_sc.1 ≡ o5 → dec_env (tag ∷ rest) ≡ some env → env.max_start ≤ 65535) [
+                                          | none ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (et, e1, le, e2, e3, e4, e5)))
+                                          | some (ss, _ ∷ _) ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (et, e1, le, e2, e3, e4, e5)))
+                                          | some (ss, []) ↦ λ e5 h6.
+                                              let env0 : EnvData = record {
+                                                max_start = p_ms.0;
+                                                facts = p_fs.0;
+                                                seals = ss;
+                                              } in
+                                              let step : dec_env (tag ∷ rest) ≡ some env0 =
+                                                grind only (et, e1, le, e2, e3, e4, e5) in
+                                              let he : env0 ≡ env = some_inj.0 (sym step ∙ h6) in
+                                              subst (λ z. z.max_start ≤ 65535) he le
+                                        ] refl h5
+                                  ] refl h4
+                            ] refl h3
+                      ] refl h2
+                ]
+          ] refl h
+    ]
+
+abbrev pub CanonicalFact : Fact → Type 0
+CanonicalFact f =
+    (f.producer ≡ make_use f.producer.member f.producer.values)
+    × (f.consumer ≡ make_use f.consumer.member f.consumer.values)
+
+dec_fact_step-canonical : (xs : Key) (f : Fact) (rest : Key) →
+    dec_fact_step xs ≡ some (f, rest) → CanonicalFact f
+unfolding dec_fact_step
+dec_fact_step-canonical xs f rest h =
+    elim (dec_bytes xs) as (λ o1. dec_bytes xs ≡ o1 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p1 ↦ λ e1 h1.
+          elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h2.
+                elim (dec_bytes p2.1) as (λ o3. dec_bytes p2.1 ≡ o3 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                  | none ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some p3 ↦ λ e3 h3.
+                      elim (dec_bytes p3.1) as (λ o4. dec_bytes p3.1 ≡ o4 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                        | none ↦ λ e4 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3, e4)))
+                        | some p4 ↦ λ e4 h4.
+                            elim (dec_bytes p4.1) as (λ o5. dec_bytes p4.1 ≡ o5 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                              | none ↦ λ e5 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, e4, e5)))
+                              | some p5 ↦ λ e5 h5.
+                                  elim (dec_bytes p5.1) as (λ o6. dec_bytes p5.1 ≡ o6 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                    | none ↦ λ e6 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (e1, e2, e3, e4, e5, e6)))
+                                    | some p6 ↦ λ e6 h6.
+                                        elim (dec_bytes p6.1) as (λ o7. dec_bytes p6.1 ≡ o7 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                          | none ↦ λ e7 h7. absurd (some-ne-none _ (sym h7 ∙ grind only (e1, e2, e3, e4, e5, e6, e7)))
+                                          | some p7 ↦ λ e7 h7.
+                                              elim (dec_bytes p7.1) as (λ o8. dec_bytes p7.1 ≡ o8 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                                | none ↦ λ e8 h8. absurd (some-ne-none _ (sym h8 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8)))
+                                                | some p8 ↦ λ e8 h8.
+                                                    elim (dec_member p1.0) as (λ m1. dec_member p1.0 ≡ m1 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                                      | none ↦ λ em1 h9. absurd (some-ne-none _ (sym h9 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1)))
+                                                      | some _ ↦ λ em1 h9.
+                                                          elim (dec_varint_exact p2.0) as (λ v1. dec_varint_exact p2.0 ≡ v1 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                                            | none ↦ λ ev1 h10. absurd (some-ne-none _ (sym h10 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1)))
+                                                            | some _ ↦ λ ev1 h10.
+                                                                elim (dec_member p4.0) as (λ m2. dec_member p4.0 ≡ m2 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                                                  | none ↦ λ em2 h11. absurd (some-ne-none _ (sym h11 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1, em2)))
+                                                                  | some _ ↦ λ em2 h11.
+                                                                      elim (dec_varint_exact p5.0) as (λ v2. dec_varint_exact p5.0 ≡ v2 → dec_fact_step xs ≡ some (f, rest) → CanonicalFact f) [
+                                                                        | none ↦ λ ev2 h12. absurd (some-ne-none _ (sym h12 ∙ grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1, em2, ev2)))
+                                                                        | some _ ↦ λ ev2 h12.
+                                                                            let f0 : Fact = record {
+                                                                              producer = make_use p1.0 p2.0;
+                                                                              output = p3.0;
+                                                                              consumer = make_use p4.0 p5.0;
+                                                                              input = p6.0;
+                                                                              statement = p7.0;
+                                                                              generation = p8.0;
+                                                                            } in
+                                                                            let step : dec_fact_step xs ≡ some (f0, p8.1) =
+                                                                              grind only (e1, e2, e3, e4, e5, e6, e7, e8, em1, ev1, em2, ev2) in
+                                                                            let hf : f0 ≡ f = ap (λ q. q.0) (some_inj.0 (sym step ∙ h12)) in
+                                                                            subst CanonicalFact hf (refl, refl)
+                                                                      ] refl h11
+                                                                ] refl h10
+                                                          ] refl h9
+                                                    ] refl h8
+                                              ] refl h7
+                                        ] refl h6
+                                  ] refl h5
+                            ] refl h4
+                      ] refl h3
+                ] refl h2
+          ] refl h1
+    ] refl h
+
+dec_fact_items-canonical : (n : ℕ) (xs : Key) (fs : List Fact) (rest : Key) →
+    dec_fact_items n xs ≡ some (fs, rest) →
+    (f : Fact) → Has f fs → CanonicalFact f
+unfolding dec_fact_items
+dec_fact_items-canonical zero _ [] _ _ _ hf = absurd hf
+dec_fact_items-canonical zero xs (_ ∷ _) _ h _ _ = absurd (some-ne-none _ (sym h ∙ grind))
+dec_fact_items-canonical (suc n) xs fs rest h f hf =
+    elim (dec_fact_step xs) as (λ o1. dec_fact_step xs ≡ o1 → dec_fact_items (suc n) xs ≡ some (fs, rest) → CanonicalFact f) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p ↦ λ e1 h1.
+          elim (dec_fact_items n p.1) as (λ o2. dec_fact_items n p.1 ≡ o2 → dec_fact_items (suc n) xs ≡ some (fs, rest) → CanonicalFact f) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some q ↦ λ e2 h2.
+                let step : dec_fact_items (suc n) xs ≡ some (p.0 ∷ q.0, q.1) = grind only (e1, e2) in
+                let hfs : p.0 ∷ q.0 ≡ fs = ap (λ z. z.0) (some_inj.0 (sym step ∙ h2)) in
+                let hf2 : (f ≡ p.0) ⊎ Has f q.0 = subst (Has f) (sym hfs) hf in
+                elim hf2 [
+                  | inl eq ↦ subst CanonicalFact (sym eq) (dec_fact_step-canonical xs p.0 p.1 e1)
+                  | inr tl ↦ dec_fact_items-canonical n p.1 q.0 q.1 e2 f tl
+                ]
+          ] refl h1
+    ] refl h
+
+pub dec_env-facts-canonical : (eb : Key) (env : EnvData) →
+    dec_env eb ≡ some env → (f : Fact) → Has f env.facts → CanonicalFact f
+unfolding dec_env
+dec_env-facts-canonical [] _ h _ _ = absurd (some-ne-none _ (sym h))
+dec_env-facts-canonical (tag ∷ rest) env h f hf =
+    let ct : (tag ≡ 0x45) ⊎ (tag ≢ 0x45) = omega in
+    elim ct [
+      | inr nt ↦ absurd (some-ne-none _ (sym h ∙ grind only nt))
+      | inl et ↦
+          elim (dec_varint rest) as (λ o1. dec_varint rest ≡ o1 → dec_env (tag ∷ rest) ≡ some env → CanonicalFact f) [
+            | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1)))
+            | some p_ms ↦ λ e1 h2.
+                let cle : (p_ms.0 ≤ 65535) ⊎ (65535 < p_ms.0) = omega in
+                elim cle [
+                  | inr gt ↦ absurd (some-ne-none _ (sym h2 ∙ grind only (et, e1, gt)))
+                  | inl le ↦
+                      elim (dec_varint p_ms.1) as (λ o2. dec_varint p_ms.1 ≡ o2 → dec_env (tag ∷ rest) ≡ some env → CanonicalFact f) [
+                        | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (et, e1, le, e2)))
+                        | some p_fc ↦ λ e2 h3.
+                            elim (dec_fact_items p_fc.0 p_fc.1) as (λ o3. dec_fact_items p_fc.0 p_fc.1 ≡ o3 → dec_env (tag ∷ rest) ≡ some env → CanonicalFact f) [
+                              | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (et, e1, le, e2, e3)))
+                              | some p_fs ↦ λ e3 h4.
+                                  elim (dec_varint p_fs.1) as (λ o4. dec_varint p_fs.1 ≡ o4 → dec_env (tag ∷ rest) ≡ some env → CanonicalFact f) [
+                                    | none ↦ λ e4 h5. absurd (some-ne-none _ (sym h5 ∙ grind only (et, e1, le, e2, e3, e4)))
+                                    | some p_sc ↦ λ e4 h5.
+                                        elim (dec_seal_items p_sc.0 p_sc.1) as (λ o5. dec_seal_items p_sc.0 p_sc.1 ≡ o5 → dec_env (tag ∷ rest) ≡ some env → CanonicalFact f) [
+                                          | none ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (et, e1, le, e2, e3, e4, e5)))
+                                          | some (ss, _ ∷ _) ↦ λ e5 h6. absurd (some-ne-none _ (sym h6 ∙ grind only (et, e1, le, e2, e3, e4, e5)))
+                                          | some (ss, []) ↦ λ e5 h6.
+                                              let env0 : EnvData = record {
+                                                max_start = p_ms.0;
+                                                facts = p_fs.0;
+                                                seals = ss;
+                                              } in
+                                              let step : dec_env (tag ∷ rest) ≡ some env0 =
+                                                grind only (et, e1, le, e2, e3, e4, e5) in
+                                              let he : env0 ≡ env = some_inj.0 (sym step ∙ h6) in
+                                              let hf2 : Has f p_fs.0 = subst (λ z. Has f z.facts) (sym he) hf in
+                                              dec_fact_items-canonical p_fc.0 p_fc.1 p_fs.0 p_fs.1 e3 f hf2
+                                        ] refl h5
+                                  ] refl h4
+                            ] refl h3
+                      ] refl h2
+                ]
+          ] refl h
+    ]
+
+pub map-has : {A B : Type 0} (g : A → B) (xs : List A) (x : A) →
+    Has x xs → Has (g x) (map g xs)
+map-has _ [] _ h = absurd h
+map-has g (_ ∷ _) _ (inl eq) = inl (ap g eq)
+map-has g (_ ∷ ys) x (inr tl) = inr (map-has g ys x tl)
+
+pub has-map-canonical : {B : Type 0} (g : Fact → B)
+    (inj : (f1 f2 : Fact) → CanonicalFact f1 → CanonicalFact f2 → g f1 ≡ g f2 → f1 ≡ f2)
+    (fs : List Fact) (rf : Fact) →
+    ((f : Fact) → Has f fs → CanonicalFact f) →
+    CanonicalFact rf →
+    Has (g rf) (map g fs) ↔ Has rf fs
+has-map-canonical g inj fs rf hfs hrf = (fwd fs hfs, λ h. map-has g fs rf h)
+  where
+    fwd : (ys : List Fact) → ((f : Fact) → Has f ys → CanonicalFact f) → Has (g rf) (map g ys) → Has rf ys
+    fwd [] _ h = absurd h
+    fwd (y ∷ ys) hy h =
+        elim h [
+          | inl eq ↦ inl (inj rf y hrf (hy y (inl refl)) eq)
+          | inr tl ↦ inr (fwd ys (λ f hf. hy f (inr hf)) tl)
+        ]
+
+length-map {ℓ κ} : {A : Type ℓ} {B : Type κ} (g : A → B) (xs : List A) → length (map g xs) ≡ length xs
+length-map _ [] = refl
+length-map g (_ ∷ xs) = ap suc (length-map g xs)
+
+pub build_page_entries-len : (l : Library) (qd : QueryData) (sub : Library) →
+    Valid greedy_law sub → length (build_page_entries l qd sub) ≡ length sub
+build_page_entries-len l qd sub v =
+    sym (length-map (λ e. e.tag) (build_page_entries l qd sub))
+    ∙ ap length (valid-entries-tags l qd sub v)
+
+pub build_page_entries-step : (l : Library) (qd : QueryData) (tag : Key) (rest : Library) (m : MemberData) →
+    dec_member tag ≡ some m →
+    enc_page_entries (build_page_entries l qd (tag ∷ rest))
+    ≡ enc_bytes tag ++ (enc_bytes (build_flags_up_to l qd tag m (suc qd.env.max_start)) ++ enc_page_entries (build_page_entries l qd rest))
+unfolding build_page_entries enc_page_entries
+build_page_entries-step l qd tag rest m dm = grind only dm
+
+pub enc_page-split : (full : Bool) (env_bytes : Key) (entries : List PageEntry) →
+    (0x50 ∷ (cond full 2 1) ∷ (enc_bytes env_bytes ++ enc_varint (length entries))) ++ enc_page_entries entries
+    ≡ enc_page full env_bytes entries
+unfolding enc_page
+enc_page-split full env_bytes entries =
+    ap (λ z. 0x50 ∷ (cond full 2 1) ∷ z)
+        (append_assoc (enc_bytes env_bytes) (enc_varint (length entries)) (enc_page_entries entries))

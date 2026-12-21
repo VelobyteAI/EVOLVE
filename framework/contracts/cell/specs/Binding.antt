@@ -1,0 +1,76 @@
+from Rattle.cell.specs.Model use
+    Law, Subset, Has, Key, Library, Use, Seal, Run, Realizes, Correct, TrueAt, ◌≡◌, subst, sym, refl
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Rules use Valid, Closed, reuse, widen, preserve
+from Rattle.cell.specs.Search use Query, Page, Response
+from Rattle.cell.specs.Search.Question use selected
+from Rattle.cell.specs.Model use Bool, inl, inr, [], ◌∷◌
+pub from std.Option use Option, some, none
+
+pub record Selection : Type 0 where
+  pub snapshot : Library
+  pub root : Use
+  pub artifact : Seal
+
+pub record Permission (p : Law) (l : Library) (s : Selection) (e : Key) : Type 0 where
+  pub current : s.snapshot ≡ l
+  pub exact : s.artifact.choice ≡ s.root
+  pub mounted : Has s.artifact (p.caller.available e)
+  pub available : Closed p l e s.root
+  pub pinned : p.conclusion e s.root ≡ executable s.artifact
+
+abbrev pub Bound : Law → Library → Selection → Key → Option Seal → Type 0
+Bound p l s e none = Permission p l s e → ⊥
+Bound p l s e (some a) = Permission p l s e × (a ≡ s.artifact)
+
+pin_for : (p : Law) (l : Library) (e : Key) (u : Use) (a : Seal) →
+    Valid p l → Has u.member l → p.applies e u → p.conclusion e u ≡ executable a → a.choice ≡ u
+pin_for p [] e u a v impossible = absurd impossible
+pin_for p (k ∷ l) e u a v (inl h) = v.1.exact e u a h
+pin_for p (k ∷ l) e u a v (inr h) = pin_for p l e u a v.0 h
+
+pub can_bind : (p : Law) (l : Library) (q : Query) (page : Page) (b : Bool) (u : Use) (a : Seal) →
+    Valid p l → Response p l q page b → page u selected → p.conclusion q.context u ≡ executable a →
+    Has a (p.caller.available q.context) →
+    Permission p l (record { snapshot = l; root = u; artifact = a }) q.context
+can_bind p l q page b u a v answer hit eq mounted = record {
+  current = refl;
+  exact = pin_for p l q.context u a v ready.0.0 ready.0.1.0 eq;
+  mounted = mounted;
+  available = ready;
+  pinned = eq;
+}
+  where
+    ready : Closed p l q.context u
+    ready = ((answer.1 u selected).0 hit).1
+
+pub realized : (p : Law) (l : Library) (s : Selection) (e : Key) (a : Seal) →
+    Valid p l → Bound p l s e (some a) → Realizes p.caller e a
+realized p l s e a valid binding =
+    subst (Realizes p.caller e) (sym binding.1)
+        (subst (TrueAt p.caller e) binding.0.pinned (reuse p l e s.root valid binding.0.available))
+
+pub execution : (p : Law) (l : Library) (s : Selection) (e : Key) (a : Seal) →
+    Valid p l → Bound p l s e (some a) →
+    (r : Run) → p.caller.executes e a r → Correct p.caller e s.root r
+execution p l s e a valid binding r ran =
+    subst (λ u. Correct p.caller e u r) binding.0.exact
+        (subst (λ seal. Correct p.caller e seal.choice r) binding.1
+            (proof.refines r ((proof.exact r).0 ran)))
+  where
+    proof : Realizes p.caller e a
+    proof = realized p l s e a valid binding
+
+abbrev pub rebase : Library → Selection → Selection
+rebase n s = record { snapshot = n; root = s.root; artifact = s.artifact }
+
+pub unchanged_pin : (p : Law) (l n : Library) (s : Selection) (e : Key) →
+    Permission p l s e → Subset l n → Permission p n (rebase n s) e
+unchanged_pin p l n s e pin sub = record {
+  current = refl;
+  exact = pin.exact;
+  mounted = pin.mounted;
+  available = (widen p l n e s.root sub pin.available.0,
+      λ j h. preserve p l n e sub j (pin.available.1 j h));
+  pinned = pin.pinned;
+}

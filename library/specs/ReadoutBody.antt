@@ -1,0 +1,453 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from native.Bool use eqb
+from native.List use
+    drop, drop-drop, drop-length, get_elem?, get_elem?-eq-get_or, get_or-drop,
+    length, length-drop, take, take-append-drop
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, ◌++◌, map, append-nil, append_assoc
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Octets, Has
+from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint as unsigned_decode_varint
+from Rattle.cell.specs.Restore use decode_bytes as restore_decode_bytes
+from Rattle.cell.specs.CodecBridge use
+    dec_bytes-eq, decode_bytes-to-dec_bytes, dec_bytes-length-lt,
+    dec_varint-length-lt, dec_varint-to-decode_varint
+from Rattle.cell.specs.Provider use
+    EnvData, PageEntry, PageData,
+    dec_bytes as provider_dec_bytes,
+    dec_varint as provider_dec_varint,
+    dec_env, dec_page_entries, dec_page,
+    octets-append-right, has-map-inv
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+
+pub octets-drop : (xs : Key) (pos : ℕ) → Octets xs → Octets (drop pos xs)
+octets-drop xs pos ok =
+    octets-append-right (take pos xs) (drop pos xs)
+        (subst Octets (sym (take-append-drop pos xs)) ok)
+
+pub bridge-dec_bytes-none : (xs : Key) (pos : ℕ) →
+    Octets xs → length xs < U64_LIMIT →
+    restore_decode_bytes (drop pos xs) ≡ none →
+    provider_dec_bytes (drop pos xs) ≡ none
+bridge-dec_bytes-none xs pos ok len_lt h =
+    dec_bytes-eq (drop pos xs) (octets-drop xs pos ok)
+        (omega only (len_lt, length-drop pos xs))
+    ∙ h
+
+pub bridge-dec_bytes-some : (xs : Key) (pos0 pos1 : ℕ) (bs : Key) →
+    Octets xs →
+    restore_decode_bytes (drop pos0 xs) ≡ some (bs, drop pos1 xs) →
+    provider_dec_bytes (drop pos0 xs) ≡ some (bs, drop pos1 xs)
+bridge-dec_bytes-some xs pos0 pos1 bs ok h =
+    decode_bytes-to-dec_bytes (drop pos0 xs) bs (drop pos1 xs) (octets-drop xs pos0 ok) h
+
+pub get_elem?-drop-eq : (xs : Key) (pos i val : ℕ) →
+    pos + i < length xs →
+    get_elem? xs (pos + i) ≡ some val →
+    get_elem? (drop pos xs) i ≡ some val
+get_elem?-drop-eq xs pos i val bound at =
+    let i-lt : i < length (drop pos xs) = omega only (bound, length-drop pos xs) in
+    get_elem?-eq-get_or (drop pos xs) 0 i-lt
+    ∙ ap some (get_or-drop pos xs i 0)
+    ∙ sym (get_elem?-eq-get_or xs 0 bound)
+    ∙ at
+
+pub nonempty-of-pos-len : {A : Type 0} (xs : List A) → 0 < length xs →
+    (x : A) × (ys : List A) × (xs ≡ x ∷ ys)
+nonempty-of-pos-len [] h = absurd (omega only h)
+nonempty-of-pos-len (x ∷ ys) _ = (x, ys, refl)
+
+pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) →
+    map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append _ [] _ = refl
+map-append f (x ∷ xs) ys = ap (λ tl. f x ∷ tl) (map-append f xs ys)
+
+pub length-map : {A B : Type 0} (f : A → B) (xs : List A) →
+    length (map f xs) ≡ length xs
+length-map _ [] = refl
+length-map f (_ ∷ xs) = ap suc (length-map f xs)
+
+pub has-flags-len-of-map : {R : Type 0} (proj : PageEntry → R) (flags_of : R → Key) →
+    ((e : PageEntry) → flags_of (proj e) ≡ e.flags) →
+    (es : List PageEntry) (n : ℕ) →
+    ((e : PageEntry) → Has e es → length e.flags ≡ n) →
+    (r : R) → Has r (map proj es) → length (flags_of r) ≡ n
+has-flags-len-of-map proj flags_of flags_eq es n hlen r hr =
+    let inv = has-map-inv proj es r hr in
+    let fl_eq : flags_of r ≡ inv.0.flags = ap flags_of (sym inv.2) ∙ flags_eq inv.0 in
+    ap length fl_eq ∙ hlen inv.0 inv.1
+
+split-header : (xs : Key) (b0 b1 : ℕ) →
+    2 ≤ length xs →
+    get_elem? xs 0 ≡ some b0 →
+    get_elem? xs 1 ≡ some b1 →
+    xs ≡ b0 ∷ b1 ∷ drop 2 xs
+split-header xs b0 b1 len_ge at0 at1 =
+    let eq0 : xs ≡ b0 ∷ drop 1 xs = drop_next xs 0 at0 in
+    let at1_drop : get_elem? (drop 1 xs) 0 ≡ some b1 =
+        get_elem?-drop-eq xs 1 0 b1 (omega only len_ge) at1 in
+    let eq1 : drop 1 xs ≡ b1 ∷ drop 1 (drop 1 xs) = drop_next (drop 1 xs) 0 at1_drop in
+    let eq2 : drop 1 (drop 1 xs) ≡ drop 2 xs = drop-drop 1 1 xs in
+    eq0 ∙ ap (λ tl. b0 ∷ tl) (eq1 ∙ ap (λ tl. b1 ∷ tl) eq2)
+
+pub dec_page-short : (xs : Key) → length xs < 2 → dec_page xs ≡ none
+dec_page-short [] _ = refl
+dec_page-short (_ ∷ []) _ = refl
+dec_page-short (_ ∷ _ ∷ _) h = absurd (omega only h)
+
+pub dec_page-bad_magic : (xs : Key) (b0 : ℕ) →
+    2 ≤ length xs → get_elem? xs 0 ≡ some b0 → b0 ≢ 80 → dec_page xs ≡ none
+dec_page-bad_magic [] _ h _ _ = absurd (omega only h)
+dec_page-bad_magic (_ ∷ []) _ h _ _ = absurd (omega only h)
+dec_page-bad_magic (x0 ∷ _ ∷ _) b0 _ at0 ne80 =
+    let x0_eq : x0 ≡ b0 = some_inj.0 at0 in
+    let x0_ne : x0 ≢ 80 = λ eq. ne80 (sym x0_eq ∙ eq) in
+    unfold dec_page in grind only x0_ne
+
+pub dec_page-bad_status : (xs : Key) (b0 b1 : ℕ) →
+    2 ≤ length xs →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 80 →
+    get_elem? xs 1 ≡ some b1 → b1 ≢ 1 → b1 ≢ 2 →
+    dec_page xs ≡ none
+dec_page-bad_status xs b0 b1 len_ge at0 eq80 at1 ne1 ne2 =
+    let sp = split-header xs b0 b1 len_ge at0 at1 in
+    unfold dec_page in ap dec_page sp ∙ grind only (eq80, ne1, ne2)
+
+pub dec_page-header : (xs : Key) (b0 b1 : ℕ) →
+    2 ≤ length xs →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 80 →
+    get_elem? xs 1 ≡ some b1 → ((b1 ≡ 1) ⊎ (b1 ≡ 2)) →
+    dec_page xs ≡
+        elim (provider_dec_bytes (drop 2 xs)) [
+            | none ↦ none
+            | some p_env ↦ elim (dec_env p_env.0) [
+                | none ↦ none
+                | some env ↦ elim (provider_dec_varint p_env.1) [
+                    | none ↦ none
+                    | some p_ec ↦ elim (dec_page_entries (suc env.max_start) p_ec.0 p_ec.1) [
+                        | none ↦ none
+                        | some p_es ↦ elim p_es.1 [
+                            | [] ↦ some (record {
+                                full = eqb b1 2;
+                                env_bytes = p_env.0;
+                                env = env;
+                                entries = p_es.0;
+                            })
+                            | _ ∷ _ ↦ none
+                        ]
+                    ]
+                ]
+            ]
+        ]
+dec_page-header xs b0 b1 len_ge at0 eq80 at1 st_ok =
+    let sp = split-header xs b0 b1 len_ge at0 at1 in
+    elim st_ok [
+      | inl s1 ↦ unfold dec_page in ap dec_page sp ∙ grind only (eq80, s1)
+      | inr s2 ↦ unfold dec_page in ap dec_page sp ∙ grind only (eq80, s2)
+    ]
+
+pub dec_page-env_bytes-none : (xs : Key) (b0 b1 : ℕ) →
+    2 ≤ length xs →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 80 →
+    get_elem? xs 1 ≡ some b1 → ((b1 ≡ 1) ⊎ (b1 ≡ 2)) →
+    provider_dec_bytes (drop 2 xs) ≡ none →
+    dec_page xs ≡ none
+dec_page-env_bytes-none xs b0 b1 len_ge at0 eq80 at1 st_ok db_none =
+    dec_page-header xs b0 b1 len_ge at0 eq80 at1 st_ok ∙ grind only db_none
+
+pub dec_page-env-none : (xs : Key) (b0 b1 : ℕ) (eb tail : Key) →
+    2 ≤ length xs →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 80 →
+    get_elem? xs 1 ≡ some b1 → ((b1 ≡ 1) ⊎ (b1 ≡ 2)) →
+    provider_dec_bytes (drop 2 xs) ≡ some (eb, tail) →
+    dec_env eb ≡ none →
+    dec_page xs ≡ none
+dec_page-env-none xs b0 b1 eb tail len_ge at0 eq80 at1 st_ok db_some de_none =
+    dec_page-header xs b0 b1 len_ge at0 eq80 at1 st_ok ∙ grind only (db_some, de_none)
+
+pub dec_page_entries-length-le : (row_len n : ℕ) (xs : Key) (es : List PageEntry) (rest : Key) →
+    dec_page_entries row_len n xs ≡ some (es, rest) → n ≤ length xs
+unfolding dec_page_entries
+dec_page_entries-length-le _ zero _ _ _ _ = omega
+dec_page_entries-length-le row_len (suc n) xs es rest h =
+    elim (provider_dec_bytes xs) as (λ o1. provider_dec_bytes xs ≡ o1 → dec_page_entries row_len (suc n) xs ≡ some (es, rest) → suc n ≤ length xs) [
+      | none ↦ λ e1 h2. absurd (some-ne-none _ (sym h2 ∙ grind only e1))
+      | some p1 ↦ λ e1 h2.
+          elim (provider_dec_bytes p1.1) as (λ o2. provider_dec_bytes p1.1 ≡ o2 → dec_page_entries row_len (suc n) xs ≡ some (es, rest) → suc n ≤ length xs) [
+            | none ↦ λ e2 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h3.
+                let len_ok : (length p2.0 ≡ row_len) ⊎ (length p2.0 ≢ row_len) = omega in
+                elim len_ok [
+                  | inr bad ↦ absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, bad)))
+                  | inl ok ↦
+                      elim (dec_page_entries row_len n p2.1) as (λ o3. dec_page_entries row_len n p2.1 ≡ o3 → dec_page_entries row_len (suc n) xs ≡ some (es, rest) → suc n ≤ length xs) [
+                        | none ↦ λ e3 h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, ok, e3)))
+                        | some q ↦ λ e3 _.
+                            let l1 = dec_bytes-length-lt xs p1.0 p1.1 e1 in
+                            let l2 = dec_bytes-length-lt p1.1 p2.0 p2.1 e2 in
+                            let ih = dec_page_entries-length-le row_len n p2.1 q.0 q.1 e3 in
+                            omega only (l1, l2, ih)
+                      ] refl h3
+                ]
+          ] refl h2
+    ] refl h
+
+pub dec_page_entries-overlong : (row_len n : ℕ) (xs : Key) →
+    length xs < n → dec_page_entries row_len n xs ≡ none
+dec_page_entries-overlong row_len n xs lt =
+    elim (dec_page_entries row_len n xs) as (λ o. dec_page_entries row_len n xs ≡ o → dec_page_entries row_len n xs ≡ none) [
+      | none ↦ λ eq. eq
+      | some p ↦ λ eq.
+          let le = dec_page_entries-length-le row_len n xs p.0 p.1 eq in
+          absurd (omega only (lt, le))
+    ] refl
+
+pub dec_page-ec-none : (xs : Key) (b0 b1 : ℕ) (eb tail : Key) (e : EnvData) →
+    2 ≤ length xs →
+    length xs < U64_LIMIT →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 80 →
+    get_elem? xs 1 ≡ some b1 → ((b1 ≡ 1) ⊎ (b1 ≡ 2)) →
+    provider_dec_bytes (drop 2 xs) ≡ some (eb, tail) →
+    dec_env eb ≡ some e →
+    unsigned_decode_varint tail ≡ none →
+    dec_page xs ≡ none
+dec_page-ec-none xs b0 b1 eb tail e len_ge len_lt at0 eq80 at1 st_ok db_some de_some uv_none =
+    let hdr = dec_page-header xs b0 b1 len_ge at0 eq80 at1 st_ok in
+    let tail_lt : length tail < length (drop 2 xs) = dec_bytes-length-lt (drop 2 xs) eb tail db_some in
+    let tail_bound : length tail < U64_LIMIT = omega only (len_lt, tail_lt, length-drop 2 xs) in
+    elim (provider_dec_varint tail) as (λ ov. provider_dec_varint tail ≡ ov → dec_page xs ≡ none) [
+      | none ↦ λ dv_none. hdr ∙ grind only (db_some, de_some, dv_none)
+      | some (ec, rest) ↦ λ dv_some.
+          let u64_cases : (ec < U64_LIMIT) ⊎ (U64_LIMIT ≤ ec) = omega in
+          elim u64_cases [
+            | inl small ↦
+                let uv_some = dec_varint-to-decode_varint tail ec rest small dv_some in
+                absurd (some-ne-none _ (sym uv_some ∙ uv_none))
+            | inr over ↦
+                let rest_lt : length rest < length tail = dec_varint-length-lt tail ec rest dv_some in
+                let dpe_none = dec_page_entries-overlong (suc e.max_start) ec rest
+                    (omega only (tail_bound, rest_lt, over)) in
+                hdr ∙ grind only (db_some, de_some, dv_some, dpe_none)
+          ]
+    ] refl
+
+abbrev pub page_loop_ok : Key → ℕ → Key → ℕ → ℕ → Key → List PageEntry → Type 0
+page_loop_ok input status env_bytes max_start rem cur_xs acc =
+    (e : EnvData)
+    × (dec_env env_bytes ≡ some e)
+    × (max_start ≡ e.max_start)
+    × (dec_page input
+        ≡ elim (dec_page_entries (suc e.max_start) rem cur_xs) [
+            | none ↦ none
+            | some q ↦ elim q.1 [
+                | [] ↦ some (record {
+                    full = eqb status 2;
+                    env_bytes = env_bytes;
+                    env = e;
+                    entries = acc ++ q.0;
+                })
+                | _ ∷ _ ↦ none
+            ]
+        ])
+    × ((entry : PageEntry) → Has entry acc → length entry.flags ≡ suc e.max_start)
+
+pub page_loop_ok-init : (xs : Key) (b0 b1 : ℕ) (eb tail1 cur_xs : Key) (e : EnvData) (max_start ec : ℕ) →
+    2 ≤ length xs →
+    get_elem? xs 0 ≡ some b0 → b0 ≡ 80 →
+    get_elem? xs 1 ≡ some b1 → ((b1 ≡ 1) ⊎ (b1 ≡ 2)) →
+    provider_dec_bytes (drop 2 xs) ≡ some (eb, tail1) →
+    dec_env eb ≡ some e →
+    max_start ≡ e.max_start →
+    provider_dec_varint tail1 ≡ some (ec, cur_xs) →
+    page_loop_ok xs b1 eb max_start (ec - 0) cur_xs []
+page_loop_ok-init xs b0 b1 eb tail1 cur_xs e max_start ec len_ge at0 eq80 at1 st_ok db_some de_some max_eq dv_some =
+    let hdr = dec_page-header xs b0 b1 len_ge at0 eq80 at1 st_ok in
+    let sub0 : ec - 0 ≡ ec = omega in
+    let dp_eq = hdr ∙ grind only (db_some, de_some, dv_some) ∙ ap (λ n.
+        elim (dec_page_entries (suc e.max_start) n cur_xs) [
+            | none ↦ none
+            | some q ↦ elim q.1 [
+                | [] ↦ some (record { full = eqb b1 2; env_bytes = eb; env = e; entries = [] ++ q.0 })
+                | _ ∷ _ ↦ none
+            ]
+        ]) (sym sub0) in
+    (e, de_some, max_eq, dp_eq, (λ _ bad. absurd bad))
+
+pub page_loop_ok-fail_tag : (input : Key) (status : ℕ) (eb : Key) (max_start ec i : ℕ) (cur_xs : Key) (acc : List PageEntry) →
+    i < ec →
+    provider_dec_bytes cur_xs ≡ none →
+    page_loop_ok input status eb max_start (ec - i) cur_xs acc →
+    dec_page input ≡ none
+page_loop_ok-fail_tag input status eb max_start ec i cur_xs acc lt db_none inv =
+    let sub_eq : ec - i ≡ suc (ec - (i + 1)) = omega only lt in
+    let step_none : dec_page_entries (suc inv.0.max_start) (ec - i) cur_xs ≡ none =
+        unfold dec_page_entries in
+        ap (λ n. dec_page_entries (suc inv.0.max_start) n cur_xs) sub_eq ∙ grind only db_none in
+    inv.3 ∙ grind only step_none
+
+pub page_loop_ok-fail_flags : (input : Key) (status : ℕ) (eb : Key) (max_start ec i : ℕ) (cur_xs tag r1 : Key) (acc : List PageEntry) →
+    i < ec →
+    provider_dec_bytes cur_xs ≡ some (tag, r1) →
+    provider_dec_bytes r1 ≡ none →
+    page_loop_ok input status eb max_start (ec - i) cur_xs acc →
+    dec_page input ≡ none
+page_loop_ok-fail_flags input status eb max_start ec i cur_xs tag r1 acc lt d1 d2 inv =
+    let sub_eq : ec - i ≡ suc (ec - (i + 1)) = omega only lt in
+    let step_none : dec_page_entries (suc inv.0.max_start) (ec - i) cur_xs ≡ none =
+        unfold dec_page_entries in
+        ap (λ n. dec_page_entries (suc inv.0.max_start) n cur_xs) sub_eq ∙ grind only (d1, d2) in
+    inv.3 ∙ grind only step_none
+
+pub page_loop_ok-fail_len : (input : Key) (status : ℕ) (eb : Key) (max_start ec i : ℕ) (cur_xs tag flags r1 r2 : Key) (acc : List PageEntry) →
+    i < ec →
+    provider_dec_bytes cur_xs ≡ some (tag, r1) →
+    provider_dec_bytes r1 ≡ some (flags, r2) →
+    length flags ≢ suc max_start →
+    page_loop_ok input status eb max_start (ec - i) cur_xs acc →
+    dec_page input ≡ none
+page_loop_ok-fail_len input status eb max_start ec i cur_xs tag flags r1 r2 acc lt d1 d2 bad_len inv =
+    let sub_eq : ec - i ≡ suc (ec - (i + 1)) = omega only lt in
+    let bad_len' : length flags ≢ suc inv.0.max_start = subst (λ m. length flags ≢ suc m) inv.2 bad_len in
+    let step_none : dec_page_entries (suc inv.0.max_start) (ec - i) cur_xs ≡ none =
+        unfold dec_page_entries in
+        ap (λ n. dec_page_entries (suc inv.0.max_start) n cur_xs) sub_eq ∙ grind only (d1, d2, bad_len') in
+    inv.3 ∙ grind only step_none
+
+pub page_loop_ok-step : (input : Key) (status : ℕ) (eb : Key) (max_start ec i i' : ℕ) (cur_xs tag flags r1 r2 : Key) (acc acc' : List PageEntry) →
+    i < ec →
+    i' ≡ i + 1 →
+    provider_dec_bytes cur_xs ≡ some (tag, r1) →
+    provider_dec_bytes r1 ≡ some (flags, r2) →
+    length flags ≡ suc max_start →
+    acc' ≡ acc ++ [ record { tag = tag; flags = flags } ] →
+    page_loop_ok input status eb max_start (ec - i) cur_xs acc →
+    page_loop_ok input status eb max_start (ec - i') r2 acc'
+page_loop_ok-step input status eb max_start ec i i' cur_xs tag flags r1 r2 acc acc' lt ieq d1 d2 ok_len acc_eq inv =
+    let e = inv.0 in
+    let de = inv.1 in
+    let max_eq = inv.2 in
+    let dp = inv.3 in
+    let hlen = inv.4 in
+    let sub_eq : ec - i ≡ suc (ec - i') = omega only (lt, ieq) in
+    let ok_len' : length flags ≡ suc e.max_start = ok_len ∙ ap suc max_eq in
+    let entry : PageEntry = record { tag = tag; flags = flags } in
+    let step_unfold : dec_page_entries (suc e.max_start) (ec - i) cur_xs
+        ≡ elim (dec_page_entries (suc e.max_start) (ec - i') r2) [
+            | none ↦ none
+            | some q ↦ some (entry ∷ q.0, q.1)
+        ] =
+        unfold dec_page_entries in
+        ap (λ n. dec_page_entries (suc e.max_start) n cur_xs) sub_eq ∙ grind only (d1, d2, ok_len') in
+    let merge_step : (o : Option (List PageEntry × Key)) →
+        elim (elim o as (λ _. Option (List PageEntry × Key)) [ | none ↦ none | some q ↦ some (entry ∷ q.0, q.1) ])
+            as (λ _. Option PageData)
+            [ | none ↦ none
+              | some q ↦ elim q.1 [
+                  | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc ++ q.0 })
+                  | _ ∷ _ ↦ none
+                ] ]
+        ≡ elim o [
+            | none ↦ none
+            | some q ↦ elim q.1 [
+                | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc' ++ q.0 })
+                | _ ∷ _ ↦ none
+            ]
+        ] = λ o. elim o as (λ x.
+            elim (elim x as (λ _. Option (List PageEntry × Key)) [ | none ↦ none | some q ↦ some (entry ∷ q.0, q.1) ])
+                as (λ _. Option PageData)
+                [ | none ↦ none
+                  | some q ↦ elim q.1 [
+                      | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc ++ q.0 })
+                      | _ ∷ _ ↦ none
+                    ] ]
+            ≡ elim x [
+                | none ↦ none
+                | some q ↦ elim q.1 [
+                    | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc' ++ q.0 })
+                    | _ ∷ _ ↦ none
+                ]
+            ]) [
+          | none ↦ refl
+          | some q ↦ elim q.1 as (λ tl.
+              elim tl [
+                  | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc ++ entry ∷ q.0 })
+                  | _ ∷ _ ↦ none
+              ]
+              ≡ elim tl [
+                  | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc' ++ q.0 })
+                  | _ ∷ _ ↦ none
+              ]) [
+            | [] ↦ ap (λ es. some (record { full = eqb status 2; env_bytes = eb; env = e; entries = es }))
+                (sym (append_assoc acc [ entry ] q.0) ∙ ap (λ p. p ++ q.0) (sym acc_eq))
+            | _ ∷ _ ↦ refl
+          ]
+        ] in
+    let dp' = dp
+        ∙ ap (λ o. elim o [
+            | none ↦ none
+            | some q ↦ elim q.1 [
+                | [] ↦ some (record { full = eqb status 2; env_bytes = eb; env = e; entries = acc ++ q.0 })
+                | _ ∷ _ ↦ none
+            ]
+        ]) step_unfold
+        ∙ merge_step (dec_page_entries (suc e.max_start) (ec - i') r2) in
+    let hlen' : (x : PageEntry) → Has x acc' → length x.flags ≡ suc e.max_start =
+        λ x hx.
+            let hx2 : Has x (acc ++ [ entry ]) = subst (Has x) acc_eq hx in
+            has-append x acc entry hx2 hlen ok_len' in
+    (e, de, max_eq, dp', hlen')
+  where
+    has-append : (x : PageEntry) (xs : List PageEntry) (y : PageEntry) →
+        Has x (xs ++ [ y ]) →
+        ((z : PageEntry) → Has z xs → length z.flags ≡ suc inv.0.max_start) →
+        length y.flags ≡ suc inv.0.max_start →
+        length x.flags ≡ suc inv.0.max_start
+    has-append x [] y (inl eq) _ hy = ap (λ z. length z.flags) eq ∙ hy
+    has-append _ [] _ (inr bad) _ _ = absurd bad
+    has-append x (a ∷ xs') y (inl eq) ha _ = ap (λ z. length z.flags) eq ∙ ha a (inl refl)
+    has-append x (_ ∷ xs') y (inr tl) ha hy = has-append x xs' y tl (λ z hz. ha z (inr hz)) hy
+
+pub page_loop_ok-fail_tail : (input : Key) (status : ℕ) (eb : Key) (max_start rem pos : ℕ) (acc : List PageEntry) →
+    rem ≡ 0 →
+    pos ≤ length input →
+    pos ≢ length input →
+    page_loop_ok input status eb max_start rem (drop pos input) acc →
+    dec_page input ≡ none
+page_loop_ok-fail_tail input status eb max_start rem pos acc rem0 pos_le pos_ne inv =
+    let base : dec_page_entries (suc inv.0.max_start) rem (drop pos input) ≡ some ([], drop pos input) =
+        unfold dec_page_entries in ap (λ n. dec_page_entries (suc inv.0.max_start) n (drop pos input)) rem0 in
+    let rem_pos : 0 < length (drop pos input) = omega only (pos_le, pos_ne, length-drop pos input) in
+    let parts = nonempty-of-pos-len (drop pos input) rem_pos in
+    inv.3 ∙ grind only (base, parts.2)
+
+pub page_loop_ok-done : (input : Key) (status : ℕ) (eb : Key) (max_start rem pos : ℕ) (acc : List PageEntry) →
+    rem ≡ 0 →
+    pos ≡ length input →
+    ((status ≡ 1) ⊎ (status ≡ 2)) →
+    page_loop_ok input status eb max_start rem (drop pos input) acc →
+    (e : EnvData)
+    × (dec_env eb ≡ some e)
+    × (max_start ≡ e.max_start)
+    × (dec_page input ≡ some (record {
+        full = eqb status 2;
+        env_bytes = eb;
+        env = e;
+        entries = acc;
+    }))
+    × (status ≡ cond (eqb status 2) 2 1)
+    × ((entry : PageEntry) → Has entry acc → length entry.flags ≡ suc e.max_start)
+page_loop_ok-done input status eb max_start rem pos acc rem0 pos_eq st_ok inv =
+    let base : dec_page_entries (suc inv.0.max_start) rem (drop pos input) ≡ some ([], drop pos input) =
+        unfold dec_page_entries in ap (λ n. dec_page_entries (suc inv.0.max_start) n (drop pos input)) rem0 in
+    let rem_nil : drop pos input ≡ [] = ap (λ k. drop k input) pos_eq ∙ drop-length input in
+    let dp = inv.3
+        ∙ grind only (base, rem_nil)
+        ∙ ap (λ es. some (record { full = eqb status 2; env_bytes = eb; env = inv.0; entries = es })) (append-nil acc) in
+    let st_cond : status ≡ cond (eqb status 2) 2 1 =
+        elim st_ok [
+          | inl s1 ↦ grind only s1
+          | inr s2 ↦ grind only s2
+        ] in
+    (inv.0, inv.1, inv.2, dp, st_cond, inv.4)

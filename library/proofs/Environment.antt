@@ -1,0 +1,598 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Environment ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cell.crate.needs use
+    environment-decode_env-returns-in_err-max_start-clause-decode_none-goal,
+    environment-decode_env-returns-then-max_start-gt65535-clause-decode_none-goal,
+    environment-decode_env-returns-in_err-fact_count-clause-decode_none-goal,
+    environment-decode_env-returns-in_err-f-clause-decode_none-goal,
+    environment-decode_env-loop-i-preserved-goal,
+    environment-decode_env-returns-in_err-seal_count-clause-decode_none-goal,
+    environment-decode_env-returns-in_err-s-clause-decode_none-goal,
+    environment-decode_env-loop-j-preserved-goal,
+    environment-decode_env-returns-then-pos-len-clause-decode_none-goal,
+    environment-decode_env-loop-k-preserved-goal,
+    environment-decode_env-loop-m-preserved-goal,
+    environment-decode_env-returns-clause-decode_none-goal,
+    environment-decode_env-returns-clause-decode_spans-goal
+from Rattle.cell.specs.Model use Key, Fact
+from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow
+from Rattle.cell.specs.CodecBridge use decode_varint-to-dec_varint
+from Rattle.cell.specs.Provider use
+    MAX_START, RawSeal, EnvData, dec_varint, dec_fact_items, dec_seal_items, dec_env
+from Rattle.cell.specs.EnvironmentBody use
+    project_fact, project_seal,
+    env_max_start_varint_none-fails, env_max_start_gt-fails,
+    items_tail_ok-done,
+    facts_tail_ok, facts_tail_ok-step, facts_tail_ok-fail,
+    seals_tail_ok, seals_tail_ok-step, seals_tail_ok-fail,
+    collect_ok, collect_ok-fail-absurd, collect_ok-step, collect_ok-done,
+    env_fact_count_varint_none-fails, env_facts_fail,
+    env_seal_count_varint_none-fails, env_seals_fail,
+    env_tail_fail, env_decode_ok
+from Rattle.cell.types use
+    fact-ParsedFact, membership-ParsedSeal, environment-ParsedEnv
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Bits use two-pow-le-two-pow
+from native.List use drop, drop-length, get_elem?, length, length-drop
+from std.List use List, [], ◌∷◌, map
+from std.Logic use inl, inr
+from std.Option use Option, none, some, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bits_in-le-64 : (s : PointerSize) → bits_in s ≤ 64
+bits_in-le-64 bits32 = omega
+bits_in-le-64 bits64 = omega
+
+usize_bits-le-64 : usize_bits ≤ 64
+unfolding usize_bits
+usize_bits-le-64 = bits_in-le-64 this_target.target.pointer_size
+
+u64_limit-ge-addr : 2 ^ usize_bits ≤ U64_LIMIT
+u64_limit-ge-addr =
+    subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
+        (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
+
+iff-none-of-none : {A B : Type 0} {lhs : Option A} {rhs : Option B} →
+    lhs ≡ none → rhs ≡ none →
+    (lhs ≡ none → rhs ≡ none) × (rhs ≡ none → lhs ≡ none)
+iff-none-of-none eq1 eq2 = ((λ _. eq2), (λ _. eq1))
+
+input-cons-69 : (xs : Key) (v : ℕ) →
+    get_elem? xs 0 ≡ some v → v ≡ 69 →
+    xs ≡ 69 ∷ drop 1 xs
+input-cons-69 xs v at eq69 =
+    drop_next xs 0 at ∙ ap (λ b. b ∷ drop 1 xs) eq69
+
+facts-done-of : (fact_count i pos_end facts_start : ℕ) (input_xs : Key) →
+    i ≤ fact_count →
+    fact_count ≤ i →
+    facts_tail_ok fact_count (drop facts_start input_xs) (fact_count - i) (drop pos_end input_xs) →
+    (fs : List Fact) × (dec_fact_items fact_count (drop facts_start input_xs) ≡ some (fs, drop pos_end input_xs))
+facts-done-of fact_count i pos_end facts_start input_xs i_le fc_le inv =
+    let sub0 : fact_count - i ≡ 0 = omega only (i_le, fc_le) in
+    let inv0 : facts_tail_ok fact_count (drop facts_start input_xs) 0 (drop pos_end input_xs) =
+        subst (λ k. facts_tail_ok fact_count (drop facts_start input_xs) k (drop pos_end input_xs)) sub0 inv in
+    items_tail_ok-done dec_fact_items fact_count (drop facts_start input_xs) (drop pos_end input_xs) refl inv0
+
+seals-done-of : (seal_count j pos_end seals_start : ℕ) (input_xs : Key) →
+    j ≤ seal_count →
+    seal_count ≤ j →
+    seals_tail_ok seal_count (drop seals_start input_xs) (seal_count - j) (drop pos_end input_xs) →
+    (ss : List RawSeal) × (dec_seal_items seal_count (drop seals_start input_xs) ≡ some (ss, drop pos_end input_xs))
+seals-done-of seal_count j pos_end seals_start input_xs j_le sc_le inv =
+    let sub0 : seal_count - j ≡ 0 = omega only (j_le, sc_le) in
+    let inv0 : seals_tail_ok seal_count (drop seals_start input_xs) 0 (drop pos_end input_xs) =
+        subst (λ k. seals_tail_ok seal_count (drop seals_start input_xs) k (drop pos_end input_xs)) sub0 inv in
+    items_tail_ok-done dec_seal_items seal_count (drop seals_start input_xs) (drop pos_end input_xs) refl inv0
+
+pub environment-decode_env-returns-in_err-max_start-clause-decode_none {𝓁} :
+    environment-decode_env-returns-in_err-max_start-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-in_err-max_start-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_none = known.decode_varint-max_start.ensures.decode_none.0 known.in_err-max_start.is in
+    let de_none : dec_env known.args.input.now ≡ none =
+        ap dec_env xs_eq ∙ env_max_start_varint_none-fails (drop 1 known.args.input.now) uv_none in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-returns-then-max_start-gt65535-clause-decode_none {𝓁} :
+    environment-decode_env-returns-then-max_start-gt65535-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-then-max_start-gt65535-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_some = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_some in
+    let de_none : dec_env known.args.input.now ≡ none =
+        ap dec_env xs_eq ∙ env_max_start_gt-fails (drop 1 known.args.input.now)
+            known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now)
+            dv known.if-max_start-gt65535.is in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-returns-in_err-fact_count-clause-decode_none {𝓁} :
+    environment-decode_env-returns-in_err-fact_count-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-in_err-fact_count-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let len_bound : length (drop known.borrow-decode_varint.new known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr,
+                    length-drop known.borrow-decode_varint.new known.args.input.now) in
+    let uv_fc_none = known.decode_varint-fact_count.ensures.decode_none.0 known.in_err-fact_count.is in
+    let de_none : dec_env known.args.input.now ≡ none =
+        env_fact_count_varint_none-fails known.args.input.now
+            (drop known.borrow-decode_varint.new known.args.input.now) known.in_ok-max_start.field-0
+            xs_eq dv_ms known.if-max_start-gt65535.is len_bound uv_fc_none in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-returns-in_err-f-clause-decode_none {𝓁} :
+    environment-decode_env-returns-in_err-f-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-in_err-f-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let uv_fc = (known.decode_varint-fact_count.ensures.decode_some known.in_ok-fact_count.field-0).0
+        known.in_ok-fact_count.is in
+    let dv_fc = decode_varint-to-dec_varint (drop known.borrow-decode_varint.new known.args.input.now)
+        known.in_ok-fact_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_fc in
+    let rem_eq : known.in_ok-fact_count.field-0 - known.loop-i.i
+        ≡ suc (known.in_ok-fact_count.field-0 - (known.loop-i.i + 1)) =
+        omega only known.loop-i-test.is in
+    let inv_suc : facts_tail_ok known.in_ok-fact_count.field-0
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (suc (known.in_ok-fact_count.field-0 - (known.loop-i.i + 1)))
+        (drop known.loop-i.pos known.args.input.now) =
+        subst (λ k. facts_tail_ok known.in_ok-fact_count.field-0
+            (drop known.borrow-decode_varint-2.new known.args.input.now)
+            k (drop known.loop-i.pos known.args.input.now))
+            rem_eq known.loop-i.invariant.2 in
+    let df_none = known.decode_fact-f.ensures.decode_none.0 known.in_err-f.is in
+    let dfi_none = facts_tail_ok-fail known.in_ok-fact_count.field-0
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (known.in_ok-fact_count.field-0 - (known.loop-i.i + 1))
+        df_none inv_suc in
+    let de_none = env_facts_fail known.args.input.now
+        (drop known.borrow-decode_varint.new known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        known.in_ok-max_start.field-0 known.in_ok-fact_count.field-0
+        xs_eq dv_ms known.if-max_start-gt65535.is dv_fc dfi_none in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-loop-i-preserved {𝓁} :
+    environment-decode_env-loop-i-preserved-goal {𝓁}
+environment-decode_env-loop-i-preserved known =
+    let rem_eq : known.in_ok-fact_count.field-0 - known.loop-i.i
+        ≡ suc (known.in_ok-fact_count.field-0 - known.i.result) =
+        omega only (known.loop-i-test.is, known.i.is) in
+    let inv_suc : facts_tail_ok known.in_ok-fact_count.field-0
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (suc (known.in_ok-fact_count.field-0 - known.i.result))
+        (drop known.loop-i.pos known.args.input.now) =
+        subst (λ k. facts_tail_ok known.in_ok-fact_count.field-0
+            (drop known.borrow-decode_varint-2.new known.args.input.now)
+            k (drop known.loop-i.pos known.args.input.now))
+            rem_eq known.loop-i.invariant.2 in
+    let f = known.in_ok-f.field-0 in
+    let f_rec : known.in_ok-f.field-0 ≡ record {
+        producer_member = f.producer_member;
+        producer_param = f.producer_param;
+        output_port = f.output_port;
+        consumer_member = f.consumer_member;
+        consumer_param = f.consumer_param;
+        input_port = f.input_port;
+        statement = f.statement;
+        generation = f.generation;
+    } = refl in
+    let span = known.decode_fact-f.ensures.decode_spans
+        f.producer_member f.producer_param f.output_port
+        f.consumer_member f.consumer_param f.input_port
+        f.statement f.generation (known.in_ok-f.is ∙ ap some f_rec) in
+    let step_inv = facts_tail_ok-step known.in_ok-fact_count.field-0
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_fact.new known.args.input.now)
+        (known.in_ok-fact_count.field-0 - known.i.result)
+        span.0 span.1 inv_suc in
+    (omega only (known.loop-i-test.is, known.i.is),
+     known.decode_fact-f.ensures.no_overrun,
+     step_inv)
+
+pub environment-decode_env-returns-in_err-seal_count-clause-decode_none {𝓁} :
+    environment-decode_env-returns-in_err-seal_count-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-in_err-seal_count-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let uv_fc = (known.decode_varint-fact_count.ensures.decode_some known.in_ok-fact_count.field-0).0
+        known.in_ok-fact_count.is in
+    let dv_fc = decode_varint-to-dec_varint (drop known.borrow-decode_varint.new known.args.input.now)
+        known.in_ok-fact_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_fc in
+    let fdone = facts-done-of known.in_ok-fact_count.field-0 known.loop-i.i
+        known.loop-i.pos known.borrow-decode_varint-2.new known.args.input.now
+        known.loop-i.invariant.0 known.loop-i-test.is known.loop-i.invariant.2 in
+    let len_bound : length (drop known.loop-i.pos known.args.input.now) < U64_LIMIT =
+        omega only (known.ranges.input-length, known.target-width, u64_limit-ge-addr,
+                    length-drop known.loop-i.pos known.args.input.now) in
+    let uv_sc_none = known.decode_varint-seal_count.ensures.decode_none.0 known.in_err-seal_count.is in
+    let de_none = env_seal_count_varint_none-fails known.args.input.now
+        (drop known.borrow-decode_varint.new known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-max_start.field-0 known.in_ok-fact_count.field-0 fdone.0
+        xs_eq dv_ms known.if-max_start-gt65535.is dv_fc fdone.1 len_bound uv_sc_none in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-returns-in_err-s-clause-decode_none {𝓁} :
+    environment-decode_env-returns-in_err-s-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-in_err-s-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let uv_fc = (known.decode_varint-fact_count.ensures.decode_some known.in_ok-fact_count.field-0).0
+        known.in_ok-fact_count.is in
+    let dv_fc = decode_varint-to-dec_varint (drop known.borrow-decode_varint.new known.args.input.now)
+        known.in_ok-fact_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_fc in
+    let fdone = facts-done-of known.in_ok-fact_count.field-0 known.loop-i.i
+        known.loop-i.pos known.borrow-decode_varint-2.new known.args.input.now
+        known.loop-i.invariant.0 known.loop-i-test.is known.loop-i.invariant.2 in
+    let uv_sc = (known.decode_varint-seal_count.ensures.decode_some known.in_ok-seal_count.field-0).0
+        known.in_ok-seal_count.is in
+    let dv_sc = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-seal_count.field-0 (drop known.borrow-decode_varint-3.new known.args.input.now) uv_sc in
+    let rem_eq : known.in_ok-seal_count.field-0 - known.loop-j.j
+        ≡ suc (known.in_ok-seal_count.field-0 - (known.loop-j.j + 1)) =
+        omega only known.loop-j-test.is in
+    let inv_suc : seals_tail_ok known.in_ok-seal_count.field-0
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        (suc (known.in_ok-seal_count.field-0 - (known.loop-j.j + 1)))
+        (drop known.loop-j.pos known.args.input.now) =
+        subst (λ k. seals_tail_ok known.in_ok-seal_count.field-0
+            (drop known.borrow-decode_varint-3.new known.args.input.now)
+            k (drop known.loop-j.pos known.args.input.now))
+            rem_eq known.loop-j.invariant.2 in
+    let ds_none = known.decode_seal_entry-s.ensures.decode_none.0 known.in_err-s.is in
+    let dsi_none = seals_tail_ok-fail known.in_ok-seal_count.field-0
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        (drop known.loop-j.pos known.args.input.now)
+        (known.in_ok-seal_count.field-0 - (known.loop-j.j + 1))
+        ds_none inv_suc in
+    let de_none = env_seals_fail known.args.input.now
+        (drop known.borrow-decode_varint.new known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        known.in_ok-max_start.field-0 known.in_ok-fact_count.field-0 known.in_ok-seal_count.field-0
+        fdone.0 xs_eq dv_ms known.if-max_start-gt65535.is dv_fc fdone.1 dv_sc dsi_none in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-loop-j-preserved {𝓁} :
+    environment-decode_env-loop-j-preserved-goal {𝓁}
+environment-decode_env-loop-j-preserved known =
+    let rem_eq : known.in_ok-seal_count.field-0 - known.loop-j.j
+        ≡ suc (known.in_ok-seal_count.field-0 - known.j.result) =
+        omega only (known.loop-j-test.is, known.j.is) in
+    let inv_suc : seals_tail_ok known.in_ok-seal_count.field-0
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        (suc (known.in_ok-seal_count.field-0 - known.j.result))
+        (drop known.loop-j.pos known.args.input.now) =
+        subst (λ k. seals_tail_ok known.in_ok-seal_count.field-0
+            (drop known.borrow-decode_varint-3.new known.args.input.now)
+            k (drop known.loop-j.pos known.args.input.now))
+            rem_eq known.loop-j.invariant.2 in
+    let s = known.in_ok-s.field-0 in
+    let s_rec : known.in_ok-s.field-0 ≡ record { member = s.member; param = s.param } = refl in
+    let span = known.decode_seal_entry-s.ensures.decode_spans s.member s.param
+        (known.in_ok-s.is ∙ ap some s_rec) in
+    let step_inv = seals_tail_ok-step known.in_ok-seal_count.field-0
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        (drop known.loop-j.pos known.args.input.now)
+        (drop known.borrow-decode_seal_entry.new known.args.input.now)
+        (known.in_ok-seal_count.field-0 - known.j.result)
+        span.0 span.1 inv_suc in
+    (omega only (known.loop-j-test.is, known.j.is),
+     known.decode_seal_entry-s.ensures.no_overrun,
+     step_inv)
+
+pub environment-decode_env-returns-then-pos-len-clause-decode_none {𝓁} :
+    environment-decode_env-returns-then-pos-len-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-then-pos-len-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let uv_fc = (known.decode_varint-fact_count.ensures.decode_some known.in_ok-fact_count.field-0).0
+        known.in_ok-fact_count.is in
+    let dv_fc = decode_varint-to-dec_varint (drop known.borrow-decode_varint.new known.args.input.now)
+        known.in_ok-fact_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_fc in
+    let fdone = facts-done-of known.in_ok-fact_count.field-0 known.loop-i.i
+        known.loop-i.pos known.borrow-decode_varint-2.new known.args.input.now
+        known.loop-i.invariant.0 known.loop-i-test.is known.loop-i.invariant.2 in
+    let uv_sc = (known.decode_varint-seal_count.ensures.decode_some known.in_ok-seal_count.field-0).0
+        known.in_ok-seal_count.is in
+    let dv_sc = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-seal_count.field-0 (drop known.borrow-decode_varint-3.new known.args.input.now) uv_sc in
+    let sdone = seals-done-of known.in_ok-seal_count.field-0 known.loop-j.j
+        known.loop-j.pos known.borrow-decode_varint-3.new known.args.input.now
+        known.loop-j.invariant.0 known.loop-j-test.is known.loop-j.invariant.2 in
+    let pos_len : 0 < length (drop known.loop-j.pos known.args.input.now) =
+        omega only (known.loop-j.invariant.1, known.if-pos-len.is, known.len-2.ensures.value,
+                    length-drop known.loop-j.pos known.args.input.now) in
+    let de_none = env_tail_fail known.args.input.now
+        (drop known.borrow-decode_varint.new known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        (drop known.loop-j.pos known.args.input.now)
+        known.in_ok-max_start.field-0 known.in_ok-fact_count.field-0 known.in_ok-seal_count.field-0
+        fdone.0 sdone.0 xs_eq dv_ms known.if-max_start-gt65535.is dv_fc fdone.1 dv_sc sdone.1 pos_len in
+    iff-none-of-none refl de_none
+
+pub environment-decode_env-loop-k-preserved {𝓁} :
+    environment-decode_env-loop-k-preserved-goal {𝓁}
+environment-decode_env-loop-k-preserved known =
+    let rem_eq : known.in_ok-fact_count.field-0 - known.loop-k.k
+        ≡ suc (known.in_ok-fact_count.field-0 - known.k.result) =
+        omega only (known.loop-k-test.is, known.k.is) in
+    let c_suc : collect_ok dec_fact_items project_fact
+        known.loop-k.invariant.2 known.loop-k.invariant.3
+        (suc (known.in_ok-fact_count.field-0 - known.k.result))
+        (drop known.loop-k.fpos known.args.input.now) known.loop-k.facts =
+        subst (λ r. collect_ok dec_fact_items project_fact
+            known.loop-k.invariant.2 known.loop-k.invariant.3 r
+            (drop known.loop-k.fpos known.args.input.now) known.loop-k.facts)
+            rem_eq known.loop-k.invariant.5 in
+    elim known.after-match-decode_fact.branch [
+      | inl way ↦
+          let f = way.in-Some.field-0 in
+          let f_rec : way.in-Some.field-0 ≡ record {
+              producer_member = f.producer_member;
+              producer_param = f.producer_param;
+              output_port = f.output_port;
+              consumer_member = f.consumer_member;
+              consumer_param = f.consumer_param;
+              input_port = f.input_port;
+              statement = f.statement;
+              generation = f.generation;
+          } = refl in
+          let span = known.decode_fact.ensures.decode_spans
+              f.producer_member f.producer_param f.output_port
+              f.consumer_member f.consumer_param f.input_port
+              f.statement f.generation (way.in-Some.is ∙ ap some f_rec) in
+          let pf_eq : f ≡ project_fact span.0 =
+              λ i. record {
+                  producer_member = span.2 i;
+                  producer_param = span.3 i;
+                  output_port = span.4 i;
+                  consumer_member = span.5 i;
+                  consumer_param = span.6 i;
+                  input_port = span.7 i;
+                  statement = span.8 i;
+                  generation = span.9 i;
+              } in
+          let step_c = collect_ok-step dec_fact_items _ project_fact
+              known.loop-k.invariant.2 known.loop-k.invariant.3
+              (drop known.loop-k.fpos known.args.input.now)
+              (drop known.borrow-decode_fact-2.new known.args.input.now)
+              (known.in_ok-fact_count.field-0 - known.k.result)
+              span.0 f known.loop-k.facts (λ _ _. unfold dec_fact_items in refl)
+              span.1 pf_eq c_suc in
+          let step_c' : collect_ok dec_fact_items project_fact
+              known.loop-k.invariant.2 known.loop-k.invariant.3
+              (known.in_ok-fact_count.field-0 - known.k.result)
+              (drop known.borrow-decode_fact-2.new known.args.input.now)
+              known.after-match-decode_fact.facts =
+              subst (λ fs. collect_ok dec_fact_items project_fact
+                  known.loop-k.invariant.2 known.loop-k.invariant.3
+                  (known.in_ok-fact_count.field-0 - known.k.result)
+                  (drop known.borrow-decode_fact-2.new known.args.input.now) fs)
+                  (sym (way.facts-is ∙ way.push.ensures.value)) step_c in
+          (omega only (known.loop-k-test.is, known.k.is),
+           known.decode_fact.ensures.no_overrun,
+           known.loop-k.invariant.2, known.loop-k.invariant.3,
+           known.loop-k.invariant.4, step_c')
+      | inr way ↦
+          let df_none = known.decode_fact.ensures.decode_none.0 way.in-None.is in
+          absurd (collect_ok-fail-absurd dec_fact_items _ project_fact
+              known.loop-k.invariant.2 known.loop-k.invariant.3
+              (drop known.loop-k.fpos known.args.input.now)
+              (known.in_ok-fact_count.field-0 - known.k.result)
+              known.loop-k.facts (λ _ _. unfold dec_fact_items in refl) df_none c_suc)
+    ]
+
+pub environment-decode_env-loop-m-preserved {𝓁} :
+    environment-decode_env-loop-m-preserved-goal {𝓁}
+environment-decode_env-loop-m-preserved known =
+    let rem_eq : known.in_ok-seal_count.field-0 - known.loop-m.m
+        ≡ suc (known.in_ok-seal_count.field-0 - known.m.result) =
+        omega only (known.loop-m-test.is, known.m.is) in
+    let c_suc : collect_ok dec_seal_items project_seal
+        known.loop-m.invariant.2 known.loop-m.invariant.3
+        (suc (known.in_ok-seal_count.field-0 - known.m.result))
+        (drop known.loop-m.spos known.args.input.now) known.loop-m.seals =
+        subst (λ r. collect_ok dec_seal_items project_seal
+            known.loop-m.invariant.2 known.loop-m.invariant.3 r
+            (drop known.loop-m.spos known.args.input.now) known.loop-m.seals)
+            rem_eq known.loop-m.invariant.5 in
+    elim known.after-match-decode_seal_entry.branch [
+      | inl way ↦
+          let s = way.in-Some-decode_seal_entry.field-0 in
+          let s_rec : way.in-Some-decode_seal_entry.field-0 ≡ record { member = s.member; param = s.param } = refl in
+          let span = known.decode_seal_entry.ensures.decode_spans s.member s.param
+              (way.in-Some-decode_seal_entry.is ∙ ap some s_rec) in
+          let ps_eq : s ≡ project_seal span.0 =
+              λ i. record { member = span.2 i; param = span.3 i } in
+          let step_c = collect_ok-step dec_seal_items _ project_seal
+              known.loop-m.invariant.2 known.loop-m.invariant.3
+              (drop known.loop-m.spos known.args.input.now)
+              (drop known.borrow-decode_seal_entry-2.new known.args.input.now)
+              (known.in_ok-seal_count.field-0 - known.m.result)
+              span.0 s known.loop-m.seals (λ _ _. unfold dec_seal_items in refl)
+              span.1 ps_eq c_suc in
+          let step_c' : collect_ok dec_seal_items project_seal
+              known.loop-m.invariant.2 known.loop-m.invariant.3
+              (known.in_ok-seal_count.field-0 - known.m.result)
+              (drop known.borrow-decode_seal_entry-2.new known.args.input.now)
+              known.after-match-decode_seal_entry.seals =
+              subst (λ ss. collect_ok dec_seal_items project_seal
+                  known.loop-m.invariant.2 known.loop-m.invariant.3
+                  (known.in_ok-seal_count.field-0 - known.m.result)
+                  (drop known.borrow-decode_seal_entry-2.new known.args.input.now) ss)
+                  (sym (way.seals-is ∙ way.push-in-Some.ensures.value)) step_c in
+          (omega only (known.loop-m-test.is, known.m.is),
+           known.decode_seal_entry.ensures.no_overrun,
+           known.loop-m.invariant.2, known.loop-m.invariant.3,
+           known.loop-m.invariant.4, step_c')
+      | inr way ↦
+          let ds_none = known.decode_seal_entry.ensures.decode_none.0 way.in-None-decode_seal_entry.is in
+          absurd (collect_ok-fail-absurd dec_seal_items _ project_seal
+              known.loop-m.invariant.2 known.loop-m.invariant.3
+              (drop known.loop-m.spos known.args.input.now)
+              (known.in_ok-seal_count.field-0 - known.m.result)
+              known.loop-m.seals (λ _ _. unfold dec_seal_items in refl) ds_none c_suc)
+    ]
+
+pub environment-decode_env-returns-clause-decode_none {𝓁} :
+    environment-decode_env-returns-clause-decode_none-goal {𝓁}
+environment-decode_env-returns-clause-decode_none known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let uv_fc = (known.decode_varint-fact_count.ensures.decode_some known.in_ok-fact_count.field-0).0
+        known.in_ok-fact_count.is in
+    let dv_fc = decode_varint-to-dec_varint (drop known.borrow-decode_varint.new known.args.input.now)
+        known.in_ok-fact_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_fc in
+    let fdone = facts-done-of known.in_ok-fact_count.field-0 known.loop-i.i
+        known.loop-i.pos known.borrow-decode_varint-2.new known.args.input.now
+        known.loop-i.invariant.0 known.loop-i-test.is known.loop-i.invariant.2 in
+    let uv_sc = (known.decode_varint-seal_count.ensures.decode_some known.in_ok-seal_count.field-0).0
+        known.in_ok-seal_count.is in
+    let dv_sc = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-seal_count.field-0 (drop known.borrow-decode_varint-3.new known.args.input.now) uv_sc in
+    let sdone = seals-done-of known.in_ok-seal_count.field-0 known.loop-j.j
+        known.loop-j.pos known.borrow-decode_varint-3.new known.args.input.now
+        known.loop-j.invariant.0 known.loop-j-test.is known.loop-j.invariant.2 in
+    let pos_eq : known.loop-j.pos ≡ length known.args.input.now =
+        known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let dnil : drop known.loop-j.pos known.args.input.now ≡ [] =
+        ap (λ k. drop k known.args.input.now) pos_eq ∙ drop-length known.args.input.now in
+    let dsi_nil : dec_seal_items known.in_ok-seal_count.field-0
+        (drop known.borrow-decode_varint-3.new known.args.input.now) ≡ some (sdone.0, []) =
+        sdone.1 ∙ ap (λ r. some (sdone.0, r)) dnil in
+    let de_ok = env_decode_ok known.args.input.now
+        (drop known.borrow-decode_varint.new known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        known.in_ok-max_start.field-0 known.in_ok-fact_count.field-0 known.in_ok-seal_count.field-0
+        fdone.0 sdone.0 xs_eq dv_ms known.if-max_start-gt65535.is dv_fc fdone.1 dv_sc dsi_nil in
+    ((λ bad. absurd (some-ne-none _ bad)),
+     (λ de_none. absurd (some-ne-none _ (sym de_ok ∙ de_none))))
+
+pub environment-decode_env-returns-clause-decode_spans {𝓁} :
+    environment-decode_env-returns-clause-decode_spans-goal {𝓁}
+environment-decode_env-returns-clause-decode_spans known =
+    let xs_eq : known.args.input.now ≡ 69 ∷ drop 1 known.args.input.now =
+        input-cons-69 known.args.input.now known.element-input.value
+            known.element-input.is known.if-input-ne69.is in
+    let uv_ms = (known.decode_varint-max_start.ensures.decode_some known.in_ok-max_start.field-0).0
+        known.in_ok-max_start.is in
+    let dv_ms = decode_varint-to-dec_varint (drop 1 known.args.input.now)
+        known.in_ok-max_start.field-0 (drop known.borrow-decode_varint.new known.args.input.now) uv_ms in
+    let uv_fc = (known.decode_varint-fact_count.ensures.decode_some known.in_ok-fact_count.field-0).0
+        known.in_ok-fact_count.is in
+    let dv_fc = decode_varint-to-dec_varint (drop known.borrow-decode_varint.new known.args.input.now)
+        known.in_ok-fact_count.field-0 (drop known.borrow-decode_varint-2.new known.args.input.now) uv_fc in
+    let fdone = facts-done-of known.in_ok-fact_count.field-0 known.loop-i.i
+        known.loop-i.pos known.borrow-decode_varint-2.new known.args.input.now
+        known.loop-i.invariant.0 known.loop-i-test.is known.loop-i.invariant.2 in
+    let uv_sc = (known.decode_varint-seal_count.ensures.decode_some known.in_ok-seal_count.field-0).0
+        known.in_ok-seal_count.is in
+    let dv_sc = decode_varint-to-dec_varint (drop known.loop-i.pos known.args.input.now)
+        known.in_ok-seal_count.field-0 (drop known.borrow-decode_varint-3.new known.args.input.now) uv_sc in
+    let sdone = seals-done-of known.in_ok-seal_count.field-0 known.loop-j.j
+        known.loop-j.pos known.borrow-decode_varint-3.new known.args.input.now
+        known.loop-j.invariant.0 known.loop-j-test.is known.loop-j.invariant.2 in
+    let pos_eq : known.loop-j.pos ≡ length known.args.input.now =
+        known.if-pos-len.is ∙ known.len-2.ensures.value in
+    let dnil : drop known.loop-j.pos known.args.input.now ≡ [] =
+        ap (λ k. drop k known.args.input.now) pos_eq ∙ drop-length known.args.input.now in
+    let dsi_nil : dec_seal_items known.in_ok-seal_count.field-0
+        (drop known.borrow-decode_varint-3.new known.args.input.now) ≡ some (sdone.0, []) =
+        sdone.1 ∙ ap (λ r. some (sdone.0, r)) dnil in
+    let de_ok = env_decode_ok known.args.input.now
+        (drop known.borrow-decode_varint.new known.args.input.now)
+        (drop known.borrow-decode_varint-2.new known.args.input.now)
+        (drop known.loop-i.pos known.args.input.now)
+        (drop known.borrow-decode_varint-3.new known.args.input.now)
+        known.in_ok-max_start.field-0 known.in_ok-fact_count.field-0 known.in_ok-seal_count.field-0
+        fdone.0 sdone.0 xs_eq dv_ms known.if-max_start-gt65535.is dv_fc fdone.1 dv_sc dsi_nil in
+    let sub0_k : known.in_ok-fact_count.field-0 - known.loop-k.k ≡ 0 =
+        omega only (known.loop-k.invariant.0, known.loop-k-test.is) in
+    let ck0 : collect_ok dec_fact_items project_fact known.loop-k.invariant.2 known.loop-k.invariant.3
+        0 (drop known.loop-k.fpos known.args.input.now) known.loop-k.facts =
+        subst (λ r. collect_ok dec_fact_items project_fact known.loop-k.invariant.2 known.loop-k.invariant.3
+            r (drop known.loop-k.fpos known.args.input.now) known.loop-k.facts)
+            sub0_k known.loop-k.invariant.5 in
+    let facts_map_all = collect_ok-done dec_fact_items project_fact
+        known.loop-k.invariant.2 known.loop-k.invariant.3 (drop known.loop-k.fpos known.args.input.now)
+        known.loop-k.facts refl ck0 in
+    let all_fs_eq : known.loop-k.invariant.2 ≡ fdone.0 =
+        ap (λ z. z.0) (some_inj.0 (sym known.loop-k.invariant.4 ∙ fdone.1)) in
+    let facts_eq : known.loop-k.facts ≡ map project_fact fdone.0 =
+        facts_map_all ∙ ap (map project_fact) all_fs_eq in
+    let sub0_m : known.in_ok-seal_count.field-0 - known.loop-m.m ≡ 0 =
+        omega only (known.loop-m.invariant.0, known.loop-m-test.is) in
+    let cm0 : collect_ok dec_seal_items project_seal known.loop-m.invariant.2 known.loop-m.invariant.3
+        0 (drop known.loop-m.spos known.args.input.now) known.loop-m.seals =
+        subst (λ r. collect_ok dec_seal_items project_seal known.loop-m.invariant.2 known.loop-m.invariant.3
+            r (drop known.loop-m.spos known.args.input.now) known.loop-m.seals)
+            sub0_m known.loop-m.invariant.5 in
+    let seals_map_all = collect_ok-done dec_seal_items project_seal
+        known.loop-m.invariant.2 known.loop-m.invariant.3 (drop known.loop-m.spos known.args.input.now)
+        known.loop-m.seals refl cm0 in
+    let all_ss_eq : known.loop-m.invariant.2 ≡ sdone.0 =
+        ap (λ z. z.0) (some_inj.0 (sym known.loop-m.invariant.4 ∙ sdone.1)) in
+    let seals_eq : known.loop-m.seals ≡ map project_seal sdone.0 =
+        seals_map_all ∙ ap (map project_seal) all_ss_eq in
+    λ env h.
+        let eq_env : record {
+            max_start = known.in_ok-max_start.field-0;
+            facts = known.loop-k.facts;
+            seals = known.loop-m.seals;
+        } ≡ env = some_inj.0 h in
+        (record { max_start = known.in_ok-max_start.field-0; facts = fdone.0; seals = sdone.0 },
+         de_ok,
+         ap (λ z. z.max_start) (sym eq_env),
+         ap (λ z. z.facts) (sym eq_env) ∙ facts_eq,
+         ap (λ z. z.seals) (sym eq_env) ∙ seals_eq)
