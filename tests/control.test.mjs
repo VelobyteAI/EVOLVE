@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { temporary } from "../framework/host/artifacts.mjs";
 import { route, stage } from "../framework/ci/transition.mjs";
+import { approved, needsReview } from "../framework/ci/review.mjs";
 import { effective, enabled, identify, verifySource } from "../framework/ci/publication.mjs";
 import { text } from "../framework/host/package.mjs";
 
@@ -14,6 +15,19 @@ const start = Date.parse("2026-01-01T00:00:00Z");
 const base = "a".repeat(40);
 const head = "b".repeat(40);
 const final = "d".repeat(40);
+
+test("changes confined to existing library paths require a current owner review", () => {
+  const approval = { commit_id: head, state: "APPROVED", user: { id: policy.reviewerId } };
+  assert.equal(approved(policy, head, [approval]), true);
+  assert.equal(approved(policy, head, []), false);
+  assert.equal(approved(policy, base, [approval]), false);
+  assert.equal(approved(policy, head, [{ ...approval, user: { id: 0 } }]), false);
+  for (const state of ["CHANGES_REQUESTED", "DISMISSED"]) {
+    assert.equal(approved(policy, head, [approval, { ...approval, state }]), false);
+    assert.equal(approved(policy, head, [{ ...approval, state }, approval]), true);
+  }
+  assert.throws(() => approved({}, head, [approval]));
+});
 
 test("only one exact squash can land", async () => {
   const f = fixture();
@@ -137,6 +151,9 @@ test("classify before reading proposal bytes", () =>
     const file = ["library/Next/operation.antt", "100644", "content"];
     const b = commit(old);
     const good = commit([...old, file], b);
+    assert.equal(needsReview(dir, b, commit([old[0]], b)), true);
+    assert.equal(needsReview(dir, b, commit([...old, ["other", "100644", "x"]], b)), false);
+    assert.equal(needsReview(dir, b, commit([old[0], [old[1][0], "100644", "edited"]], b)), true);
     const decision = route(dir, b, good);
     assert.equal(decision.lane, "library");
     const dest = join(dir, "stage");

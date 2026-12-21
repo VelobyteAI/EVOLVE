@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { requireThat } from "../host/package.mjs";
 
-export function sandbox(proposal, work, deadline) {
+export function sandbox(proposal, work, deadline, base = ".") {
   const timeout = deadline - Date.now();
   requireThat(timeout > 0 && timeout <= 600000, "Expired verification");
   const dir = join(work, "scratch");
@@ -38,8 +38,8 @@ export function sandbox(proposal, work, deadline) {
     ...bind(process.env.EVOLVE_SOURCE, "/source"),
     "--dir",
     "/app",
-    ...bind("framework", "/app/framework"),
-    ...bind("library", "/app/library"),
+    ...bind(join(base, "framework"), "/app/framework"),
+    ...bind(join(base, "library"), "/app/library"),
     ...bind(proposal, "/candidate"),
     "--bind",
     dir,

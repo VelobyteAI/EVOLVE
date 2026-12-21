@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { route, stage } from "../framework/ci/transition.mjs";
 import { sandbox } from "../framework/ci/sandbox.mjs";
+import { preview } from "../framework/ci/preview.mjs";
 import { identity } from "../framework/host/artifacts.mjs";
 import { fixture } from "./fixture.mjs";
 import { verifySource } from "../framework/ci/publication.mjs";
@@ -52,10 +53,13 @@ async function submit(branch, root) {
   git("add", "library");
   git("commit", "-qm", branch);
   const head = git("rev-parse", "HEAD");
+  const checked = preview(repo, base, head, started + 600000);
   git("switch", "-q", "main");
   const change = route(repo, base, head);
   assert.equal(change.lane, "library");
   const sources = stage(repo, change, proposal);
+  assert.equal(checked.files, sources);
+  assert.equal(checked.tree, change.target);
   const previous = process.cwd();
   process.chdir(repo);
   let evidence;
@@ -64,6 +68,7 @@ async function submit(branch, root) {
   } finally {
     process.chdir(previous);
   }
+  assert.equal(checked.verification, identity(evidence));
   const trial = fixture({
     base, head, tree: change.target, start: started,
     merge(body) {
@@ -90,6 +95,7 @@ async function submit(branch, root) {
   assert.deepEqual(reopened.state, evidence.state);
   trace.push({
     branch, base, head, merged, tree: change.target, sources, verified: identity(evidence),
+    preliminary: checked.verification,
     admissionMs: trial.receipt.ended - started, packages: evidence.added,
     reopened: reopened.state.version,
   });
