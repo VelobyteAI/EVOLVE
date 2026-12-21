@@ -125,11 +125,9 @@ class Fleet:
         require(
             prompt and len(prompt) + limit <= self.contract.context, "Invalid prompt or context overflow"
         )
-        hit = self.prefix.find(prompt) if self.prefix else None
         extent = len(prompt) + limit
-        if hit and not self.ledger.fits(hit.owner, extent):
-            hit = None
-        worker = self.instances[hit.owner] if hit else self._select(prompt, self.current, extent=extent)
+        hit, deferred, worker = self.prefix.route(prompt, extent) if self.prefix else (None, None, None)
+        worker = worker or self._select(prompt, self.current, extent=extent)
         stream = Stream(next(self._sequence), limit, self.cancel)
         item = Request(stream, worker.index, prompt, limit, frozenset(stop))
         item.started_ns = begin
@@ -151,9 +149,13 @@ class Fleet:
         worker.load += 1
         if hit:
             self.prefix.restore(worker, item, hit)
+        elif deferred:
+            self.prefix.enqueue_waiter(deferred[0], deferred[1], item)
         elif "@program" in item.assignment.plan.parameters("route"):
+            self.prefix and self.prefix.track(item)
             self.spawn(routing.assign(self, item, worker))
         else:
+            self.prefix and self.prefix.track(item)
             worker.offer(item)
         return stream
 
@@ -165,9 +167,12 @@ class Fleet:
         item = self._requests.get(request)
         if item:
             item.end("cancelled")
+            if self.prefix and self.prefix.cancel_waiter(item) and item.outstanding is None:
+                self.retire(item)
 
     def retire(self, item):
         require(item.closed and item.outstanding is None, "Cannot free borrowed state")
+        self.prefix and self.prefix.retire(item)
         worker = self.instances[item.owner]
         worker.ownership.release(item.state)
         item.state = None

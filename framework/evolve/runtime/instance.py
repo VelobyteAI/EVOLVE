@@ -66,7 +66,13 @@ class Instance:
         fleet = self.fleet
         begin = probes.now()
         probes.enter(begin)
-        rows = tuple(item.issue(item.assignment.chunk, item.assignment.quantum) for item in batch)
+        rows = tuple(
+            item.issue(
+                fleet.prefix.chunk_limit(item, item.assignment.chunk) if fleet.prefix else item.assignment.chunk,
+                item.assignment.quantum,
+            )
+            for item in batch
+        )
         self.steps += 1
         self.rows += len(rows)
         self.prompt_rows += sum(bool(row.prompt) for row in rows)
@@ -120,7 +126,7 @@ class Instance:
                 item.end("length")
             if item.closed:
                 fleet.retire(item)
-            elif fleet.prefix and item.offset == len(item.prompt):
+            elif fleet.prefix and fleet.prefix.should_save(item):
                 fleet.prefix.save(self, item)
             elif item.assignment.codec and (item.next_owner is not None or item.offset == len(item.prompt)):
                 fleet.handoff(item)

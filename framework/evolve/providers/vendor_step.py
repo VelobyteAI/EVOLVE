@@ -9,7 +9,7 @@ from ..runtime.contract import Contract, State
 from . import device as devices
 from . import intake
 from .vendor_calls import Calls
-from .vendor_memory import Arena
+from .vendor_memory import Arena, Memory
 from .vendor_wire import Wire
 
 
@@ -130,6 +130,16 @@ class VendorStep:
     def release(self, state):
         self.live.remove(state)
         self.arena.drop(state.lease)
+
+    async def clone(self, state):
+        async with self.lock:
+            require(state in self.live, "Invalid vendor state")
+            issued = set()
+            lease = self.arena.retain(state.lease, state.lease.length, issued)
+            local = {name: value.clone() for name, value in state.local.items()}
+            copy = Memory(lease, local, state.token, state.pending)
+            self.live.add(copy)
+            return copy
 
     async def release_barrier(self):
         require(not self.live and not self.arena.pool.live, "Live vendor state remains")
