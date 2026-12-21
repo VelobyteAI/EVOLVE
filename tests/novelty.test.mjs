@@ -41,3 +41,14 @@ test("a declaration cannot change its meaning by inspecting the installed regist
     library.files.Swap.rule.replace("params = [ inferred ]", "params = [ inferred ]; rights = [ height ]");
   assert.throws(() => temporary((dir) => workspace(dir, library, true)), /Meanings/);
 });
+
+test("the proposed call must inhabit its declared input conditions", () => {
+  temporary((folder) => {
+    const source = "examples/tickets/library";
+    cpSync(source, folder, { recursive: true });
+    const file = join(folder, "Remaining/gain.antt");
+    const data = readFileSync(file, "utf8");
+    writeFileSync(file, data.replace("[ [ 9, 7 ] ]", "[ [] ]"));
+    assert.throws(() => prove([folder], ["Remaining"]), /GainRemaining.antt:.*(?:Refused|Mismatch|omega)/);
+  });
+});

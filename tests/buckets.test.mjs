@@ -33,4 +33,21 @@ test("a new caller obtains its first implementation using a pre-existing theorem
   assert.equal(current.diagnose({ ...input, rounds: 0 }).status, "proof-limit");
   const hypothetical = current.derive({ goals: [["Slot", [300, 256], [0]]] });
   assert.equal(hypothetical.goals[0].established, false);
+  const alternate = "examples/buckets/alternate";
+  const receipt = verify(alternate, [project, facts, provider]);
+  assert.deepEqual(receipt.added, ["Repeat"]);
+  const expanded = open({ extra: [project, facts, provider, alternate] });
+  const forks = expanded.query(input).alternatives[0].options.filter((o) => o.runnable);
+  assert.deepEqual(forks.map((o) => o.rule).sort(), ["Repeat", "Residue"]);
+  assert.deepEqual(expanded.plan(pin(input, decision)).schedule, decision.schedule);
+  const pair = expanded.build(JSON.parse(text("examples/buckets/double.json")));
+  assert.deepEqual(pair.receipt.key.plan.schedule, [
+    ["Residue", [31], [2, 0]],
+    ["Concatenate", [], [1, 2, 2]],
+  ]);
+  assert.deepEqual(expanded.run(pair, { input: "abc" }).stdout, Buffer.from([3, 3]));
+  assert.deepEqual(current.run(record, { input: "abc" }).stdout, Buffer.from([3]));
+  const single = { nodes: decision.schedule };
+  assert.ok(!expanded.query(single).alternatives[0].options.some((o) => o.rule === "Repeat"));
+  assert.throws(() => expanded.plan({ ...single, steps: [{ rule: "Repeat" }] }), /No runnable/);
 });

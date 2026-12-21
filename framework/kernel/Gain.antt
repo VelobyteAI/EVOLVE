@@ -2,11 +2,12 @@ from Prim.Native.Nat use suc, ℕ
 from Rattle.laws.specs.Closure use Scope, close, focus
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Index use all
-from Rattle.laws.specs.Input use ready
+from Rattle.laws.specs.Input use local, ready
 from Rattle.laws.specs.Logic use covers, has
 from Rattle.laws.specs.Match use concatMap, first, keep
 from Rattle.laws.specs.Model use
     All, Atom, Entry, Graph, Library, Nums, Operation, State, Value, Verified, World, atom
+from Rattle.laws.specs.Cut use wires
 from Rattle.laws.specs.Network use symbol, valid, word
 from Rattle.laws.specs.Release use present
 from Rattle.laws.specs.Separation use Fact, Change, excludes
@@ -23,7 +24,7 @@ abbrev pub point : Operation → Nums → Bool
 point op args = op.accepts args && (not (op.executable || op.decidable) || every word args)
 
 abbrev pub shape : Operation → ℕ → Bool
-shape op n = eqb n (suc op.arity) || (not op.executable && eqb n 0)
+shape op n = eqb n (suc op.arity) || (not op.executable && eqb op.arity 0 && eqb n 0)
 
 abbrev pub Sample : Operation → List Value → Type 0
 Sample op xs = (shape op (length xs) ≡ true) × (every (every λ v. ltb v 256) xs ≡ true)
@@ -84,6 +85,17 @@ validFact lib a =
     cond (eqb a.key 0)
       (elim a.args [ [] ↦ false | k ∷ args ↦ positive lib (atom k args a.ports) ])
       (positive lib a)
+
+abbrev pub Callable : World → Library → ℕ → Type 0
+Callable w lib k =
+    (op : Operation) × (symbol lib k ≡ some op)
+    × (op.executable ≡ true)
+    × (p : Nums) × (point op p ≡ true)
+    × (xs : List Value) × (length xs ≡ op.arity)
+    × (every (every λ x. ltb x 256) xs ≡ true)
+    × (every (validFact lib) (op.requires p) ≡ true)
+    × (every (λ i. ltb i op.arity) (wires (op.requires p)) ≡ true)
+    × All w (local xs) (op.requires p)
 
 pub record Subset (w : World) : Type 0 where
   pub entries : List Entry

@@ -1,0 +1,47 @@
+from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Checked use checked
+from Rattle.evolve.specs.Keys use Bucket, Concatenate, Residue, Repeat
+from Rattle.laws.specs.Model use atom, Value, World
+from Rattle.laws.specs.Gain use Useful, exposes
+from Rattle.laws.specs.Cut use every
+from Prim.Native.Nat use ℕ, zero, suc
+from native.Bool use eqb, ltb
+from std.Bool use true, cond, ◌||◌
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev model : World
+model key _ (out ∷ input ∷ []) =
+    cond (eqb key Bucket || eqb key Residue) (out ≡ input) (Unit {0})
+model _ _ _ = Unit {0}
+
+abbrev sample : ℕ → Value
+sample zero = []
+sample (suc zero) = [ 0, 0 ]
+sample (suc (suc _)) = [ 0 ]
+
+bytes : (n : ℕ) → every (λ x. ltb x 256) (sample n) ≡ true
+bytes zero = refl
+bytes (suc zero) = refl
+bytes (suc (suc _)) = refl
+
+abbrev other : ℕ → Value
+other zero = []
+other (suc zero) = [ 1 ]
+other (suc (suc _)) = []
+
+pub useful : Useful world library checked Repeat
+useful = exposes [ atom Bucket [ 31 ] [ 1, 0 ] ]
+    [ atom Residue [ 31 ] [ 2, 0 ], atom Concatenate [] [ 1, 2, 2 ] ]
+    [ 0, 1 ] [] 4 (sample, (refl, (refl, tt)), bytes) refl
+    record {
+      interpretation = model;
+      valid = (λ _ s _ _ _. (s, (tt, (tt, tt))),
+        (λ _ s _ _ _. (s, (tt, tt)),
+         (λ _ s _ _ _. (s, (tt, tt)),
+          (λ _ s _ _ h. (s, (h.0, tt)),
+           (λ _ s _ _ _. (s, (tt, tt)), tt)))));
+      refutes = λ replace.
+        let forced = replace other (refl, (tt, tt)) in
+        absurd (grind_qf (forced.1.0, forced.2 0 refl, forced.2 1 refl));
+    }

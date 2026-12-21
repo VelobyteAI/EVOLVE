@@ -30,12 +30,15 @@ fresh${n} = Gain${n}.fresh`);
     if (files.rule)
       checks.push(`useful${n} : Useful world library checked ${id(n)}
 useful${n} = Gain${n}.useful`);
+    if (files.requires)
+      checks.push(`callable${n} : Callable world library ${id(n)}
+callable${n} = Gain${n}.callable`);
   }
   module(
     "Admission",
     `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Gain use NewMeaning, NewProperty, Useful, BodyGain
+from Rattle.laws.specs.Gain use NewMeaning, NewProperty, Useful, BodyGain, Callable
 from Rattle.laws.specs.Objective use Equivalent
 ${names.map((n) => "use Rattle.evolve.specs.Gain" + n + " as Gain" + n).join("\n")}
 
