@@ -205,6 +205,7 @@ package_crate() {
 
 screen_package() {
   local name="$1" dir reply
+  [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
@@ -301,14 +302,18 @@ realize() {
 }
 
 lane() {
-  local base="$1" head="$2" status path package mode size
+  local base="$1" head="$2" fork status path package mode size
   local -a packages=()
+  fork="$(git -C "$root" merge-base --all "$base" "$head" 2>/dev/null)" \
+    || { printf 'review the change shares no history with the base\n'; return 0; }
+  [[ "$fork" =~ ^[0-9a-f]+$ ]] || { printf 'review the change branches from the base in more than one place\n'; return 0; }
   while IFS=$'\t' read -r status path; do
     [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
     [[ "$path" =~ ^library/([a-z][a-z0-9_]*)/(package\.evolve|src/[a-z0-9_/]+\.rt|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)$ ]] \
       || { printf 'review %s is outside a library package\n' "$path"; return 0; }
     package="${BASH_REMATCH[1]}"
-    if git -C "$root" cat-file -e "$base:library/$package" 2>/dev/null; then
+    if git -C "$root" cat-file -e "$base:library/$package" 2>/dev/null \
+      || git -C "$root" cat-file -e "$fork:library/$package" 2>/dev/null; then
       printf 'review the package %s already exists\n' "$package"
       return 0
     fi
@@ -317,7 +322,7 @@ lane() {
     size="$(git -C "$root" cat-file -s "$head:$path")"
     [ "$size" -le 262144 ] || { printf 'review %s is larger than 256 KiB\n' "$path"; return 0; }
     packages+=("$package")
-  done < <(git -C "$root" diff --no-renames --name-status "$base...$head")
+  done < <(git -C "$root" diff --no-renames --name-status "$fork" "$head")
   [ "${#packages[@]}" -gt 0 ] || { printf 'review the change adds nothing to the library\n'; return 0; }
   mapfile -t packages < <(printf '%s\n' "${packages[@]}" | LC_ALL=C sort -u)
   for package in "${packages[@]}"; do
@@ -402,6 +407,7 @@ case "${args[0]}" in
   run)
     [ "${#args[@]}" -eq 3 ] || fail "run needs OUT NAME"
     (cd "${args[1]}" && sha256sum -c --quiet record) || fail "${args[1]} differs from its record"
+    [ -x "${args[1]}/${args[2]}.run" ] || fail "${args[1]} holds no executable ${args[2]}: only a problem from bytes to bytes gets one"
     exec "${args[1]}/${args[2]}.run"
     ;;
   lane)

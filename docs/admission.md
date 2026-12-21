@@ -30,8 +30,8 @@ request, and has ten minutes for everything below.
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is a
    `package.evolve`, a `src/**.rt` or a `specs`, `proofs` or `lemmas` `**.antt` of a
-   package that `main` does not have. Anything else is left for review, with the
-   reason in a comment.
+   package that `main` does not have and did not have where the pull request
+   branched. Anything else is left for review, with the reason in a comment.
 2. **Screen and judge.** The engine checks that each entry is in canonical form
    and says what it adds. A package with nothing new, or with an implementation
    of a term that the library can already compute, is left for review before any
