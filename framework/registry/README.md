@@ -61,7 +61,7 @@ carries no authority to update the protected library.
 
 A prospective admission must also fit the configured response budget.
 The installer runs the ordinary query before publishing the new snapshot.
-[Capacity](proofs/Capacity.antt) proves this one query suffices to preserve
+[Capacity](specs/Capacity.antt) proves this one query suffices to preserve
 the size bound for every law. Changing evidence changes the status of each
 result without changing the number of response bytes. Keep the independent
 whole-snapshot bound on admission.
