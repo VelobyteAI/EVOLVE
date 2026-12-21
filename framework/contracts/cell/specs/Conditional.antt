@@ -1,14 +1,14 @@
 from Rattle.cell.specs.Model use
-    Law, Library, Key, Use, Seal, Proposition, Claim, List, Has, TrueAt, Opportunity,
+    Law, Library, Key, Use, Seal, Proposition, Claim, List, Has, TrueAt, Opportunity, Subset,
     ℕ, [], ◌∷◌, ◌≡◌, ◌↔◌, ◌⊎◌, refl, sym, subst, inl, inr
 from Rattle.cell.specs.Model.Claim use assertion, executable
 from Rattle.cell.specs.Rules use
-    Derives, Match, Closed, Valid, sound, reuse, Gain, Nontrivial, Supports
+    Derives, Match, Closed, Valid, sound, reuse, Gain, Nontrivial, Supports, Admission
 from Rattle.cell.specs.Rules.Derives use apply
 from Rattle.cell.specs.Knowledge use All, Denotes, Joint, row, project, exact
 from native.List use get_elem?
 from std.Option use some
-from std.Path use ◌∙◌
+from std.Path use ap, ◌∙◌
 
 pub record Schema (A : Type 0) : Type 1 where
   pub scope : Key → A → Type 0
@@ -132,3 +132,62 @@ mod _ (p : Law) {A : Type 0} (s : Schema A) where
         let parent = exact p l e u b.parts i out
               (subst (λ xs. get_elem? xs i ≡ some out) (sym b.provides) here) chosen in
         absent (parent.1 need (subst (Has need) (sym (b.parts.needs ∙ b.requires)) (inr premise)))
+
+  pub record Registered (l : Library) (u : Use) (j : Proposition) : Type 0 where
+    pub law : Published l u j
+    pub instance : Key → A → Use
+    pub reconstruct : (e : Key) (a : A) → p.authorized e → s.scope e a →
+        ((instance e a).member ≡ u.member) × Instance l e (instance e a) j a
+    pub complete : (e : Key) (v : Use) → Match p l e v → v.member ≡ u.member →
+        (v ≡ u) ⊎ ((a : A) × s.scope e a × ((v ≡ instance e a) ⊎
+          ((i : ℕ) × (out : Proposition) × (get_elem? (s.outputs e a) i ≡ some out) ×
+              (v ≡ row (instance e a) i))))
+
+  pub record Contribution (l : Library) (k : Key) (u : Use) (j : Proposition) : Type 0 where
+    pub admitted : Admission p l k
+    pub achieved : admitted.gain.occurrence ≡ u
+    pub theorem : Theorem
+    pub lasting : (n : Library) → Valid p n → Subset (k ∷ l) n → Registered n u j
+
+  mod _ (l : Library) (u : Use) (j : Proposition) (h : Registered l u j) where
+    pub exact_output : (e : Key) (a : A) → p.authorized e → s.scope e a →
+        (i : ℕ) (out : Proposition) → get_elem? (s.outputs e a) i ≡ some out →
+        (p.conclusion e (row (h.instance e a) i) ≡ assertion out) ×
+        (Closed p l e (row (h.instance e a) i) ↔ All (Derives p l e) (s.inputs e a))
+    exact_output e a ok applicable i out exposed =
+        let v = h.instance e a in
+        let r = (h.reconstruct e a ok applicable).1 in
+        let at = subst (λ xs. get_elem? xs i ≡ some out) (sym r.provides) exposed in
+        let entry = r.parts.shared i out at in
+        let needs = r.parts.needs ∙ r.requires in
+        (entry.2, (λ hit c used.
+             (exact p l e v r.parts i out at hit).1 c
+                (subst (Has c) (sym needs) (inr used)),
+          λ known. (entry.0, subst (All (Derives p l e)) (sym entry.1)
+              (single r.parts.packet
+                (subst (Derives p l e) r.parts.result
+                  (apply v r.parts.parent
+                     (subst (All (Derives p l e)) (sym needs)
+                        (both e (future l u j h.law e ok) (s.inputs e a) known))))))))
+      where
+        single : (x : Proposition) → Derives p l e (assertion x) → All (Derives p l e) (assertion x ∷ [])
+        single x have c (inl eq) = subst (Derives p l e) (sym eq) have
+        single x _ c (inr missing) = absurd missing
+        both : (f : Key) → Derives p l f (assertion j) → (xs : List Claim) → All (Derives p l f) xs →
+            All (Derives p l f) (assertion j ∷ xs)
+        both f root xs rest c (inl eq) = subst (Derives p l f) (sym eq) root
+        both f root xs rest c (inr used) = rest c used
+
+  pub useful : (l : Library) (k : Key) (u : Use) (j : Proposition) → Valid p l →
+      (h : Contribution l k u j) →
+      let g = h.admitted.gain in
+      Opportunity p g.context (assertion j) g.goal × (Supports p l g.context g.goal → ⊥) ×
+      ((e : Key) × p.authorized e × (a : A) × s.scope e a ×
+        (i : ℕ) × (out : Proposition) × (get_elem? (s.outputs e a) i ≡ some out) × Part e a i out)
+  useful l k u j valid h =
+      let g = h.admitted.gain in
+      let reg = h.lasting (k ∷ l) (valid, h.admitted) (λ _ found. found) in
+      let decl = (reg.law g.context g.legal).0 in
+      (subst (λ w. Opportunity p g.context w g.goal)
+          (ap (p.conclusion g.context) h.achieved ∙ decl.result) g.useful,
+       g.before, consequence g.context u j decl h.theorem)

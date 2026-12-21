@@ -3,12 +3,17 @@ use crate::readout::{DecodedPage, DecodedTagRow, PAGE_FULL, PAGE_PARTIAL, decode
 use crate::request::{ParsedQuery, decode_query};
 use crate::restore::decode_archive;
 use crate::environment::ParsedEnv;
-use crate::fact::eq_bytes;
+use crate::fact::{ParsedFact, eq_bytes, has_fact};
 use crate::region::ParsedRegion;
 use crate::lookup::encode_varint;
 use crate::freeze::{encode_bytes, encode_key_list};
+use crate::member::{ParsedMember, TAG_CONDITIONAL, decode_member};
+use crate::membership::{has_member, has_seal};
+use crate::anchors::within_member;
+use crate::reply::make_required_fact;
 ghost { from Prim.Native.Nat use ℕ };
 ghost { from native.List use length };
+ghost { from std.Bool use ◌&&◌ };
 ghost { from std.List use List, map };
 ghost { from std.Option use none, some };
 ghost { from std.Logic use ◌↔◌ };
@@ -17,13 +22,22 @@ ghost { from RattleDescriptions.Mode use IsWithin, allocations };
 ghost { from Rattle.cell.specs.Unsigned use encode_varint as spec_encode_varint };
 ghost {
     from Rattle.cell.specs.Provider use
+        MemberData,
         PageEntry,
+        QueryData,
+        dec_env,
+        dec_member,
+        enc_site,
+        enc_use,
         enc_varint as spec_enc_varint,
         enc_selection_point as spec_enc_selection_point
 };
 ghost {
     from Rattle.cell.specs.PickingBody use
         mask_matches as spec_mask_matches,
+        row_bindable_ok as spec_row_bindable_ok,
+        slot_bindable_with_member as spec_slot_bindable_with_member,
+        slot_bindable as spec_slot_bindable,
         find_flag_idx as spec_find_flag_idx,
         find_entry_choice as spec_find_entry_choice,
         find_with_mask_spec as spec_find_with_mask,
@@ -76,22 +90,178 @@ pub fn encode_selection_point(
     out
 }
 
-fn find_first_flag(choices: &[u8], mask: u8) -> Option<usize>
+fn row_bindable_member(entries: &[Vec<u8>], tag: &[u8]) -> Option<ParsedMember>
     ensures none_iff {
-        result ≡ None ↔
-        spec_find_flag_idx (λ f. spec_mask_matches f mask) 0 choices.now ≡ none
+        result ≡ None ↔ spec_row_bindable_ok entries.now tag.now ≡ none
     }
     ensures some_iff {
+        (m : MemberData) →
+            ((pm : types.member-ParsedMember) × (result ≡ Some pm) ×
+             (pm.kind ≡ m.kind) × (pm.target ≡ m.target) ×
+             (pm.producer_member ≡ m.producer_member) × (pm.producer_param ≡ m.producer_param) ×
+             (pm.output_port ≡ m.output_port) × (pm.input_port ≡ m.input_port) ×
+             (pm.statement ≡ m.statement) × (pm.generation ≡ m.generation)) ↔
+            (spec_row_bindable_ok entries.now tag.now ≡ some m)
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    if !has_member(entries, tag) {
+        return None;
+    }
+    let m = decode_member(tag)?;
+    if m.kind == TAG_CONDITIONAL {
+        if !has_member(entries, m.producer_member.as_slice()) {
+            let ParsedMember {
+                kind: _,
+                target: _,
+                producer_member: _,
+                producer_param: _,
+                output_port: _,
+                input_port: _,
+                statement: _,
+                generation: _,
+            } = m;
+            return None;
+        }
+    }
+    Some(m)
+}
+
+fn slot_bindable_at(q: &ParsedQuery, tag: &[u8], m: &ParsedMember, idx: usize) -> bool
+    ensures value {
+        (qd : QueryData) →
+        (md : MemberData) →
+        (dec_member tag.now ≡ some md) →
+        (m.now.kind ≡ md.kind) →
+        (m.now.target ≡ md.target) →
+        (m.now.producer_member ≡ md.producer_member) →
+        (m.now.producer_param ≡ md.producer_param) →
+        (m.now.output_port ≡ md.output_port) →
+        (m.now.input_port ≡ md.input_port) →
+        (m.now.statement ≡ md.statement) →
+        (m.now.generation ≡ md.generation) →
+        (dec_env qd.env_bytes ≡ some qd.env) →
+        (q.now.universal ≡ qd.universal) →
+        (q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+        (q.now.env.facts ≡ map (λ f. record {
+            producer_member = f.producer.member;
+            producer_param = f.producer.values;
+            output_port = f.output;
+            consumer_member = f.consumer.member;
+            consumer_param = f.consumer.values;
+            input_port = f.input;
+            statement = f.statement;
+            generation = f.generation;
+        }) qd.env.facts) →
+        (q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+        (q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
+        result ≡ spec_slot_bindable_with_member qd tag.now md idx
+    }
+    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let param = varint_bytes(idx);
+    if !has_seal(q.env.seals.as_slice(), tag, param.as_slice()) {
+        return false;
+    }
+    if !q.universal {
+        if !within_member(&q.scope, tag, m, param.as_slice()) {
+            return false;
+        }
+    }
+    if m.kind == TAG_CONDITIONAL {
+        let req = make_required_fact(tag, m, param.as_slice());
+        let ok = has_fact(q.env.facts.as_slice(), &req);
+        let ParsedFact {
+            producer_member: _,
+            producer_param: _,
+            output_port: _,
+            consumer_member: _,
+            consumer_param: _,
+            input_port: _,
+            statement: _,
+            generation: _,
+        } = req;
+        return ok;
+    }
+    true
+}
+
+fn find_first_flag(
+    choices: &[u8],
+    mask: u8,
+    q: &ParsedQuery,
+    tag: &[u8],
+    m: &ParsedMember,
+) -> Option<usize>
+    ensures none_iff {
+        (qd : QueryData) →
+        (md : MemberData) →
+        (dec_member tag.now ≡ some md) →
+        (m.now.kind ≡ md.kind) →
+        (m.now.target ≡ md.target) →
+        (m.now.producer_member ≡ md.producer_member) →
+        (m.now.producer_param ≡ md.producer_param) →
+        (m.now.output_port ≡ md.output_port) →
+        (m.now.input_port ≡ md.input_port) →
+        (m.now.statement ≡ md.statement) →
+        (m.now.generation ≡ md.generation) →
+        (dec_env qd.env_bytes ≡ some qd.env) →
+        (q.now.universal ≡ qd.universal) →
+        (q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+        (q.now.env.facts ≡ map (λ f. record {
+            producer_member = f.producer.member;
+            producer_param = f.producer.values;
+            output_port = f.output;
+            consumer_member = f.consumer.member;
+            consumer_param = f.consumer.values;
+            input_port = f.input;
+            statement = f.statement;
+            generation = f.generation;
+        }) qd.env.facts) →
+        (q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+        (q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
+        (result ≡ None ↔
+         spec_find_flag_idx (λ idx f. spec_mask_matches f mask && spec_slot_bindable_with_member qd tag.now md idx) 0 choices.now ≡ none)
+    }
+    ensures some_iff {
+        (qd : QueryData) →
+        (md : MemberData) →
+        (dec_member tag.now ≡ some md) →
+        (m.now.kind ≡ md.kind) →
+        (m.now.target ≡ md.target) →
+        (m.now.producer_member ≡ md.producer_member) →
+        (m.now.producer_param ≡ md.producer_param) →
+        (m.now.output_port ≡ md.output_port) →
+        (m.now.input_port ≡ md.input_port) →
+        (m.now.statement ≡ md.statement) →
+        (m.now.generation ≡ md.generation) →
+        (dec_env qd.env_bytes ≡ some qd.env) →
+        (q.now.universal ≡ qd.universal) →
+        (q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+        (q.now.env.facts ≡ map (λ f. record {
+            producer_member = f.producer.member;
+            producer_param = f.producer.values;
+            output_port = f.output;
+            consumer_member = f.consumer.member;
+            consumer_param = f.consumer.values;
+            input_port = f.input;
+            statement = f.statement;
+            generation = f.generation;
+        }) qd.env.facts) →
+        (q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+        (q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
         (j : ℕ) →
             (result ≡ Some j) ↔
-            (spec_find_flag_idx (λ f. spec_mask_matches f mask) 0 choices.now ≡ some j)
+            (spec_find_flag_idx (λ idx f. spec_mask_matches f mask && spec_slot_bindable_with_member qd tag.now md idx) 0 choices.now ≡ some j)
     }
-    spec { λ run. total (λ _ _ _. no_effects) requires run ensures }
+    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let mut j = 0usize;
     while j < choices.len() {
         if (choices[j] & mask) == mask {
-            return Some(j);
+            if slot_bindable_at(q, tag, m, j) {
+                return Some(j);
+            }
         }
         j += 1;
     }
@@ -102,39 +272,83 @@ fn find_in_rows(
     rows: &[DecodedTagRow],
     entries: &[Vec<u8>],
     request: &[u8],
+    q: &ParsedQuery,
     mask: u8,
 ) -> Option<Vec<u8>>
     ensures none_iff {
-        (pd_entries : List PageEntry) →
+        (pd_entries : List PageEntry) (qd : QueryData) →
             rows.now ≡ map (λ e. record { tag = e.tag; flags = e.flags }) pd_entries →
+            (dec_env qd.env_bytes ≡ some qd.env) →
+            (q.now.universal ≡ qd.universal) →
+            (q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+            (q.now.env.facts ≡ map (λ f. record {
+                producer_member = f.producer.member;
+                producer_param = f.producer.values;
+                output_port = f.output;
+                consumer_member = f.consumer.member;
+                consumer_param = f.consumer.values;
+                input_port = f.input;
+                statement = f.statement;
+                generation = f.generation;
+            }) qd.env.facts) →
+            (q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+            (q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
             (result ≡ None ↔
-             spec_find_entry_choice (λ f. spec_mask_matches f mask) pd_entries ≡ none)
+             spec_find_entry_choice (λ tag idx f. spec_mask_matches f mask && spec_slot_bindable entries.now qd tag idx) pd_entries ≡ none)
     }
     ensures some_iff {
-        (pd_entries : List PageEntry) →
+        (pd_entries : List PageEntry) (qd : QueryData) →
             rows.now ≡ map (λ e. record { tag = e.tag; flags = e.flags }) pd_entries →
+            (dec_env qd.env_bytes ≡ some qd.env) →
+            (q.now.universal ≡ qd.universal) →
+            (q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+            (q.now.env.facts ≡ map (λ f. record {
+                producer_member = f.producer.member;
+                producer_param = f.producer.values;
+                output_port = f.output;
+                consumer_member = f.consumer.member;
+                consumer_param = f.consumer.values;
+                input_port = f.input;
+                statement = f.statement;
+                generation = f.generation;
+            }) qd.env.facts) →
+            (q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+            (q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
             (sel : List ℕ) →
             (result ≡ Some sel ↔
-             elim (spec_find_entry_choice (λ f. spec_mask_matches f mask) pd_entries) [
+             elim (spec_find_entry_choice (λ tag idx f. spec_mask_matches f mask && spec_slot_bindable entries.now qd tag idx) pd_entries) [
                  | none ↦ none
                  | some p ↦ some (spec_enc_selection_point entries.now p.0 (spec_enc_varint p.1) p.0 (spec_enc_varint p.1) request.now)
              ] ≡ some sel)
     }
-    spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
+    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let mut row = 0usize;
     while row < rows.len() {
-        if let Some(j) = find_first_flag(rows[row].flags.as_slice(), mask) {
-            let tag = rows[row].tag.as_slice();
-            let value = varint_bytes(j);
-            return Some(encode_selection_point(
-                entries,
-                tag,
-                value.as_slice(),
-                tag,
-                value.as_slice(),
-                request,
-            ));
+        let tag = rows[row].tag.as_slice();
+        if let Some(m) = row_bindable_member(entries, tag) {
+            let hit = find_first_flag(rows[row].flags.as_slice(), mask, q, tag, &m);
+            let ParsedMember {
+                kind: _,
+                target: _,
+                producer_member: _,
+                producer_param: _,
+                output_port: _,
+                input_port: _,
+                statement: _,
+                generation: _,
+            } = m;
+            if let Some(j) = hit {
+                let value = varint_bytes(j);
+                return Some(encode_selection_point(
+                    entries,
+                    tag,
+                    value.as_slice(),
+                    tag,
+                    value.as_slice(),
+                    request,
+                ));
+            }
         }
         row += 1;
     }
@@ -154,18 +368,20 @@ fn find_with_mask(page: &[u8], snapshot: &[u8], request: &[u8], mask: u8) -> Opt
     spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let q = decode_query(request)?;
-    let ParsedQuery {
-        env_bytes: q_env_bytes,
-        env: q_env,
-        full: _,
-        universal: _,
-        scope: q_scope,
-        window: q_window,
-    } = q;
-    let ParsedEnv { max_start: _, facts: _, seals: _ } = q_env;
-    let ParsedRegion { sites: _, uses: _ } = q_scope;
-    let ParsedRegion { sites: _, uses: _ } = q_window;
-    let view = decode_page(page)?;
+    let Some(view) = decode_page(page) else {
+        let ParsedQuery {
+            env_bytes: _,
+            env: q_env,
+            full: _,
+            universal: _,
+            scope: q_scope,
+            window: q_window,
+        } = q;
+        let ParsedEnv { max_start: _, facts: _, seals: _ } = q_env;
+        let ParsedRegion { sites: _, uses: _ } = q_scope;
+        let ParsedRegion { sites: _, uses: _ } = q_window;
+        return None;
+    };
     let DecodedPage {
         status: view_status,
         env_bytes: view_env_bytes,
@@ -175,17 +391,29 @@ fn find_with_mask(page: &[u8], snapshot: &[u8], request: &[u8], mask: u8) -> Opt
     let ParsedEnv { max_start: _, facts: _, seals: _ } = view_env;
     let mut res = None;
     if (view_status == PAGE_FULL || view_status == PAGE_PARTIAL)
-        && eq_bytes(view_env_bytes.as_slice(), q_env_bytes.as_slice())
+        && eq_bytes(view_env_bytes.as_slice(), q.env_bytes.as_slice())
     {
         if let Some(entries) = decode_archive(snapshot) {
             res = find_in_rows(
                 view_entries.as_slice(),
                 entries.as_slice(),
                 request,
+                &q,
                 mask,
             );
         }
     }
+    let ParsedQuery {
+        env_bytes: _,
+        env: q_env,
+        full: _,
+        universal: _,
+        scope: q_scope,
+        window: q_window,
+    } = q;
+    let ParsedEnv { max_start: _, facts: _, seals: _ } = q_env;
+    let ParsedRegion { sites: _, uses: _ } = q_scope;
+    let ParsedRegion { sites: _, uses: _ } = q_window;
     res
 }
 

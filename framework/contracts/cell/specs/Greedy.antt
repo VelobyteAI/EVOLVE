@@ -1,0 +1,73 @@
+from Rattle.cell.specs.Model use Law, Key, Use, Site, Library, Seal, List, [], ◌∷◌, Has,
+    Bool, true, false, ◌≡◌, refl, sym, subst, inl, inr, Octets
+from Rattle.cell.specs.Interface use Codec, Bind
+from Rattle.cell.specs.Binding use Selection, Permission, Bound, Option, none, some
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Access use Program, Point, resolve, resolves, linked
+from std.Option use some_inj, none-ne-some, some-ne-none
+from std.Path use ap, ◌∙◌
+
+mod _ (p : Law) (c : Codec p) (l : Library) (e : Key) where
+  abbrev pub Permitted : Key → Type 0
+  Permitted k = (s : Selection) × (c.select k ≡ some s) × Permission p l s e
+
+  pub possible : (k : Key) (x : Option Seal) → Bind p l (c.select k) e x → Permitted k →
+      (s : Selection) × (c.select k ≡ some s) × (x ≡ some s.artifact)
+  possible k x b (s, decoded, permission) =
+      (s, decoded, must x (subst (λ v. Bind p l v e x) decoded b))
+    where
+      must : (chosen : Option Seal) → Bound p l s e chosen → chosen ≡ some s.artifact
+      must none denied = absurd (denied permission)
+      must (some a) h = ap some h.1
+
+  pub actual : (k : Key) (a : Seal) → Bind p l (c.select k) e (some a) →
+      (s : Selection) × (c.select k ≡ some s) × Permission p l s e × (a ≡ s.artifact)
+  actual k a h = get (c.select k) refl h
+    where
+      get : (v : Option Selection) → c.select k ≡ v → Bind p l v e (some a) →
+          (s : Selection) × (c.select k ≡ some s) × Permission p l s e × (a ≡ s.artifact)
+      get none _ impossible = absurd (some-ne-none _ impossible)
+      get (some s) decoded b = (s, decoded, b.0, b.1)
+
+  pub data First : List Key → Option (Key × Seal) → Type 0 where
+    end : First [] none
+    take : {k : Key} {rest : List Key} {a : Seal} → Bind p l (c.select k) e (some a) →
+        First (k ∷ rest) (some (k, a))
+    skip : {k : Key} {rest : List Key} {answer : Option (Key × Seal)} →
+        Bind p l (c.select k) e none → First rest answer → First (k ∷ rest) answer
+
+  pub found : (xs : List Key) (k : Key) (a : Seal) → First xs (some (k, a)) →
+      Has k xs × Bind p l (c.select k) e (some a)
+  found _ _ _ (take h) = (inl refl, h)
+  found _ k a (skip _ tail) =
+      let r = found _ k a tail in (inr r.0, r.1)
+
+  pub exhausted : (xs : List Key) → First xs none → (k : Key) → Has k xs → Permitted k → ⊥
+  exhausted _ end _ h _ = absurd h
+  exhausted _ (skip {k = x} b _) k (inl hk) allowed =
+      let r = possible x none b (subst Permitted hk allowed) in none-ne-some _ r.2
+  exhausted _ (skip _ rest) k (inr h) allowed = exhausted _ rest k h allowed
+
+  pub available : (xs : List Key) (answer : Option (Key × Seal)) → First xs answer →
+      (k : Key) → Has k xs → Permitted k →
+      (selected : Key) × (a : Seal) × (answer ≡ some (selected, a)) ×
+      Has selected xs × Bind p l (c.select selected) e (some a)
+  available xs none b k h ready = absurd (exhausted xs b k h ready)
+  available xs (some (y, a)) b _ _ _ = let h = found xs y a b in (y, a, refl, h.0, h.1)
+
+  pub record Coverage (api : Program p c) (raw : Key) (candidates : List Key) : Type 0 where
+    pub relevant : (k : Key) → Has k candidates → Octets k × ((api.point k e).request ≡ raw)
+    pub complete : (k : Key) → Octets k → (api.point k e).request ≡ raw → Permitted k →
+        (j : Key) × Has j candidates × Permitted j
+
+  pub complete : (api : Program p c) (raw : Key) (xs : List Key) →
+      Coverage api raw xs → First xs none → (k : Key) → Octets k → (api.point k e).request ≡ raw →
+      Permitted k → ⊥
+  complete api raw xs coverage empty k bytes request eligible =
+      let x = coverage.complete k bytes request eligible in exhausted xs empty x.0 x.1 x.2
+
+  pub resolved : (api : Program p c) (xs : List Key) (k : Key) (a : Seal) → Valid p l →
+      First xs (some (k, a)) → resolve api.unpack a ≡ some (resolves p c api l (api.point k e))
+  resolved api xs k a v selected =
+      let r = actual k a (found xs k a selected).1 in
+      ap (resolve api.unpack) r.3 ∙ linked p c api l k e r.0 v r.1 r.2

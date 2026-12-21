@@ -3,6 +3,8 @@ from Rattle.cell.specs.Model use
 from Rattle.cell.specs.Layers use Revision, View, Edit, Checked, preserves
 from Rattle.cell.specs.Rules use Valid
 from Rattle.cell.specs.Binding use Selection, Permission, Bound, realized, Option, some, none
+from Rattle.cell.specs.Access use Program, Resolution, resolve, resolves, linked
+from Rattle.cell.specs.Interface use Codec
 from Rattle.cell.specs.Lowering use Inputs, Receptive, Fulfills, optimized
 from native.List use get_elem?
 from Prim.Native.Nat use zero, suc
@@ -17,33 +19,6 @@ pub record Slot (A : Type 0) : Type 0 where
   pub input : Key
   pub generation : Key
 
-abbrev pub Projection : Type 0 → Type 0 → Type 0
-Projection A B = Key → Revision → A → Option (List (Slot B))
-
-mod _ {A B : Type 0} (ports : Projection A B) (e : Key) (g : Revision) (want : List (Slot B)) where
-  abbrev pub Exact : A → Type 0
-  Exact a = ports e g a ≡ some want
-
-  abbrev pub Choice : (A → Type 0) → Option A → Type 0
-  Choice legal none = (a : A) → legal a → Exact a → ⊥
-  Choice legal (some a) = legal a × Exact a
-
-  pub agrees : (a : A) (actual : List (Slot B)) → ports e g a ≡ some actual →
-      Exact a → actual ≡ want
-  agrees a actual read checked = some_inj.0 (sym read ∙ checked)
-
-  pub every_position : (a : A) (actual : List (Slot B)) → ports e g a ≡ some actual →
-      Exact a → (i : ℕ) → get_elem? actual i ≡ get_elem? want i
-  every_position a actual read h i = ap (λ xs. get_elem? xs i) (agrees a actual read h)
-
-  pub mismatch : (a : A) (actual : List (Slot B)) (i : ℕ) →
-      ports e g a ≡ some actual → (get_elem? actual i ≡ get_elem? want i → ⊥) → Exact a → ⊥
-  mismatch a actual i read differs h = differs (every_position a actual read h i)
-
-  pub malformed : (a : A) → ports e g a ≡ none → Exact a → ⊥
-  malformed a bad h = none-ne-some want (sym bad ∙ h)
-
-
 abbrev pub Edges : Type 0
 Edges = List (Slot Use)
 
@@ -53,20 +28,43 @@ Tracks _ [] (_ ∷ _) = ⊥
 Tracks _ (_ ∷ _) [] = ⊥
 Tracks decode (k ∷ keys) (x ∷ xs) = (decode k ≡ some x) × Tracks decode keys xs
 
+abbrev pub Manifest : Type 0
+Manifest = Resolution × Edges × Edges
+
+abbrev pub extract : Option Manifest → Option Resolution
+extract none = none
+extract (some m) = some m.0
+
 pub record Boundary : Type 0 where
   pub route : Key → Option (Slot Use)
-  pub linked : Key → Key → Key → Key → Option (Edges × Edges)
+  pub decode : Key → Key → Key → Key → Option Manifest
   pub result : Run → ℕ → Key
   pub observe : Key → Run → ℕ → Key
   pub scope : Site → ℕ → Key
   pub encode : Site → Run → ℕ → Key
 
+abbrev pub artifact : Boundary → Seal → Option Manifest
+artifact b a = b.decode a.closure a.recipe a.proof a.bytes
+
+abbrev pub Agrees : (p : Law) (c : Codec p) → Program p c → Boundary → Type 0
+Agrees p c api b = (a : Seal) → extract (artifact b a) ≡ resolve api.unpack a
+
 pub record Routed (b : Boundary) (site : Site) (a : Seal) : Type 0 where
+  pub choices : Resolution
   pub ports : Edges
   pub observers : Edges
   pub frontier : Tracks b.route site.ports ports
   pub exports : Tracks b.route site.observers observers
-  pub actual : b.linked a.closure a.recipe a.proof a.bytes ≡ some (ports, observers)
+  pub actual : artifact b a ≡ some (choices, ports, observers)
+
+pub binding : (p : Law) (c : Codec p) (api : Program p c) (b : Boundary) →
+    Agrees p c api b → (l : Library) (bytes e : Key) (s : Selection) (a : Seal) →
+    Valid p l → c.select bytes ≡ some s → Bound p l s e (some a) →
+    (site : Site) (route : Routed b site a) →
+    route.choices ≡ resolves p c api l (api.point bytes e)
+binding p c api b agrees l bytes e s a valid picked bound site route =
+    some_inj.0 (sym (ap extract route.actual) ∙ agrees a ∙
+      ap (resolve api.unpack) bound.1 ∙ linked p c api l bytes e s valid picked bound.0)
 
 pub position : (read : Key → Option (Slot Use)) (keys : List Key) (xs : Edges) →
     Tracks read keys xs → (n : ℕ) (k : Key) → get_elem? keys n ≡ some k →
@@ -101,17 +99,21 @@ mod _ (p : Law) (d : Inputs) (b : Boundary) (e : Key) where
 
 pub composed : (p : Law) (l : Library) (d : Inputs) (valid : Valid p l) (respond : Receptive p d)
     (b : Boundary) (e : Key) (v : View) (g t : Revision) (steps : List (List Edit))
-    (s : Selection) (a : Seal) →
+    (c : Codec p) (api : Program p c) (bytes : Key) (s : Selection) (a : Seal) →
+    Agrees p c api b → c.select bytes ≡ some s →
     Live p.caller e (v.root g) → Checked p l e v g steps t →
-    s.root ≡ v.root t → Bound p l s e (some a) → Routed b (v.root g).site a →
+    s.root ≡ v.root t → Bound p l s e (some a) → (route : Routed b (v.root g).site a) →
     Faithful p d b e (v.root g) → Faithful p d b e (v.root t) →
+    (artifact b a ≡ some (resolves p c api l (api.point bytes e), route.ports, route.observers)) ×
     Fulfills p l d valid respond (v.root g).site s e a ×
     ((r : Run) → p.caller.executes e a r → (n : ℕ) →
       (u : Run) × p.caller.runs e (v.root g) u × Together p d b e (v.root g).site r u n) ×
     ((j : ℕ) (k : Key) → get_elem? (v.root g).site.observers j ≡ some k →
       (x : Slot Use) × (b.route k ≡ some x))
-composed p l d valid respond b e v g t steps s a live checked pinned bound route left right =
-    (optimized p l d valid respond _ s e a v g t steps refl live checked pinned bound,
+composed p l d valid respond b e v g t steps c api bytes s a agrees picked live checked pinned bound route left right =
+    (route.actual ∙ ap (λ x. some (x, route.ports, route.observers))
+         (binding p c api b agrees l bytes e s a valid picked bound _ route),
+     optimized p l d valid respond _ s e a v g t steps refl live checked pinned bound,
      λ r ran. joint p d b e _ _ (preserves p l e v valid g t steps live checked) left right r
        (subst (λ u. p.caller.runs e u r) (ap (λ y. y.choice) bound.1 ∙ bound.0.exact ∙ pinned)
          (((realized p l s e a valid bound).exact r).0 ran)),

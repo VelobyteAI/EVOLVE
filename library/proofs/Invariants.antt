@@ -7,12 +7,13 @@ from Rattle.cell.specs.SessionBody use init_state, state_of_fields, ValidState, 
 from Rattle.cell.crate.given use
     picking-find_first_flag-given, picking-find_in_rows-given
 from Rattle.cell.types use readout-DecodedTagRow
-from Rattle.cell.specs.PickingBody use mask_matches, find_flag_idx
+from Rattle.cell.specs.PickingBody use mask_matches, find_flag_idx, slot_bindable, slot_bindable_with_member
 from Rattle.cell.crate.given use readout-decode_page-given
 from Rattle.cell.specs.ReadoutBody use page_loop_ok
 from Rattle.cell.crate.given use environment-decode_env-given
 from Rattle.cell.specs.EnvironmentBody use project_fact, project_seal, facts_tail_ok, seals_tail_ok, collect_ok
 from Rattle.cell.specs.Model use Key, Fact, true
+from std.Bool use Bool, ◌&&◌
 from Rattle.cell.specs.Provider use RawSeal
 from Rattle.cell.crate.given use
     validation-has_covering_member_from-given,
@@ -35,7 +36,7 @@ use Rattle.cell.crate.given as given
 from Rattle.cell.crate.given use restore-decode_bytes-given, restore-decode_key_list-given, member-is_canonical_varint-given
 from Rattle.cell.specs.Restore use decode_key_list, decode_key_list_n
 from Rattle.cell.crate.given use region-skip_nat-given, region-skip_nat_list-given, region-skip_nat_key_list-given, region-slice_copy-given, region-decode_region-given, anchors-encode_nat_list-given, reply-query_store-given
-from Rattle.cell.specs.Provider use dec_nat_items, dec_nat_list, dec_nat_list_items, dec_nat_key_list, enc_varint, enc_nat_items, dec_fact_items, dec_seal_items, QueryData, dec_query, dec_member, enc_page_entries, build_page_entries, build_page, build_flags_up_to
+from Rattle.cell.specs.Provider use dec_nat_items, dec_nat_list, dec_nat_list_items, dec_nat_key_list, enc_varint, enc_nat_items, dec_fact_items, dec_seal_items, QueryData, dec_query, dec_env, dec_member, enc_site, enc_use, enc_page_entries, build_page_entries, build_page, build_flags_up_to
 from Rattle.cell.specs.RegionBody use varint_tail_ok, list_tail_ok, sites_loop_ok, uses_loop_ok
 
 abbrev pub lookup-lookup_member {𝓁} : lookup-lookup_member-given {𝓁, _}
@@ -351,8 +352,33 @@ abbrev pub picking-find_first_flag {𝓁} : picking-find_first_flag-given {𝓁,
 picking-find_first_flag = record {
   loop-j = λ now.
     (now.j ≤ length now.choices.now)
-    × (find_flag_idx (λ f. mask_matches f now.mask) 0 now.choices.now
-        ≡ find_flag_idx (λ f. mask_matches f now.mask) now.j (drop now.j now.choices.now));
+    × ((qd : QueryData) (md : MemberData) →
+        (dec_member now.tag.now ≡ some md) →
+        (now.m.now.kind ≡ md.kind) →
+        (now.m.now.target ≡ md.target) →
+        (now.m.now.producer_member ≡ md.producer_member) →
+        (now.m.now.producer_param ≡ md.producer_param) →
+        (now.m.now.output_port ≡ md.output_port) →
+        (now.m.now.input_port ≡ md.input_port) →
+        (now.m.now.statement ≡ md.statement) →
+        (now.m.now.generation ≡ md.generation) →
+        (dec_env qd.env_bytes ≡ some qd.env) →
+        (now.q.now.universal ≡ qd.universal) →
+        (now.q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+        (now.q.now.env.facts ≡ map (λ f. record {
+            producer_member = f.producer.member;
+            producer_param = f.producer.values;
+            output_port = f.output;
+            consumer_member = f.consumer.member;
+            consumer_param = f.consumer.values;
+            input_port = f.input;
+            statement = f.statement;
+            generation = f.generation;
+        }) qd.env.facts) →
+        (now.q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+        (now.q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
+        find_flag_idx (λ idx f. mask_matches f now.mask && slot_bindable_with_member qd now.tag.now md idx) 0 now.choices.now
+        ≡ find_flag_idx (λ idx f. mask_matches f now.mask && slot_bindable_with_member qd now.tag.now md idx) now.j (drop now.j now.choices.now));
   loop-j-measure = λ now. length now.choices - now.j;
 }
 
@@ -360,9 +386,25 @@ abbrev pub picking-find_in_rows {𝓁} : picking-find_in_rows-given {𝓁, _}
 picking-find_in_rows = record {
   loop-row = λ now.
     (now.row ≤ length now.rows.now)
-    × ((r : ℕ) (rw : readout-DecodedTagRow) → r < now.row →
+    × ((qd : QueryData) →
+        (dec_env qd.env_bytes ≡ some qd.env) →
+        (now.q.now.universal ≡ qd.universal) →
+        (now.q.now.env.seals ≡ map (λ s. record { member = s.member; param = s.param }) qd.env.seals) →
+        (now.q.now.env.facts ≡ map (λ f. record {
+            producer_member = f.producer.member;
+            producer_param = f.producer.values;
+            output_port = f.output;
+            consumer_member = f.consumer.member;
+            consumer_param = f.consumer.values;
+            input_port = f.input;
+            statement = f.statement;
+            generation = f.generation;
+        }) qd.env.facts) →
+        (now.q.now.scope.sites ≡ map enc_site qd.scope.sites) →
+        (now.q.now.scope.uses ≡ map enc_use qd.scope.occurrences) →
+        (r : ℕ) (rw : readout-DecodedTagRow) → r < now.row →
         get_elem? now.rows.now r ≡ some rw →
-        find_flag_idx (λ f. mask_matches f now.mask) 0 rw.flags ≡ none);
+        find_flag_idx (λ idx f. mask_matches f now.mask && slot_bindable now.entries.now qd rw.tag idx) 0 rw.flags ≡ none);
   loop-row-measure = λ now. length now.rows - now.row;
 }
 abbrev pub session-process_stream {𝓁} : session-process_stream-given {𝓁, _}
