@@ -99,6 +99,14 @@ that checks the following AnTT witnesses against the combined candidate.
 - A new higher-order property supplies `fresh : NewProperty world library Key`.
   Positive and negative cases may use different arguments. Show a point
   distinguishing the property from each peer of the same arity.
+- A package that supplies both a body and a rule can use
+  `fresh : BodyGain world library checked Key`. Use `distinct` with a
+  `NewMeaning` witness, or `realizes` to implement a previously opaque
+  computation. The latter requires an old subject without a body, a
+  proof that the old rules could not eliminate that obligation, an actual
+  selectable route from the old subject to this body and a fully callable
+  example. See [Residue](examples/buckets/provider/Residue/gain.antt).
+  Both routes still owe the rule's separate usefulness proof.
 - A new rule supplies `useful : Useful world library checked Key`. `learns`
   needs realizable hypotheses and a new derivation of the goal. `exposes`
   needs a realizable replacement, valid graphs and a selectable direct

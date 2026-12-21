@@ -36,9 +36,17 @@ pub record Evidence (w : World) (src : Graph) : Type 0 where
   pub known : Graph
   pub proof : Consequence w src known
   pub used : List Instance
+  pub ancestors : Atom → Nums
 
 abbrev pub premise : (w : World) (g : Graph) → Evidence w g
-premise w g = record { known = g; proof = λ _ h. h; used = [] }
+premise w g = record { known = g; proof = λ _ h. h; used = []; ancestors = λ _. [] }
+
+abbrev subset : Nums → List Instance → List Instance
+subset ns [] = []
+subset ns (u ∷ rest) = cond (member (length rest) ns) [ u ] [] ++ subset ns rest
+
+abbrev pub support : {w : World} {g : Graph} → Evidence w g → Graph → List Instance
+support ev goals = subset (concatMap ev.ancestors goals) ev.used
 
 abbrev pub add :
     (w : World) (g : Graph) (r : Rule) → Sound w r → Evidence w g → Instance → Evidence w g
@@ -50,6 +58,9 @@ add w g r sound state u =
         known = new ++ state.known;
         proof = λ s h. infer w state.known r u.p u.bs sound ok s (state.proof s h);
         used = u ∷ state.used;
+        ancestors = λ a. cond (has new a)
+          (length state.used ∷ concatMap state.ancestors (rows u.bs u.p (r.needs ++ r.after)))
+          (state.ancestors a);
       }
     ]
 
@@ -57,6 +68,20 @@ abbrev pub extend :
     (w : World) (g : Graph) (r : Rule) → Sound w r → Evidence w g → List Instance → Evidence w g
 extend w g r sound state [] = state
 extend w g r sound state (u ∷ rest) = extend w g r sound (add w g r sound state u) rest
+
+abbrev applyStep : (w : World) (g : Graph) → Scope
+    → (es : List Entry) → Verified w es → Instance → Evidence w g → Evidence w g
+applyStep w g scope [] checked u prior = prior
+applyStep w g scope (e ∷ rest) checked u prior =
+    cond (eqb u.id e.id && permits scope e.rule.rights)
+      (add w g e.rule checked.0 prior u)
+      (applyStep w g scope rest checked.1 u prior)
+
+abbrev pub replay : (w : World) (g : Graph) → Scope
+    → (es : List Entry) → Verified w es → List Instance → Evidence w g
+replay w g scope es checked [] = premise w g
+replay w g scope es checked (u ∷ rest) =
+    applyStep w g scope es checked u (replay w g scope es checked rest)
 
 abbrev pub sweep : (w : World) (g : Graph)
     → Scope
@@ -97,6 +122,12 @@ abbrev pub close : (w : World) (g : Graph) → Scope → (es : List Entry) → V
 close w g scope es valid =
     let result = closeFrom w g scope es valid scope.rounds (premise w g) in
     record result { stable = result.stable && every (satisfied scope result.evidence.known) es }
+
+abbrev pub establish : (w : World) (g : Graph) → Scope
+    → (es : List Entry) → Verified w es → Graph → Evidence w g
+establish w g scope es checked goals =
+    let facts = (close w g (focus scope goals) es checked).evidence in
+    replay w g scope es checked (support facts goals)
 
 pub record Reason : Type 0 where
   pub instance : Instance

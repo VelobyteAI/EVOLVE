@@ -2,13 +2,14 @@ from Prim.Native.Nat use suc, ℕ
 from Rattle.laws.specs.Closure use Scope, close, focus
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Index use all
+from Rattle.laws.specs.Input use ready
 from Rattle.laws.specs.Logic use covers, has
 from Rattle.laws.specs.Match use concatMap, first, keep
 from Rattle.laws.specs.Model use
-    All, Atom, Entry, Graph, Library, Nums, Operation, State, Value, Verified, World
+    All, Atom, Entry, Graph, Library, Nums, Operation, State, Value, Verified, World, atom
 from Rattle.laws.specs.Network use symbol, valid, word
 from Rattle.laws.specs.Release use present
-from Rattle.laws.specs.Separation use Fact, Change
+from Rattle.laws.specs.Separation use Fact, Change, excludes
 from Rattle.laws.specs.Select use Opportunity, Search, any, discover, initial
 from native.Bool use eqb, ltb
 from native.List use length
@@ -148,3 +149,26 @@ pub data Useful (w : World) (lib : Library) (ok : Verified w lib.rules) (id : �
       → newChoice w lib ok id before after visible hints rounds ≡ true
       → Change (without w id lib.rules ok).entries before after visible
       → Useful w lib ok id
+
+pub record Realization (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 0 where
+  pub subject : ℕ
+  pub prior : Operation
+  pub priorKnown : symbol lib subject ≡ some prior
+  pub missing : prior.executable ≡ false
+  pub irreplaceable : excludes subject (without w id lib.rules ok).entries ≡ true
+  pub implementation : Operation
+  pub published : symbol lib id ≡ some implementation
+  pub executable : implementation.executable ≡ true
+  pub args : Nums
+  pub params : Nums
+  pub inputs : Nums
+  pub hints : Nums
+  pub rounds : ℕ
+  pub applicable : newChoice w lib ok id
+    [ atom subject args (1 ∷ inputs) ] [ atom id params (1 ∷ inputs) ] [ 0, 1 ] hints rounds ≡ true
+  pub runnable : ready w lib ok (scopeFor lib hints rounds) []
+    [ atom id params (1 ∷ inputs) ] ≡ true
+
+pub data BodyGain (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 1 where
+  distinct : NewMeaning w lib id → BodyGain w lib ok id
+  realizes : Realization w lib ok id → BodyGain w lib ok id

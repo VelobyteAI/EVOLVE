@@ -111,8 +111,11 @@ failures. Absence within a bound does not prove no solution exists.
 `selectable` concerns one rewrite. `linkable` requires a complete graph
 and satisfaction of the final schedule policy. `runnable` additionally
 requires the standalone interface. `pending`, `unmet`, `invalidInputs`,
-`rights` and `inputEvidence` help explain completion. Evidence lists can
-include more derived facts than a minimal proof would use. `finite` and
+`rights` and `inputEvidence` help explain completion. The full closure
+reports all uses. Each selection and call instead traces its own premises
+back through prior uses and replays that subset under the current grants.
+A joint step occurs once even when several conclusions are needed.
+This need not be the shortest possible proof. `finite` and
 `saturated` have the specific meanings in [the contract](../SPEC.md).
 
 ## Choose, branch and replay

@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
-from Rattle.laws.specs.Closure use Scope, close, decide, focus, permits
+from Rattle.laws.specs.Closure use decide, establish, permits
 from Rattle.laws.specs.Coverage use In, Path, Reaches, defaultExists
 from Rattle.laws.specs.Cut use Legal, cut
 from Rattle.laws.specs.Enumeration use advertised, grounded
@@ -20,8 +20,8 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, ◌≡◌
 
-abbrev local : Scope → Entry → Instance → Scope
-local scope e u = focus scope (rows u.bs u.p e.rule.needs)
+abbrev required : Entry → Instance → Graph
+required e u = rows u.bs u.p e.rule.needs
 
 pub record Change (w : World) (q : Search w) (g : Graph) (n : ℕ) (r : Request) : Type 0 where
   pub entry : Entry
@@ -43,7 +43,7 @@ pub record Change (w : World) (q : Search w) (g : Graph) (n : ℕ) (r : Request)
   pub contextual :
       let dst = splice g entry.rule instanceOf ++ q.domain in
       Legal q.visible (g ++ q.domain) dst
-        (close w dst (local q.scope entry instanceOf) q.lib.rules q.checked).evidence.known
+        (establish w dst q.scope q.lib.rules q.checked (required entry instanceOf)).known
         entry.rule instanceOf.p instanceOf.bs ≡ true
 
 abbrev pub Done : (w : World) → Search w → Graph → Type 0
@@ -91,10 +91,10 @@ step w q p r c =
     let o = inspect w q p c.entry result.0 c.instanceOf in
     let dst = splice p.graph c.entry.rule c.instanceOf ++ q.domain in
     let ok = accept (Legal q.visible (p.graph ++ q.domain) dst
-        (close w dst (local q.scope c.entry c.instanceOf) q.lib.rules q.checked).evidence.known
+        (establish w dst q.scope q.lib.rules q.checked (required c.entry c.instanceOf)).known
         c.entry.rule c.instanceOf.p c.instanceOf.bs) c.contextual in
     let prior = p.graph ++ q.domain in
-    let ev = (close w dst (local q.scope c.entry c.instanceOf) q.lib.rules q.checked).evidence in
+    let ev = establish w dst q.scope q.lib.rules q.checked (required c.entry c.instanceOf) in
     let next : Plan w q = record {
       graph = splice p.graph c.entry.rule c.instanceOf;
       steps = p.steps ++ [ o.step ];

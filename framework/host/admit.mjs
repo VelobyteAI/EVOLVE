@@ -13,6 +13,9 @@ export function obligations(work, names) {
     if (files.speed)
       checks.push(`equivalent${n} : Equivalent world library ${id(objective(files).operation)} ${id(n)}
 equivalent${n} = Gain${n}.equivalent`);
+    else if (files.body && files.rule)
+      checks.push(`fresh${n} : BodyGain world library checked ${id(n)}
+fresh${n} = Gain${n}.fresh`);
     else if (files.operation || files.property)
       checks.push(`fresh${n} : ${files.property ? "NewProperty" : "NewMeaning"} world library ${id(n)}
 fresh${n} = Gain${n}.fresh`);
@@ -24,7 +27,7 @@ useful${n} = Gain${n}.useful`);
     "Admission",
     `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Gain use NewMeaning, NewProperty, Useful
+from Rattle.laws.specs.Gain use NewMeaning, NewProperty, Useful, BodyGain
 from Rattle.laws.specs.Objective use Equivalent
 ${names.map((n) => "use Rattle.evolve.specs.Gain" + n + " as Gain" + n).join("\n")}
 

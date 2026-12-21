@@ -31,6 +31,30 @@ index worker used by EVOLVE. The exact matcher still checks every candidate.
 
 ## Use a contribution
 
+Try a [new caller](examples/buckets/project/Bucket/operation.antt) with no
+implementation. It asks for the input length modulo 31 in one byte or
+two identical copies of that byte. The caller does not dictate the choice.
+
+```sh
+p=examples/buckets
+./evolve verify "$p/project"
+./evolve diagnose "$p/program.json" --library "$p/project"
+base=(--library "$p/project" --library examples/bounds/library)
+./evolve verify "$p/provider" "${base[@]}"
+args=("${base[@]}" --library "$p/provider")
+./evolve plan "$p/program.json" "${args[@]}"
+printf abc | ./evolve run "$p/program.json" "${args[@]}" | od -An -tu1
+```
+
+The project supplies only the obligation. The default selects
+[Residue](examples/buckets/provider/Residue/body.rt), uses the independently
+proved [Capacity](examples/bounds/library/Capacity/proof.antt) on its input
+and returns `3`. No choice of a name or parameter in the application was
+needed to connect these parts. Reuse the same directory convention with
+absolute paths from another repository.
+
+## Change EVOLVE's own implementation
+
 ```sh
 ./evolve verify examples/contribution/library
 addon=(--library examples/contribution/library)
