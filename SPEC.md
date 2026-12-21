@@ -137,10 +137,22 @@ replay and release. There is no score or performance strategy in selection.
 | [Assignments.respects](framework/kernel/Assignments.antt) | A plan in a specialized family has exactly the supplied vectors and satisfies the original joint predicate. |
 | `Coverage.defaultExists` | Given an admissible root, a path meeting the requested actions and joint restriction, and a `Reaches` witness within the depth bound, selection succeeds. |
 
-`FitsAll` uses the actual primitive unifier. `Allowed` uses the actual
-candidate sets. `Path` and `Reaches` quantify over discovery and selection.
-These are relative results. An independent characterization covering every
-mathematically valid contextual replacement is still open.
+[Relation.answers](framework/kernel/Relation.antt) checks the unifier in both
+directions. Fix any two total assignments to the numerical and wire variables.
+A result compatible with them occurs in the indexed match list iff the
+assignments respect the initial bindings and every pattern names a row in the
+graph under those assignments. The right side uses ordinary equality,
+list membership and quantification. It never calls the matcher. Facts can
+be reused. A change to several producers also requires distinct occurrences.
+
+[Contract.deliversDefault](framework/kernel/Contract.antt) starts with a
+sequence of changes described by those rows, inventory membership, supplied
+groundings, guards, evidence, topology, observations, rights, joint constraint
+and terminal obligations. It proves that the real selector returns a result.
+The witness need not assume a successful query or search path. The theorem
+uses the library's grounding convention, bounded evidence closure and
+schedule predicate. It does not promise to synthesize a proof that is
+absent from the supplied theory or search outside the given scope.
 
 `choices` enumerates a declared finite list. `inferred` uses a binding or
 the active arguments and hints. `openFrom` supplies a default plus hints

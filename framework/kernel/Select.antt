@@ -6,7 +6,7 @@ from Rattle.evolve.specs.Logic use Bindings, identity, read, rows, same, transit
 from Rattle.evolve.specs.Match use Instance, concatMap, keep, offers, singleton
 from Rattle.evolve.specs.Model use
     Entry, Graph, Library, Nums, Refines, Sound, Verified, World, at, member
-from Rattle.evolve.specs.Network use Topology, analyze, contains, endpoints, largest, splice, valid
+from Rattle.evolve.specs.Network use Topology, analyze, contains, distinct, endpoints, largest, splice, valid
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
@@ -118,7 +118,8 @@ any = record { ids = []; sites = []; within = []; locks = []; bindings = [] }
 
 abbrev pub wanted : Request → Entry → Instance → Bool
 wanted request e u =
-    (same request.sites [] || same request.sites (endpoints e.rule u))
+    distinct (endpoints e.rule u)
+    && (same request.sites [] || same request.sites (endpoints e.rule u))
     && (same request.within [] || contains request.within (endpoints e.rule u))
     && every (λ kv. elim (read u.bs kv.0) [ none ↦ false | some v ↦ eqb v kv.1 ]) request.bindings
     && every (λ item. ltb item.0 (length u.p) && eqb (at u.p item.0) item.1) request.locks
