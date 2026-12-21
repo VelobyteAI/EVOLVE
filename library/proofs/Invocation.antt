@@ -1,22 +1,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Invocation ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from native.Bool use ltb
-from native.List use drop
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌≤◌, ◌^◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length
 from std.Bool use Bool, true, false, cond
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌, inl, inr
 from std.Option use Option, none, some, some-ne-none, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleChecker.Goals.EachItem {0} use EachItem
 from Rattle.cell.types use bootstrap-GreedyPin
 from Rattle.cell.crate.impls use bootstrap-impl-Origin-for-Greedy-read
 from Rattle.cell.crate.needs use
     bootstrap-invoke_bytes-returns-else-decode_varint_exact-goal,
-    bootstrap-invoke_bytes-returns-goal
-from Rattle.cell.specs.Model use Key, Library, Seal, Octets
+    bootstrap-invoke_bytes-returns-goal,
+    bootstrap-invoke_store-returns-then-deref-eq0-goal,
+    bootstrap-invoke_store-returns-goal
+from Rattle.cell.specs.Model use Has, Key, Library, Seal, Octets
 from Rattle.cell.specs.Unsigned use U64_LIMIT, decode_varint_exact as unsigned_decode_varint_exact
 from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Invocation use Called
 from Rattle.cell.specs.Rules use Valid
 from Rattle.cell.specs.CodecBridge use
     decode_varint_exact-bound,
@@ -34,6 +38,8 @@ from Rattle.cell.specs.InvocationBody use
 from Rattle.cell.specs.Provider use
     MAX_START, MemberData, dec_member, dec_varint_exact, dec_archive,
     enc_varint, find_lookup_go, eval_matcher, make_use, greedy_law, greedy_codec
+from Rattle.cell.specs.RunningBody use find_lookup_go_head
+from Rattle.core.specs.Lemmas.Auto use with_elements
 
 pub bootstrap-invoke_bytes-returns-else-decode_varint_exact {𝓁} :
     bootstrap-invoke_bytes-returns-else-decode_varint_exact-goal {𝓁}
@@ -213,3 +219,85 @@ pub bound_pin_out_of_range_denied : (l : Library) (selection environment : Key)
     U64_LIMIT ≤ st → ⊥
 bound_pin_out_of_range_denied l selection environment pin a st hbind hread dv over =
     bind_out_of_range_denied l selection environment pin.active pin.caller pin.member pin.param a st hbind hread dv over
+
+has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-get_elem? _ [] h = absurd h
+has-to-get_elem? x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-get_elem? x (_ ∷ ys) (inr h) =
+    let r = has-to-get_elem? x ys h in
+    (suc r.0, r.1)
+
+octets-of-each_item : (xs : Key) → EachItem ℕ (λ item. item < 2 ^ 8) xs → Octets xs
+octets-of-each_item xs each x has =
+    let r = has-to-get_elem? x xs has in
+    omega only (each r.0 x r.1)
+
+pub bootstrap-invoke_store-returns-then-deref-eq0 {𝓁} :
+    bootstrap-invoke_store-returns-then-deref-eq0-goal {𝓁}
+bootstrap-invoke_store-returns-then-deref-eq0 known =
+    let l = known.args.store.now.members in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let pin = known.args.pin.now in
+    let inp = known.args.input.now in
+    let out = known.invoke_bytes-out.result in
+    let out_eq : out ≡ invoke_pin pin inp = known.invoke_bytes-out.ensures.value in
+    let ok_in : Octets inp = octets-of-each_item inp known.ranges.input-items in
+    elim (read_pin pin) as (λ r. read_pin pin ≡ r → Called greedy_law env r inp none) [
+      | none ↦ λ _. refl
+      | some a ↦ λ hr.
+          let obs = bound_pin_observation l known.requires.valid sel env pin a known.requires.bound hr inp ok_in in
+          let shape : (b : ℕ) × (tl : Key) × (invoke_pin pin inp ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2)) =
+              elim (dec_archive inp) as (λ oa. dec_archive inp ≡ oa →
+                  (b : ℕ) × (tl : Key) × (invoke_pin pin inp ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2))) [
+                | none ↦ λ da. (1, [], obs.on_malformed_input da, inl refl)
+                | some members ↦ λ da.
+                    let hd = find_lookup_go_head obs.member_data.target obs.start_val (drop obs.start_val members) in
+                    (hd.0, hd.1, obs.on_archive_input members da ∙ hd.2, hd.3)
+              ] refl in
+          let b = shape.0 in
+          let tl = shape.1 in
+          let out_cons : out ≡ b ∷ tl = out_eq ∙ shape.2 in
+          elim known.after-if-len-eq0-2.branch [
+            | inl way ↦
+                let len_eq : known.len.result ≡ suc (length tl) =
+                    known.len.ensures.value ∙ ap length out_cons in
+                absurd (omega only (way.if-len-eq0.is, len_eq))
+            | inr way ↦
+                let at0_out : get_elem? out 0 ≡ some b = ap (λ xs. get_elem? xs 0) out_cons in
+                let at0_sl : get_elem? out 0 ≡ some way.element-value.value =
+                    grind (with_elements, way.deref.ensures.value, way.element-value.is) in
+                let b0 : b ≡ 0 = some_inj.0 (sym at0_out ∙ at0_sl) ∙ way.if-deref-eq0.is in
+                elim shape.3 [
+                  | inl h1 ↦ absurd (omega only (b0, h1))
+                  | inr h2 ↦ absurd (omega only (b0, h2))
+                ]
+          ]
+    ] refl
+
+pub bootstrap-invoke_store-returns {𝓁} :
+    bootstrap-invoke_store-returns-goal {𝓁}
+bootstrap-invoke_store-returns known =
+    let l = known.args.store.now.members in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let pin = known.args.pin.now in
+    let inp = known.args.input.now in
+    let out = known.invoke_bytes-out.result in
+    let out_eq : out ≡ invoke_pin pin inp = known.invoke_bytes-out.ensures.value in
+    let ok_in : Octets inp = octets-of-each_item inp known.ranges.input-items in
+    elim (read_pin pin) as (λ r. read_pin pin ≡ r → Called greedy_law env r inp (some out)) [
+      | none ↦ λ hr.
+          let out_zero : out ≡ [ 0 ] = out_eq ∙ invoke_pin_unbound pin inp hr in
+          let at0_out : get_elem? out 0 ≡ some 0 = ap (λ xs. get_elem? xs 0) out_zero in
+          let at0_sl : get_elem? out 0 ≡ some known.element-value.value =
+              grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+          let v0 : known.element-value.value ≡ 0 = some_inj.0 (sym at0_sl ∙ at0_out) in
+          absurd (known.if-deref-eq0.is v0)
+      | some a ↦ λ hr.
+          let obs = bound_pin_observation l known.requires.valid sel env pin a known.requires.bound hr inp ok_in in
+          let r_out : obs.run 1 ≡ out = obs.run_output ∙ sym out_eq in
+          (obs.run, obs.run_executes,
+           (obs.run, refl, obs.run_input, r_out),
+           (obs.run, obs.run_executes.1, obs.run_input, r_out))
+    ] refl

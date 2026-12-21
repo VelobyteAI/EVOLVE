@@ -5,11 +5,13 @@ from std.Logic use ◌⊎◌, inl, inr, ◌≢◌, ◌↔◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, subst, ◌∙◌, ◌≡◌
 from Rattle.cell.types use freeze-GreedyStore
-from Rattle.cell.specs.Model use Key, Library, Law
+from Rattle.cell.specs.Model use Key, Library, Law, Run, Correct, Sees
 from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Binding use Selection, Permission
 from Rattle.cell.specs.Extension use Offer, preserves
 from Rattle.cell.specs.Interface use Admit
-from Rattle.cell.specs.Access use Loaded, Shown
+from Rattle.cell.specs.Access use Loaded, Shown, resolve, resolves
+from Rattle.cell.specs.Invocation use Invoked, authorized, required
 from Rattle.cell.specs.Provider use
     greedy_law, greedy_codec, greedy_view, greedy_report_bytes, enc_archive, rendered_page
 from Rattle.cell.specs.FramingBody use
@@ -308,6 +310,7 @@ pub data StepOk : SessionState → Key → SessionState → Key → Key → Type
       InputSourceOk st r2 exec_input rem' →
       st.store ≡ some current →
       run_selection_spec current sel_bytes env_bytes exec_input ≡ some code →
+      Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) →
       StepOk st (OP_BIND_EXEC ∷ rem) st rem' (encode_frame OP_BIND_EXEC 1 code)
 
   step_bind_exec_none :
@@ -318,6 +321,7 @@ pub data StepOk : SessionState → Key → SessionState → Key → Key → Type
       InputSourceOk st r2 exec_input rem' →
       st.store ≡ some current →
       run_selection_spec current sel_bytes env_bytes exec_input ≡ none →
+      Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input none →
       StepOk st (OP_BIND_EXEC ∷ rem) st rem' (encode_frame OP_BIND_EXEC 0 [])
 
 pub data StepErr : SessionState → Key → ℕ → Type 0 where
@@ -431,3 +435,45 @@ pub data Processed : Key → Key → ℕ → Type 0 where
       Steps init_state rest st_at_err rem_at_err frames →
       StepErr st_at_err rem_at_err code →
       Processed input ((stream_header ++ frames) ++ encode_frame OP_ERROR code []) code
+
+pub step_preserves_valid : {st0 st1 : SessionState} {rem0 rem1 frame : Key} →
+    StepOk st0 rem0 st1 rem1 frame → ValidState st0 → ValidState st1
+step_preserves_valid (step_restore_some _ _ _ _ _ _ loaded) _ = loaded.1
+step_preserves_valid (step_restore_none _ _ _ _ _ _) _ = tt
+step_preserves_valid (step_admit st _ contrib _ current next admitted _ hst hadmit) v0 =
+    let vc : Valid greedy_law current =
+        subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0 in
+    admit_preserves_valid greedy_law current (greedy_codec.offer contrib) next admitted vc hadmit
+step_preserves_valid (step_freeze st _ current hst) v0 =
+    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
+step_preserves_valid (step_query st _ _ _ _ current _ _ hst _ _) v0 =
+    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
+step_preserves_valid (step_select_some st _ _ _ _ _ current _ _ hst _ _ _ _) v0 =
+    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
+step_preserves_valid (step_select_none st _ _ _ _ current _ _ hst _ _ _ _) v0 =
+    subst (λ os. elim os [ | none ↦ Unit | some l ↦ Valid greedy_law l ]) hst v0
+step_preserves_valid (step_bind_exec_some _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) v0 = v0
+step_preserves_valid (step_bind_exec_none _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) v0 = v0
+
+pub steps_preserve_valid : {st0 st1 : SessionState} {rem0 rem1 frames : Key} →
+    Steps st0 rem0 st1 rem1 frames → ValidState st0 → ValidState st1
+steps_preserve_valid (nil _ _) v0 = v0
+steps_preserve_valid (snoc prev step) v0 =
+    step_preserves_valid step (steps_preserve_valid prev v0)
+
+pub step_bind_exec_authorized : (current : Library) (sel_bytes env_bytes exec_input code : Key) →
+    Valid greedy_law current →
+    Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) →
+    (s : Selection) × (greedy_codec.select sel_bytes ≡ some s) × Permission greedy_law current s env_bytes ×
+    (resolve greedy_view.unpack s.artifact ≡ some (resolves greedy_law greedy_codec greedy_view current (greedy_view.point sel_bytes env_bytes))) ×
+    (r : Run) × greedy_law.caller.executes env_bytes s.artifact r × Correct greedy_law.caller env_bytes s.root r ×
+    greedy_law.caller.observe s.root.site env_bytes exec_input (λ t. t ≡ r) code × Sees greedy_law.caller env_bytes s.root exec_input code
+step_bind_exec_authorized current sel_bytes env_bytes exec_input code v inv =
+    authorized greedy_law greedy_codec greedy_view current sel_bytes env_bytes exec_input v code inv
+
+pub step_bind_exec_required : (current : Library) (sel_bytes env_bytes exec_input : Key) →
+    Valid greedy_law current →
+    (s : Selection) → greedy_codec.select sel_bytes ≡ some s → Permission greedy_law current s env_bytes →
+    Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input none → ⊥
+step_bind_exec_required current sel_bytes env_bytes exec_input v s hsel hperm inv =
+    required greedy_law greedy_codec greedy_view current sel_bytes env_bytes exec_input v s hsel hperm inv

@@ -2,33 +2,24 @@ from RattleGenerated.Prelude use ThisTarget
 mod Running ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌^◌
-from native.Bool use eqb
-from native.List use drop, get_elem?, length
-from std.Bool use cond, false, true
+from native.List use get_elem?
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌⊎◌, inl, inr
-from std.Option use Option, none, some, some_inj
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌
 from RattleChecker.Goals.EachItem {0} use EachItem
 from Rattle.cell.crate.needs use
-    running-execute_bound_pin-returns-then-deref-eq0-goal,
-    running-execute_bound_pin-returns-goal,
-    running-run_selection-drop-pin-allowed-goal,
+    running-run_selection-drop-value-pin-allowed-goal,
     running-run_selection-returns-goal,
+    running-run_selection-returns-clause-invoked-goal,
     running-run_installed_transition-returns-clause-transition-goal,
-    running-run_installed_transition-returns-clause-executed-goal
-from Rattle.cell.crate.proofs.Invocation use
-    read_pin, invoke_pin, invoke_pin_unbound, bound_pin_observation
-from Rattle.cell.types use bootstrap-GreedyPin
-from Rattle.cell.specs.Model use Has, Key, Library, Octets
-from Rattle.cell.specs.Rules use Valid
-from Rattle.cell.specs.Interface use Bind
-from Rattle.cell.specs.Provider use
-    bind_eval, bind_eval-sound, dec_archive, eval_matcher,
-    find_lookup_go, greedy_codec, greedy_law, observed_select
-from Rattle.cell.specs.RunningBody use
-    run_selection_spec, bind_det, find_lookup_go_head
-from Rattle.core.specs.Lemmas.Auto use with_elements
+    running-run_installed_transition-returns-clause-executed-goal,
+    running-run_installed_transition-returns-clause-invoked-goal
+from Rattle.cell.specs.Model use Has, Key, Octets
+from Rattle.cell.specs.Invocation use Called, Invoked
+from Rattle.cell.specs.InvocationBody use read_pin_fields
+from Rattle.cell.specs.Provider use greedy_codec, greedy_law
+from Rattle.cell.specs.RunningBody use run_selection_spec, invoked_eq_run_selection_spec
 
 has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
 has-to-get_elem? _ [] h = absurd h
@@ -42,175 +33,95 @@ octets-of-each_item xs each x has =
     let r = has-to-get_elem? x xs has in
     omega only (each r.0 x r.1)
 
-pin_read_eq_bind_eval : (l : Library) → Valid greedy_law l →
-    (sel env : Key) (pin : bootstrap-GreedyPin) →
-    Bind greedy_law l (greedy_codec.select sel) env (read_pin pin) →
-    EachItem ℕ (λ item. item < 2 ^ 8) env →
-    read_pin pin ≡ bind_eval l sel env
-pin_read_eq_bind_eval l v sel env pin hbind env_items =
-    let ok_env = octets-of-each_item env env_items in
-    let eval_sound : Bind greedy_law l (greedy_codec.select sel) env (bind_eval l sel env) =
-        subst (λ s. Bind greedy_law l s env (bind_eval l sel env)) (sym (observed_select sel))
-            (bind_eval-sound l sel env v ok_env) in
-    bind_det greedy_law l (greedy_codec.select sel) env (read_pin pin) (bind_eval l sel env) hbind eval_sound
-
-exec_eval_matches_spec : (l : Library) → Valid greedy_law l →
-    (sel env inp : Key) (pin : bootstrap-GreedyPin) →
-    Bind greedy_law l (greedy_codec.select sel) env (read_pin pin) →
-    EachItem ℕ (λ item. item < 2 ^ 8) env →
-    EachItem ℕ (λ item. item < 2 ^ 8) inp →
-    elim (invoke_pin pin inp) [
-        | [] ↦ none
-        | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl))
-    ] ≡ run_selection_spec l sel env inp
-exec_eval_matches_spec l v sel env inp pin hbind env_items inp_items =
-    let ok_in : Octets inp = octets-of-each_item inp inp_items in
-    let read_eq : read_pin pin ≡ bind_eval l sel env =
-        pin_read_eq_bind_eval l v sel env pin hbind env_items in
-    elim (read_pin pin) as (λ r. read_pin pin ≡ r →
-        elim (invoke_pin pin inp) [
-            | [] ↦ none
-            | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl))
-        ] ≡ run_selection_spec l sel env inp) [
-      | none ↦ λ hr.
-          let be_none : bind_eval l sel env ≡ none = sym read_eq ∙ hr in
-          let out_zero : invoke_pin pin inp ≡ [ 0 ] = invoke_pin_unbound pin inp hr in
-          ap (λ xs. elim xs [ | [] ↦ none | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl)) ]) out_zero
-          ∙ sym (unfold run_selection_spec in grind only be_none)
-      | some a ↦ λ hr.
-          let be_some : bind_eval l sel env ≡ some a = sym read_eq ∙ hr in
-          let obs = bound_pin_observation l v sel env pin a hbind hr inp ok_in in
-          let choice_eq : a.choice ≡ obs.sel.root = ap (λ z. z.choice) obs.artifact_eq ∙ obs.perm.exact in
-          let out_eval : invoke_pin pin inp ≡ eval_matcher a.choice inp =
-              obs.matches_eval ∙ ap (λ u. eval_matcher u inp) (sym choice_eq) in
-          let shape : (b : ℕ) × (tl : Key) × (invoke_pin pin inp ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2)) =
-              elim (dec_archive inp) as (λ oa. dec_archive inp ≡ oa →
-                  (b : ℕ) × (tl : Key) × (invoke_pin pin inp ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2))) [
-                | none ↦ λ da. (1, [], obs.on_malformed_input da, inl refl)
-                | some members ↦ λ da.
-                    let hd = find_lookup_go_head obs.member_data.target obs.start_val (drop obs.start_val members) in
-                    (hd.0, hd.1, obs.on_archive_input members da ∙ hd.2, hd.3)
-              ] refl in
-          let b = shape.0 in
-          let tl = shape.1 in
-          let out_cons = shape.2 in
-          let b_nz : eqb b 0 ≡ false =
-              elim shape.3 [ | inl h1 ↦ grind only h1 | inr h2 ↦ grind only h2 ] in
-          let lhs_some : elim (invoke_pin pin inp) [
-                  | [] ↦ none
-                  | c ∷ ys ↦ cond (eqb c 0) none (some (c ∷ ys))
-              ] ≡ some (invoke_pin pin inp) =
-              ap (λ xs. elim xs [ | [] ↦ none | c ∷ ys ↦ cond (eqb c 0) none (some (c ∷ ys)) ]) out_cons
-              ∙ grind only b_nz
-              ∙ ap some (sym out_cons) in
-          let spec_some : run_selection_spec l sel env inp ≡ some (eval_matcher a.choice inp) =
-              unfold run_selection_spec in grind only be_some in
-          lhs_some ∙ ap some out_eval ∙ sym spec_some
-    ] refl
-
-pub running-execute_bound_pin-returns-then-deref-eq0 {𝓁} :
-    running-execute_bound_pin-returns-then-deref-eq0-goal {𝓁}
-running-execute_bound_pin-returns-then-deref-eq0 known =
-    let out = known.invoke_bytes-out.result in
-    let out_eq : out ≡ invoke_pin known.args.pin.now known.args.input.now =
-        known.invoke_bytes-out.ensures.value in
-    elim out as (λ xs. out ≡ xs →
-        none ≡ elim (invoke_pin known.args.pin.now known.args.input.now) [
-            | [] ↦ none
-            | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl))
-        ]) [
-      | [] ↦ λ hnil.
-          ap (λ xs. elim xs [ | [] ↦ none | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl)) ]) (sym hnil ∙ out_eq)
-      | b ∷ tl ↦ λ hcons.
-          elim known.after-if-len-eq0-2.branch [
-            | inl way ↦
-                let len_eq : known.len.result ≡ suc (length tl) =
-                    known.len.ensures.value ∙ ap length hcons in
-                absurd (omega only (way.if-len-eq0.is, len_eq))
-            | inr way ↦
-                let at0_out : get_elem? out 0 ≡ some b = ap (λ xs. get_elem? xs 0) hcons in
-                let at0_sl : get_elem? out 0 ≡ some way.element-value.value =
-                    grind (with_elements, way.deref.ensures.value, way.element-value.is) in
-                let b0 : b ≡ 0 = some_inj.0 (sym at0_out ∙ at0_sl) ∙ way.if-deref-eq0.is in
-                sym (ap (λ xs. elim xs [ | [] ↦ none | c ∷ ys ↦ cond (eqb c 0) none (some (c ∷ ys)) ]) (sym out_eq ∙ hcons)
-                    ∙ grind only b0)
-          ]
-    ] refl
-
-pub running-execute_bound_pin-returns {𝓁} :
-    running-execute_bound_pin-returns-goal {𝓁}
-running-execute_bound_pin-returns known =
-    let out = known.invoke_bytes-out.result in
-    let out_eq : out ≡ invoke_pin known.args.pin.now known.args.input.now =
-        known.invoke_bytes-out.ensures.value in
-    elim out as (λ xs. out ≡ xs →
-        some out ≡ elim (invoke_pin known.args.pin.now known.args.input.now) [
-            | [] ↦ none
-            | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl))
-        ]) [
-      | [] ↦ λ hnil.
-          let len0 : known.len.result ≡ 0 = known.len.ensures.value ∙ ap length hnil in
-          absurd (known.if-len-eq0.is len0)
-      | b ∷ tl ↦ λ hcons.
-          let at0_out : get_elem? out 0 ≡ some b = ap (λ xs. get_elem? xs 0) hcons in
-          let at0_sl : get_elem? out 0 ≡ some known.element-value.value =
-              grind (with_elements, known.deref.ensures.value, known.element-value.is) in
-          let b_eq : b ≡ known.element-value.value = some_inj.0 (sym at0_out ∙ at0_sl) in
-          let b_ne0 : eqb b 0 ≡ false =
-              elim (eqb b 0) as (λ r. eqb b 0 ≡ r → r ≡ false) [
-                | false ↦ λ _. refl
-                | true ↦ λ ht. absurd (known.if-deref-eq0.is (sym b_eq ∙ grind only ht))
-              ] refl in
-          ap some hcons
-          ∙ sym (ap (λ xs. elim xs [ | [] ↦ none | c ∷ ys ↦ cond (eqb c 0) none (some (c ∷ ys)) ]) (sym out_eq ∙ hcons)
-              ∙ grind only b_ne0)
-    ] refl
-
-pub running-run_selection-drop-pin-allowed {𝓁} :
-    running-run_selection-drop-pin-allowed-goal {𝓁}
-running-run_selection-drop-pin-allowed _ = grind
+pub running-run_selection-drop-value-pin-allowed {𝓁} :
+    running-run_selection-drop-value-pin-allowed-goal {𝓁}
+running-run_selection-drop-value-pin-allowed _ = grind
 
 pub running-run_selection-returns {𝓁} :
     running-run_selection-returns-goal {𝓁}
 running-run_selection-returns known =
-    known.execute_bound_pin.ensures.value
-    ∙ exec_eval_matches_spec known.args.l.now.members known.requires.valid
+    let ok_env = octets-of-each_item known.args.environment.now known.ranges.environment-items in
+    invoked_eq_run_selection_spec known.args.l.now.members known.requires.valid
         known.args.selection.now known.args.environment.now known.args.input.now
-        known.bind_reopened-pin.result
-        known.bind_reopened-pin.ensures.decision.bound
-        known.ranges.environment-items known.ranges.input-items
+        ok_env known.bind_and_invoke-output.result.output
+        known.bind_and_invoke-output.ensures.invocation.invoked
+
+pub running-run_selection-returns-clause-invoked {𝓁} :
+    running-run_selection-returns-clause-invoked-goal {𝓁}
+running-run_selection-returns-clause-invoked known =
+    known.bind_and_invoke-output.ensures.invocation.invoked
 
 pub running-run_installed_transition-returns-clause-transition {𝓁} :
     running-run_installed_transition-returns-clause-transition-goal {𝓁}
 running-run_installed_transition-returns-clause-transition known =
-    known.installed_transition-transition.ensures.transition
+    known.execute_installed-transition.ensures.executed.transition
 
 pub running-run_installed_transition-returns-clause-executed {𝓁} :
     running-run_installed_transition-returns-clause-executed-goal {𝓁}
 running-run_installed_transition-returns-clause-executed known =
-    let tr = known.installed_transition-transition.result in
-    let tr_spec = known.installed_transition-transition.ensures.transition in
-    elim known.match-input.branch [
-      | inl way ↦
-          let inp = way.in-Some.field-0 in
-          let res_eq : known.match-input.execution ≡ way.execute_bound_pin-execution.result = way.execution-is in
-          let exec_eq : known.match-input.execution ≡ run_selection_spec tr.store.members
-                  known.args.selection.now known.args.environment.now inp.now =
-              res_eq
-              ∙ way.execute_bound_pin-execution.ensures.value
-              ∙ exec_eval_matches_spec tr.store.members tr_spec.successor.valid_reopened
-                  known.args.selection.now known.args.environment.now inp.now
-                  tr.pin tr_spec.decision.bound
-                  known.ranges.environment-items way.ranges-inp.inp-items in
-          subst (λ mi. elim mi [
-              | none ↦ known.match-input.execution ≡ none
-              | some i ↦ known.match-input.execution ≡ run_selection_spec tr.store.members
-                  known.args.selection.now known.args.environment.now i.now
-          ]) (sym way.in-Some.is) exec_eq
-      | inr way ↦
-          subst (λ mi. elim mi [
-              | none ↦ known.match-input.execution ≡ none
-              | some i ↦ known.match-input.execution ≡ run_selection_spec tr.store.members
-                  known.args.selection.now known.args.environment.now i.now
-          ]) (sym way.in-None.is) way.execution-is
-    ]
+    let ex = known.execute_installed-transition.result in
+    let spec = known.execute_installed-transition.ensures.executed in
+    let ok_env = octets-of-each_item known.args.environment.now known.ranges.environment-items in
+    elim known.args.input as (λ mi. known.args.input ≡ mi →
+        elim mi [
+            | none ↦ ex.execution ≡ none
+            | some inp ↦
+                ex.execution ≡ run_selection_spec
+                    ex.transition.store.members
+                    known.args.selection.now known.args.environment.now inp.now
+        ]) [
+      | none ↦ λ hnone.
+          subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
+              | none ↦ ex.execution ≡ none
+              | some i ↦ Invoked greedy_law greedy_codec ex.transition.store.members
+                  known.args.selection.now known.args.environment.now i ex.execution
+          ]) hnone spec.invoked
+      | some inp ↦ λ hsome.
+          let hinv : Invoked greedy_law greedy_codec ex.transition.store.members
+              known.args.selection.now known.args.environment.now inp.now ex.execution =
+              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
+                  | none ↦ ex.execution ≡ none
+                  | some i ↦ Invoked greedy_law greedy_codec ex.transition.store.members
+                      known.args.selection.now known.args.environment.now i ex.execution
+              ]) hsome spec.invoked in
+          invoked_eq_run_selection_spec ex.transition.store.members
+              spec.transition.successor.valid_reopened
+              known.args.selection.now known.args.environment.now inp.now
+              ok_env ex.execution hinv
+    ] refl
+
+pub running-run_installed_transition-returns-clause-invoked {𝓁} :
+    running-run_installed_transition-returns-clause-invoked-goal {𝓁}
+running-run_installed_transition-returns-clause-invoked known =
+    let ex = known.execute_installed-transition.result in
+    let spec = known.execute_installed-transition.ensures.executed in
+    let rp = read_pin_fields ex.transition.pin.active ex.transition.pin.caller
+        ex.transition.pin.member ex.transition.pin.param in
+    elim known.args.input as (λ mi. known.args.input ≡ mi →
+        elim mi [
+            | none ↦ ex.execution ≡ none
+            | some inp ↦
+                Called greedy_law known.args.environment.now rp inp.now ex.execution
+                × Invoked greedy_law greedy_codec ex.transition.store.members
+                    known.args.selection.now known.args.environment.now inp.now ex.execution
+        ]) [
+      | none ↦ λ hnone.
+          subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
+              | none ↦ ex.execution ≡ none
+              | some i ↦ Called greedy_law known.args.environment.now rp i ex.execution
+          ]) hnone spec.called
+      | some inp ↦ λ hsome.
+          let hcall : Called greedy_law known.args.environment.now rp inp.now ex.execution =
+              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
+                  | none ↦ ex.execution ≡ none
+                  | some i ↦ Called greedy_law known.args.environment.now rp i ex.execution
+              ]) hsome spec.called in
+          let hinv : Invoked greedy_law greedy_codec ex.transition.store.members
+              known.args.selection.now known.args.environment.now inp.now ex.execution =
+              subst (λ mi. elim (elim mi as (λ _. Option Key) [ | none ↦ none | some i ↦ some i.now ]) [
+                  | none ↦ ex.execution ≡ none
+                  | some i ↦ Invoked greedy_law greedy_codec ex.transition.store.members
+                      known.args.selection.now known.args.environment.now i ex.execution
+              ]) hsome spec.invoked in
+          (hcall, hinv)
+    ] refl

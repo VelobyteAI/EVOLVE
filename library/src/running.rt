@@ -1,17 +1,17 @@
 use std::vec::Vec;
-use crate::bootstrap::{Greedy, GreedyPin, GreedyStore, invoke_bytes};
+use crate::bootstrap::{Greedy, GreedyStore};
 use crate::cell_impl::LibraryCell;
-use crate::lookup::RESULT_UNBOUND;
-use crate::transition::{InstalledTransition, bind_reopened, installed_transition};
+use crate::transition::{
+    InstalledExecution, InstalledTransition, InvokedSelection,
+    bind_and_invoke, execute_installed,
+};
 
-ghost { from native.Bool use eqb };
-ghost { from std.Bool use cond };
-ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Option use none, some };
 ghost { from std.Path use ◌≡◌ };
 ghost { from RattleDescriptions.Mode use IsWithin, allocations };
 ghost { from Rattle.cell.specs.Rules use Valid };
-ghost { from Rattle.cell.specs.InvocationBody use invoke_spec, read_pin_fields };
+ghost { from Rattle.cell.specs.Invocation use Called, Invoked };
+ghost { from Rattle.cell.specs.InvocationBody use read_pin_fields };
 ghost {
     from Rattle.cell.specs.Provider use
         enc_archive, greedy_codec, greedy_law, greedy_report_bytes, greedy_view, rendered_page
@@ -24,23 +24,6 @@ pub struct ExecutedTransition {
     pub execution: Option<Vec<u8>>,
 }
 
-fn execute_bound_pin(pin: &GreedyPin, input: &[u8]) -> Option<Vec<u8>>
-    ensures value {
-        let out = invoke_spec pin.now.active pin.now.member pin.now.param input.now in
-        result ≡ elim out [
-            | [] ↦ none
-            | b ∷ tl ↦ cond (eqb b 0) none (some (b ∷ tl))
-        ]
-    }
-    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
-{
-    let out = invoke_bytes(pin, input);
-    if out.len() == 0 || out[0] == RESULT_UNBOUND {
-        return None;
-    }
-    Some(out)
-}
-
 pub fn run_selection(
     l: &GreedyStore,
     selection: &[u8],
@@ -48,11 +31,16 @@ pub fn run_selection(
     input: &[u8],
 ) -> Option<Vec<u8>>
     requires valid { Valid greedy_law l.now.members }
-    ensures { result ≡ run_selection_spec l.now.members selection.now environment.now input.now }
+    ensures value { result ≡ run_selection_spec l.now.members selection.now environment.now input.now }
+    ensures invoked {
+        Invoked greedy_law greedy_codec l.now.members
+            selection.now environment.now input.now result
+    }
     spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
-    let pin = bind_reopened::<Greedy, LibraryCell>(l, selection, environment);
-    execute_bound_pin(&pin, input)
+    let InvokedSelection { pin: _, output } =
+        bind_and_invoke::<Greedy, LibraryCell, LibraryCell>(l, selection, environment, input);
+    output
 }
 
 pub fn run_installed_transition(
@@ -85,19 +73,32 @@ pub fn run_installed_transition(
                     selection.now environment.now inp.now
         ]
     }
+    ensures invoked {
+        elim input [
+            | none ↦ result.execution ≡ none
+            | some inp ↦
+                Called greedy_law environment.now
+                    (read_pin_fields result.transition.pin.active result.transition.pin.caller
+                        result.transition.pin.member result.transition.pin.param)
+                    inp.now result.execution
+                × Invoked greedy_law greedy_codec
+                    result.transition.store.members
+                    selection.now environment.now inp.now result.execution
+        ]
+    }
     spec { λ run. total (λ _ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
-    let transition = installed_transition::<Greedy, LibraryCell>(
+    let InstalledExecution {
+        transition,
+        execution,
+    } = execute_installed::<Greedy, LibraryCell, LibraryCell>(
         store,
         contribution,
         requirement,
         selection,
         environment,
+        input,
     );
-    let execution = match input {
-        Some(inp) => execute_bound_pin(&transition.pin, inp),
-        None => None,
-    };
     ExecutedTransition {
         transition,
         execution,

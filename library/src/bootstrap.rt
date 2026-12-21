@@ -6,6 +6,7 @@ pub use crate::extend::copy_bytes as clone_bytes;
 pub use crate::fact::{ParsedFact, eq_bytes, eq_fact, has_fact};
 pub use crate::insertion::admit_store;
 pub use crate::lookup::encode_varint;
+use crate::lookup::RESULT_UNBOUND;
 pub use crate::membership::{ParsedSeal, eq_key_list, has_member, has_seal};
 pub use crate::offer::{MAGIC_CONTRIBUTION, ParsedOffer, decode_offer};
 pub use crate::request::{MAGIC_QUERY, ParsedQuery, QUERY_FULL, QUERY_SCOPED, decode_query};
@@ -17,6 +18,8 @@ ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Option use none, some };
 ghost { from Rattle.cell.specs.Rules use Valid };
 ghost { from Rattle.cell.specs.Interface use Bind };
+ghost { from Rattle.cell.specs.Invocation use Called };
+ghost { from Rattle.cell.specs.InvocationBody use read_pin_fields };
 ghost { from Rattle.cell.specs.Unsigned use U64_LIMIT };
 ghost {
     from Rattle.cell.specs.Provider use
@@ -113,7 +116,7 @@ pub fn pin_active(pin: &GreedyPin) -> bool
     pin.active
 }
 
-pub fn invoke_bytes(pin: &GreedyPin, input: &[u8]) -> Vec<u8>
+fn invoke_bytes(pin: &GreedyPin, input: &[u8]) -> Vec<u8>
     ensures {
         result ≡ cond pin.now.active
             (elim (spec_dec_member pin.now.member) [
@@ -139,6 +142,32 @@ pub fn invoke_bytes(pin: &GreedyPin, input: &[u8]) -> Vec<u8>
         return crate::lookup::encode_lookup(crate::lookup::LookupOutcome::Unbound);
     };
     crate::execute::run_lookup(input, m.target.as_slice(), start)
+}
+
+pub fn invoke_store(
+    store: &GreedyStore,
+    selection: &[u8],
+    environment: &[u8],
+    pin: &GreedyPin,
+    input: &[u8],
+) -> Option<Vec<u8>>
+    requires valid { Valid greedy_law store.now.members }
+    requires bound {
+        Bind greedy_law store.now.members (greedy_codec.select selection.now) environment.now
+            (read_pin_fields pin.now.active pin.now.caller pin.now.member pin.now.param)
+    }
+    ensures {
+        Called greedy_law environment.now
+            (read_pin_fields pin.now.active pin.now.caller pin.now.member pin.now.param)
+            input.now result
+    }
+    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let out = invoke_bytes(pin, input);
+    if out.len() == 0 || out[0] == RESULT_UNBOUND {
+        return None;
+    }
+    Some(out)
 }
 
 pub fn bind_store(l: &GreedyStore, selection: &[u8], environment: &[u8]) -> GreedyPin

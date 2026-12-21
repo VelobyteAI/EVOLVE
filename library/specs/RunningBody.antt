@@ -3,12 +3,16 @@ from std.Bool use true, false
 from std.List use [], ◌∷◌
 from std.Logic use ◌⊎◌, inl, inr
 from std.Option use Option, none, some
-from std.Path use refl, sym, ap, ◌∙◌, ◌≡◌
-from Rattle.cell.specs.Model use Key, Library, Law, Seal
-from Rattle.cell.specs.Binding use Selection
+from std.Path use refl, sym, ap, subst, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Law, Seal, Octets, Run, Correct, Sees
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Binding use Selection, Permission
 from Rattle.cell.specs.Interface use Bind
+from Rattle.cell.specs.Access use resolve, resolves
+from Rattle.cell.specs.Invocation use Called, Invoked, authorized
 from Rattle.cell.specs.Provider use
-    bind_eval, eval_matcher, find_lookup_go, eq_key, enc_varint
+    bind_eval, bind_eval-sound, eval_matcher, find_lookup_go, eq_key, enc_varint,
+    greedy_codec, greedy_law, greedy_view, observed_select
 
 abbrev pub run_selection_spec : Library → Key → Key → Key → Option Key
 run_selection_spec l selection environment input =
@@ -24,6 +28,48 @@ bind_det p l (some s) e none none _ _ = refl
 bind_det p l (some s) e none (some _) h1 h2 = absurd (h1 h2.0)
 bind_det p l (some s) e (some _) none h1 h2 = absurd (h2 h1.0)
 bind_det p l (some s) e (some a1) (some a2) h1 h2 = ap some (h1.1 ∙ sym h2.1)
+
+pub invoked_eq_run_selection_spec : (l : Library) → Valid greedy_law l →
+    (sel env inp : Key) → Octets env →
+    (out : Option Key) →
+    Invoked greedy_law greedy_codec l sel env inp out →
+    out ≡ run_selection_spec l sel env inp
+invoked_eq_run_selection_spec l v sel env inp ok_env out (pin, hbind, hcalled) =
+    let eval_sound : Bind greedy_law l (greedy_codec.select sel) env (bind_eval l sel env) =
+        subst (λ s. Bind greedy_law l s env (bind_eval l sel env)) (sym (observed_select sel))
+            (bind_eval-sound l sel env v ok_env) in
+    let pin_eq : pin ≡ bind_eval l sel env =
+        bind_det greedy_law l (greedy_codec.select sel) env pin (bind_eval l sel env) hbind eval_sound in
+    go pin out pin_eq hcalled
+  where
+    go : (p : Option Seal) (o : Option Key) →
+        p ≡ bind_eval l sel env →
+        Called greedy_law env p inp o →
+        o ≡ run_selection_spec l sel env inp
+    go none o eq hc =
+        hc ∙ sym (unfold run_selection_spec in grind only (sym eq))
+    go (some _) none _ hc = absurd hc
+    go (some a) (some y) eq hc =
+        let r = hc.0 in
+        let hexec = hc.1 in
+        let hobs = hc.2 in
+        let r' = hobs.0 in
+        let hr' = hobs.1 in
+        let r0_eq : r 0 ≡ inp = ap (λ f. f 0) (sym hr') ∙ hobs.2 in
+        let r1_eq : r 1 ≡ y = ap (λ f. f 1) (sym hr') ∙ hobs.3 in
+        let y_eq : y ≡ eval_matcher a.choice inp =
+            sym r1_eq ∙ hexec.1.2 ∙ ap (eval_matcher a.choice) r0_eq in
+        ap some y_eq ∙ sym (unfold run_selection_spec in grind only (sym eq))
+
+pub run_selection_authorized : (l : Library) → Valid greedy_law l →
+    (sel env inp output : Key) →
+    Invoked greedy_law greedy_codec l sel env inp (some output) →
+    (s : Selection) × (greedy_codec.select sel ≡ some s) × Permission greedy_law l s env ×
+    (resolve greedy_view.unpack s.artifact ≡ some (resolves greedy_law greedy_codec greedy_view l (greedy_view.point sel env))) ×
+    (r : Run) × greedy_law.caller.executes env s.artifact r × Correct greedy_law.caller env s.root r ×
+    greedy_law.caller.observe s.root.site env inp (λ t. t ≡ r) output × Sees greedy_law.caller env s.root inp output
+run_selection_authorized l v sel env inp output inv =
+    authorized greedy_law greedy_codec greedy_view l sel env inp v output inv
 
 pub find_lookup_go_head : (target : Key) (idx : ℕ) (members : Library) →
     (b : ℕ) × (tl : Key) × (find_lookup_go target idx members ≡ b ∷ tl) × ((b ≡ 1) ⊎ (b ≡ 2))

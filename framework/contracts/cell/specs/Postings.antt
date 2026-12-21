@@ -1,0 +1,49 @@
+from Rattle.cell.specs.Model use Law, Key, Library, Claim, List, Has, Subset, ℕ, [], ◌∷◌,
+    ◌≡◌, ◌↔◌, sym, subst, inl, inr, refl, TrueAt
+from Rattle.cell.specs.Rules use Valid, Derives, sound
+
+abbrev pub Rows : Type 0
+Rows = List Key
+
+abbrev pub All : (ℕ → Type 0) → Key → Type 0
+All known ids = (x : ℕ) → Has x ids → known x
+
+abbrev pub Closed : Rows → (ℕ → Type 0) → Type 0
+Closed rows known = (head : ℕ) (needs : Key) → Has (head ∷ needs) rows →
+    All known needs → known head
+
+pub data Reached (rows : Rows) : ℕ → Type 0 where
+  visit : {head : ℕ} {needs : Key} → Has (head ∷ needs) rows →
+      ((j : ℕ) → Has j needs → Reached rows j) → Reached rows head
+
+abbrev pub Solved : Rows → Key → Type 0
+Solved rows answer = All (Reached rows) answer × Closed rows (λ i. Has i answer)
+
+pub least : (rows : Rows) (known : ℕ → Type 0) → Closed rows known →
+    (i : ℕ) → Reached rows i → known i
+least rows known closed _ (visit {head} {needs} hit before) =
+    closed head needs hit (λ j h. least rows known closed j (before j h))
+
+pub canonical : (rows : Rows) (a b : Key) → Solved rows a → Solved rows b →
+    Subset a b × Subset b a
+canonical rows a b x y =
+    (λ i found. least rows (λ j. Has j b) y.1 i (x.0 i found),
+     λ i found. least rows (λ j. Has j a) x.1 i (y.0 i found))
+
+pub record Ground (p : Law) (l : Library) (e : Key) (rows : Rows) : Type 1 where
+  pub statement : ℕ → Claim
+  pub scoped : ℕ → Type 0
+  pub checked : Closed rows (λ i. Derives p l e (statement i))
+  pub covers : (set : ℕ → Type 0) → Closed rows set → (i : ℕ) → scoped i →
+      Derives p l e (statement i) → set i
+
+mod _ (p : Law) (l : Library) (e : Key) (rows : Rows) (g : Ground p l e rows)
+    (answer : Key) (solved : Solved rows answer) where
+  pub established : (i : ℕ) → Has i answer → Derives p l e (g.statement i)
+  established i seen = least rows (λ j. Derives p l e (g.statement j)) g.checked i (solved.0 i seen)
+
+  pub exact : (i : ℕ) → g.scoped i → Has i answer ↔ Derives p l e (g.statement i)
+  exact i scope = (established i, g.covers (λ j. Has j answer) solved.1 i scope)
+
+  pub valid : Valid p l → (i : ℕ) → Has i answer → TrueAt p.caller e (g.statement i)
+  valid v i seen = sound p l e v (g.statement i) (established i seen)

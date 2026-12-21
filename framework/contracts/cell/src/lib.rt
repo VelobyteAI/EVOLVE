@@ -71,3 +71,23 @@ pub trait Cell<P: Origin> {
                         ((P-Origin.codec).select selection.now) environment.now (P-Origin.read result))
         };
 }
+
+pub trait Native<P: Origin> {
+    fn invoke(
+        store: &P::Store,
+        selection: &[u8],
+        environment: &[u8],
+        pin: &P::Pin,
+        input: &[u8],
+    ) -> Option<std::vec::Vec<u8>>
+        spec {
+            λ run. total (λ _ _ _ _ _ _. IsWithin allocations)
+                (λ _ store selection environment pin _.
+                    specs.Valid P-Origin.law (P-Origin.model store.now) ×
+                    specs.Bind P-Origin.law (P-Origin.model store.now)
+                        ((P-Origin.codec).select selection.now) environment.now (P-Origin.read pin.now)) run
+                (λ _ _ _ environment pin input result.
+                    specs.Called P-Origin.law environment.now (P-Origin.read pin.now)
+                        input.now result)
+        };
+}

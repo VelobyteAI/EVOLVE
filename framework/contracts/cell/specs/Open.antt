@@ -1,0 +1,199 @@
+from Rattle.cell.specs.Model use
+    Law, Key, Library, Claim, Use, Proposition, Seal, Run, Has, Subset,
+    List, [], ◌∷◌, Bool, true, false, ◌↔◌, ◌⊎◌, ◌≡◌, refl, sym, subst, inl, inr, TrueAt
+from Rattle.cell.specs.Model.Claim use assertion, fact, executable, equivalent
+from Rattle.cell.specs.Registration use Twin, Corresponds, Ready, Reader
+from Rattle.cell.specs.Rules use Valid, Admission, Derives, Match, Closed, Supports, Gain, Family, gained, preserve
+from Rattle.cell.specs.Rules.Derives use given, apply, identity, flip, join, plug
+from Rattle.cell.specs.Context use Frame
+from Rattle.cell.specs.Binding use Selection, Permission, Bound, unchanged_pin, rebase, Option, some, none
+from Rattle.cell.specs.Interface use Codec, Admit, issued
+from Rattle.cell.specs.Access use Program
+from std.Bool use cond
+from std.Option use some_inj
+from std.Path use ap, ◌∙◌
+
+pub record Origin : Type 1 where
+  pub fixed : Law
+  pub reserved : Proposition → Bool
+
+pub record Definitions : Type 1 where
+  pub member : Key → Twin
+  pub meaning : Key → Proposition → Type 0
+
+abbrev pub language : Origin → Definitions → Law
+language o d = record o.fixed {
+    caller = record o.fixed.caller {
+      interprets = λ e j. cond (o.reserved j) (o.fixed.caller.interprets e j) (d.meaning e j)
+    };
+    dependencies = λ k. (d.member k).dependencies;
+    applies = λ e u. (d.member u.member).applies e u;
+    premises = λ e u. (d.member u.member).subjects e u;
+    conclusion = λ e u. (d.member u.member).concludes e u;
+}
+
+mod _ (o : Origin) (d : Definitions) where
+  pub represented : (k : Key) →
+      ((e : Key) (u : Use) → u.member ≡ k → (r : Run) →
+        (d.member k).runs e u r ↔ o.fixed.caller.runs e u r) →
+      Corresponds (language o d) k (d.member k)
+  represented k runs = record {
+    dependencies = refl;
+    exact = λ e u owned.
+      let same = ap d.member (sym owned) in
+      ((λ h. subst (λ x. x.applies e u) same h, λ h. subst (λ x. x.applies e u) (sym same) h),
+       ap (λ x. x.subjects e u) same, ap (λ x. x.concludes e u) same, runs e u owned);
+  }
+
+  pub protected : (e : Key) (j : Proposition) → o.reserved j ≡ true →
+      (language o d).caller.interprets e j ↔ o.fixed.caller.interprets e j
+  protected e j fixed =
+      let eq = ap (λ t. cond t (o.fixed.caller.interprets e j) (d.meaning e j)) fixed in
+      (λ h. subst (λ t. t) eq h, λ h. subst (λ t. t) (sym eq) h)
+
+abbrev pub Agrees : Definitions → Definitions → Library → Type 1
+Agrees a b l = (k : Key) → Has k l → a.member k ≡ b.member k
+
+mod _ (o : Origin) (a b : Definitions) (l : Library) (same : Agrees a b l) where
+  abbrev old : Law
+  old = language o a
+  abbrev new : Law
+  new = language o b
+
+  pub matched : (e : Key) (u : Use) → Match old l e u → Match new l e u
+  matched e u m =
+      let eq = same u.member m.0 in
+      (m.0, (subst (λ t. t.applies e u) eq m.1.0, m.1.1),
+       λ f used. m.2 f (subst (λ t. Has (fact f) (t.subjects e u)) (sym eq) used))
+
+  pub derived : (e : Key) (c : Claim) → Derives old l e c → Derives new l e c
+  derived e _ (given h x) = given h x
+  derived e _ (identity h live) = identity h live
+  derived e _ (flip h) = flip (derived e _ h)
+  derived e _ (join h k) = join (derived e _ h) (derived e _ k)
+  derived e _ (plug hx hy f h) = plug hx hy (record {
+    hole = f.hole; registered = f.registered; source = f.source; replacement = f.replacement;
+    boundary = f.boundary; original = f.original; resulting = f.resulting; law = f.law
+  }) (derived e _ h)
+  derived e _ (apply u m h) =
+      let eq = same u.member m.0 in
+      subst (Derives new l e) (sym (ap (λ t. t.concludes e u) eq))
+        (apply u (matched e u m) (λ j used.
+          derived e j (h j (subst (λ t. Has j (t.subjects e u)) (sym eq) used))))
+
+  pub closed : (e : Key) (u : Use) → Closed old l e u → Closed new l e u
+  closed e u ready =
+      (matched e u ready.0, λ j used. derived e j (ready.1 j
+        (subst (λ t. Has j (t.subjects e u)) (sym (same u.member ready.0.0)) used)))
+
+  pub retained : (s : Selection) (e : Key) → Permission old l s e → Permission new l s e
+  retained s e h = record {
+    current = h.current;
+    exact = h.exact;
+    mounted = h.mounted;
+    available = closed e s.root h.available;
+    pinned = sym (ap (λ x. x.concludes e s.root) (same s.root.member h.available.0.0)) ∙ h.pinned;
+  }
+
+  pub supports : (e g : Key) → Supports old l e g → Supports new l e g
+  supports e g h = (h.0, derived e h.0 h.1, h.2)
+
+pub backwards : (a b : Definitions) (l : Library) → Agrees a b l → Agrees b a l
+backwards a b l hit k h = sym (hit k h)
+
+pub unchanged : (o : Origin) (a b : Definitions) (l : Library) → Agrees a b l →
+    (e : Key) (g : Key) → Supports (language o a) l e g ↔ Supports (language o b) l e g
+unchanged o a b l same e g =
+    (supports o a b l same e g, supports o b a l (backwards a b l same) e g)
+
+abbrev pub Uses : Definitions → Library → Key → Type 0
+Uses d l name = (e : Key) × (u : Use) × Has u.member l ×
+    (j : Proposition) × (j.meaning ≡ name) ×
+    ((d.member u.member).concludes e u ≡ assertion j ⊎ Has (assertion j) ((d.member u.member).subjects e u))
+
+pub record Stable (a b : Definitions) (l : Library) : Type 1 where
+  pub initial : Agrees a b l
+  pub symbols : (e : Key) (j : Proposition) → Uses a l j.meaning → a.meaning e j ≡ b.meaning e j
+
+pub truth : (o : Origin) (a b : Definitions) (l : Library) → Stable a b l →
+    (e : Key) (j : Proposition) → Uses a l j.meaning →
+    TrueAt (language o a).caller e (assertion j) ↔ TrueAt (language o b).caller e (assertion j)
+truth o a b l fixed e j old =
+    let eq = ap (λ h. cond (o.reserved j) (o.fixed.caller.interprets e j) h) (fixed.symbols e j old) in
+    ((λ h. (subst (λ t. t) eq h.0, h.1)), λ h. (subst (λ t. t) (sym eq) h.0, h.1))
+
+pub record Image (o : Origin) (d : Definitions) (r : Reader) (id : Key) (l : Library) : Type 1 where
+  pub opened : Ready (language o d) r id l
+  pub checked : (k : Key) (h : Has k l) → (opened.all k h).twin ≡ d.member k
+
+pub record Linker (o : Origin) : Type 1 where
+  pub reader : Reader
+  pub material : Key → Option (Library × Key)
+  pub elaborate : Key → Key → Proposition → Type 0
+  pub coherent : (bytes : Key) (l : Library) (k : Key) → o.fixed.packet bytes l k →
+      (source : Key) × (material bytes ≡ some (l, source)) × (reader.identity source ≡ k)
+  pub unique : (x y : Key) (l n : Library) (i j : Key) →
+      o.fixed.packet x l i → o.fixed.packet y n j → i ≡ j →
+      (a b : Key) → material x ≡ some (l, a) → material y ≡ some (n, b) → a ≡ b
+
+pub record Install (o : Origin) (a b : Definitions) (host : Linker o)
+    (before after bytes : Key) (l : Library) (k : Key) (c : Codec (language o b)) : Type 1 where
+  pub api : Program (language o b) c
+  pub pinned : api.reader ≡ host.reader
+  pub prior : Image o a host.reader before l
+  pub restored : Image o b host.reader after (k ∷ l)
+  pub initial : (e : Key) (j : Proposition) → Uses a l j.meaning →
+      a.meaning e j ≡ host.elaborate before e j
+  pub final : (e : Key) (j : Proposition) → Uses b (k ∷ l) j.meaning →
+      b.meaning e j ≡ host.elaborate after e j
+  pub step : Admit (language o b) l (c.offer bytes) (k ∷ l) true
+  pub submitted : host.material bytes ≡ some (l, (restored.opened.all k (inl refl)).content)
+  pub retained : (i : Key) (h : Has i l) →
+      (prior.opened.all i h).content ≡ (restored.opened.all i (inr h)).content
+  pub stable : Stable a b l
+
+mod _ (o : Origin) (a b : Definitions) (host : Linker o)
+    (before after bytes : Key) (l : Library) (k : Key) (c : Codec (language o b))
+    (h : Install o a b host before after bytes l k c) where
+  abbrev received : (j : Key) × (language o b).packet bytes l j ×
+      Admission (language o b) l j × (k ∷ l ≡ j ∷ l)
+  received = issued (language o b) c l h.restored.opened.valid.0 bytes (k ∷ l) h.step
+
+  abbrev first : Library → Key
+  first [] = []
+  first (i ∷ _) = i
+
+  pub approved : Admission (language o b) l k
+  approved = subst (Admission (language o b) l) (sym (ap first received.3)) received.2
+
+  pub original : (language o b).packet bytes l k
+  original = subst ((language o b).packet bytes l) (sym (ap first received.3)) received.1
+
+  pub replay : (other : Definitions) (prev : Definitions) (id offer : Key)
+      (r : Codec (language o other)) → Install o prev other host id after offer l k r →
+      (e : Key) (j : Proposition) → Uses b (k ∷ l) j.meaning →
+      Uses other (k ∷ l) j.meaning → b.meaning e j ≡ other.meaning e j
+  replay other prev id offer r again e j left right =
+      h.final e j left ∙ sym (again.final e j right)
+
+  pub different : before ≡ after → ⊥
+  different eq =
+      let same = some_inj.0 (sym h.prior.opened.restore ∙ ap host.reader.load eq ∙ h.restored.opened.restore) in
+      approved.fresh (subst (Has k) (sym same) (inl refl))
+
+  pub included : host.reader.fetch after k ≡ some (h.restored.opened.all k (inl refl)).content ×
+      host.material bytes ≡ some (l, (h.restored.opened.all k (inl refl)).content)
+  included = ((h.restored.opened.all k (inl refl)).present, h.submitted)
+
+  pub gain : let g = approved.gain in
+      Supports (language o b) (k ∷ l) g.context g.goal ×
+      (Supports (language o a) l g.context g.goal → ⊥)
+  gain =
+      let g = approved.gain in
+      (gained (language o b) l k g, λ prev. g.before ((unchanged o a b l h.stable.initial _ _).0 prev))
+
+  pub old_selection : (s : Selection) (e : Key) → Permission (language o a) l s e →
+      Permission (language o b) (k ∷ l) (rebase (k ∷ l) s) e
+  old_selection s e prior =
+      unchanged_pin (language o b) l (k ∷ l) s e (retained o a b l h.stable.initial s e prior)
+          (λ _ there. inr there)

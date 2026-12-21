@@ -18,6 +18,7 @@ from Rattle.cell.crate.needs use
     session-handle_bind_exec-returns-clause-ok_step-goal
 from Rattle.cell.specs.Access use Shown
 from Rattle.cell.specs.FramingBody use encode_frame
+from Rattle.cell.specs.Invocation use Invoked
 from Rattle.cell.specs.Model use Key
 from Rattle.cell.specs.PickingBody use
     SelectedCandidate, SelectionRejected, select_from_descriptor_spec
@@ -417,6 +418,13 @@ session-handle_bind_exec-returns-clause-ok_step known _ =
         known.run_selection.ensures.value
         ∙ (λ i. run_selection_spec current (known.as_slice.ensures.value i)
             (known.as_slice-2.ensures.value i) (known.as_slice-3.ensures.value i)) in
+    let run_inv : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input known.run_selection.result =
+        subst (λ s. Invoked greedy_law greedy_codec current s env_bytes exec_input known.run_selection.result)
+            known.as_slice.ensures.value
+            (subst (λ e. Invoked greedy_law greedy_codec current known.as_slice.result.now e exec_input known.run_selection.result)
+                known.as_slice-2.ensures.value
+                (subst (λ inp. Invoked greedy_law greedy_codec current known.as_slice.result.now known.as_slice-2.result.now inp known.run_selection.result)
+                    known.as_slice-3.ensures.value known.run_selection.ensures.invoked)) in
     let st_eq : st_old ≡ st_new =
         ap (λ sn. state_of_fields sn.store sn.last_archive sn.last_page sn.last_request sn.last_selection)
             (sym known.end-sess) in
@@ -430,8 +438,11 @@ session-handle_bind_exec-returns-clause-ok_step known _ =
               ∙ ap (λ c. known.args.out.old ++ encode_frame 6 1 c) way.as_slice-in-Some.ensures.value in
           let spec_some : run_selection_spec current sel_bytes env_bytes exec_input ≡ some code =
               sym run_eq ∙ way.in-Some-run_selection.is in
+          let inv_some : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input (some code) =
+              subst (Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input)
+                  way.in-Some-run_selection.is run_inv in
           let step0 = step_bind_exec_some st_old rem sel_bytes r1 env_bytes r2 exec_input rem' code current
-              ok_sel dec_env ok_inp hstore spec_some in
+              ok_sel dec_env ok_inp hstore spec_some inv_some in
           let step = subst (λ st. StepOk st_old (OP_BIND_EXEC ∷ rem) st rem' frame) st_eq step0 in
           (frame, out_eq, step, valid_new)
       | inr way ↦
@@ -440,8 +451,11 @@ session-handle_bind_exec-returns-clause-ok_step known _ =
               way.emit_frame-in-None.ensures.value in
           let spec_none : run_selection_spec current sel_bytes env_bytes exec_input ≡ none =
               sym run_eq ∙ way.in-None-run_selection.is in
+          let inv_none : Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input none =
+              subst (Invoked greedy_law greedy_codec current sel_bytes env_bytes exec_input)
+                  way.in-None-run_selection.is run_inv in
           let step0 = step_bind_exec_none st_old rem sel_bytes r1 env_bytes r2 exec_input rem' current
-              ok_sel dec_env ok_inp hstore spec_none in
+              ok_sel dec_env ok_inp hstore spec_none inv_none in
           let step = subst (λ st. StepOk st_old (OP_BIND_EXEC ∷ rem) st rem' frame) st_eq step0 in
           (frame, out_eq, step, valid_new)
     ]

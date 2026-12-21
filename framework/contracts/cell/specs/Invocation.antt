@@ -1,0 +1,116 @@
+from Rattle.cell.specs.Access use Contains, Posted
+from Rattle.cell.specs.Search use Page, Query
+from Rattle.cell.specs.Joint use Descriptor, root_hit, present
+from Rattle.cell.specs.Search.Question use selected
+from Rattle.cell.specs.Model use Bool
+
+from Rattle.cell.specs.Model use
+    Law, Key, Library, Seal, Run, Correct, Sees, ◌≡◌, refl, sym, subst
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Interface use Codec, Bind
+from Rattle.cell.specs.Access use Program, resolve, resolves, linked
+from Rattle.cell.specs.Binding use Selection, Permission, execution, Option, some, none
+from Rattle.cell.specs.Greedy use actual
+from std.Option use some-ne-none, some_inj
+from std.Path use ap, ◌∙◌
+
+abbrev pub Called : Law → Key → Option Seal → Key → Option Key → Type 0
+Called p e none input output = output ≡ none
+Called p e (some a) input none = ⊥
+Called p e (some a) input (some output) =
+    (r : Run) × p.caller.executes e a r ×
+    p.caller.observe a.choice.site e input (λ t. t ≡ r) output ×
+    Sees p.caller e a.choice input output
+
+abbrev pub Invoked : (p : Law) → Codec p → Library → Key → Key → Key → Option Key → Type 0
+Invoked p c l selection e input output =
+    (pin : Option Seal) × Bind p l (c.select selection) e pin × Called p e pin input output
+
+mod _ (p : Law) (c : Codec p) (v : Program p c) (l : Library)
+    (k e input : Key) (valid : Valid p l) where
+  pub authorized : (output : Key) → Invoked p c l k e input (some output) →
+      (s : Selection) × (c.select k ≡ some s) × Permission p l s e ×
+      (resolve v.unpack s.artifact ≡ some (resolves p c v l (v.point k e))) ×
+      (r : Run) × p.caller.executes e s.artifact r × Correct p.caller e s.root r ×
+      p.caller.observe s.root.site e input (λ t. t ≡ r) output × Sees p.caller e s.root input output
+  authorized output (none, _, h) = absurd (some-ne-none _ h)
+  authorized output (some a, bind, called) =
+      let choice = actual p c l e k a bind in
+      let h = subst (λ x. Called p e (some x) input (some output)) choice.3 called in
+      (choice.0, choice.1, choice.2, linked p c v l k e choice.0 valid choice.1 choice.2, h.0, h.1,
+       execution p l choice.0 e choice.0.artifact valid (choice.2, refl) h.0 h.1,
+       subst (λ u. p.caller.observe u.site e input (λ t. t ≡ h.0) output) choice.2.exact h.2,
+       subst (λ u. Sees p.caller e u input output) choice.2.exact h.3)
+
+  pub required : (s : Selection) → c.select k ≡ some s → Permission p l s e →
+      Invoked p c l k e input none → ⊥
+  required s dec h (none, b, _) = subst (λ x. Bind p l x e none) dec b h
+  required s dec h (some _, _, fail) = fail
+
+abbrev pub Active : Key → Option (Descriptor Key) → Type 0
+Active x none = ⊥
+Active x (some d) = d.selectable x
+
+abbrev pub Visible : (p : Law) (c : Codec p) → Program p c → Key → Key → Key → Key → Type 0
+Visible p c v raw body k e =
+    let at = v.point k e in
+    (at.request ≡ raw) × Contains at.tag (v.wire.tags body) ×
+    Active at.parameters (v.describe body at.tag)
+
+pub record Observation : Type 0 where
+  pub target : Seal
+  pub run : Run
+  pub input : Key
+  pub output : Key
+
+abbrev pub Performed : Law → Key → Observation → Type 0
+Performed p e x = p.caller.executes e x.target x.run ×
+    p.caller.observe x.target.choice.site e x.input (λ r. r ≡ x.run) x.output ×
+    Sees p.caller e x.target.choice x.input x.output
+
+abbrev pub Delivered : (p : Law) → Codec p → Library → Key → Key → Key →
+    Option Key → Option Observation → Type 0
+Delivered p c l k e input none none = Bind p l (c.select k) e none
+Delivered p c l k e input none (some _) = ⊥
+Delivered p c l k e input (some _) none = ⊥
+Delivered p c l k e input (some output) (some x) =
+    (x.input ≡ input) × (x.output ≡ output) × Bind p l (c.select k) e (some x.target) × Performed p e x
+
+mod _ (p : Law) (c : Codec p) (v : Program p c) (l : Library)
+    (k e input output : Key) (valid : Valid p l) where
+  pub executed : (x : Observation) → Delivered p c l k e input (some output) (some x) →
+      (s : Selection) × (c.select k ≡ some s) × Permission p l s e ×
+      (x.target ≡ s.artifact) × Correct p.caller e s.root x.run ×
+      (resolve v.unpack x.target ≡ some (resolves p c v l (v.point k e)))
+  executed x h =
+      let a = actual p c l e k x.target h.2 in
+      (a.0, a.1, a.2, a.3, execution p l a.0 e x.target valid (a.2, a.3) x.run h.3.0,
+       ap (resolve v.unpack) a.3 ∙ linked p c v l k e a.0 valid a.1 a.2)
+
+  pub unique : (x y : Observation) →
+      Delivered p c l k e input (some output) (some x) →
+      Delivered p c l k e input (some output) (some y) → x.target ≡ y.target
+  unique x y first second =
+      let a = actual p c l e k x.target first.2 in
+      let b = actual p c l e k y.target second.2 in
+      a.3 ∙ ap (λ s. s.artifact) (some_inj.0 (sym a.1 ∙ b.1)) ∙ sym b.3
+
+  pub from_page : (raw body : Key) (q : Query) (page : Page) (full : Bool) →
+      c.query raw ≡ some q → Posted p c v l raw q page body full → Visible p c v raw body k e →
+      (x : Observation) → Delivered p c l k e input (some output) (some x) →
+      let at = v.point k e in
+      let plan = v.space.original l raw at.tag in
+      (q.context ≡ e) × (resolve v.unpack x.target ≡
+          some (plan.uses at.parameters, plan.needs at.parameters, plan.root at.parameters)) ×
+      page (plan.root at.parameters) selected
+  from_page raw body q page full decoded posted seen x h =
+      let at = v.point k e in
+      let a = executed x h in
+      let point = v.bound l k e a.0 valid a.1 a.2 in
+      let desc = present p c v.space (λ _. page) v.describe l raw q body full posted.exact at.tag
+            ((posted.directory at.tag).0 seen.1) in
+      let same = some_inj.0 (sym decoded ∙ sym (ap c.query seen.0) ∙ point.4) in
+      (ap (λ query. query.context) same ∙ point.5,
+       a.5 ∙ ap (λ req. some (resolves p c v l (record at { request = req }))) seen.0,
+       root_hit p c v.space (λ _. page) v.describe l raw q body full
+           decoded posted.exact at.tag desc.0 desc.1 at.parameters (subst (Active at.parameters) desc.1 seen.2))
