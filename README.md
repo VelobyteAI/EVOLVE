@@ -1,85 +1,95 @@
 # EVOLVE
 
-EVOLVE is an experimental LLM serving engine with a searchable library of checked implementations.
+EVOLVE is a library for improving Rattle programs without changing their caller's
+contract. A contributor can implement the same operation a different way,
+supply the proof and identify a workload where it improves on the current
+implementation. The registry itself is one of the programs you can improve.
 
-**Do not use EVOLVE in production yet.** Read [the serving contract](SPEC.md) and [Rattle’s threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) before evaluating a deployment.
+A caller specifies what inputs mean, the allowed observations and the
+resources a computation may use. Rattle checks the implementation and its
+AnTT proof against that law. The registry exposes matching implementations.
+You decide which one to use.
 
-Run stateful programs on local or remote workers. Serve a model through an OpenAI-compatible endpoint, compare configurations against the same traffic, and switch plans without interrupting active requests. A request keeps the plan it started with.
+## Get started
 
-[Launch a deployment](docs/deployment.md) · [Search the library](docs/api.md) · [Measure a run](docs/profiling.md) · [Contribute](CONTRIBUTING.md)
+Use a trusted checkout on Linux x86-64. The build needs Bash, Git, GNU core
+utilities, tar, zstd, jq, Node.js and Python 3.11 or newer. For workflow syntax
+checks, install Ruby with YAML support or PyYAML. Build and run outside the
+source tree. Local use needs no login and sends no measurements.
 
-## Serve a model
-
-Use the Linux x86-64 server wheel built from the reviewed revision. Install the model and HTTP dependencies in your serving environment.
-
-```sh
-python3 -m pip install ./dist/evolve-0.1.0-cp311-abi3-linux_x86_64.whl 'torch>=2.6' 'transformers==5.22.2' 'uvicorn>=0.30,<1'
-evolve serve --config evolve.toml --check-config
-evolve serve --config evolve.toml
-```
-
-[The deployment file](evolve.toml) expects an installed Qwen3-1.7B checkpoint and its tokenizer under `models/Qwen3-1.7B` on a CUDA host. Set `EVOLVE_API_KEY` through your secret manager and terminate TLS at the ingress. Set the model path and capacity to fit your hardware. [Build the wheel](docs/verification.md#build-a-server-wheel) from source if needed.
-
-Use the OpenAI client with your gateway address in `EVOLVE_BASE_URL`, including `/v1`.
-
-```python
-import os
-from openai import OpenAI
-
-client = OpenAI(base_url=os.environ["EVOLVE_BASE_URL"], api_key=os.environ["EVOLVE_API_KEY"])
-stream = client.chat.completions.create(
-    model="Qwen3-1.7B",
-    messages=[{"role": "user", "content": "Explain continuous batching in three sentences."}],
-    temperature=0,
-    max_completion_tokens=512,
-    stream=True,
-)
-for chunk in stream:
-    if chunk.choices:
-        print(chunk.choices[0].delta.content or "", end="", flush=True)
-```
-
-The [HTTP guide](docs/text.md) covers greedy text and chat completions, token streams, capacity errors and supported fields. For local use with no account, key, weights or hosted service, run `evolve serve --config examples/offline.toml` with the server wheel and Uvicorn. The offline example uses a deterministic byte callable to exercise the protocol. For local library exploration, install the CLI with `python3 -m pip install .` on a host with a C11 compiler and Python development headers.
-
-## Select a deployment
+If you have the pinned SDK and Rattle source archive, set `EVOLVE_SDK_DIR`
+to the directory containing `release.json` and `EVOLVE_RATTLE_SOURCE` to
+the archive. To fetch both from the private release and upstream, use GitHub
+CLI with read access to the release, plus curl.
 
 ```sh
-evolve providers
-evolve profilers
-evolve list
-evolve inspect prefill.fixed
-evolve refine prefill.fixed --lock 0.tokens
-evolve benchmark --config evolve.toml --save-plan selected.json
-evolve serve --config evolve.toml --plan selected.json
+export EVOLVE_SDK_DIR="$HOME/.local/share/evolve/toolchain"
+mkdir -p "$(dirname "$EVOLVE_SDK_DIR")"
+EVOLVE_TOOLCHAIN_REPO=VelobyteAI/EVOLVE bash framework/ci/sdk.sh "$EVOLVE_SDK_DIR"
 ```
 
-`serve` selects the first configured binding unless you supply a measured plan. `benchmark` only compares points you allow in the file. It records the model, worker, controller and library identities needed to reject a mismatched selection. Keep the result private. A running server does not start a search agent.
+The download helper verifies the compressed archive, the release manifest,
+the compiler and every pinned dependency. It also accepts local
+`EVOLVE_SDK_ARCHIVE` and `EVOLVE_RATTLE_SOURCE` paths for offline installation.
 
-[Configure recursive worker groups, release memory to training, or switch plans under load](docs/deployment.md). [Use your own search or Egglog](docs/api.md#discover-and-search) over the same guarded alternatives. [Inspect vLLM measurements and control sharing](docs/community.md).
-
-## One project, two contribution paths
-
-| Location | How changes land |
-| --- | --- |
-| [`framework/`](framework) | Changes to the runtime, providers, semantics, verifiers and tests require [owner review](docs/architecture.md). CI and repository policy are also protected. |
-| [`library/`](library) | Submit immutable declarations with a checkable gain. Eligible additions can be verified and squash-merged automatically by the [admission workflow](docs/merging.md). |
-
-[Contribute a rewrite](CONTRIBUTING.md), [check a proof](docs/verification.md) or [bind a new callable](docs/api.md#supply-a-callable). Historical IDs remain valid when a general implementation absorbs a specialization. A library update expands the search space. It leaves the selected deployment alone.
-
-### What the checks cover
-
-```text
-Library PR   → protected parser → isolated proofs and reference calls
-                                            ↓
-                                   reviewed publisher → searchable library
-                                                              ↓
-Operator configuration + supplied callable → selected plan → serving workers
+```sh
+export STORE="$HOME/.local/share/evolve/checked"
+./evolve check "$STORE"
 ```
 
-The [specification](SPEC.md) explains which outputs, state transitions and effects the proofs cover. OpenAI clients can use the documented greedy completion, chat and streaming subset. Verify the [supported fields](docs/text.md) before switching traffic from vLLM or SGLang.
+Choose a fresh directory for each checked build. This produces the registry,
+the archive lookup example, the performance rule and the authority checker.
+Each program has its own source, proof and executable identities. The
+[connector guide](framework/connector/README.md) shows how to supply a
+different caller.
 
-## License and data
+## Try a contribution
 
-EVOLVE is free to use commercially under the [Apache License 2.0](LICENSE.md). Opening a pull request requires no extra sign-off.
+From a clean checkout of the trusted base, use a locally available branch
+or commit for the proposed implementation.
 
-Sharing is disabled by default. You can explicitly enable contribution submission, private aggregate measurements, or both. Shared optimizations can become public. Measurements and aggregate performance knowledge remain private. See the [sharing notice](framework/evolve/SHARING.md).
+```sh
+./evolve preflight HEAD "$PROPOSAL"
+./evolve admit "$STORE" HEAD "$PROPOSAL" > "$STORE/admission.json"
+```
+
+Query lists the alternatives for that law. An installed member appears
+as conditional until you authorize it. As the local operator, inspect
+the qualification and the proposed use. For the two built-in byte callers,
+grant one invocation on an exact store snapshot as follows. The grant
+identifies your selection. Keep access to the local store private.
+
+```sh
+LAW=$(jq -r .law "$STORE/admission.json")
+MEMBER=$(jq -r .member "$STORE/admission.json")
+./evolve query "$STORE" "$LAW"
+GRANT=$(jq -r '[.snapshot,.generation,.member] | join(":")' "$STORE/admission.json")
+./evolve query --grant "$GRANT" "$STORE" "$LAW"
+./evolve bind --grant "$GRANT" "$STORE" "$LAW" "$MEMBER"
+./evolve run --grant "$GRANT" "$STORE" "$LAW" "$MEMBER" < input.bin > output.bin
+```
+
+Each invocation checks current evidence and the exact executable bytes.
+Requery after a store change and review the new generation before
+issuing another grant. The local launcher accepts up to 16 MiB of input
+and 4 MiB of output per invocation.
+
+See [Contributing](CONTRIBUTING.md) for the package layout and the
+[registry contract](framework/registry/README.md) for the proof obligations.
+A merge or local admission never changes an active deployment.
+
+## Enable CI
+
+[Set up Graphide](https://graphide.com/signin/?intent=start&next=/dashboard/)
+and provide a runner with the label `graphide`. Run `./evolve ci enable`
+for the setup instructions. Add `--open` to open the signup page explicitly.
+The command leaves GitHub settings unchanged.
+
+The read-only workflow reports `report` and `framework`. A shared deadline
+rejects late verification results. Human review protects the framework,
+caller contracts and policy. Publication requires independent authorization
+in addition to a successful verification run. See [Review](REVIEW.md).
+
+## License
+
+[Apache License 2.0](LICENSE.md) · [Notices](NOTICE.md)

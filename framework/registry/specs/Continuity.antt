@@ -9,9 +9,9 @@ from Rattle.registry.specs.Wire use
     length-append, encode_entry-length, encode_entry-prefix-inj
 from Rattle.registry.specs.Realization use
     World, Reviewed, Qualified, History, commit, Supported, gained, qualified-admission, immediate,
-    Current, Exact, Ready, Listed, Request as Input, Report, Usable, shown, exact-pin, invoked,
+    Current, exact-selection, Exact, Ready, Listed, Request as Input, Report, Usable, shown, exact-pin, invoked,
     refused, select, arbitrates, Call, Plan, Universal, Choose, Legal
-from Rattle.registry.specs use status_for, ◌↔◌
+from Rattle.registry.specs use status_for, ◌↔◌, eq_key, eq_key-refl, eq_key-iff, cond
 
 abbrev pub Encodable : Store → Type 0
 Encodable [] = Unit
@@ -123,6 +123,27 @@ issued-pin choose correct w s now law e (some image) past facts result =
     ap some result.3 ∙ sym ((correct w s now law e past facts).0
         (result.0, result.1, (facts e result.0).0 result.2))
 
+abbrev dispatch : (w : World) (now : Current) (e : Entry) → Input w now e.law →
+    Key → Key → Option Report
+dispatch w now e req schedule packet =
+    cond (eq_key packet (1 ∷ e.artifact))
+        (elim (now.loaded e.artifact) [
+          | none ↦ none
+          | some image ↦ cond (eq_key image e.artifact)
+                (w.execute image now.context req.input schedule) none
+        ]) none
+
+pub substituted : (w : World) (now : Current) (e : Entry) (req : Input w now e.law)
+    (schedule packet : Key) → (packet ≡ 1 ∷ e.artifact → ⊥) →
+    dispatch w now e req schedule packet ≡ none
+substituted w now e req schedule packet wrong =
+    let flag = eq_key packet (1 ∷ e.artifact) in
+    let no : flag ≡ false = elim flag as (λ x. (x ≡ true → ⊥) → x ≡ false) [
+      | false ↦ λ _. refl
+      | true ↦ λ h. absurd (h refl)
+    ] (λ h. wrong ((eq_key-iff packet (1 ∷ e.artifact)).0 h)) in
+    rw no refl
+
 mod _ (w : World) (e : Entry) (a : Option Entry) (before after : List Record) (c : ℕ)
     (past : History w (records_store before)) (review : Reviewed w (records_store before) e a)
     (valid : ValidRequest (req_admit e a before)) (restored : ValidRecords after)
@@ -162,15 +183,62 @@ mod _ (w : World) (e : Entry) (a : Option Entry) (before after : List Record) (c
         (λ hit. sym identity ∙ pin.0 hit, λ selected. pin.1 (identity ∙ selected))))
 
   pub run : (choose : Choose) (correct : Universal choose)
-      (req : Input w now e.law) (schedule : Key) →
-      let actual = Call choose correct w (records_store after) now e.law e history facts req schedule in
+      (query_out bind_out : Key) (q b : ℕ) (req : Input w now e.law) (schedule : Key) →
+      ValidRequest (req_query e.law after) → ValidRequest (req_bind e.law e after) →
+      Processed (encode_request (req_query e.law after)) query_out q →
+      Processed (encode_request (req_bind e.law e after)) bind_out b →
+      let actual = dispatch w now e req schedule bind_out in
+      (actual ≡ Call choose correct w (records_store after) now e.law e history facts req schedule) ×
       (Ready w (records_store after) now e →
         (r : Report) × (actual ≡ some r) × (w.execute e.artifact now.context req.input schedule ≡ some r) ×
         (r.image ≡ e.artifact) × w.caller.law e.law now.context req.input r.observation ×
         Usable w e now.context req.input r.observation) ×
       ((Ready w (records_store after) now e → ⊥) → actual ≡ none)
-  run choose correct req schedule =
-      (λ ready. invoked choose correct w (records_store after) now e.law e history facts req schedule
-          (present, refl, ready),
-       λ denied. (refused choose correct w (records_store after) now e.law e history facts req schedule
+  run choose correct qo bo q b req schedule vq vb rq rb =
+      let agreed = route choose correct qo bo q b vq vb rq rb in
+      let plan = Plan choose (records_store after) now e.law e in
+      let invoked-if = invoked choose correct w (records_store after) now e.law e history facts req schedule in
+      let good : (k : Key) → plan ≡ some k →
+            (k ≡ e.artifact) × (now.loaded e.artifact ≡ some e.artifact) =
+            λ k selected.
+              let exact = (exact-selection choose correct w (records_store after) now e.law e k
+                  history facts).0 selected in
+              (exact.1, exact.0.2.2) in
+      let match : dispatch w now e req schedule bo ≡
+              Call choose correct w (records_store after) now e.law e history facts req schedule =
+          let step : (x : Option Key) → plan ≡ x →
+              dispatch w now e req schedule (encode_bind_result x) ≡ elim x [
+                | none ↦ none
+                | some image ↦ w.execute image now.context req.input schedule
+              ] = λ x. elim x as (λ p. plan ≡ p →
+              dispatch w now e req schedule (encode_bind_result p) ≡ elim p [
+                | none ↦ none
+                | some image ↦ w.execute image now.context req.input schedule
+              ]) [
+                | none ↦ λ _. refl
+                | some image ↦ λ selected.
+                    let identity = good image selected in
+                    rw identity.0 (rw identity.1 (rw (eq_key-refl e.artifact) refl))
+              ] in
+          ap (dispatch w now e req schedule) agreed.2 ∙ step plan refl in
+      (match,
+       λ ready. let ran = invoked-if (present, refl, ready) in
+           (ran.0, match ∙ ran.1, ran.2, ran.3, ran.4, ran.5),
+       λ denied. match ∙ (refused choose correct w (records_store after) now e.law e history facts req schedule
           (λ legal. denied legal.2)).1)
+
+  pub stale : (b : ℕ) → ValidRequest (req_bind e.law e after) →
+      (Ready w (records_store after) now e → ⊥) →
+      (artifact : Key) →
+      Processed (encode_request (req_bind e.law e after)) (1 ∷ artifact) b → ⊥
+  stale b valid-now denied artifact result =
+      let response = (exact-result e e.law after (1 ∷ artifact) b valid-now result).1 in
+      let impossible : (x : Option Key) → Bind (records_store after) e.law e now.facts x →
+          (1 ∷ artifact) ≡ encode_bind_result x → ⊥ =
+          λ x. elim x as (λ p. Bind (records_store after) e.law e now.facts p →
+              (1 ∷ artifact) ≡ encode_bind_result p → ⊥) [
+            | none ↦ λ _ bad. absurd (cc only bad)
+            | some _ ↦ λ found _. denied ((facts e found.0).0 found.2)
+          ] in
+      impossible response.0
+          (subst (λ fs. Bind (records_store after) e.law e fs response.0) same response.1) response.2

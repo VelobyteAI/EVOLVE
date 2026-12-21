@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+GRAPHIDE_URL="https://graphide.com/signin/?intent=start&next=/dashboard/"
+MAX_BUDGET_SECS=600
+
+render_help() {
+  cat <<EOF
+EVOLVE local operator CLI (offline, account-free, explicit local operator scope).
+No automatic deployment, telemetry, or Git/GitHub changes are performed.
+
+Usage:
+  ./evolve check OUT
+  ./evolve preflight BASE HEAD
+  ./evolve admit STORE BASE HEAD
+  ./evolve query [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW
+  ./evolve bind [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
+  ./evolve run [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
+  ./evolve ci enable [--open]
+  ./evolve help | -h | --help
+
+Commands:
+  check OUT                Verify and build the checked package family into OUT.
+  preflight BASE HEAD      Validate BASE matches checkout HEAD, classify lane, and run protected gate preflight.
+  admit STORE BASE HEAD    Verify an implementation PR via protected gate and admit it into STORE.
+  query [--grant G] ...    List admitted members for LAW in STORE (conditional unless granted).
+  bind [--grant G] ...     Bind an explicitly granted MEMBER for LAW in STORE.
+  run [--grant G] ...      Invoke an explicitly granted MEMBER for LAW with STDIN and emit verified output.
+  ci enable [--open]       Print local operator instructions and Graphide dashboard URL.
+
+Options:
+  --grant SNAPSHOT:GENERATION:MEMBER
+                           Per-call, reversible local operator permission for one exact admitted entry.
+
+Environment:
+  EVOLVE_SDK_DIR           Path to pinned offline Rattle SDK directory.
+  EVOLVE_RATTLE_SOURCE     Path to pinned offline Rattle source tarball (optional if in SDK dir).
+  EVOLVE_DEADLINE          Optional Unix epoch deadline (capped at 600s from now).
+  EVOLVE_CHECK_DIR         Optional verified package family directory used to initialize STORE.
+
+CI note:
+  Enabling automated CI requires protected repository configuration (protected branches,
+  owner review / CODEOWNERS, and protected workflow settings). This local CLI does not
+  modify Git, GitHub, or deployment configuration.
+
+Graphide: $GRAPHIDE_URL
+EOF
+}
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  ./evolve check OUT
+  ./evolve preflight BASE HEAD
+  ./evolve admit STORE BASE HEAD
+  ./evolve query [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW
+  ./evolve bind [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
+  ./evolve run [--grant SNAPSHOT:GENERATION:MEMBER] STORE LAW MEMBER
+  ./evolve ci enable [--open]
+  ./evolve --help
+EOF
+  exit 2
+}
+
+die() {
+  echo "error: $1" >&2
+  exit 1
+}
+
+not_symlink() {
+  local p="$1"
+  while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+  [ ! -L "$p" ]
+}
+
+valid_ref() {
+  local r="$1"
+  [ -n "$r" ] || return 1
+  case "$r" in
+    -*|*..*) return 1 ;;
+  esac
+  [[ ! "$r" =~ [[:space:][:cntrl:]] ]]
+}
+
+valid_oid() {
+  [[ "$1" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]
+}
+
+sanitize_env() {
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GIT_ASKPASS SSH_ASKPASS AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT PYTHONOPTIMIZE
+}
+
+init_deadline() {
+  local now_epoch
+  now_epoch="$(date +%s)"
+  if [ "${EVOLVE_DEADLINE+set}" = set ]; then
+    [[ "$EVOLVE_DEADLINE" =~ ^[0-9]+$ ]] && [ "$EVOLVE_DEADLINE" -gt 0 ] || die "invalid EVOLVE_DEADLINE"
+    effective_deadline="$EVOLVE_DEADLINE"
+    [ "$((effective_deadline - now_epoch))" -le "$MAX_BUDGET_SECS" ] || effective_deadline=$((now_epoch + MAX_BUDGET_SECS))
+  else
+    effective_deadline=$((now_epoch + MAX_BUDGET_SECS))
+  fi
+  remaining_budget >/dev/null
+}
+
+remaining_budget() {
+  local rem=$((effective_deadline - $(date +%s)))
+  [ "$rem" -gt 0 ] || die "deadline exceeded"
+  echo "$rem"
+}
+
+run_bounded() {
+  local rem
+  rem="$(remaining_budget)"
+  timeout --signal=TERM --kill-after=5 "$rem" "$@"
+}
+
+run_bounded_git() {
+  run_bounded env \
+    GIT_TERMINAL_PROMPT=0 \
+    GIT_ASKPASS=/bin/false \
+    GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$repo_root" \
+      -c safe.directory="$repo_root" \
+      -c core.autocrlf=false \
+      -c core.symlinks=false \
+      -c core.quotePath=false \
+      -c core.fsmonitor=false \
+      -c diff.renames=false \
+      -c diff.renameLimit=0 \
+      -c diff.mnemonicPrefix=false \
+      "$@"
+}
+
+resolve_offline_sdk() {
+  local sdk_env="${EVOLVE_SDK_DIR:-}"
+  [ -n "$sdk_env" ] && not_symlink "$sdk_env" && [ -d "$sdk_env" ] || die "EVOLVE_SDK_DIR must point to an offline SDK directory"
+  if [ -e "$sdk_env/sdk" ]; then
+    sdk_dir="$sdk_env/sdk"
+    source_tar="${EVOLVE_RATTLE_SOURCE:-$sdk_env/source.tar.gz}"
+  else
+    sdk_dir="$sdk_env"
+    source_tar="${EVOLVE_RATTLE_SOURCE:-$sdk_env/source.tar.gz}"
+  fi
+  not_symlink "$sdk_dir" && [ -d "$sdk_dir" ] || die "invalid Rattle SDK directory: $sdk_dir"
+  not_symlink "$source_tar" && [ -f "$source_tar" ] || die "EVOLVE_RATTLE_SOURCE or SDK source.tar.gz missing"
+}
+
+cmd_check() {
+  [ "$#" -eq 1 ] || usage
+  sanitize_env
+  resolve_offline_sdk
+  local check_sh="$repo_root/framework/ci/check.sh"
+  not_symlink "$check_sh" && [ -f "$check_sh" ] || die "missing framework/ci/check.sh"
+  exec bash "$check_sh" "$sdk_dir" "$source_tar" "$1"
+}
+
+cmd_preflight() {
+  [ "$#" -eq 2 ] || usage
+  sanitize_env
+  init_deadline
+  valid_ref "$1" || die "invalid BASE ref"
+  valid_ref "$2" || die "invalid HEAD ref"
+  local gate_sh="$repo_root/framework/ci/gate.sh" top checkout_oid base_oid head_oid lane pf_json
+  not_symlink "$repo_root" && [ -d "$repo_root" ] || die "invalid repository root"
+  not_symlink "$gate_sh" && [ -f "$gate_sh" ] || die "missing framework/ci/gate.sh"
+  if [ -n "${EVOLVE_SDK_DIR:-}" ]; then
+    not_symlink "$EVOLVE_SDK_DIR" && [ -d "$EVOLVE_SDK_DIR" ] || die "invalid EVOLVE_SDK_DIR"
+  fi
+  top="$(run_bounded_git rev-parse --show-toplevel)" || die "not a git repository"
+  [ "$top" = "$repo_root" ] || die "repository root mismatch"
+  checkout_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options 'HEAD^{commit}')" || die "unresolved checkout HEAD"
+  base_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options "$1^{commit}")" || die "unresolved BASE commit"
+  head_oid="$(run_bounded_git rev-parse --verify --quiet --end-of-options "$2^{commit}")" || die "unresolved HEAD commit"
+  valid_oid "$checkout_oid" || die "invalid checkout HEAD oid"
+  valid_oid "$base_oid" || die "invalid resolved BASE oid"
+  valid_oid "$head_oid" || die "invalid resolved HEAD oid"
+  [ "$base_oid" = "$checkout_oid" ] || die "BASE must match current trusted checkout HEAD"
+  [ "$base_oid" != "$head_oid" ] || die "BASE and HEAD must differ"
+  lane="$(run_bounded bash "$gate_sh" classify "$base_oid" "$head_oid")"
+  [ "$lane" = "implementation" ] || die "preflight failed: lane is $lane (expected implementation)"
+  pf_json="$(run_bounded bash "$gate_sh" preflight "$base_oid" "$head_oid")"
+  jq -e \
+    --arg lane "$lane" \
+    --arg base "$base_oid" \
+    --arg head "$head_oid" \
+    'select(
+       type == "object"
+       and (.key | type == "string" and length > 0)
+       and (.mode == "crate" or .mode == "delta")
+       and (.workload | type == "string" and length > 0)
+       and (.base_crate | type == "string" and length > 0)
+       and (.generator | type == "string" and length > 0)
+       and (.manifest_target_field == "workload")
+     ) | . + {lane: $lane, base: $base, head: $head}' <<< "$pf_json" || die "invalid preflight metadata"
+}
+
+cmd_ci_enable() {
+  sanitize_env
+  local open_flag=0
+  if [ "$#" -eq 2 ] && [ "$1" = "enable" ] && [ "$2" = "--open" ]; then
+    open_flag=1
+  elif [ "$#" -ne 1 ] || [ "$1" != "enable" ]; then
+    usage
+  fi
+  printf 'Local operator verification ready (offline, account-free, explicit local scope).\n'
+  printf 'No automatic deployment, Git edits, or GitHub changes were made.\n'
+  printf 'Enabling automated CI requires protected repository configuration (protected branches, owner review, and protected workflow settings).\n'
+  printf 'Graphide dashboard / signup: %s\n' "$GRAPHIDE_URL"
+  printf 'Run offline local checks:\n'
+  printf '  export EVOLVE_SDK_DIR=/path/to/rattle-sdk EVOLVE_RATTLE_SOURCE=/path/to/source.tar.gz\n'
+  printf '  ./evolve check OUT\n'
+  printf '  ./evolve preflight BASE HEAD\n'
+  printf '  ./evolve admit STORE BASE HEAD\n'
+  printf '  ./evolve query STORE LAW\n'
+  printf '  ./evolve bind --grant SNAPSHOT:GENERATION:MEMBER STORE LAW MEMBER\n'
+  printf '  ./evolve run --grant SNAPSHOT:GENERATION:MEMBER STORE LAW MEMBER < input.bin\n'
+  if [ "$open_flag" -eq 1 ]; then
+    if command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "$GRAPHIDE_URL" >/dev/null 2>&1 &
+    elif command -v gio >/dev/null 2>&1; then
+      gio open "$GRAPHIDE_URL" >/dev/null 2>&1 &
+    elif command -v sensible-browser >/dev/null 2>&1; then
+      sensible-browser "$GRAPHIDE_URL" >/dev/null 2>&1 &
+    else
+      echo "no browser opener available; open $GRAPHIDE_URL manually" >&2
+    fi
+  fi
+}
+
+[ "$#" -ge 1 ] || usage
+subcmd="$1"
+shift
+case "$subcmd" in
+  -h|--help|help)
+    [ "$#" -eq 0 ] || usage
+    render_help
+    ;;
+  check)
+    cmd_check "$@"
+    ;;
+  preflight)
+    cmd_preflight "$@"
+    ;;
+  admit|query|bind|run)
+    if [ "$subcmd" = "admit" ]; then
+      [ "$#" -eq 3 ] || usage
+    elif [ "$subcmd" = "query" ]; then
+      [ "$#" -ge 2 ] && [ "$#" -le 5 ] || usage
+    else
+      [ "$#" -ge 3 ] && [ "$#" -le 6 ] || usage
+    fi
+    sanitize_env
+    not_symlink "$repo_root/framework" && [ -d "$repo_root/framework" ] || die "missing framework directory"
+    not_symlink "$repo_root/framework/launch" && [ -d "$repo_root/framework/launch" ] || die "missing framework/launch directory"
+    not_symlink "$repo_root/framework/launch/operator.py" && [ -f "$repo_root/framework/launch/operator.py" ] || die "missing framework/launch/operator.py"
+    exec python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from framework.launch.operator import main; raise SystemExit(main(sys.argv[2:]))' "$repo_root" "$subcmd" "$@"
+    ;;
+  ci)
+    cmd_ci_enable "$@"
+    ;;
+  *)
+    usage
+    ;;
+esac

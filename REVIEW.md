@@ -1,7 +1,61 @@
-# EVOLVE review scope
+# Review and authorization
 
-Review changes to the protected side of this repository, including the framework, its tests and proof rules, CI, build inputs, documentation and deployment examples. Report concrete regressions on the relevant protected lines. The repository owner handles approval.
+Review the exact revision that will enter the protected branch. Changes
+to policy, verification code, build recipes or permissions require a human.
+The current GitHub workflow is read-only and assigns a human owner to
+every path while external publication is unconfigured.
 
-Leave automatic contributions to the independent admission workflow. If all changed paths belong to the machine-reviewed declarations role, skip review, findings and suggested edits even when CI fails. Never approve, edit, resolve threads or merge on behalf of that workflow.
+## Verify a revision
 
-Review mixed PRs. Check that a change to any protected path stays in the owner lane, that prior selections continue to resolve, and that callers cannot change an existing contract or gain authority through a package. Flag any change or removal of historical declarations. See [the specification](SPEC.md) and [the review process](docs/architecture.md).
+1. `report` checks the Git base, candidate and PR identity. It classifies
+   the entire change using the protected base. A first installation from a
+   base without EVOLVE's gate requires framework review.
+2. For an implementation proposal, the gate checks additions and file roles
+   before fetching the pinned SDK. It assembles the candidate from the base
+   and the submitted package. It requires full Rattle theorems, a linked
+   executable and the protected objective on equivalent results.
+3. For a framework revision, `framework` checks source roles and builds the
+   protected programs. Inspect changes to the caller's input, observation,
+   effects and progress obligations, as well as the authorization chain.
+
+The workflow uses one 600-second acceptance window for a PR revision.
+A late result cannot authorize publication. Scheduling and cleanup can still
+extend the time shown in GitHub. A repeat attempt has no fresh budget for
+the same revision.
+
+## Distinguish evidence from permission
+
+A local qualification receipt records the subject and the comparison.
+It grants no GitHub write authority. Keep raw timings, customer inputs,
+operator grants, credentials and local caches outside the repository.
+
+Autonomous publication requires all of the following obligations.
+
+- A protected issuer binds one fresh challenge to the audience, repository,
+  PR, current base, head, candidate tree, package, policy, run, attempt and
+  original deadline.
+- The verification provider authenticates the completed proof and build,
+  including the toolchain, dependencies, contract, assumptions, actual linked
+  artifact and any required benchmark on that same subject.
+- An independent inspection provider authenticates completed coverage and
+  an explicit passing decision for the required inputs and rules. A scan
+  covers only its stated scope.
+- The publisher independently reconstructs the expected claims, checks issuer
+  eligibility at signing and at publication, and consumes the authorization
+  once with the exact protected update. Stale inputs or unavailable evidence
+  require refusal. Delivery retries must resolve to the recorded decision.
+
+The [publication contract](framework/contracts/cell/specs/Attestation.antt)
+describes these conditions. The [checked comparison](framework/authority/specs/Wire.antt)
+consumes authenticated inputs. Neither a passing workflow nor a locally
+created key supplies the required provider authority.
+
+## Run a checked program
+
+Trust the installed checker, the protected caller and the operator's store.
+The computational procedure must be total under the pinned Rattle allocation
+model. The linked entry proves allowed I/O traces and the result on return.
+The host owns process creation, the actual descriptor identity, the current
+permission lease and the I/O deadline. The operator must supply a valid
+snapshot and current facts. An untrusted table of entries alone is
+insufficient to authorize execution.

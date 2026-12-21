@@ -1,4 +1,4 @@
-name: verify
+name: 'EVOLVE checks'
 
 on:
   pull_request:
@@ -7,103 +7,337 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  workflow_call:
 
-env:
-  PYTHONPATH: ${{ github.workspace }}/framework
-
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  group: verify-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   report:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: graphide
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
-    runs-on: graphide
-    timeout-minutes: 120
+      deadline: ${{ steps.classify.outputs.deadline }}
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       CANDIDATE: ${{ github.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha || '' }}
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      PR_ID: ${{ github.event.pull_request.id || '' }}
     steps:
+      - name: Check 600s budget before checkout
+        id: precheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const oid = (v, l) => { if (!/^[0-9a-f]{40}$/.test(v || "")) throw new Error(`invalid ${l}`); return v; };
+            const pos = (v, l) => { const n = Number(v); if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`invalid ${l}`); return n; };
+            const ts = (v) => { const m = Date.parse(v); if (!Number.isFinite(m)) throw new Error("invalid created_at"); return Math.floor(m / 1000); };
+            const nowSec = () => Math.floor(Date.now() / 1000);
+            const matchPr = (prs, num, repoId, prId) => !num || !Array.isArray(prs) || prs.length === 0 || prs.some((p) => p && p.number === num && (p.base?.repo?.id === undefined || p.base.repo.id === repoId) && (!prId || p.id === undefined || p.id === prId));
+            const get = async (p, dl) => {
+              const rem = dl ? dl - nowSec() : 15;
+              if (dl && rem < 1) throw new Error("600s budget expired");
+              const ms = Math.min(15000, rem * 1000);
+              const ac = new AbortController();
+              const t = setTimeout(() => ac.abort(), ms);
+              try {
+                const r = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${p}`, {
+                  headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${process.env.GH_TOKEN}`, "X-GitHub-Api-Version": "2022-11-28" },
+                  redirect: "error", signal: ac.signal,
+                });
+                const txt = await r.text();
+                if (!r.ok) throw new Error(`API ${r.status}`);
+                if (dl && nowSec() >= dl) throw new Error("600s budget expired");
+                return JSON.parse(txt);
+              } finally { clearTimeout(t); }
+            };
+            (async () => {
+              const ev = process.env.EVENT_NAME, repoId = pos(process.env.GITHUB_REPOSITORY_ID, "repoId"), runId = pos(process.env.GITHUB_RUN_ID, "runId");
+              const headSha = ev === "pull_request" ? oid(process.env.PR_HEAD, "PR_HEAD") : oid(process.env.CANDIDATE, "CANDIDATE");
+              const prNum = ev === "pull_request" ? pos(process.env.PR_NUMBER, "PR_NUMBER") : null;
+              const prId = ev === "pull_request" && process.env.PR_ID ? pos(process.env.PR_ID, "PR_ID") : null;
+              const cur = await get(`actions/runs/${runId}`, null);
+              if (cur.repository?.id !== repoId || cur.event !== ev || oid(cur.head_sha, "run head") !== headSha || !matchPr(cur.pull_requests, prNum, repoId, prId)) throw new Error("untrusted current run");
+              const times = [ts(cur.created_at)];
+              let dl = times[0] + 600, collected = 0, total = null;
+              for (let page = 1; page <= 10; page += 1) {
+                const q = page === 1 ? `actions/runs?head_sha=${headSha}&per_page=100` : `actions/runs?head_sha=${headSha}&per_page=100&page=${page}`;
+                const hist = await get(q, dl);
+                if (!Array.isArray(hist.workflow_runs)) throw new Error("untrusted run history");
+                if (hist.total_count !== undefined) total = Number(hist.total_count);
+                collected += hist.workflow_runs.length;
+                for (const r of hist.workflow_runs) {
+                  if (r?.repository?.id === repoId && r.head_sha === headSha && (r.event === "pull_request" || r.event === "merge_group") && (r.path === ".github/workflows/verify.yml" || (cur.path && r.path === cur.path) || (cur.workflow_id && r.workflow_id === cur.workflow_id)) && matchPr(r.pull_requests, prNum, repoId, prId)) {
+                    const rt = ts(r.created_at); times.push(rt); dl = Math.min(dl, rt + 600);
+                  }
+                }
+                if (hist.workflow_runs.length < 100 || (total !== null && collected >= total)) break;
+              }
+              if (total !== null && collected < total) throw new Error("incomplete run history");
+              const origin = Math.min(...times), now = nowSec();
+              dl = origin + 600;
+              if (now < origin - 5 || now >= dl) throw new Error("600s budget expired");
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `deadline=${dl}\n`);
+            })().catch((e) => { console.error(e.message || e); process.exit(1); });
+          '
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.BASE }}
           persist-credentials: false
-      - name: Fetch candidate objects without checking out the candidate
+      - name: Classify and verify from protected base
+        id: classify
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          DEADLINE: ${{ steps.precheck.outputs.deadline }}
         run: |
           set -euo pipefail
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$CANDIDATE"
-          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-      - name: Reject invalid packages before installing any toolchains
-        id: classify
-        run: |
-          set -euo pipefail
-          if [[ ! -f framework/tools/architecture/routing.py ]]; then
-            echo "The protected base has no scope classifier. Require full framework review."
-            echo "lane=framework" >> "$GITHUB_OUTPUT"
+          [ ! -L framework/ci/gate.sh ] || { echo "Symlink disallowed: framework/ci/gate.sh" >&2; exit 1; }
+          if [ ! -e framework/ci/gate.sh ]; then
+            if [ -f framework/ci/verify-report.mjs ] && [ ! -L framework/ci/verify-report.mjs ]; then
+              exec node framework/ci/verify-report.mjs
+            fi
+            node -e '
+              const { spawnSync } = require("node:child_process");
+              const fs = require("node:fs");
+              const oid = (v, l) => { if (!/^[0-9a-f]{40}$/.test(v || "")) throw new Error(`invalid ${l}`); return v; };
+              const pos = (v, l) => { const n = Number(v); if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`invalid ${l}`); return n; };
+              const ts = (v) => { const m = Date.parse(v); if (!Number.isFinite(m)) throw new Error("invalid created_at"); return Math.floor(m / 1000); };
+              const nowSec = () => Math.floor(Date.now() / 1000);
+              const redact = (s) => String(s ?? "").replace(/AUTHORIZATION:\s*basic\s+[A-Za-z0-9+/=]+/gi, "AUTHORIZATION: [REDACTED]");
+              const matchPr = (prs, num, repoId, prId) => !num || !Array.isArray(prs) || prs.length === 0 || prs.some((p) => p && p.number === num && (p.base?.repo?.id === undefined || p.base.repo.id === repoId) && (!prId || p.id === undefined || p.id === prId));
+              const runGit = (args, dl, envExtra = {}) => {
+                const rem = dl ? dl - nowSec() : 30;
+                if (dl && rem < 1) throw new Error("600s budget expired");
+                const tSec = rem <= 1 ? 1 : rem - 1;
+                const cmd = dl ? "timeout" : "git";
+                const cArgs = dl ? (rem <= 1 ? ["--signal=KILL", "1", "git", ...args] : ["--signal=TERM", "--kill-after=1", String(tSec), "git", ...args]) : args;
+                const r = spawnSync(cmd, cArgs, { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...envExtra }, timeout: (tSec + 3) * 1000, killSignal: "SIGKILL" });
+                if (r.error) throw new Error(redact(r.error.message));
+                if (r.status === 124 || r.status === 137 || r.signal === "SIGKILL") throw new Error("git command timed out");
+                if (r.status !== 0) { const e = new Error(redact((r.stderr || r.stdout || "").trim() || `git exit ${r.status}`)); e.status = r.status; throw e; }
+                if (dl && nowSec() >= dl) throw new Error("600s budget expired");
+                return r.stdout || "";
+              };
+              const isAnc = (b, h, dl) => { try { runGit(["merge-base", "--is-ancestor", b, h], dl); return true; } catch (e) { if (e.status === 1) return false; throw e; } };
+              const get = async (p, dl) => {
+                const rem = dl ? dl - nowSec() : 15;
+                if (dl && rem < 1) throw new Error("600s budget expired");
+                const ms = Math.min(15000, rem * 1000), ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+                try {
+                  const r = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${p}`, { headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${process.env.GH_TOKEN}`, "X-GitHub-Api-Version": "2022-11-28" }, redirect: "error", signal: ac.signal });
+                  const txt = await r.text(); if (!r.ok) throw new Error(`API ${r.status}`);
+                  if (dl && nowSec() >= dl) throw new Error("600s budget expired");
+                  return JSON.parse(txt);
+                } finally { clearTimeout(t); }
+              };
+              (async () => {
+                const base = oid(process.env.BASE, "BASE"), cand = oid(process.env.CANDIDATE, "CANDIDATE");
+                const preDl = process.env.DEADLINE ? pos(process.env.DEADLINE, "DEADLINE") : null;
+                if (oid(runGit(["rev-parse", "HEAD"], preDl).trim(), "HEAD") !== base) throw new Error("HEAD != BASE");
+                const ev = process.env.EVENT_NAME, repoId = pos(process.env.GITHUB_REPOSITORY_ID, "repoId"), runId = pos(process.env.GITHUB_RUN_ID, "runId");
+                const headSha = ev === "pull_request" ? oid(process.env.PR_HEAD, "PR_HEAD") : cand;
+                const prNum = ev === "pull_request" ? pos(process.env.PR_NUMBER, "PR_NUMBER") : null;
+                const prId = ev === "pull_request" && process.env.PR_ID ? pos(process.env.PR_ID, "PR_ID") : null;
+                const cur = await get(`actions/runs/${runId}`, preDl);
+                if (cur.repository?.id !== repoId || cur.event !== ev || oid(cur.head_sha, "run head") !== headSha || !matchPr(cur.pull_requests, prNum, repoId, prId)) throw new Error("untrusted current run");
+                const times = [ts(cur.created_at)];
+                let dl = Math.min(times[0] + 600, preDl ?? Infinity), collected = 0, total = null;
+                for (let page = 1; page <= 10; page += 1) {
+                  const q = page === 1 ? `actions/runs?head_sha=${headSha}&per_page=100` : `actions/runs?head_sha=${headSha}&per_page=100&page=${page}`;
+                  const hist = await get(q, dl);
+                  if (!Array.isArray(hist.workflow_runs)) throw new Error("untrusted run history");
+                  if (hist.total_count !== undefined) total = Number(hist.total_count);
+                  collected += hist.workflow_runs.length;
+                  for (const r of hist.workflow_runs) {
+                    if (r?.repository?.id === repoId && r.head_sha === headSha && (r.event === "pull_request" || r.event === "merge_group") && (r.path === ".github/workflows/verify.yml" || (cur.path && r.path === cur.path) || (cur.workflow_id && r.workflow_id === cur.workflow_id)) && matchPr(r.pull_requests, prNum, repoId, prId)) {
+                      const rt = ts(r.created_at); times.push(rt); dl = Math.min(dl, rt + 600);
+                    }
+                  }
+                  if (hist.workflow_runs.length < 100 || (total !== null && collected >= total)) break;
+                }
+                if (total !== null && collected < total) throw new Error("incomplete run history");
+                const origin = Math.min(...times); dl = Math.min(origin + 600, preDl ?? Infinity);
+                if (nowSec() < origin - 5 || nowSec() >= dl) throw new Error("600s budget expired");
+                if (ev === "pull_request" && prId !== null) {
+                  const pr = await get(`pulls/${prNum}`, dl);
+                  if (pr.number !== prNum || pr.id !== prId || pr.base?.repo?.id !== repoId || oid(pr.head?.sha, "pr head") !== headSha) throw new Error("PR identity mismatch");
+                }
+                const srv = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
+                if (!/^https:\/\/[^/]+$/.test(srv)) throw new Error("invalid server URL");
+                const auth = Buffer.from(`x-access-token:${process.env.GH_TOKEN}`).toString("base64");
+                const gitAuthEnv = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${srv}/.extraheader`, GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${auth}` };
+                const fetchDepth = (d, refs) => runGit(["fetch", "--no-tags", `--depth=${d}`, "--no-recurse-submodules", "origin", ...refs], dl, gitAuthEnv);
+                const headRef = ev === "pull_request" ? `refs/pull/${prNum}/head:refs/verified/head` : cand;
+                const targetRefName = ev === "pull_request" ? "refs/verified/head" : "FETCH_HEAD";
+                const refs = ev === "pull_request" ? [`refs/pull/${prNum}/merge:refs/verified/merge`, headRef] : [cand];
+                fetchDepth(2, refs);
+                if (ev === "pull_request") {
+                  if (runGit(["rev-parse", "refs/verified/merge"], dl).trim() !== cand) throw new Error("merge mismatch");
+                  if (runGit(["rev-parse", "refs/verified/head"], dl).trim() !== headSha) throw new Error("head mismatch");
+                  const ps = runGit(["cat-file", "commit", "refs/verified/merge"], dl).split("\n\n", 1)[0].split("\n").filter((l) => l.startsWith("parent ")).map((l) => l.slice(7).trim());
+                  if (ps.length !== 2 || ps[0] !== base || ps[1] !== headSha) throw new Error("parents mismatch");
+                  if (runGit(["rev-parse", "refs/verified/merge^{tree}"], dl).trim() !== runGit(["rev-parse", `${headSha}^{tree}`], dl).trim()) throw new Error("tree mismatch");
+                } else if (runGit(["rev-parse", "FETCH_HEAD"], dl).trim() !== cand) throw new Error("merge_group mismatch");
+                if (!isAnc(base, headSha, dl)) {
+                  if (runGit(["rev-parse", "--is-shallow-repository"], dl).trim() !== "true") throw new Error("BASE not ancestor of HEAD");
+                  let prev = Number(runGit(["rev-list", "--count", headSha], dl).trim()), ok = false;
+                  for (const d of [8, 32, 128, 512, 2048]) {
+                    fetchDepth(d, [headRef]);
+                    if (runGit(["rev-parse", targetRefName], dl).trim() !== headSha) throw new Error("ref mutated");
+                    if (isAnc(base, headSha, dl)) { ok = true; break; }
+                    if (runGit(["rev-parse", "--is-shallow-repository"], dl).trim() !== "true") break;
+                    const cnt = Number(runGit(["rev-list", "--count", headSha], dl).trim());
+                    if (cnt <= prev) break;
+                    prev = cnt;
+                  }
+                  if (!ok) throw new Error("BASE not ancestor of HEAD");
+                }
+                if (nowSec() >= dl) throw new Error("600s budget expired");
+                fs.appendFileSync(process.env.GITHUB_OUTPUT, `lane=framework\ndeadline=${dl}\n`);
+              })().catch((e) => { console.error(redact(e.message || e)); process.exit(1); });
+            '
             exit 0
           fi
-          lane=$(python3 -m tools.architecture.routing "$BASE" "$CANDIDATE")
-          case "$lane" in
-            library)
-              python3 -m evolve.gate --preflight --base "$BASE" --candidate "$CANDIDATE"
-              ;;
-            framework)
-              python3 -m tools.lint --tree "$CANDIDATE" --base "$BASE"
-              ;;
-            *) exit 1 ;;
-          esac
-          echo "lane=$lane" >> "$GITHUB_OUTPUT"
-      - name: Download the pinned compiler with read-only access
-        if: steps.classify.outputs.lane == 'library' && vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash framework/tools/fetch-compiler.sh
-      - name: Prepare Rattle and AnTT on the protected base
-        if: steps.classify.outputs.lane == 'library'
-        env:
-          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
-          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
-        run: bash framework/tools/ci-native.sh
-      - name: Install the pinned proof checker
-        if: steps.classify.outputs.lane == 'library'
-        run: bash framework/tools/lean.sh
-      - name: Verify the exact candidate and exercise the new bindings
-        if: steps.classify.outputs.lane == 'library'
-        run: python3 -m tools.isolation "$BASE" "$CANDIDATE"
+          [ -f framework/ci/verify-report.mjs ] && [ ! -L framework/ci/verify-report.mjs ] || { echo "Missing framework/ci/verify-report.mjs" >&2; exit 1; }
+          exec node framework/ci/verify-report.mjs
+
   framework:
     needs: report
-    if: >-
-      always() && !cancelled() &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-       (needs.report.result == 'success' && needs.report.outputs.lane == 'framework'))
+    if: ${{ always() && !cancelled() }}
     runs-on: graphide
-    timeout-minutes: 120
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+      CANDIDATE: ${{ github.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha || '' }}
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      PR_ID: ${{ github.event.pull_request.id || '' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Enforce source and package policy before building
-        run: python3 -m tools.lint --tree "$GITHUB_SHA"
-      - name: Download the pinned compiler with read-only access
-        if: vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
+      - name: Check report gate and 600s budget
+        id: budget
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash framework/tools/fetch-compiler.sh
-      - name: Build and validate the native proof tools
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPORT_RESULT: ${{ needs.report.result }}
+          REPORT_LANE: ${{ needs.report.outputs.lane }}
+          REPORT_DEADLINE: ${{ needs.report.outputs.deadline }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const oid = (v, l) => { if (!/^[0-9a-f]{40}$/.test(v || "")) throw new Error(`invalid ${l}`); return v; };
+            const pos = (v, l) => { const n = Number(v); if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`invalid ${l}`); return n; };
+            const ts = (v) => { const m = Date.parse(v); if (!Number.isFinite(m)) throw new Error("invalid created_at"); return Math.floor(m / 1000); };
+            const nowSec = () => Math.floor(Date.now() / 1000);
+            const matchPr = (prs, num, repoId, prId) => !num || !Array.isArray(prs) || prs.length === 0 || prs.some((p) => p && p.number === num && (p.base?.repo?.id === undefined || p.base.repo.id === repoId) && (!prId || p.id === undefined || p.id === prId));
+            const get = async (p, dl) => {
+              const rem = dl ? dl - nowSec() : 15;
+              if (dl && rem < 1) throw new Error("600s budget expired");
+              const ms = Math.min(15000, rem * 1000), ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+              try {
+                const r = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${p}`, {
+                  headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${process.env.GH_TOKEN}`, "X-GitHub-Api-Version": "2022-11-28" },
+                  redirect: "error", signal: ac.signal,
+                });
+                const txt = await r.text(); if (!r.ok) throw new Error(`API ${r.status}`);
+                if (dl && nowSec() >= dl) throw new Error("600s budget expired");
+                return JSON.parse(txt);
+              } finally { clearTimeout(t); }
+            };
+            (async () => {
+              const ev = process.env.EVENT_NAME, isPr = ev === "pull_request" || ev === "merge_group";
+              if (isPr && process.env.REPORT_RESULT !== "success") throw new Error(`report did not succeed (${process.env.REPORT_RESULT})`);
+              const repoId = pos(process.env.GITHUB_REPOSITORY_ID, "repoId"), runId = pos(process.env.GITHUB_RUN_ID, "runId");
+              const headSha = ev === "pull_request" ? oid(process.env.PR_HEAD, "PR_HEAD") : oid(process.env.CANDIDATE, "CANDIDATE");
+              const prNum = ev === "pull_request" ? pos(process.env.PR_NUMBER, "PR_NUMBER") : null;
+              const prId = ev === "pull_request" && process.env.PR_ID ? pos(process.env.PR_ID, "PR_ID") : null;
+              const repDl = isPr ? pos(process.env.REPORT_DEADLINE, "REPORT_DEADLINE") : null;
+              const cur = await get(`actions/runs/${runId}`, repDl);
+              if (cur.repository?.id !== repoId || cur.event !== ev || oid(cur.head_sha, "run head") !== headSha || !matchPr(cur.pull_requests, prNum, repoId, prId)) throw new Error("untrusted current run");
+              const times = [ts(cur.created_at)];
+              let dl = Math.min(times[0] + 600, repDl ?? Infinity);
+              if (isPr) {
+                let collected = 0, total = null;
+                for (let page = 1; page <= 10; page += 1) {
+                  const q = page === 1 ? `actions/runs?head_sha=${headSha}&per_page=100` : `actions/runs?head_sha=${headSha}&per_page=100&page=${page}`;
+                  const hist = await get(q, dl);
+                  if (!Array.isArray(hist.workflow_runs)) throw new Error("untrusted run history");
+                  if (hist.total_count !== undefined) total = Number(hist.total_count);
+                  collected += hist.workflow_runs.length;
+                  for (const r of hist.workflow_runs) {
+                    if (r?.repository?.id === repoId && r.head_sha === headSha && (r.event === "pull_request" || r.event === "merge_group") && (r.path === ".github/workflows/verify.yml" || (cur.path && r.path === cur.path) || (cur.workflow_id && r.workflow_id === cur.workflow_id)) && matchPr(r.pull_requests, prNum, repoId, prId)) {
+                      const rt = ts(r.created_at); times.push(rt); dl = Math.min(dl, rt + 600);
+                    }
+                  }
+                  if (hist.workflow_runs.length < 100 || (total !== null && collected >= total)) break;
+                }
+                if (total !== null && collected < total) throw new Error("incomplete run history");
+              }
+              const origin = Math.min(...times); dl = Math.min(origin + 600, repDl ?? Infinity);
+              if (nowSec() < origin - 5 || nowSec() >= dl) throw new Error("600s budget expired");
+              const proceed = !(isPr && process.env.REPORT_LANE === "implementation");
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `proceed=${proceed}\ndeadline=${dl}\n`);
+            })().catch((e) => { console.error(e.message || e); process.exit(1); });
+          '
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.budget.outputs.proceed == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Re-verify budget and checkout identity
+        id: recheck
+        if: steps.budget.outputs.proceed == 'true'
         env:
-          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
-          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
-        run: bash framework/tools/ci-native.sh
-      - name: Install the pinned proof checker
-        run: bash framework/tools/lean.sh
-      - name: Verify shipped formal statements and reference implementations
-        run: make check-framework
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          DEADLINE: ${{ steps.budget.outputs.deadline }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$CANDIDATE" ] || { echo "HEAD mismatch after checkout" >&2; exit 1; }
+          [ -f framework/ci/verify-budget.mjs ] && [ ! -L framework/ci/verify-budget.mjs ] || { echo "Missing framework/ci/verify-budget.mjs" >&2; exit 1; }
+          node framework/ci/verify-budget.mjs check-deadline 1 >/dev/null
+      - name: Validate CI syntax before SDK
+        if: steps.budget.outputs.proceed == 'true'
+        env:
+          DEADLINE: ${{ steps.recheck.outputs.deadline }}
+        run: |
+          set -euo pipefail
+          node framework/ci/verify-budget.mjs run-bounded "$DEADLINE" "syntax check" -- bash framework/ci/verify-syntax.sh
+      - name: Deliver pinned SDK and check protected candidate
+        if: steps.budget.outputs.proceed == 'true'
+        env:
+          DEADLINE: ${{ steps.recheck.outputs.deadline }}
+          SDK_GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/evolve-framework.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          GH_TOKEN="$SDK_GH_TOKEN" node framework/ci/verify-budget.mjs run-bounded "$DEADLINE" "sdk.sh" -- bash framework/ci/sdk.sh "$work/sdk-bundle"
+          [ ! -L "$work/sdk-bundle/sdk" ] && [ -d "$work/sdk-bundle/sdk" ]
+          [ ! -L "$work/sdk-bundle/source.tar.gz" ] && [ -f "$work/sdk-bundle/source.tar.gz" ]
+          [ ! -L framework/ci/check.sh ] && [ -f framework/ci/check.sh ] || { echo "Missing framework/ci/check.sh" >&2; exit 1; }
+          env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u SDK_GH_TOKEN \
+            EVOLVE_DEADLINE="$DEADLINE" node framework/ci/verify-budget.mjs run-bounded "$DEADLINE" "check.sh" -- \
+            bash framework/ci/check.sh "$work/sdk-bundle/sdk" "$work/sdk-bundle/source.tar.gz" "$work/out"
+          node framework/ci/verify-budget.mjs require-remaining "$DEADLINE" 1 "post-check" >/dev/null

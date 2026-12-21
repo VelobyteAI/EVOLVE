@@ -58,7 +58,8 @@ abbrev pub Checked : World → Entry → Type 0
 Checked w e = w.proof e ×
     ((site : Key) → w.caller.premise e site → w.caller.conclusion e site) ×
     (w.caller.callable e.law → Refines w e ×
-        ((site : Key) × (input : Key) × w.caller.premise e site × w.caller.input e.law site input)) × Encoded e
+        ((site : Key) × w.caller.premise e site) ×
+        ((site : Key) → w.caller.premise e site → (input : Key) × w.caller.input e.law site input)) × Encoded e
 
 abbrev pub Valid : World → Store → Type 0
 Valid w s = UniqueMembers s × ((e : Entry) → Has e s → Checked w e)
@@ -296,5 +297,15 @@ pub witness : (w : World) (e : Entry) → Checked w e → w.caller.callable e.la
 witness w e checked callable =
     let eligible = checked.2 callable in
     let ex = eligible.1 in
-    let ran = eligible.0 ex.0 ex.1 [] ex.2 ex.3 in
-    (ex.0, ex.1, ran.0, ex.2, ex.3, ran.1, ran.2, ran.3, ran.4)
+    let req = eligible.2 ex.0 ex.1 in
+    let ran = eligible.0 ex.0 req.0 [] ex.1 req.1 in
+    (ex.0, req.0, ran.0, ex.1, req.1, ran.1, ran.2, ran.3, ran.4)
+
+pub usable-here : (w : World) (s : Store) (now : Current) (e : Entry) →
+    History w s → Has e s → Ready w s now e → w.caller.callable e.law →
+    (req : Request w now e.law) × Bytes now.context × Bytes req.input
+usable-here w s now e past belongs ready can =
+    let eligible = ((checked-history w s past).1 e belongs).2 can in
+    let example = eligible.2 now.context ready.0 in
+    let ran = eligible.0 now.context example.0 [] ready.0 example.1 in
+    (record { capability = can; input = example.0; accepted = example.1 }, ran.4.0, ran.4.1)
