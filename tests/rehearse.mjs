@@ -13,6 +13,14 @@ import { verifySource } from "../framework/ci/publication.mjs";
 const start = Date.now();
 const dir = mkdtempSync(join(tmpdir(), "evolve-integration-"));
 const repo = join(dir, "project");
+const archive = process.env.EVOLVE_TRIAL_DIR && resolve(process.env.EVOLVE_TRIAL_DIR);
+if (archive) mkdirSync(archive, { mode: 0o700 });
+function retain(name, data) {
+  if (archive) writeFileSync(join(archive, name + ".json"), JSON.stringify(data, null, 2) + "\n");
+}
+function receipt(check) {
+  return JSON.parse(readFileSync(join(check.index, "receipt.json")));
+}
 mkdirSync(repo);
 for (const name of ["framework", "library", "evolve", ".github", "LICENSE.md", "NOTICE.md"]) {
   cpSync(name, join(repo, name), { recursive: true });
@@ -94,6 +102,16 @@ async function submit(branch, root) {
   env.EVOLVE_HOME = join(work, "reopen");
   const reopened = cli("check");
   assert.deepEqual(reopened.state, evidence.state);
+  retain(branch, {
+    preview: checked,
+    ticket: trial.ticket,
+    verification: evidence,
+    decision: trial.receipt,
+    writes: trial.writes,
+    merged,
+    state: reopened.state,
+    worker: receipt(reopened),
+  });
   trace.push({
     branch, base, head, merged, tree: change.target, sources, verified: identity(evidence),
     preliminary: checked.verification,
@@ -134,13 +152,26 @@ assert.equal(new Set(workers).size, 3);
 assert.equal(before.state.table, factored.state.table);
 assert.equal(before.state.table, active.state.table);
 assert.deepEqual(page, cli("query", intermediate, "--index", index));
-const schedule = JSON.parse(readFileSync(join(active.index, "receipt.json"))).key.plan.schedule;
+const schedule = receipt(active).key.plan.schedule;
 assert.deepEqual(schedule, [["Substitute", [], [2, 0]], ["Postings", [], [1, 2]]]);
+const run = file("run", { ...body, steps });
+const built = cli("build", run, "--index", index);
+assert.deepEqual(built.receipt.key.plan.schedule, schedule);
 const output = execFileSync(process.execPath, [
-  "framework/host/cli.mjs", "run", file("run", { ...body, steps }), "--index", index,
+  "framework/host/cli.mjs", "run", run, "--index", index,
 ], { cwd: repo, env, input: Buffer.from([2, 2, 3, 0]) });
 assert.deepEqual(output, Buffer.from([1, 0, 1]));
-console.log(JSON.stringify({
+const report = {
   mode: "local Git with simulated GitHub API", trace, workers, schedule, output: [...output],
-  index: active.state.table, query: identity(page), elapsedMs: Date.now() - start,
-}, null, 2));
+  index: active.state.table, query: identity(page), image: built.receipt.image, elapsedMs: Date.now() - start,
+};
+if (archive) {
+  retain("simulation", report);
+  retain("queries", { original: first, withKnowledge: second, withReuse: page, missing: blocked });
+  retain("workers", [before, factored, active].map(receipt));
+  git("bundle", "create", join(archive, "simulation.bundle"), "--branches");
+  git("bundle", "verify", join(archive, "simulation.bundle"));
+  cpSync(built.path, join(archive, "program"), { recursive: true });
+  cpSync(active.index, join(archive, "worker"), { recursive: true });
+}
+console.log(JSON.stringify(report, null, 2));
