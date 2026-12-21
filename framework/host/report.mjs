@@ -3,7 +3,7 @@ import { id, normalize, requireThat } from "./package.mjs";
 export function read(work, file, name) {
     const keys = new Map(work.library.names.map(n => [id(n), n]));
     const nf = normalize(work, file, name);
-    const tokens = nf.replaceAll("Rattle.entry.specs.Report.", "").match(/[()]|[^\s()]+/gu);
+    const tokens = nf.replaceAll("Rattle.entry.specs.Report.", "").replaceAll("std.Bool.", "").match(/[()]|[^\s()]+/gu);
     let at = 0;
     function parse() {
         const t = tokens[at++];

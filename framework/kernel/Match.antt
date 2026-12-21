@@ -88,17 +88,17 @@ fits inferred _ = true
 fits (openFrom _) _ = true
 fits (choices ns) n = member n ns
 
-abbrev pub candidates : Domain → Nums → Option ℕ → Nums
-candidates d hints (some v) = cond (fits d v) [ v ] []
-candidates inferred hints none = []
-candidates (openFrom d) hints none = unique (d ∷ hints)
-candidates (choices ns) hints none = ns
+abbrev pub candidates : Domain → Nums → Nums → Option ℕ → Nums
+candidates d hints active (some v) = cond (fits d v) [ v ] []
+candidates inferred hints active none = unique (hints ++ active)
+candidates (openFrom d) hints active none = unique (d ∷ hints)
+candidates (choices ns) hints active none = ns
 
-abbrev pub product : List Domain → Bindings → Nums → ℕ → List Nums
-product [] bs hints n = [ [] ]
-product (d ∷ ds) bs hints n =
-    let tail = product ds bs hints (suc n) in
-    concatMap (λ v. map (λ rest. v ∷ rest) tail) (candidates d hints (read bs n))
+abbrev pub product : List Domain → Bindings → Nums → Nums → ℕ → List Nums
+product [] bs hints active n = [ [] ]
+product (d ∷ ds) bs hints active n =
+    let tail = product ds bs hints active (suc n) in
+    concatMap (λ v. map (λ rest. v ∷ rest) tail) (candidates d hints active (read bs n))
 
 abbrev pub finite : Domain → Bool
 finite (openFrom _) = false
@@ -113,14 +113,26 @@ pub record Instance : Type 0 where
   pub p : Nums
   pub bs : Bindings
 
-abbrev pub ground : Entry → Nums → Bindings → Match → List Instance
-ground e hints extra m =
-    let links = extra ++ m.links in
-    map (λ p. record { id = e.id; p = p; bs = links }) (product e.rule.params m.params hints 0)
+abbrev pub extendLinks : Nums → Nums → Bindings → List Bindings
+extendLinks wires [] bs = [ bs ]
+extendLinks wires (v ∷ vs) bs = elim (read bs v) [
+   some _ ↦ extendLinks wires vs bs
+ | none ↦ concatMap (λ i. extendLinks wires vs ((v, i) ∷ bs)) wires
+ ]
+
+abbrev pub ground : Entry → Graph → Nums → Bindings → Match → List Instance
+ground e g hints extra m =
+    let all = e.rule.before ++ e.rule.after ++ e.rule.needs in
+    let ports = concatMap (λ a. a.ports) all in
+    let wires = unique (0 ∷ concatMap (λ a. a.ports) g) in
+    let args = concatMap (λ a. a.args) g in
+    let links = extendLinks wires ports (extra ++ m.links) in
+    let params = product e.rule.params m.params hints args 0 in
+    concatMap (λ bs. map (λ p. record { id = e.id; p = p; bs = bs }) params) links
 
 abbrev pub offers : Filter → Entry → Graph → Nums → ℕ → List Instance
 offers index e g hints next =
-    concatMap (ground e hints (allocate e.rule.fresh next)) (matches index g e.rule.before empty)
+    concatMap (ground e g hints (allocate e.rule.fresh next)) (matches index g e.rule.before empty)
 
 abbrev pub instances : Filter → Entry → Graph → Nums → List Instance
-instances index e g hints = concatMap (ground e hints []) (matches index g (e.rule.after ++ e.rule.needs) empty)
+instances index e g hints = concatMap (ground e g hints []) (matches index g (e.rule.after ++ e.rule.needs) empty)
