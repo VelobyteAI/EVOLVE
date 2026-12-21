@@ -151,7 +151,8 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     });
   }
 
-  function build(input, where = "", client) {
+  function build(input, where = "", client, previous) {
+    if (previous) requireThat(extendsSnapshot(previous, api), "Caller installation changed");
     return evaluate(input, where, (work, dir, grants) => {
       const plan = choose(work);
       requireThat(
@@ -168,6 +169,12 @@ export function open({ base = "library", extra = [], index = [], authority, boun
         plan,
         role: "program",
       };
+      if (previous) {
+        key.previous = previous.state.version;
+        const prior = previous.catalog.operations.map((o) => o.key);
+        work.module("Earlier", work.view(prior));
+        work.previous = input.nodes.length + work.domain.length;
+      }
       if (client) key.client = prepareClient(client, join(dir, "entry"));
       const record = immutable(artifact(key, work, dir, plan, input.output ?? 1));
       issued.add(record);
@@ -199,6 +206,7 @@ export function open({ base = "library", extra = [], index = [], authority, boun
     state,
     catalog: engine.catalog,
     build,
+    refresh: () => current(permissions()),
     authorize,
     mount,
     run: (record, options) => execute(authorize(record), record.receipt.image, options),

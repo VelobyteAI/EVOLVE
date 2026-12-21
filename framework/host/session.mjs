@@ -69,11 +69,18 @@ from Rattle.laws.specs.Closure use close, focus
 from Rattle.laws.specs.Logic use Consequence
 from Rattle.laws.specs.Model use atom, Graph
 from Rattle.laws.specs.Report use Data, deductions
+from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Gain use validFact
+from std.Path use refl, ◌≡◌
+from std.Bool use true
 from Rattle.evolve.specs.Session use searchFor, intent
 from std.List use [], ◌∷◌
 
 abbrev pub assumptions : Graph
 assumptions = ${graph(assumptions)}
+
+pub scoped : every (validFact library) assumptions ≡ true
+scoped = refl
 
 abbrev pub conclusions : Graph
 conclusions = (close world assumptions (focus searchFor.scope intent.goals) library.rules checked).evidence.known
@@ -180,6 +187,10 @@ from Rattle.laws.specs.Release use Intent
 from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline
 from std.List use [], ◌∷◌
 from std.Bool use true, false, ◌&&◌
+${goals.length ? `from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Gain use validFact
+${!boundary ? "from std.Path use ◌≡◌" : ""}
+${!table ? "from std.Path use refl" : ""}` : ""}
 ${constraints.length ? `from Rattle.laws.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, leb, ltb` : ""}
@@ -217,6 +228,10 @@ request = record {
 
 abbrev pub intent : Intent
 intent = ${assigned === null ? "request" : "specialize request " + assigned}
+${goals.length ? `
+pub wellScoped : every (validFact library) intent.goals ≡ true
+wellScoped = refl
+` : ""}
 
 abbrev pub inventory : Data
 inventory = catalog library
@@ -239,7 +254,7 @@ diagnosis = diagnose world searchFor intent
 abbrev pub program : Data
 program = choose world searchFor intent`,
   );
-  if (boundary || where) invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
+  if (boundary || where || goals.length) invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
 }
 
 export function space(work) {

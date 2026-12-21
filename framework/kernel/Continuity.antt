@@ -1,0 +1,40 @@
+from Prim.Native.Nat use ℕ
+from Rattle.laws.specs.Logic use Consequence
+from Rattle.laws.specs.Model use All, Graph, Refines, State, Nums, Value, World
+from Rattle.laws.specs.Release use Observes
+from std.List use [], ◌∷◌
+from std.Path use sym, ◌≡◌
+
+abbrev pub Same : World → World → Graph → Type 1
+Same old new [] = Unit {1}
+Same old new (a ∷ g) = (old a.key a.args ≡ new a.key a.args) × Same old new g
+
+pub reversible : (old new : World) (g : Graph) → Same old new g → Same new old g
+reversible old new [] h = tt
+reversible old new (a ∷ g) h = (sym h.0, reversible old new g h.1)
+
+pub carry : (old new : World) (g : Graph) (s : State)
+    → Same old new g → All old s g → All new s g
+carry old new [] s h proof = tt
+carry old new (a ∷ g) s h proof =
+    (rw (← h.0) proof.0, carry old new g s h.1 proof.1)
+
+pub deduction : (old new : World) (given claims : Graph)
+    → Same old new given → Same old new claims
+    → Consequence old given claims → Consequence new given claims
+deduction old new given claims h k derive s facts =
+    carry old new claims s k (derive s (carry new old given s (reversible old new given h) facts))
+
+pub contextual : (old new : World) (visible : Nums) (before after : Graph)
+    → Same old new before → Same old new after
+    → Refines old visible before after → Refines new visible before after
+contextual old new visible before after h k proof s facts =
+    let prior = proof s (carry new old after s (reversible old new after k) facts) in
+    (prior.0, carry old new before prior.0 h prior.1, prior.2)
+
+pub original : (old new : World) (g : Graph) (out : ℕ) (input result : Value)
+    → Same old new g
+    → Observes new g out input result
+    → Observes old g out input result
+original old new g out input result same actual =
+    (actual.0, carry new old g actual.0 (reversible old new g same) actual.1, actual.2, actual.3)

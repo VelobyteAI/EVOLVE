@@ -68,4 +68,9 @@ test("ordinary admission publishes a new predicate of other laws", () => {
   );
   question.goals[0][1][0].key = "Absent";
   assert.throws(() => engine.derive(question), /Unknown reference/);
+  const invalid = ["Sensitive", [{ key: "Sensitive" }], []];
+  assert.throws(() => engine.derive({ goals: [invalid] }), /Session.antt:.*(?:Mismatch|refl|Path)/);
+  assert.throws(() => engine.derive({ given: [invalid] }), /Question.antt:.*(?:Mismatch|refl|Path)/);
+  assert.throws(() => engine.derive({ given: [["Postings", [], []]] }), /Question.antt:.*(?:Mismatch|refl|Path)/);
+  assert.throws(() => engine.derive({ given: [["Postings", [2], [1, 0]]] }), /Question.antt:.*(?:Mismatch|refl|Path)/);
 });

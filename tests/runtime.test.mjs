@@ -39,6 +39,10 @@ test("staged activation, deferred work and rollback", async () => {
   const operator = deployment(original, root);
   const defaultProgram = operator.prepare([]);
   const newProgram = operator.prepare(steps, "", extended);
+  const checked = extended.build({ ...root, steps }, "", undefined, original);
+  assert.equal(checked.receipt.key.previous, original.state.version);
+  assert.match(text(join(checked.path, "evolve/specs/Run.antt")), /pub previousExports/);
+  assert.throws(() => original.build(root, "", undefined, extended), /Caller installation changed/);
   assert.notEqual(defaultProgram.image, newProgram.image);
   assert.throws(() => operator.acquire(null), /No active/);
   operator.activate(defaultProgram, 0);

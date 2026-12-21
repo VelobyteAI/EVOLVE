@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compile, link } from "./link.mjs";
-import { requireThat, save, text } from "./package.mjs";
+import { requireThat, save, text, workspace } from "./package.mjs";
 
 export const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const identity = (object) => digest(JSON.stringify(object));
@@ -132,6 +132,7 @@ export function artifact(key, work, dest, plan, output) {
   const name = identity(key);
   const path = join(dir, name);
   if (!existsSync(path)) {
+    if (key.role === "index") temporary((dir) => workspace(dir, work.library, true));
     link(work, dest, plan, output, key.role === "index");
     const units = reuse(dir, dest, name);
     compile(dest);

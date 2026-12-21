@@ -23,7 +23,7 @@ provide${wire} ${values.join(" ")} accepted ${proofs.join(" ")} =
         (${atom(row)}) refl (${stateOf(prefix)}) ${conjunction(proofs.toReversed())}`;
 }
 
-function certificate(schedule, output, guarded, caller, exports) {
+function certificate(schedule, output, guarded, caller, exports, previous) {
   const names = ["v0", ...schedule.map(([, , [wire]]) => "v" + wire)];
   const clauses = schedule.map(hypothesis);
   const state = stateOf(schedule);
@@ -39,6 +39,10 @@ ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join(
 from Rattle.evolve.specs.Session use searchFor, intent
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
 from Rattle.laws.specs.Release use Delivers, Joint, observe, start, write, selected, extract
+${previous === undefined ? "" : `use Rattle.evolve.specs.Earlier as Earlier
+from Rattle.laws.specs.Continuity use Same, carry, reversible, original as prior
+from std.List use map
+from Rattle.laws.specs.Release use Observes`}
 from Rattle.laws.specs.History use Trace, Promised, lift
 from Rattle.laws.specs.Logic use weaken
 from std.Path use refl, ◌≡◌
@@ -52,9 +56,30 @@ ${schedule.map((a, i) => (guarded.has(a[0]) ? applyEvidence(a, schedule.slice(0,
 
 abbrev pub Delivered : Value → Value → Type 0
 Delivered = Delivers world searchFor intent
+${previous === undefined ? "" : `
+pub unchanged : Same Earlier.world world (searchFor.root ++ searchFor.domain)
+unchanged = ${"(refl, ".repeat(previous)}tt${")".repeat(previous)}
+
+pub previousCaller : (input result : Value) → Delivered input result
+    → Observes Earlier.world (searchFor.root ++ searchFor.domain) intent.outputWire input result
+previousCaller input result actual =
+    prior Earlier.world world (searchFor.root ++ searchFor.domain) intent.outputWire input result
+        unchanged actual.3
+`}
 
 abbrev pub Observed : Value → Value → List Value → Type 0
 Observed = Joint world searchFor intent
+${previous === undefined ? "" : `
+pub previousExports : (input result : Value) (exports : List Value)
+    → Observed input result exports
+    → (s : State) × All Earlier.world s (searchFor.root ++ searchFor.domain)
+      × (map s searchFor.visible ≡ input ∷ result ∷ exports)
+previousExports input result exports actual =
+    let original = actual.0.3 in
+    let g = searchFor.root ++ searchFor.domain in
+    (original.0, carry world Earlier.world g original.0
+      (reversible Earlier.world world g unchanged) original.1, actual.2)
+`}
 
 abbrev pub Steps : Value → List Value → Value → List (List Value) → ℕ → Type 0
 Steps = Trace Accepts Observed
@@ -302,7 +327,7 @@ export function link(work, dest, plan, output, verifyAll) {
   const { schedule } = plan;
   const { files, executable, validators } = work.library;
   const guarded = new Set(executable.filter((n) => files[n].requires));
-  work.module("Run", certificate(schedule, output, guarded, work.boundary, work.observe));
+  work.module("Run", certificate(schedule, output, guarded, work.boundary, work.observe, work.previous));
   const entry = join(dest, "evolve");
   mkdirSync(join(entry, "src"), { recursive: true });
   mkdirSync(join(entry, "proofs"));

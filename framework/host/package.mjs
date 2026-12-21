@@ -94,7 +94,7 @@ export function collect(roots) {
   };
 }
 
-export function workspace(parent, library) {
+export function workspace(parent, library, declarationsOnly = false) {
   const root = join(parent, "logic");
   const src = join(root, "src");
   const specs = join(src, "evolve/specs");
@@ -128,51 +128,59 @@ export function workspace(parent, library) {
   const guarded = operations.filter((n) => files[n].requires);
   for (const n of guarded) module("Pre" + n, files[n].requires, laws);
   for (const n of rules) module("Rule" + n, files[n].rule);
-  const dispatch = (field, fallback) =>
-    operations.reduceRight(
-      (rest, n) => `cond (eqb key ${id(n)}) (${field(n)}) (\n        ${rest})`,
-      fallback,
-    );
+  if (declarationsOnly) return invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], root);
   const rank = (n) => (files[n].property ? "suc Op" + n + ".level" : "0");
   const meaning = (n) => (files[n].property ? `apply Op${n}.references Op${n}.law` : `λ _. Op${n}.law`);
+  const accepts = (n) => files[n].property
+    ? `λ args. Op${n}.accepts args && every (layer definitions (Op${n}.level + 1)).defined (Op${n}.references args)`
+    : `Op${n}.accepts`;
   const entries = rules.map((n) => `record { id = ${id(n)}; rule = Rule${n}.rule }`);
   const ops = operations.map(
     (n) => `record {
-        key = ${id(n)}; arity = Op${n}.arity; accepts = Op${n}.accepts;
+        key = ${id(n)}; arity = Op${n}.arity; accepts = ${accepts(n)};
         requires = ${files[n].requires ? "Pre" + n + ".needs" : "λ _. []"};
         executable = ${!!files[n].body}; decidable = ${!!files[n].accept}; rights = Op${n}.rights
     }`,
   );
   const modules = (ns, crate = "evolve") => ns.map((n) => `use Rattle.${crate}.specs.${n} as ${n}`).join("\n");
   const meanings = modules(operations.map((n) => "Op" + n), "laws");
-  module(
-    "Meanings",
-    `from Rattle.laws.specs.Model use World, member
+  function view(keys) {
+    const dispatch = (field, fallback) =>
+      keys.reduceRight(
+        (rest, n) => `cond (eqb key ${id(n)}) (${field(n)}) (\n        ${rest})`,
+        fallback,
+      );
+    return `from Rattle.laws.specs.Model use World, member
 from Rattle.laws.specs.Hierarchy use Definitions, layer, apply, signed
 from Rattle.laws.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
 from std.Bool use cond
 from std.List use [], ◌∷◌
-${meanings}
+${modules(keys.map((n) => "Op" + n), "laws")}
 
 abbrev pub definitions : Definitions
 definitions = record {
     rank = λ key. ${dispatch(rank, "0")};
-    known = λ key. member key ${list(operations.map(id))};
+    known = λ key. member key ${list(keys.map(id))};
     body = λ key. ${dispatch(meaning, "λ _ _ _. ⊥")}
 }
 
 abbrev pub height : ℕ
-height = suc (high ${list(operations.map(rank))})
+height = suc (high ${list(keys.map(rank))})
 
 abbrev pub world : World
-world = signed (layer definitions height)`, laws,
-  );
+world = signed (layer definitions height)`;
+  }
+  module("Meanings", view(operations), laws);
   module(
     "Catalog",
     `pub from Rattle.laws.specs.Meanings use world, height, definitions
 from Rattle.laws.specs.Model use Library
+${operations.some((n) => files[n].property) ? `from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Hierarchy use layer
+from Prim.Native.Nat use ◌+◌
+from std.Bool use ◌&&◌` : ""}
 from std.Bool use true, false
 from std.List use [], ◌∷◌
 ${meanings}
@@ -213,7 +221,7 @@ wellFormed = refl
 pub checked : Verified world library.rules
 checked = ${rules.reduceRight((t, n) => "(Proof" + n + ".sound, " + t + ")", "tt")}`,
   );
-  return { root, specs, laws, module, library };
+  return { root, specs, laws, module, library, view };
 }
 
 export function normalize(work, file, name) {

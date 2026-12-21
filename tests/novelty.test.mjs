@@ -34,3 +34,10 @@ test("renaming a proof does not add a second capability", () => {
     assert.throws(() => prove(["examples/contribution/library", root], ["Again"]), /GainAgain.antt:.*(?:Mismatch|refl|Path)/);
   });
 });
+
+test("a declaration cannot change its meaning by inspecting the installed registry", () => {
+  const library = collect(["library"]);
+  library.files.Swap.rule = "from Rattle.laws.specs.Meanings use height\n" +
+    library.files.Swap.rule.replace("params = [ inferred ]", "params = [ inferred ]; rights = [ height ]");
+  assert.throws(() => temporary((dir) => workspace(dir, library, true)), /Meanings/);
+});
