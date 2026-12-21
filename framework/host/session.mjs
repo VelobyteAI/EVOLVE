@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { list, id, requireThat, invoke } from "./package.mjs";
 
 export function nat(v) {
@@ -183,7 +185,7 @@ exact f g = answers searchFor.scope.index f g searched intent.lookFor intent.ini
   invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
 }
 
-export function session(work, input, grants, where = "", table, boundary = "") {
+export function session(work, input, grants, where = "", table, boundary = "", resolve) {
   fields(input, [
     "nodes",
     "output",
@@ -267,12 +269,13 @@ export function session(work, input, grants, where = "", table, boundary = "") {
   const index = table
     ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
     : "Index.all";
-  work.module(
-    "Session",
-    `from Rattle.laws.specs.Model use atom, Nums${input.match || work.configured ? ", lit, var" : ""}${work.configured ? ", instantiate, choices, openFrom" : ""}
+  const routed = resolve && work.configured;
+  const setup = `from Rattle.laws.specs.Model use atom, Nums${input.match || work.configured ? ", lit, var" : ""}${work.configured ? ", instantiate, choices, openFrom" : ""}
 use Rattle.laws.specs.Project as P
 use Rattle.laws.specs.Index as Index
-${table ? "from std.Path use refl" : ""}
+${table || goals.length || routed ? "from std.Path use refl" : ""}
+${(goals.length || routed) && !boundary ? "from std.Path use ◌≡◌" : ""}
+${routed ? "from Rattle.laws.specs.Report use nums\nfrom std.Path use subst" : ""}
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Select use Search, automatic
@@ -283,9 +286,7 @@ from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis
 ${order ? "from Rattle.laws.specs.Logic use same\nfrom Rattle.laws.specs.Network use outputs" : ""}
 from std.List use [], ◌∷◌${work.configured ? ", map, ◌++◌" : ""}
 from std.Bool use true, false, ◌&&◌
-${goals.length ? `from Rattle.laws.specs.Cut use every
-${!boundary ? "from std.Path use ◌≡◌" : ""}
-${!table ? "from std.Path use refl" : ""}` : ""}
+${goals.length ? "from Rattle.laws.specs.Cut use every" : ""}
 ${constraints.length ? `from Rattle.laws.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, leb, ltb` : ""}
@@ -331,9 +332,35 @@ project = record {
     subject = subject;
     intent = ${assigned === null ? "request" : "λ values. specialize (request values) " + assigned}
 }
+`;
+  let active = work.configured ? "P.preferred world project" : "[]";
+  let proof = "";
+  if (routed) {
+    work.module("Session", setup + `
+abbrev pub candidates : Data
+candidates = nums (P.work world project)
+`);
+    work.resolution = resolve(work);
+    const reply = nums(work.resolution.reply);
+    const candidates = nums(work.resolution.candidates);
+    active = "P.resolved world project " + reply;
+    proof = `
+pub submitted : ${candidates} ≡ P.work world project
+submitted = refl
+
+pub resolved : P.resolver [] [ ${reply}, ${candidates} ]
+resolved = refl
+
+pub sameDefault : active ≡ P.preferred world project
+sameDefault = P.sameDefault world project ${reply}
+    (subst (λ flags. P.resolver [] [ ${reply}, flags ]) submitted resolved)
+`;
+  }
+  const body = `
 
 abbrev pub active : Nums
-active = ${work.configured ? "P.preferred world project" : "[]"}
+active = ${active}
+${proof}
 
 abbrev pub searchFor : Search world
 searchFor = subject active
@@ -373,9 +400,10 @@ abbrev pub diagnosis : Data
 diagnosis = diagnose world searchFor intent
 
 abbrev pub program : Data
-program = choose world searchFor intent`,
-  );
-  if (boundary || where || goals.length) invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
+program = choose world searchFor intent`;
+  if (routed) appendFileSync(join(work.specs, "Session.antt"), body);
+  else work.module("Session", setup + body);
+  if (boundary || where || goals.length || routed) invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
 }
 
 export function space(work) {

@@ -4,17 +4,17 @@ from Rattle.laws.specs.Coverage use Allowed, In, completeParams, passing, succee
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Logic use Bindings, read
 from Rattle.laws.specs.Match use candidates, first, fits, product
-from Rattle.laws.specs.Model use Domain, Nums, World, choices, inferred, openFrom, guided, member
+from Rattle.laws.specs.Model use Domain, Law, Nums, World, choices, inferred, openFrom, guided, member
 from Rattle.laws.specs.Release use Intent, head, present, selected
 from Rattle.laws.specs.Select use Plan, Search, combinations
 from Rattle.laws.specs.Shape use goodDomain
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, ◌≡◌
 
 pub record Project (w : World) : Type 0 where
   pub axes : List Domain
@@ -59,11 +59,47 @@ works w p values = present (selected w (p.subject values) (request p values))
 abbrev pub choose : (w : World) → Project w → Option Nums
 choose w p = first (works w p) (points p)
 
-abbrev pub preferred : (w : World) → Project w → Nums
-preferred w p = elim (choose w p) [
+abbrev prefer : List Nums → Option Nums → Nums
+prefer xs found = elim found [
   | some point ↦ point
-  | none ↦ elim (head (points p)) [ some point ↦ point | none ↦ [] ]
+  | none ↦ elim (head xs) [ some point ↦ point | none ↦ [] ]
 ]
+
+abbrev pub preferred : (w : World) → Project w → Nums
+preferred w p = prefer (points p) (choose w p)
+
+abbrev pub skip : Nums → Nums
+skip [] = []
+skip (x ∷ xs) = cond (eqb x 0) (0 ∷ skip xs) []
+
+abbrev pub resolver : Law
+resolver _ (reply ∷ input ∷ []) = reply ≡ skip input
+resolver _ _ = ⊥
+
+abbrev flags : (Nums → Bool) → List Nums → Nums
+flags ready = map (λ point. cond (ready point) 1 0)
+
+abbrev pub work : (w : World) → Project w → Nums
+work w p = flags (works w p) (points p)
+
+abbrev offset : Nums → List Nums → Option Nums
+offset [] xs = head xs
+offset (_ ∷ _) [] = none
+offset (_ ∷ rest) (_ ∷ xs) = offset rest xs
+
+firstReady : (ready : Nums → Bool) (xs : List Nums)
+    → offset (skip (flags ready xs)) xs ≡ first ready xs
+firstReady ready [] = refl
+firstReady ready (x ∷ rest) =
+    let cases : (ready x ≡ true) ⊎ (ready x ≡ false) = grind_qf in
+    elim cases [ inl done ↦ rw done refl | inr more ↦ rw more (firstReady ready rest) ]
+
+abbrev pub resolved : (w : World) → Project w → Nums → Nums
+resolved w p reply = prefer (points p) (offset reply (points p))
+
+pub sameDefault : (w : World) (p : Project w) (reply : Nums)
+    → resolver [] [ reply, work w p ] → resolved w p reply ≡ preferred w p
+sameDefault w p reply ok = rw ok (ap (prefer (points p)) (firstReady (works w p) (points p)))
 
 pub complete : (w : World) (p : Project w)
     → (present (choose w p) ≡ true)

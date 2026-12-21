@@ -76,16 +76,17 @@ function snapshot(library) {
   });
 }
 
-function worker(library, version, config) {
+function worker(library, version, config, grants, access) {
   return temporary((dir) => {
     const work = workspace(dir, library);
     const input = { nodes: [["Postings", [], [1, 0]]], steps: config };
-    session(work, input, []);
+    session(work, input, grants);
     const plan = choose(work);
-    const record = artifact({ version, input, plan, role: "index" }, work, dir, plan, 1);
+    const record = artifact({ version, input, grants, plan, role: "index" }, work, dir, plan, 1);
     const program = checkRecord(record);
     const jobs = read(work, "Tasks", "jobs");
     const table = jobs.map(([name, request]) => {
+      access();
       const result = execute(program, record.receipt.image, { input: Buffer.from(request), timeout: 30000 });
       requireThat(
         result.status === 0 && result.stdout.length === request.length - 1,
@@ -93,11 +94,29 @@ function worker(library, version, config) {
       );
       return [name, Array.from(result.stdout)];
     });
-    return { record, table, catalog: catalog(work) };
+    const inventory = catalog(work);
+    access();
+    return { record, table, catalog: inventory };
   });
 }
 
-export function open({ base = installed("library"), extra = [], index = [], authority, boundary } = {}) {
+function resolverRecord(library, version, input, grants, index) {
+  requireThat(input && Array.isArray(input.nodes) && input.nodes.length === 1 &&
+    (input.output ?? 1) === 1 && !(input.requires?.length || input.observe?.length ||
+      input.settings?.length || input.interface === "component"),
+    "A resolver needs one unconditional process obligation");
+  return temporary((dir) => {
+    const work = workspace(dir, library);
+    session(work, input, grants, "", index.table);
+    const plan = choose(work);
+    work.resolver = true;
+    return artifact({
+      version, input, plan, grants, role: "resolver", index: identity(index.record.receipt),
+    }, work, dir, plan, 1);
+  });
+}
+
+export function open({ base = installed("library"), extra = [], index = [], resolver, authority, boundary } = {}) {
   authority = authority && resolve(authority);
   boundary = boundary && resolve(boundary);
   const contract = boundary ? text(boundary) : "";
@@ -105,12 +124,21 @@ export function open({ base = installed("library"), extra = [], index = [], auth
   const roots = [base, ...extra].map((x) => resolve(x));
   const library = collect(roots);
   const version = snapshot(library);
-  const engine = immutable(worker(library, version, structuredClone(index)));
+  requireThat(Array.isArray(index), "Expected a sequence of index choices");
+  const initialGrants = permissions();
+  const engine = immutable(worker(library, version, structuredClone(index),
+    index.length ? initialGrants : [], () => access(initialGrants)));
+  const method = resolver === undefined ? undefined
+    : immutable(resolverRecord(library, version, structuredClone(resolver), initialGrants, engine));
+  access(initialGrants);
+  requireThat(snapshot(collect(roots)) === version, "Library changed during installation");
   const state = immutable({
     version,
     boundary: digest(contract),
     engine: engine.record.receipt.image,
     steps: engine.record.receipt.key.plan.steps,
+    indexRights: engine.record.receipt.key.plan.rights,
+    ...(method ? { resolver: method.receipt.image, resolverRights: method.receipt.key.plan.rights } : {}),
     table: identity(engine.table),
   });
   const issued = new WeakSet();
@@ -131,17 +159,28 @@ export function open({ base = installed("library"), extra = [], index = [], auth
   }
 
   function current(grants) {
+    if (engine.record.receipt.key.input.steps.length || method) access(initialGrants);
     requireThat(snapshot(collect(roots)) === version, "Library changed. Reopen this session.");
     checkRecord(engine.record);
+    if (method) checkRecord(method);
     access(grants);
   }
 
-  function evaluate(input, where, action, prepare = session) {
+  function select(work) {
+    const candidates = read(work, "Session", "candidates");
+    const program = checkRecord(method);
+    access(initialGrants);
+    const response = execute(program, method.receipt.image, { input: Buffer.from(candidates), timeout: 30000 });
+    requireThat(response.status === 0 && !response.error, "Configuration resolver failed");
+    return { worker: method.receipt.image, candidates, reply: Array.from(response.stdout) };
+  }
+
+  function evaluate(input, where, action, prepare = session, concrete = true) {
     const grants = permissions();
     current(grants);
     return temporary((dir) => {
       const work = workspace(dir, library);
-      prepare(work, input, grants, where, engine.table, contract);
+      prepare(work, input, grants, where, engine.table, contract, method && concrete ? select : undefined);
       const result = action(work, dir, grants);
       current(grants);
       return result;
@@ -162,6 +201,7 @@ export function open({ base = installed("library"), extra = [], index = [], auth
         plan,
         role: "program",
       };
+      if (work.resolution) key.resolution = work.resolution;
       if (previous) {
         key.previous = previous.state.version;
         const prior = previous.catalog.operations.map((o) => o.key);
@@ -249,7 +289,7 @@ export function open({ base = installed("library"), extra = [], index = [], auth
       evaluate(input, where, (work) => {
         space(work);
         return saveTheory(work, dest, state, input, "Space");
-      }),
+      }, session, false),
     query: (input, where = "", dest) => evaluate(input, where, (work) => {
       const result = describe(work, "page", !!dest);
       if (dest) result.theory = saveTheory(work, dest, state, input, "Session");
@@ -263,6 +303,7 @@ export function open({ base = installed("library"), extra = [], index = [], auth
     diagnose: (input, where = "") => evaluate(input, where, diagnose),
     plan: (input, where = "") => evaluate(input, where, (work) => choose(work)),
     index: engine.record,
+    resolver: method,
   });
   snapshots.set(
     api,

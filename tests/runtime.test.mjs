@@ -19,6 +19,30 @@ const authority = join(scratch, "rights");
 writeFileSync(authority, "[]");
 const original = open({ authority });
 const extended = open({ authority, extra });
+
+test("a selected library worker observes the operator's grant and its withdrawal", () => {
+  const source = join(scratch, "restricted");
+  cpSync("examples/contribution/library", source, { recursive: true });
+  const rule = join(source, "Factor/rule.antt");
+  writeFileSync(rule, text(rule).replace("fresh = [ 2 ]", "fresh = [ 2 ]; rights = [ 11 ]"));
+  const grants = join(scratch, "index-authority");
+  writeFileSync(grants, "[]");
+  const config = { extra: [source], authority: grants, index: [{ rule: "Factor" }] };
+  assert.throws(() => open(config), /No runnable/);
+  writeFileSync(grants, "[11]");
+  const selected = open(config);
+  assert.deepEqual(selected.state.indexRights, [11]);
+  assert.deepEqual(selected.index.receipt.key.grants, [11]);
+  const record = selected.build(root);
+  assert.deepEqual(selected.run(record, { input: Buffer.from([1, 1, 0]) }).stdout, Buffer.from([1, 1]));
+  writeFileSync(grants, "[]");
+  config.index.pop();
+  assert.throws(() => selected.query(root), /grants changed/);
+  assert.throws(() => selected.run(record), /grants changed/);
+  config.index.push({ rule: "Factor" });
+  assert.throws(() => open(config), /No runnable/);
+  assert.equal(open({ ...config, index: [] }).plan(root).runnable, true);
+});
 const input = Buffer.from([1, 2, 0, 1]);
 const expected = Buffer.from([0, 1, 1]);
 

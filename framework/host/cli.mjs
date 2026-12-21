@@ -15,6 +15,7 @@ function main() {
       library: { type: "string", multiple: true },
       grants: { type: "string" },
       index: { type: "string" },
+      resolver: { type: "string" },
       boundary: { type: "string" },
       where: { type: "string" },
       help: { type: "boolean" },
@@ -42,7 +43,7 @@ function main() {
   evolve pack GRAPH.json [--client CRATE] --to DIR
   evolve restore|resume DIR --digest SHA256 [--grants FILE]
 
-Add --library DIR for each source root. Select a worker with --index STEPS.json.
+Add --library DIR for each source root. Choose --index STEPS.json and --resolver GRAPH.json independently.
 Supply --grants FILE for current authority. For a graph you can also specify
 --boundary FILE.antt and --where FILE.antt. See docs/use.md for examples.`);
     return;
@@ -59,10 +60,11 @@ Supply --grants FILE for current authority. For a graph you can also specify
   );
   const uses = {
     library: ["check", "list", "show", "verify", "derive", ...graphCommands],
-    grants: ["derive", "restore", "resume", ...graphCommands],
+    grants: ["check", "list", "show", "derive", "restore", "resume", ...graphCommands],
     boundary: graphCommands,
     where: graphCommands,
     index: ["check", "list", "derive", ...graphCommands],
+    resolver: ["check", ...graphCommands],
     client: ["link", "run", "build", "pack"],
     to: ["pack", "link", "derive", "space", "verify", "query"],
     digest: ["restore", "resume"],
@@ -85,6 +87,7 @@ Supply --grants FILE for current authority. For a graph you can also specify
   const where = values.where && text(values.where);
   requireThat(!values.where || where.trim(), "Empty restriction");
   const index = values.index && JSON.parse(text(values.index));
+  const resolver = values.resolver && JSON.parse(text(values.resolver));
   const extra = values.library?.map((p) => resolve(p)) ?? [];
   const authority = values.grants && resolve(values.grants);
   const boundary = values.boundary && resolve(values.boundary);
@@ -98,8 +101,9 @@ Supply --grants FILE for current authority. For a graph you can also specify
     return result(restored.run({ inherit: true }), restored.record.receipt.key.client);
   }
   if (proposal) return print(verify(proposal, extra, dest));
-  const engine = open({ extra, index, authority, boundary });
-  if (command === "check") return print({ state: engine.state, index: engine.index.path });
+  const engine = open({ extra, index, resolver, authority, boundary });
+  if (command === "check")
+    return print({ state: engine.state, index: engine.index.path, resolver: engine.resolver?.path });
   if (command === "list") return print(engine.catalog);
   if (command === "show") return print(engine.show(file));
   if (command === "derive") return print(engine.derive(input, dest));

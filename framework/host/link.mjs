@@ -344,6 +344,14 @@ export function link(work, dest, plan, output, verifyAll) {
   const { files, executable, validators } = work.library;
   const guarded = new Set(executable.filter((n) => files[n].requires));
   work.module("Run", certificate(schedule, output, guarded, work.boundary, work.observe, work.previous));
+  if (work.resolver) work.module("Resolver", `from Rattle.laws.specs.Model use Value
+from Rattle.laws.specs.Project use resolver
+from Rattle.evolve.specs.Run use Delivered
+from std.List use [], ◌∷◌
+
+pub correct : (input output : Value) → Delivered input output → resolver [] [ output, input ]
+correct input output proof =
+    let original = proof.3 in rw (← original.2, ← original.3) original.1.0`);
   const entry = join(dest, "evolve");
   mkdirSync(join(entry, "src"), { recursive: true });
   mkdirSync(join(entry, "proofs"));

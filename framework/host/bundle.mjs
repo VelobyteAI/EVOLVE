@@ -40,6 +40,11 @@ export function pack(engine, record, dest) {
       library: identity(packages.files),
       program: identity(record.receipt),
       worker: identity(engine.index.receipt),
+      ...(engine.resolver ? {
+        resolver: {
+          input: engine.resolver.receipt.key.input, receipt: identity(engine.resolver.receipt),
+        },
+      } : {}),
       sources: packages.roots.map(provenance),
     };
     save(join(stage, "manifest.json"), JSON.stringify(meta, null, 2) + "\n");
@@ -60,6 +65,7 @@ export function pack(engine, record, dest) {
     }
     cpSync(record.path, join(stage, "result"), { recursive: true });
     cpSync(engine.index.path, join(stage, "index"), { recursive: true });
+    if (engine.resolver) cpSync(engine.resolver.path, join(stage, "resolver"), { recursive: true });
     engine.authorize(record);
     const digest = manifest(stage);
     requireThat(!existsSync(dest), "Destination changed");
@@ -86,6 +92,12 @@ export function recover(dir, digest, authority) {
   const worker = JSON.parse(text(join(dir, "index/receipt.json")));
   checkRecord({ path: join(dir, "result"), receipt: expected });
   checkRecord({ path: join(dir, "index"), receipt: worker });
+  const method = meta.resolver && JSON.parse(text(join(dir, "resolver/receipt.json")));
+  if (method) {
+    checkRecord({ path: join(dir, "resolver"), receipt: method });
+    requireThat(identity(method) === meta.resolver.receipt && method.image === expected.key.state.resolver,
+      "Archive resolver differs");
+  }
   const files = collect([join(dir, "library")]).files;
   const origins = Object.assign({}, ...meta.sources.map((root) => root.packages));
   requireThat(
@@ -100,6 +112,7 @@ export function recover(dir, digest, authority) {
   const engine = open({
     base: join(dir, "library"),
     index: meta.index,
+    resolver: meta.resolver?.input,
     authority,
     boundary: existsSync(source) ? source : undefined,
   });
@@ -109,6 +122,7 @@ export function recover(dir, digest, authority) {
   const record = engine.build(request, existsSync(restriction) ? text(restriction) : "", client);
   requireThat(
     engine.state.engine === worker.image && engine.state.table === expected.key.state.table &&
+      engine.state.resolver === expected.key.state.resolver &&
       record.receipt.image === expected.image &&
       record.receipt.entry === expected.entry &&
       identity(pin(meta.input, record.receipt.key.plan)) === identity(meta.selected) &&
