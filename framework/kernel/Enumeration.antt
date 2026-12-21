@@ -1,55 +1,46 @@
-from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.Bool use eqb, leb, ltb
-from native.List use length, get_or, get_elem?
-from std.Bool use Bool, true, false, not, cond, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌∷◌, ◌++◌
-from std.Option use Option, none, some
-from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌, subst
-from std.Logic use inl, inr, ◌⊎◌
-from Rattle.evolve.specs.Model use
-    Nums, Value, State, Law, World, Atom, atom, Graph, Holds, All, member, at, Arg, lit, var,
-    eval, Pattern, pat, instantiate, Domain, choices, openFrom, inferred, Rule, always, implies,
-    replace, patch, Result, Sound, Refines, Operation, Entry, Library, Verified
-
-from Rattle.evolve.specs.Logic use
-    Bindings, read, resolve, rename, rows, same, equal, has, covers, Consequence, project, weaken, join,
-    transitive, identity, pull, pull-all, push-all
-from Rattle.evolve.specs.Cut use every, wires, inverse, unchanged, Legal, cut, Enabled, infer
+from Prim.Native.Nat use ℕ
+from Rattle.evolve.specs.Closure use Scope, close, permits, satisfied, settled
+from Rattle.evolve.specs.Coverage use
+    Allowed, FitsAll, In, completeMatch, completeParams, enter, image, kept, registered
+from Rattle.evolve.specs.Cut use Enabled, every, wires
+from Rattle.evolve.specs.Logic use Bindings, covers, read, rows, same
 from Rattle.evolve.specs.Match use
-    concatMap, keep, unique, first, singleton, Match, empty, fit, matches, fits, candidates, product,
-    finite, allocate, Instance, ground, offers, instances, bind
-from Rattle.evolve.specs.Closure use Scope, permits, Closure, close, Evidence, decide, Reason, missing, explain
-from Rattle.evolve.specs.Network use
-    output, inputs, outputs, distinct, contains, remove, order, symbol, word, wellFormed,
-    valid, runnable, required, high, splice, endpoints, largest
-from Rattle.evolve.specs.Select use
-    Search, Step, Plan, initial, Opportunity, inspect, Request, any, wanted, propose,
-    discover, advance, replay, combinations, complete, realize
-from Rattle.evolve.specs.Match use extendLinks, locked
-from Rattle.evolve.specs.Closure use satisfied, settled
-from Rattle.evolve.specs.Coverage use In, Allowed, FitsAll, image, enter, kept, completeParams, completeMatch, registered
-from Rattle.evolve.specs.Index use Filter
+    Instance, Match, allocate, concatMap, empty, extendLinks, ground, instances, locked, matches,
+    offers, product, unique
+from Rattle.evolve.specs.Model use Entry, Graph, Nums, Sound, Verified, World, member
+from Rattle.evolve.specs.Select use Plan, Request, Search, discover, inspect, wanted
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, not, true, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use subst, sym, ◌≡◌
 
-pub each : {A : Type 0} (test : A → Bool) (xs : List A) (x : A) →
-    every test xs ≡ true → In x xs → test x ≡ true
+pub each : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
+    → every test xs ≡ true
+    → In x xs
+    → test x ≡ true
 each test [] x h here = absurd here
 each test (a ∷ xs) x h here = elim here [
-    inl eq ↦ grind_qf
-  | inr rest ↦ each test xs x (grind_qf) rest
+  | inl eq ↦ grind_qf
+  | inr rest ↦ each test xs x grind_qf rest
 ]
 
 abbrev pub Linked : Nums → Nums → Bindings → Bindings → Type 0
 Linked wires [] bs result = result ≡ bs
 Linked wires (n ∷ ns) bs result =
-    ((value : ℕ) × (read bs n ≡ some value) × Linked wires ns bs result) ⊎
-    ((value : ℕ) × (read bs n ≡ none) × In value wires × Linked wires ns ((n, value) ∷ bs) result)
+    ((value : ℕ) × (read bs n ≡ some value) × Linked wires ns bs result)
+    ⊎ ((value : ℕ) × (read bs n ≡ none) × In value wires × Linked wires ns ((n, value) ∷ bs) result)
 
-pub wired : (ws ns : Nums) (bs result : Bindings) → Linked ws ns bs result →
-    In result (extendLinks ws ns bs)
+pub wired : (ws ns : Nums) (bs result : Bindings)
+    → Linked ws ns bs result
+    → In result (extendLinks ws ns bs)
 wired ws [] bs result h = inl h
 wired ws (n ∷ ns) bs result h = elim h [
-    inl prior ↦ rw prior.1 (wired ws ns bs result prior.2)
-  | inr new ↦ rw new.1 (enter (λ x. extendLinks ws ns ((n, x) ∷ bs)) ws new.0 result new.2
+  | inl prior ↦ rw prior.1 (wired ws ns bs result prior.2)
+  | inr new ↦ rw new.1 (
+      enter (λ x. extendLinks ws ns ((n, x) ∷ bs)) ws new.0 result new.2
         (wired ws ns ((n, new.0) ∷ bs) result new.3))
 ]
 
@@ -61,11 +52,13 @@ visible g = unique (0 ∷ concatMap (λ a. a.ports) g)
 
 abbrev pub grounded : Entry → Graph → Nums → Bindings → Match → Instance → Type 0
 grounded e g hints extra m u =
-    (u.id ≡ e.id) × Linked (visible g) (ports e) (extra ++ m.links) u.bs ×
-    Allowed e.rule.params m.params hints (concatMap (λ a. a.args) g) 0 u.p
+    (u.id ≡ e.id)
+    × Linked (visible g) (ports e) (extra ++ m.links) u.bs
+    × Allowed e.rule.params m.params hints (concatMap (λ a. a.args) g) 0 u.p
 
-pub reaches : (e : Entry) (g : Graph) (hints : Nums) (extra : Bindings) (m : Match) (u : Instance) →
-    grounded e g hints extra m u → In u (ground e g hints extra m)
+pub reaches : (e : Entry) (g : Graph) (hints : Nums) (extra : Bindings) (m : Match) (u : Instance)
+    → grounded e g hints extra m u
+    → In u (ground e g hints extra m)
 reaches e g hints extra m u h =
     let links = extendLinks (visible g) (ports e) (extra ++ m.links) in
     let args = concatMap (λ a. a.args) g in
@@ -76,43 +69,57 @@ reaches e g hints extra m u h =
     let values = image (make u.bs) params u.p ps in
     let wires = wired (visible g) (ports e) (extra ++ m.links) u.bs h.1 in
     subst (λ v. In v (ground e g hints extra m)) eq
-        (enter (λ bs. map (make bs) params) links u.bs (make u.bs u.p) wires values)
+      (enter (λ bs. map (make bs) params) links u.bs (make u.bs u.p) wires values)
 
-pub advertised : (w : World) (q : Search w) (src : Plan w q) (req : Request)
-    (e : Entry) (m : Match) (u : Instance) →
-    In e q.lib.rules →
-    FitsAll src.graph e.rule.before (locked req.locks) m →
-    grounded e src.graph (q.scope.hints ++ map (λ b. b.1) req.locks) (allocate e.rule.fresh src.next) m u →
-    (same req.ids [] || member e.id req.ids) ≡ true →
-    (not (eqb (length e.rule.after) 0)) ≡ true → wanted req e u ≡ true →
-    (proof : Sound w e.rule) × In (inspect w q src e proof u) (discover w q src req)
+pub advertised :
+    (w : World) (q : Search w) (src : Plan w q) (req : Request) (e : Entry) (m : Match)
+    (u : Instance)
+    → In e q.lib.rules
+    → FitsAll src.graph e.rule.before (locked req.locks) m
+    → grounded e src.graph
+        (q.scope.hints ++ map (λ b. b.1) req.locks)
+        (allocate e.rule.fresh src.next)
+        m u
+    → (same req.ids [] || member e.id req.ids) ≡ true
+    → (not (eqb (length e.rule.after) 0)) ≡ true
+    → wanted req e u ≡ true
+    → (proof : Sound w e.rule) × In (inspect w q src e proof u) (discover w q src req)
 advertised w q src req e m u listed fitted solved named rewrite wantedNow =
     let hints = q.scope.hints ++ map (λ b. b.1) req.locks in
     let links = allocate e.rule.fresh src.next in
     let binds = completeMatch q.scope.index src.graph e.rule.before (locked req.locks) m fitted in
     let all = matches q.scope.index src.graph e.rule.before (locked req.locks) in
-    let got = enter (ground e src.graph hints links) all m u binds
+    let got =
+      enter (ground e src.graph hints links) all m u binds
         (reaches e src.graph hints links m u solved) in
-    let row = kept (wanted req e) (offers q.scope.index e src.graph hints src.next req.locks) u got wantedNow in
+    let row =
+      kept (wanted req e) (offers q.scope.index e src.graph hints src.next req.locks) u got
+        wantedNow in
     registered w q src req e u listed (rw (named, rewrite) row)
 
-pub closed : (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Verified w es)
-    (e : Entry) (m : Match) (u : Instance) →
-    let c = close w g scope es ok in
-    let known = c.evidence.known in
-    c.stable ≡ true → In e es → permits scope e.rule.rights ≡ true →
-    FitsAll known (e.rule.after ++ e.rule.needs) empty m →
-    grounded e known scope.hints [] m u →
-    Enabled known e.rule u.p u.bs ≡ true →
-    covers known (rows u.bs u.p e.rule.before) ≡ true
+pub closed :
+    (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Verified w es) (e : Entry)
+    (m : Match) (u : Instance)
+    → let c = close w g scope es ok in
+      let known = c.evidence.known in
+      c.stable ≡ true
+      → In e es
+      → permits scope e.rule.rights ≡ true
+      → FitsAll known (e.rule.after ++ e.rule.needs) empty m
+      → grounded e known scope.hints [] m u
+      → Enabled known e.rule u.p u.bs ≡ true
+      → covers known (rows u.bs u.p e.rule.before) ≡ true
 closed w g scope es ok e m u stable listed granted fitted solved active =
     let known = (close w g scope es ok).evidence.known in
-    let full = each (satisfied scope known) es e (grind_qf) listed in
+    let full = each (satisfied scope known) es e grind_qf listed in
     let patterns = e.rule.after ++ e.rule.needs in
     let binds = completeMatch scope.index known patterns empty m fitted in
     let all = matches scope.index known patterns empty in
-    let reached = enter (ground e known scope.hints []) all m u binds
+    let reached =
+      enter (ground e known scope.hints []) all m u binds
         (reaches e known scope.hints [] m u solved) in
-    let allClosed : every (settled known e) (instances scope.index e known scope.hints) ≡ true = grind_qf in
-    let done = each (settled known e) (instances scope.index e known scope.hints) u allClosed reached in
+    let allClosed : every (settled known e) (instances scope.index e known scope.hints) ≡ true =
+      grind_qf in
+    let done =
+      each (settled known e) (instances scope.index e known scope.hints) u allClosed reached in
     grind_qf

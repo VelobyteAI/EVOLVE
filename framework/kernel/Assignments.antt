@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, zero, suc
+from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.evolve.specs.Coverage use In, split
 from Rattle.evolve.specs.Input use arguments
 from Rattle.evolve.specs.Logic use same, same-iff
@@ -6,8 +6,8 @@ from Rattle.evolve.specs.Match use keep
 from Rattle.evolve.specs.Model use Nums, World
 from Rattle.evolve.specs.Release use Intent, family, head, present, selected
 from Rattle.evolve.specs.Select use Plan, Request, Search, combinations
-from std.Bool use Bool, cond, true, false, ◌&&◌
-from std.List use List, [], map, ◌∷◌, ◌++◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use refl, ◌≡◌
 
@@ -30,8 +30,7 @@ agrees [] [] ok = refl
 agrees [] (_ ∷ _) ok = absurd grind_qf
 agrees (_ ∷ _) [] ok = absurd grind_qf
 agrees (p ∷ ps) (q ∷ qs) ok =
-    let one = same-iff p q grind_qf in
-    let more = agrees ps qs grind_qf in λ i. one i ∷ more i
+    let one = same-iff p q grind_qf in let more = agrees ps qs grind_qf in λ i. one i ∷ more i
 
 abbrev pub fix : List Request → Assignment → List Request
 fix [] ps = []
@@ -41,7 +40,7 @@ fix (r ∷ rs) (p ∷ ps) = record r { locks = r.locks ++ arguments 0 p } ∷ fi
 abbrev pub specialize : Intent → Assignment → Intent
 specialize intent ps = record intent {
   actions = fix intent.actions ps;
-  accepts = λ vs. intent.accepts vs && exact vs ps
+  accepts = λ vs. intent.accepts vs && exact vs ps;
 }
 
 abbrev pub legal : (w : World) (q : Search w) → Intent → Assignment → Bool
@@ -50,11 +49,11 @@ legal w q i ps = present (head (family w q (specialize i ps)))
 abbrev pub runnable : (w : World) (q : Search w) → Intent → Assignment → Bool
 runnable w q i ps = present (selected w q (specialize i ps))
 
-pub filtered : {A : Type 0} (test : A → Bool) (xs : List A) (x : A) →
-    In x (keep test xs) → test x ≡ true
+pub filtered :
+    {A : Type 0} (test : A → Bool) (xs : List A) (x : A) → In x (keep test xs) → test x ≡ true
 filtered test [] x found = absurd found
 filtered test (a ∷ xs) x found = elim (split x (cond (test a) [ a ] []) (keep test xs) found) [
-    inl h ↦ single (test a) refl h
+  | inl h ↦ single (test a) refl h
   | inr more ↦ filtered test xs x more
 ]
   where
@@ -62,13 +61,12 @@ filtered test (a ∷ xs) x found = elim (split x (cond (test a) [ a ] []) (keep 
     single false eq h = absurd h
     single true eq h = elim h [ inl same ↦ grind_qf | inr impossible ↦ absurd impossible ]
 
-pub respects : (w : World) (q : Search w) (i : Intent) (ps : Assignment) (p : Plan w q) →
-    In p (family w q (specialize i ps)) →
-    (i.accepts ps ≡ true) × (map (λ s. s.choice.p) p.steps ≡ ps)
+pub respects : (w : World) (q : Search w) (i : Intent) (ps : Assignment) (p : Plan w q)
+    → In p (family w q (specialize i ps))
+    → (i.accepts ps ≡ true) × (map (λ s. s.choice.p) p.steps ≡ ps)
 respects w q i ps p found =
     let goal = specialize i ps in
     let test : Plan w q → Bool = λ x. goal.accepts (map (λ s. s.choice.p) x.steps) in
     let ok = filtered test (combinations w q goal.actions) p found in
     let actual = map (λ s. s.choice.p) p.steps in
-    let eq = agrees actual ps grind_qf in
-    (grind_qf, eq)
+    let eq = agrees actual ps grind_qf in (grind_qf, eq)

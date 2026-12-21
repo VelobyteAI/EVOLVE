@@ -7,14 +7,16 @@ from Rattle.evolve.specs.Model use All, Atom, Graph, Library, Nums, State, Value
 from Rattle.evolve.specs.Network use inputs, order, runnable, symbol, wellFormed, word
 from native.Bool use eqb, ltb
 from native.List use get_or, length
-from std.Bool use Bool, true, false, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ◌≡◌
 
 abbrev pub checkable : Library → Scope → Bool → Atom → Bool
-checkable lib scope caller a = same a.ports [ 0 ] && wellFormed lib a &&
-    elim (symbol lib a.key) [ none ↦ false | some op ↦ (caller || (op.decidable && every word a.args)) && permits scope op.rights ]
+checkable lib scope caller a = same a.ports [ 0 ] && wellFormed lib a && elim (symbol lib a.key) [
+  | none ↦ false
+  | some op ↦ (caller || (op.decidable && every word a.args)) && permits scope op.rights
+]
 
 abbrev pub arguments : ℕ → Nums → Bindings
 arguments i [] = []
@@ -50,13 +52,18 @@ lacks w lib ok scope prefix (a ∷ g) =
 abbrev pub schedule : Graph → Graph
 schedule g = elim (order (length g) [ 0 ] g) [ none ↦ [] | some sorted ↦ sorted ]
 
-abbrev pub dependencies : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → List Instance
+abbrev pub dependencies :
+    (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → List Instance
 dependencies w lib ok scope prefix [] = []
 dependencies w lib ok scope prefix (a ∷ g) =
-    let used : List Instance = elim (expected lib a) [ [] ↦ [] | _ ∷ _ ↦ (known w lib ok scope prefix).used ] in
+    let used : List Instance = elim (expected lib a) [
+      | [] ↦ []
+      | _ ∷ _ ↦ (known w lib ok scope prefix).used
+    ] in
     used ++ dependencies w lib ok scope (a ∷ prefix) g
 
-abbrev pub blocked : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Graph
+abbrev pub blocked :
+    (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Graph
 blocked w lib ok scope domain g = lacks w lib ok scope domain (schedule g)
 
 abbrev pub ready : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Bool

@@ -1,73 +1,166 @@
 import { id, normalize, requireThat } from "./package.mjs";
 
 export function read(work, file, name) {
-    const keys = new Map(work.library.names.map(n => [id(n), n]));
-    const nf = normalize(work, file, name);
-    const tokens = nf.replaceAll("Rattle.evolve.specs.Report.", "").replaceAll("std.Bool.", "").match(/[()]|[^\s()]+/gu);
-    let at = 0;
-    function parse() {
-        const t = tokens[at++];
-        if (t === "(") {
-            const v = parse();
-            requireThat(tokens[at++] === ")", "Unclosed normal form");
-            return v;
-        }
-        if (t === "end") return [];
-        if (t === "pair") {
-            const x = parse();
-            return [x, ...parse()];
-        }
-        const v = tokens[at++];
-        if (t === "b" && ["true", "false"].includes(v)) return v === "true";
-        if (t === "k" && /^[0-9]+$/.test(v)) return keys.get(v) ?? {unknown:v};
-        if (t === "n" && /^[0-9]+$/.test(v)) return Number.isSafeInteger(+v) ? +v : v;
-        throw new Error("Expected concrete EVOLVE data, got " + t + " " + v);
+  const keys = new Map(work.library.names.map((n) => [id(n), n]));
+  const nf = normalize(work, file, name);
+  const tokens = nf
+    .replaceAll("Rattle.evolve.specs.Report.", "")
+    .replaceAll("std.Bool.", "")
+    .match(/[()]|[^\s()]+/gu);
+  let at = 0;
+  function parse() {
+    const t = tokens[at++];
+    if (t === "(") {
+      const v = parse();
+      requireThat(tokens[at++] === ")", "Unclosed normal form");
+      return v;
     }
-    const result = parse();
-    requireThat(at === tokens.length, "Trailing normal form");
-    return result;
+    if (t === "end") return [];
+    if (t === "pair") {
+      const x = parse();
+      return [x, ...parse()];
+    }
+    const v = tokens[at++];
+    if (t === "b" && ["true", "false"].includes(v)) return v === "true";
+    if (t === "k" && /^[0-9]+$/.test(v)) return keys.get(v) ?? { unknown: v };
+    if (t === "n" && /^[0-9]+$/.test(v)) return Number.isSafeInteger(+v) ? +v : v;
+    throw new Error("Expected concrete EVOLVE data, got " + t + " " + v);
+  }
+  const result = parse();
+  requireThat(at === tokens.length, "Trailing normal form");
+  return result;
 }
 
-const use = ([rule, params, links]) => ({rule, params, links});
-const step = ([choice, at, evidence]) => ({...use(choice), at, evidence: evidence.map(use)});
-const topology = ([unique,exported,typed,ordered]) => ({unique,exported,typed,ordered});
-const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted, shape,
-    [sufficient,realized,aliases,observable,retained,context],linkable]) =>
-    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable, permitted,
-        topology:topology(shape),preserves:{sufficient,realized,aliases,observable,retained,context},linkable});
-const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
-const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
-const plan = ([steps, nodes, runnable, pending, rights, unmet, permitted, inputEvidence, invalidInputs,callerProof,linkable]) =>
-    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet, permitted,inputEvidence:inputEvidence.map(use),
-        invalidInputs,callerProof,linkable});
+const use = ([rule, params, links]) => ({ rule, params, links });
+const step = ([choice, at, evidence]) => ({ ...use(choice), at, evidence: evidence.map(use) });
+const topology = ([unique, exported, typed, ordered]) => ({ unique, exported, typed, ordered });
+const option = ([
+  choice,
+  produces,
+  needs,
+  missing,
+  guard,
+  connected,
+  granted,
+  saturated,
+  selectable,
+  runnable,
+  permitted,
+  shape,
+  [sufficient, realized, aliases, observable, retained, context],
+  linkable,
+]) => ({
+  ...step(choice),
+  produces,
+  needs,
+  missing,
+  guard,
+  connected,
+  granted,
+  saturated,
+  selectable,
+  runnable,
+  permitted,
+  topology: topology(shape),
+  preserves: { sufficient, realized, aliases, observable, retained, context },
+  linkable,
+});
+const reason = ([choice, missing, guard, granted]) => ({ ...use(choice), missing, guard, granted });
+const goal = ([row, established, reasons]) => ({ row, established, reasons: reasons.map(reason) });
+const plan = ([
+  steps,
+  nodes,
+  runnable,
+  pending,
+  rights,
+  unmet,
+  permitted,
+  inputEvidence,
+  invalidInputs,
+  callerProof,
+  linkable,
+]) => ({
+  steps: steps.map(step),
+  nodes,
+  runnable,
+  pending,
+  rights,
+  unmet,
+  permitted,
+  inputEvidence: inputEvidence.map(use),
+  invalidInputs,
+  callerProof,
+  linkable,
+});
 
-const knowledge = ([given, known, saturated, evidence, goals]) =>
-    ({given, known, saturated, evidence: evidence.map(use), goals: goals.map(goal)});
+const knowledge = ([given, known, saturated, evidence, goals]) => ({
+  given,
+  known,
+  saturated,
+  evidence: evidence.map(use),
+  goals: goals.map(goal),
+});
 
 export function implications(work) {
-    return knowledge(read(work, "Question", "answer"));
+  return knowledge(read(work, "Question", "answer"));
 }
 
 export function describe(work) {
-    const [valid, finite, alternatives, failed,shape,rejectedInputs] = read(work, "Session", "page");
-    const blocked = failed.map(([prefix, restriction, options]) =>
-        ({prefix:plan(prefix), restriction, options:options.map(option)}));
-    return {valid, finite, blocked,topology:topology(shape),rejectedInputs, alternatives: alternatives.map(([path, facts, options]) =>
-        ({...plan(path), ...knowledge(facts), options: options.map(option)}))};
+  const [valid, finite, alternatives, failed, shape, rejectedInputs] = read(work, "Session", "page");
+  const blocked = failed.map(([prefix, restriction, options]) => ({
+    prefix: plan(prefix),
+    restriction,
+    options: options.map(option),
+  }));
+  return {
+    valid,
+    finite,
+    blocked,
+    topology: topology(shape),
+    rejectedInputs,
+    alternatives: alternatives.map(([path, facts, options]) => ({
+      ...plan(path),
+      ...knowledge(facts),
+      options: options.map(option),
+    })),
+  };
 }
 
 export function choose(work) {
-    const [path, schedule] = read(work, "Session", "program");
-    requireThat(path, "No runnable selection within the stated bounds. Inspect query for conditions and choices.");
-    return {...plan(path), schedule};
+  const [path, schedule] = read(work, "Session", "program");
+  requireThat(
+    path,
+    "No runnable selection within the stated bounds. Inspect query for conditions and choices.",
+  );
+  return { ...plan(path), schedule };
 }
 
 export function catalog(work) {
-    const [operations, rules] = read(work, "Session", "inventory");
-    return {
-        operations: operations.map(([key, arity, executable, rights, decidable]) => ({key, id:id(key), arity, executable, rights, decidable})),
-        rules: rules.map(([id, parameters, before, after, needs, hide, fresh, rights]) =>
-            ({id, parameters: parameters.map(([d]) => d === undefined ? {inferred:true} :
-                Array.isArray(d) ? {choices:d} : {open:true, default:d}), before, after, needs, hide, fresh, rights}))
-    };
+  const [operations, rules] = read(work, "Session", "inventory");
+  return {
+    operations: operations.map(([key, arity, executable, rights, decidable]) => ({
+      key,
+      id: id(key),
+      arity,
+      executable,
+      rights,
+      decidable,
+    })),
+    rules: rules.map(([id, parameters, before, after, needs, hide, fresh, rights]) => ({
+      id,
+      parameters: parameters.map(([d]) =>
+        d === undefined
+          ? { inferred: true }
+          : Array.isArray(d)
+            ? { choices: d }
+            : { open: true, default: d },
+      ),
+      before,
+      after,
+      needs,
+      hide,
+      fresh,
+      rights,
+    })),
+  };
 }

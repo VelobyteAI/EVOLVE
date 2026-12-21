@@ -11,139 +11,209 @@ import { prepareClient } from "./client.mjs";
 const snapshots = new WeakMap();
 
 export function extendsSnapshot(base, next) {
-    const a = snapshots.get(base);
-    const b = snapshots.get(next);
-    return Boolean(a && b && a.authority === b.authority && a.framework === b.framework && a.boundary === b.boundary &&
-        Object.keys(a.files).every(name=> b.files[name] && identity(b.files[name]) === identity(a.files[name])));
+  const a = snapshots.get(base);
+  const b = snapshots.get(next);
+  return Boolean(
+    a &&
+      b &&
+      a.authority === b.authority &&
+      a.framework === b.framework &&
+      a.boundary === b.boundary &&
+      Object.keys(a.files).every(
+        (name) => b.files[name] && identity(b.files[name]) === identity(a.files[name]),
+      ),
+  );
 }
 
 export function sources(engine) {
-    const snapshot=snapshots.get(engine);
-    requireThat(snapshot,"Unrecognized engine");
-    return {roots:snapshot.roots,files:snapshot.files};
+  const snapshot = snapshots.get(engine);
+  requireThat(snapshot, "Unrecognized engine");
+  return { roots: snapshot.roots, files: snapshot.files };
 }
 
 function immutable(value) {
-    if (value && typeof value === "object" && !Object.isFrozen(value)) {
-        Object.values(value).forEach(immutable);
-        Object.freeze(value);
-    }
-    return value;
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.values(value).forEach(immutable);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 export function pin(input, plan) {
-    const steps = plan.steps.map(({rule,at,params,links})=>({
-        rule,at,lock:Object.fromEntries(params.entries()),bind:Object.fromEntries(links)
-    }));
-    const result = {...structuredClone(input),steps,depth:0};
-    delete result.parameters;
-    if ((input.steps?.length ?? 0) < steps.length) result.restrictSteps = input.restrictSteps ?? input.steps?.length ?? 0;
-    return result;
+  const steps = plan.steps.map(({ rule, at, params, links }) => ({
+    rule,
+    at,
+    lock: Object.fromEntries(params.entries()),
+    bind: Object.fromEntries(links),
+  }));
+  const result = { ...structuredClone(input), steps, depth: 0 };
+  delete result.parameters;
+  if ((input.steps?.length ?? 0) < steps.length)
+    result.restrictSteps = input.restrictSteps ?? input.steps?.length ?? 0;
+  return result;
 }
 
 function snapshot(library) {
-    const {EVOLVE_SDK_DIR, ANTT, EVOLVE_SOURCE} = process.env;
-    requireThat(EVOLVE_SDK_DIR && ANTT && EVOLVE_SOURCE,
-        "Set EVOLVE_SDK_DIR, EVOLVE_SOURCE and ANTT. See README.md for setup.");
-    const manifest = hashFile(join(EVOLVE_SDK_DIR, "release.json"));
-    requireThat(manifest === "1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec",
-        "Unrecognized Rattle SDK");
-    const source=sourceIdentity(EVOLVE_SOURCE);
-    requireThat(source==="0d3d06d068a6abd916f9d5f3cda6876dd3f4d54803d6f1747ca12961ba89b323",
-        "Unrecognized Rattle proof sources");
-    return identity({library:library.files, framework:tree("framework"), manifest, source, antt:hashFile(ANTT),
-        target:"x86_64-linux-v3"});
+  const { EVOLVE_SDK_DIR, ANTT, EVOLVE_SOURCE } = process.env;
+  requireThat(
+    EVOLVE_SDK_DIR && ANTT && EVOLVE_SOURCE,
+    "Set EVOLVE_SDK_DIR, EVOLVE_SOURCE and ANTT. See README.md for setup.",
+  );
+  const manifest = hashFile(join(EVOLVE_SDK_DIR, "release.json"));
+  requireThat(
+    manifest === "1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec",
+    "Unrecognized Rattle SDK",
+  );
+  const source = sourceIdentity(EVOLVE_SOURCE);
+  requireThat(
+    source === "0d3d06d068a6abd916f9d5f3cda6876dd3f4d54803d6f1747ca12961ba89b323",
+    "Unrecognized Rattle proof sources",
+  );
+  return identity({
+    library: library.files,
+    framework: tree("framework"),
+    manifest,
+    source,
+    antt: hashFile(ANTT),
+    target: "x86_64-linux-v3",
+  });
 }
 
 function worker(library, version, config) {
-    return temporary(dir => {
-        const work = workspace(dir, library);
-        const input = {nodes:[["Postings",[],[1,0]]], steps:config};
-        session(work,input,[]);
-        const plan = choose(work);
-        const record = artifact({version, input, plan, role:"index"},work,dir,plan,1);
-        const program = checkRecord(record);
-        const jobs = read(work, "Tasks", "jobs");
-        const table = jobs.map(([name, request]) => {
-            const result = spawnSync(program, [], {input:Buffer.from(request), env:{}, timeout:30000});
-            requireThat(result.status === 0 && result.stdout.length === request.length-1, "Index worker failed");
-            return [name, Array.from(result.stdout)];
-        });
-        return {record, table, catalog:catalog(work)};
+  return temporary((dir) => {
+    const work = workspace(dir, library);
+    const input = { nodes: [["Postings", [], [1, 0]]], steps: config };
+    session(work, input, []);
+    const plan = choose(work);
+    const record = artifact({ version, input, plan, role: "index" }, work, dir, plan, 1);
+    const program = checkRecord(record);
+    const jobs = read(work, "Tasks", "jobs");
+    const table = jobs.map(([name, request]) => {
+      const result = spawnSync(program, [], { input: Buffer.from(request), env: {}, timeout: 30000 });
+      requireThat(
+        result.status === 0 && result.stdout.length === request.length - 1,
+        "Index worker failed",
+      );
+      return [name, Array.from(result.stdout)];
     });
+    return { record, table, catalog: catalog(work) };
+  });
 }
 
-export function open({base="library",extra=[], index=[], authority, boundary}={}) {
-    authority = authority && resolve(authority);
-    boundary = boundary && resolve(boundary);
-    const contract = boundary ? text(boundary) : "";
-    requireThat(!boundary || contract.trim(), "Empty boundary");
-    const roots = [base,...extra].map(x => resolve(x));
-    const library = collect(roots);
-    const version = snapshot(library);
-    const engine = immutable(worker(library,version,structuredClone(index)));
-    const state = immutable({version, boundary:digest(contract), engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
-        table:identity(engine.table)});
-    const issued = new WeakSet();
+export function open({ base = "library", extra = [], index = [], authority, boundary } = {}) {
+  authority = authority && resolve(authority);
+  boundary = boundary && resolve(boundary);
+  const contract = boundary ? text(boundary) : "";
+  requireThat(!boundary || contract.trim(), "Empty boundary");
+  const roots = [base, ...extra].map((x) => resolve(x));
+  const library = collect(roots);
+  const version = snapshot(library);
+  const engine = immutable(worker(library, version, structuredClone(index)));
+  const state = immutable({
+    version,
+    boundary: digest(contract),
+    engine: engine.record.receipt.image,
+    steps: engine.record.receipt.key.plan.steps,
+    table: identity(engine.table),
+  });
+  const issued = new WeakSet();
 
-    function permissions() {
-        return authority ? JSON.parse(text(authority)) : [];
-    }
+  function permissions() {
+    return authority ? JSON.parse(text(authority)) : [];
+  }
 
-    function current(grants) {
-        requireThat(!boundary || text(boundary) === contract, "Caller boundary changed. Reopen this session.");
-        requireThat(snapshot(collect(roots)) === version, "Library changed. Reopen this session.");
-        requireThat(identity(permissions()) === identity(grants), "Operator grants changed. Reopen this session.");
-        checkRecord(engine.record);
-    }
+  function current(grants) {
+    requireThat(
+      !boundary || text(boundary) === contract,
+      "Caller boundary changed. Reopen this session.",
+    );
+    requireThat(snapshot(collect(roots)) === version, "Library changed. Reopen this session.");
+    requireThat(
+      identity(permissions()) === identity(grants),
+      "Operator grants changed. Reopen this session.",
+    );
+    checkRecord(engine.record);
+  }
 
-    function evaluate(input, where, action, prepare=session) {
-        const grants = permissions();
-        current(grants);
-        return temporary(dir => {
-            const work = workspace(dir,library);
-            prepare(work, input, grants, where, engine.table, contract);
-            const result = action(work,dir,grants);
-            current(grants);
-            return result;
-        });
-    }
-
-    function build(input, where="", client) {
-        return evaluate(input,where,(work,dir,grants) => {
-            const plan = choose(work);
-            requireThat(plan.callerProof === Boolean(client),
-                plan.callerProof ? "A component needs --client with a Rattle proof of its input requirements" :
-                    "Use link to integrate a process interface into an application");
-            const key = {state, input:structuredClone(input), grants, restriction:digest(where), plan, role:"program"};
-            if (client) key.client=prepareClient(client,join(dir,"entry"));
-            const record = immutable(artifact(key,work,dir,plan,input.output ?? 1));
-            issued.add(record);
-            return record;
-        });
-    }
-
-    function authorize(record) {
-        requireThat(issued.has(record) && identity(record.receipt.key.state) === identity(state), "Stale installation");
-        current(record.receipt.key.grants);
-        return checkRecord(record);
-    }
-
-    const api = Object.freeze({
-        state, catalog:engine.catalog, build, authorize,
-        derive:(input,dest) => evaluate(input,"",work=>{
-            const result=implications(work);
-            if (dest) result.theory=saveTheory(work,dest,state,input,"Question");
-            return result;
-        },(work,data,grants)=>question(work,data,grants,engine.table)),
-        space:(input,dest,where="")=>evaluate(input,where,work=>{
-            space(work);
-            return saveTheory(work,dest,state,input,"Space");
-        }),
-        query:(input,where="") => evaluate(input,where,work => describe(work)),
-        plan:(input,where="") => evaluate(input,where,work => choose(work)),
-        index:engine.record
+  function evaluate(input, where, action, prepare = session) {
+    const grants = permissions();
+    current(grants);
+    return temporary((dir) => {
+      const work = workspace(dir, library);
+      prepare(work, input, grants, where, engine.table, contract);
+      const result = action(work, dir, grants);
+      current(grants);
+      return result;
     });
-    snapshots.set(api,immutable({files:library.files,roots,authority,framework:identity(tree("framework")),boundary:state.boundary}));
-    return api;
+  }
+
+  function build(input, where = "", client) {
+    return evaluate(input, where, (work, dir, grants) => {
+      const plan = choose(work);
+      requireThat(
+        plan.callerProof === Boolean(client),
+        plan.callerProof
+          ? "A component needs --client with a Rattle proof of its input requirements"
+          : "Use link to integrate a process interface into an application",
+      );
+      const key = {
+        state,
+        input: structuredClone(input),
+        grants,
+        restriction: digest(where),
+        plan,
+        role: "program",
+      };
+      if (client) key.client = prepareClient(client, join(dir, "entry"));
+      const record = immutable(artifact(key, work, dir, plan, input.output ?? 1));
+      issued.add(record);
+      return record;
+    });
+  }
+
+  function authorize(record) {
+    requireThat(
+      issued.has(record) && identity(record.receipt.key.state) === identity(state),
+      "Stale installation",
+    );
+    current(record.receipt.key.grants);
+    return checkRecord(record);
+  }
+
+  const api = Object.freeze({
+    state,
+    catalog: engine.catalog,
+    build,
+    authorize,
+    derive: (input, dest) =>
+      evaluate(
+        input,
+        "",
+        (work) => {
+          const result = implications(work);
+          if (dest) result.theory = saveTheory(work, dest, state, input, "Question");
+          return result;
+        },
+        (work, data, grants) => question(work, data, grants, engine.table),
+      ),
+    space: (input, dest, where = "") =>
+      evaluate(input, where, (work) => {
+        space(work);
+        return saveTheory(work, dest, state, input, "Space");
+      }),
+    query: (input, where = "") => evaluate(input, where, (work) => describe(work)),
+    plan: (input, where = "") => evaluate(input, where, (work) => choose(work)),
+    index: engine.record,
+  });
+  snapshots.set(
+    api,
+    immutable({
+      files: library.files,
+      roots,
+      authority,
+      framework: identity(tree("framework")),
+      boundary: state.boundary,
+    }),
+  );
+  return api;
 }

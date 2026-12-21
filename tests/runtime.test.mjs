@@ -3,110 +3,113 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { cpSync,mkdtempSync,writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { open,pin } from "../framework/host/engine.mjs";
+import { open, pin } from "../framework/host/engine.mjs";
 import { deployment } from "../framework/host/live.mjs";
-import { pack,restore } from "../framework/host/bundle.mjs";
+import { pack, restore } from "../framework/host/bundle.mjs";
 import { text } from "../framework/host/package.mjs";
 import { linkClient } from "../framework/host/client.mjs";
 
-const scratch=mkdtempSync(join(tmpdir(),"replacement-"));
-const extra=["examples/contribution/library"];
-const root=JSON.parse(text("examples/index.json"));
-const steps=JSON.parse(text("examples/contribution/steps.json"));
-const authority=join(scratch,"rights");
-writeFileSync(authority,"[]");
-const original=open({authority});
-const extended=open({authority,extra});
-const input=Buffer.from([1,2,0,1]);
-const expected=Buffer.from([0,1,1]);
+const scratch = mkdtempSync(join(tmpdir(), "replacement-"));
+const extra = ["examples/contribution/library"];
+const root = JSON.parse(text("examples/index.json"));
+const steps = JSON.parse(text("examples/contribution/steps.json"));
+const authority = join(scratch, "rights");
+writeFileSync(authority, "[]");
+const original = open({ authority });
+const extended = open({ authority, extra });
+const input = Buffer.from([1, 2, 0, 1]);
+const expected = Buffer.from([0, 1, 1]);
 
-test("staged activation, deferred work and rollback",async()=>{
-    const operator=deployment(original,root);
-    const defaultProgram=operator.prepare([]);
-    const newProgram=operator.prepare(steps,"",extended);
-    assert.notEqual(defaultProgram.image,newProgram.image);
-    assert.throws(()=>operator.acquire(null),/No active/);
-    operator.activate(defaultProgram,0);
-    const old=operator.acquire({counter:19});
-    const continuation=old.retain();
-    const child=old.start();
-    const bytes=[];
-    child.stdout.on("data",b=>bytes.push(b));
-    const closed=once(child,"close");
-    child.stdin.write(input);
-    operator.activate(newProgram,1);
-    assert.throws(()=>operator.activate(defaultProgram,1),/generation/);
-    old.release();
-    assert.equal(continuation.state.counter,19);
-    assert.equal(continuation.token,defaultProgram);
-    const next=operator.acquire({counter:0});
-    assert.equal(next.token,newProgram);
-    assert.equal(continuation.outstanding(),2);
-    child.stdin.end();
-    assert.equal((await closed)[0],0);
-    assert.deepEqual(Buffer.concat(bytes),expected);
-    assert.equal(continuation.outstanding(),1);
-    continuation.release();
-    assert.equal(continuation.outstanding(),0);
-    assert.throws(()=>continuation.start(),/released/);
-    next.release();
-    assert.equal(operator.activate(defaultProgram,2),3);
-    writeFileSync(authority,"[11]");
-    try {assert.throws(()=>operator.acquire(null),/grants changed/);}
-    finally {writeFileSync(authority,"[]");}
+test("staged activation, deferred work and rollback", async () => {
+  const operator = deployment(original, root);
+  const defaultProgram = operator.prepare([]);
+  const newProgram = operator.prepare(steps, "", extended);
+  assert.notEqual(defaultProgram.image, newProgram.image);
+  assert.throws(() => operator.acquire(null), /No active/);
+  operator.activate(defaultProgram, 0);
+  const old = operator.acquire({ counter: 19 });
+  const continuation = old.retain();
+  const child = old.start();
+  const bytes = [];
+  child.stdout.on("data", (b) => bytes.push(b));
+  const closed = once(child, "close");
+  child.stdin.write(input);
+  operator.activate(newProgram, 1);
+  assert.throws(() => operator.activate(defaultProgram, 1), /generation/);
+  old.release();
+  assert.equal(continuation.state.counter, 19);
+  assert.equal(continuation.token, defaultProgram);
+  const next = operator.acquire({ counter: 0 });
+  assert.equal(next.token, newProgram);
+  assert.equal(continuation.outstanding(), 2);
+  child.stdin.end();
+  assert.equal((await closed)[0], 0);
+  assert.deepEqual(Buffer.concat(bytes), expected);
+  assert.equal(continuation.outstanding(), 1);
+  continuation.release();
+  assert.equal(continuation.outstanding(), 0);
+  assert.throws(() => continuation.start(), /released/);
+  next.release();
+  assert.equal(operator.activate(defaultProgram, 2), 3);
+  writeFileSync(authority, "[11]");
+  try {
+    assert.throws(() => operator.acquire(null), /grants changed/);
+  } finally {
+    writeFileSync(authority, "[]");
+  }
 });
 
-test("an independent Rattle application calls the selected theorem twice",()=>{
-    const program=original.build(JSON.parse(text("examples/concatenate.json")));
-    const linked=linkClient(original,program,"examples/client",join(scratch,"twice"));
-    assert.equal(linked.component,program.receipt.image);
-    assert.notEqual(linked.image,linked.component);
-    const result=spawnSync(linked.program,[],{input});
-    assert.equal(result.status,0);
-    assert.deepEqual(result.stdout,Buffer.concat(Array(9).fill(input)));
+test("an independent Rattle application calls the selected theorem twice", () => {
+  const program = original.build(JSON.parse(text("examples/concatenate.json")));
+  const linked = linkClient(original, program, "examples/client", join(scratch, "twice"));
+  assert.equal(linked.component, program.receipt.image);
+  assert.notEqual(linked.image, linked.component);
+  const result = spawnSync(linked.program, [], { input });
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.stdout, Buffer.concat(Array(9).fill(input)));
 });
 
-test("a Rattle consumer proves the order and identity of repeated intermediate observations",()=>{
-    const caller=open({extra:["examples/letters/base"]});
-    const program=caller.build(JSON.parse(text("examples/export/program.json")));
-    const linked=linkClient(caller,program,"examples/export",join(scratch,"exports"));
-    for(const bytes of ["","HELLO"]) {
-        const result=spawnSync(linked.program,[],{input:bytes});
-        assert.equal(result.status,0);
-        assert.equal(result.stdout.toString(),"B"+bytes+"AB"+bytes+"B"+bytes);
-    }
+test("a Rattle consumer proves the order and identity of repeated intermediate observations", () => {
+  const caller = open({ extra: ["examples/letters/base"] });
+  const program = caller.build(JSON.parse(text("examples/export/program.json")));
+  const linked = linkClient(caller, program, "examples/export", join(scratch, "exports"));
+  for (const bytes of ["", "HELLO"]) {
+    const result = spawnSync(linked.program, [], { input: bytes });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout.toString(), "B" + bytes + "AB" + bytes + "B" + bytes);
+  }
 });
 
-test("pin the actual bindings and reopen with fresh authority",()=>{
-    const config={...root,steps};
-    const selected=pin(config,extended.plan(config));
-    const record=extended.build(selected);
-    assert.throws(()=>original.authorize(record),/Stale/);
-    assert.throws(()=>extended.authorize(structuredClone(record)),/Stale/);
-    const changed=structuredClone(selected);
-    changed.steps[0].bind[1]=2;
-    assert.throws(()=>extended.plan(changed),/No runnable/);
-    const dir=join(scratch,"saved");
-    const bundle=pack(extended,record,dir);
-    const after=join(scratch,"growing");
-    cpSync("framework",join(after,"framework"),{recursive:true});
-    cpSync("library",join(after,"library"),{recursive:true});
-    cpSync("examples/knowledge/library",join(after,"library"),{recursive:true});
-    const prior=process.cwd();
-    let restored;
-    try {
-        process.chdir(after);
-        writeFileSync(authority,"[7]");
-        restored=restore(dir,bundle.digest,authority);
-        assert.deepEqual(restored.receipt.key.grants,[7]);
-    } finally {
-        process.chdir(prior);
-        writeFileSync(authority,"[]");
-    }
-    assert.equal(restored.receipt.image,record.receipt.image);
-    assert.deepEqual(spawnSync(join(restored.path,"program"),[],{input}).stdout,expected);
-    writeFileSync(join(dir,"manifest.json"),"{}");
-    assert.throws(()=>restore(dir,bundle.digest,authority),/digest mismatch/);
+test("pin the actual bindings and reopen with fresh authority", () => {
+  const config = { ...root, steps };
+  const selected = pin(config, extended.plan(config));
+  const record = extended.build(selected);
+  assert.throws(() => original.authorize(record), /Stale/);
+  assert.throws(() => extended.authorize(structuredClone(record)), /Stale/);
+  const changed = structuredClone(selected);
+  changed.steps[0].bind[1] = 2;
+  assert.throws(() => extended.plan(changed), /No runnable/);
+  const dir = join(scratch, "saved");
+  const bundle = pack(extended, record, dir);
+  const after = join(scratch, "growing");
+  cpSync("framework", join(after, "framework"), { recursive: true });
+  cpSync("library", join(after, "library"), { recursive: true });
+  cpSync("examples/knowledge/library", join(after, "library"), { recursive: true });
+  const prior = process.cwd();
+  let restored;
+  try {
+    process.chdir(after);
+    writeFileSync(authority, "[7]");
+    restored = restore(dir, bundle.digest, authority);
+    assert.deepEqual(restored.receipt.key.grants, [7]);
+  } finally {
+    process.chdir(prior);
+    writeFileSync(authority, "[]");
+  }
+  assert.equal(restored.receipt.image, record.receipt.image);
+  assert.deepEqual(spawnSync(join(restored.path, "program"), [], { input }).stdout, expected);
+  writeFileSync(join(dir, "manifest.json"), "{}");
+  assert.throws(() => restore(dir, bundle.digest, authority), /digest mismatch/);
 });

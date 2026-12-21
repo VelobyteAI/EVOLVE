@@ -3,123 +3,162 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 export function requireThat(value, message) {
-    if (!value) throw new Error(message);
+  if (!value) throw new Error(message);
 }
 
 export function invoke(command, args, cwd, env = {}) {
-    const job = spawnSync(command, args, {
-        cwd, encoding: "utf8", env: { ...process.env, ...env }, maxBuffer: 64 << 20
-    });
-    if (job.error) throw job.error;
-    if (job.status !== 0) {
-        throw new Error(`${command} failed (${job.signal || job.status})\n${job.stderr}${job.stdout}`);
-    }
-    return job.stdout;
+  const job = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    maxBuffer: 64 << 20,
+  });
+  if (job.error) throw job.error;
+  if (job.status !== 0) {
+    throw new Error(`${command} failed (${job.signal || job.status})\n${job.stderr}${job.stdout}`);
+  }
+  return job.stdout;
 }
 
-export const text = file => readFileSync(file, "utf8");
-export const save = (file, source) => writeFileSync(file, source, {flag: "wx"});
-export const list = xs => xs.length ? "[ " + xs.join(", ") + " ]" : "[]";
-export const id = name => BigInt("0x" + Buffer.from(name).toString("hex")).toString();
+export const text = (file) => readFileSync(file, "utf8");
+export const save = (file, source) => writeFileSync(file, source, { flag: "wx" });
+export const list = (xs) => (xs.length ? "[ " + xs.join(", ") + " ]" : "[]");
+export const id = (name) => BigInt("0x" + Buffer.from(name).toString("hex")).toString();
 
 function regular(path) {
-    const stat = lstatSync(path);
-    requireThat(stat.isFile() && stat.nlink === 1, "Expected regular source file " + path);
-    return stat;
+  const stat = lstatSync(path);
+  requireThat(stat.isFile() && stat.nlink === 1, "Expected regular source file " + path);
+  return stat;
 }
 
 export function collect(roots) {
-    const contributions = new Map();
-    for (const root of roots) {
-        requireThat(lstatSync(root).isDirectory(), "Expected a library directory");
-        for (const name of readdirSync(root).sort()) {
-            const dir = join(root, name);
-            requireThat(/^[A-Z][a-zA-Z0-9]{0,47}$/.test(name) && lstatSync(dir).isDirectory(),
-                "Invalid package " + name);
-            const files = {};
-            for (const leaf of readdirSync(dir).sort()) {
-                const path = join(dir, leaf);
-                requireThat(/^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|accept\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt|speed\.json)$/.test(leaf),
-                    "Unknown package file " + path);
-                regular(path);
-                const src = text(path);
-                requireThat(src.trim() && !/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/u.test(src),
-                    "Invalid source " + path);
-                files[leaf.split(".")[0]] = src;
-            }
-            requireThat(files.operation || files.property || files.rule, name + " needs an operation, property or rule");
-            requireThat(!files.operation || !files.property, name + " has two meanings");
-            requireThat(!!files.rule === !!files.proof, name + " needs both rule and proof");
-            requireThat(!(files.body || files.accept) || files.operation, name + " has no law");
-            requireThat(!files.speed || files.body && files.rule, "Measured contributions need a body and a rule");
-            requireThat(files.body || !files.requires, name + " needs a body to require input guarantees");
-            requireThat(files.body || files.accept || !(files.proofs || files.invariants), name + " has no code");
-            if (contributions.has(name)) {
-                requireThat(JSON.stringify(contributions.get(name)) === JSON.stringify(files), "Conflicting package " + name);
-            }
-            contributions.set(name, files);
-        }
+  const contributions = new Map();
+  for (const root of roots) {
+    requireThat(lstatSync(root).isDirectory(), "Expected a library directory");
+    for (const name of readdirSync(root).sort()) {
+      const dir = join(root, name);
+      requireThat(
+        /^[A-Z][a-zA-Z0-9]{0,47}$/.test(name) && lstatSync(dir).isDirectory(),
+        "Invalid package " + name,
+      );
+      const files = {};
+      for (const leaf of readdirSync(dir).sort()) {
+        const path = join(dir, leaf);
+        requireThat(
+          /^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|accept\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt|speed\.json)$/.test(
+            leaf,
+          ),
+          "Unknown package file " + path,
+        );
+        regular(path);
+        const src = text(path);
+        requireThat(
+          src.trim() && !/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/u.test(src),
+          "Invalid source " + path,
+        );
+        files[leaf.split(".")[0]] = src;
+      }
+      requireThat(
+        files.operation || files.property || files.rule,
+        name + " needs an operation, property or rule",
+      );
+      requireThat(!files.operation || !files.property, name + " has two meanings");
+      requireThat(!!files.rule === !!files.proof, name + " needs both rule and proof");
+      requireThat(!(files.body || files.accept) || files.operation, name + " has no law");
+      requireThat(
+        !files.speed || (files.body && files.rule),
+        "Measured contributions need a body and a rule",
+      );
+      requireThat(files.body || !files.requires, name + " needs a body to require input guarantees");
+      requireThat(
+        files.body || files.accept || !(files.proofs || files.invariants),
+        name + " has no code",
+      );
+      if (contributions.has(name)) {
+        requireThat(
+          JSON.stringify(contributions.get(name)) === JSON.stringify(files),
+          "Conflicting package " + name,
+        );
+      }
+      contributions.set(name, files);
     }
-    const names = [...contributions.keys()].sort();
-    return {
-        names, files: Object.fromEntries(names.map(n=>[n,contributions.get(n)])),
-        operations: names.filter(n => contributions.get(n).operation || contributions.get(n).property),
-        rules: names.filter(n => contributions.get(n).rule),
-        executable: names.filter(n => contributions.get(n).body),
-        validators: names.filter(n => contributions.get(n).accept),
-    };
+  }
+  const names = [...contributions.keys()].sort();
+  return {
+    names,
+    files: Object.fromEntries(names.map((n) => [n, contributions.get(n)])),
+    operations: names.filter((n) => contributions.get(n).operation || contributions.get(n).property),
+    rules: names.filter((n) => contributions.get(n).rule),
+    executable: names.filter((n) => contributions.get(n).body),
+    validators: names.filter((n) => contributions.get(n).accept),
+  };
 }
 
 export function workspace(parent, library) {
-    const root = join(parent, "logic");
-    const src = join(root, "src");
-    const specs = join(src, "evolve/specs");
-    const lib = join(process.env.EVOLVE_SOURCE, "antt/lib");
-    mkdirSync(specs, {recursive: true});
-    save(join(root, "antt-project.json"), JSON.stringify({
-        name: "Rattle", mounts: {std: lib, native: join(lib, "native")}, "native-extensions": ["nat"]
-    }));
-    save(join(src, "Lib.antt"), "pub mod evolve\n");
-    save(join(src, "evolve/Lib.antt"), "pub mod specs\n");
-    cpSync("framework/kernel", specs, {recursive: true});
-    const {names, files, operations, rules} = library;
-    function module(name, source) {
-        save(join(specs, name + ".antt"), source);
-        writeFileSync(join(specs, "Lib.antt"), "pub mod " + name + "\n", {flag:"a"});
-    }
-    module("Keys", "from Prim.Native.Nat use ℕ\n" + names.map(name =>
-        `abbrev pub ${name} : ℕ\n${name} = ${id(name)}\n`).join("\n"));
-    for (const n of operations) module("Op" + n, files[n].operation || files[n].property);
-    const guarded = operations.filter(n => files[n].requires);
-    for (const n of guarded) module("Pre" + n, files[n].requires);
-    for (const n of rules) module("Rule" + n, files[n].rule);
-    const dispatch = (field, fallback) => operations.reduceRight((rest,n) =>
-        `cond (eqb key ${id(n)}) (${field(n)}) (\n        ${rest})`, fallback);
-    const rank = n => files[n].property ? "suc Op"+n+".level" : "0";
-    const meaning = n => files[n].property ? `apply Op${n}.references Op${n}.law` : `λ _. Op${n}.law`;
-    const entries = rules.map(n => `record { id = ${id(n)}; rule = Rule${n}.rule }`);
-    const ops = operations.map(n => `record {
+  const root = join(parent, "logic");
+  const src = join(root, "src");
+  const specs = join(src, "evolve/specs");
+  const lib = join(process.env.EVOLVE_SOURCE, "antt/lib");
+  mkdirSync(specs, { recursive: true });
+  save(
+    join(root, "antt-project.json"),
+    JSON.stringify({
+      name: "Rattle",
+      mounts: { std: lib, native: join(lib, "native") },
+      "native-extensions": ["nat"],
+    }),
+  );
+  save(join(src, "Lib.antt"), "pub mod evolve\n");
+  save(join(src, "evolve/Lib.antt"), "pub mod specs\n");
+  cpSync("framework/kernel", specs, { recursive: true });
+  const { names, files, operations, rules } = library;
+  function module(name, source) {
+    save(join(specs, name + ".antt"), source);
+    writeFileSync(join(specs, "Lib.antt"), "pub mod " + name + "\n", { flag: "a" });
+  }
+  module(
+    "Keys",
+    "from Prim.Native.Nat use ℕ\n" +
+      names.map((name) => `abbrev pub ${name} : ℕ\n${name} = ${id(name)}\n`).join("\n"),
+  );
+  for (const n of operations) module("Op" + n, files[n].operation || files[n].property);
+  const guarded = operations.filter((n) => files[n].requires);
+  for (const n of guarded) module("Pre" + n, files[n].requires);
+  for (const n of rules) module("Rule" + n, files[n].rule);
+  const dispatch = (field, fallback) =>
+    operations.reduceRight(
+      (rest, n) => `cond (eqb key ${id(n)}) (${field(n)}) (\n        ${rest})`,
+      fallback,
+    );
+  const rank = (n) => (files[n].property ? "suc Op" + n + ".level" : "0");
+  const meaning = (n) => (files[n].property ? `apply Op${n}.references Op${n}.law` : `λ _. Op${n}.law`);
+  const entries = rules.map((n) => `record { id = ${id(n)}; rule = Rule${n}.rule }`);
+  const ops = operations.map(
+    (n) => `record {
         key = ${id(n)}; arity = Op${n}.arity; accepts = Op${n}.accepts;
-        requires = ${files[n].requires ? "Pre"+n+".needs" : "λ _. []"};
+        requires = ${files[n].requires ? "Pre" + n + ".needs" : "λ _. []"};
         executable = ${!!files[n].body}; decidable = ${!!files[n].accept}; rights = Op${n}.rights
-    }`);
-    const modules = ns => ns.map(n => `use Rattle.evolve.specs.${n} as ${n}`).join("\n");
-    module("Catalog", `from Rattle.evolve.specs.Model use World, Library, member
+    }`,
+  );
+  const modules = (ns) => ns.map((n) => `use Rattle.evolve.specs.${n} as ${n}`).join("\n");
+  module(
+    "Catalog",
+    `from Rattle.evolve.specs.Model use World, Library, member
 from Rattle.evolve.specs.Hierarchy use Definitions, layer, apply
 from Rattle.evolve.specs.Network use high
 from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
 from std.Bool use cond, true, false
 from std.List use [], ◌∷◌
-${modules(operations.map(n => "Op"+n))}
-${modules(guarded.map(n => "Pre"+n))}
-${modules(rules.map(n => "Rule"+n))}
+${modules(operations.map((n) => "Op" + n))}
+${modules(guarded.map((n) => "Pre" + n))}
+${modules(rules.map((n) => "Rule" + n))}
 
 abbrev pub definitions : Definitions
 definitions = record {
-    rank = λ key. ${dispatch(rank,"0")};
+    rank = λ key. ${dispatch(rank, "0")};
     known = λ key. member key ${list(operations.map(id))};
-    body = λ key. ${dispatch(meaning,"λ _ _ _. ⊥")}
+    body = λ key. ${dispatch(meaning, "λ _ _ _. ⊥")}
 }
 
 abbrev pub height : ℕ
@@ -129,31 +168,42 @@ abbrev pub world : World
 world = (layer definitions height).meaning
 
 abbrev pub library : Library
-library = record { operations = ${list(ops)}; rules = ${list(entries)} }`);
-    for (const n of rules) module("Proof" + n, files[n].proof);
-    module("Tasks", `from Rattle.evolve.specs.Index use tasks
+library = record { operations = ${list(ops)}; rules = ${list(entries)} }`,
+  );
+  for (const n of rules) module("Proof" + n, files[n].proof);
+  module(
+    "Tasks",
+    `from Rattle.evolve.specs.Index use tasks
 from Rattle.evolve.specs.Catalog use library
 from Rattle.evolve.specs.Report use Data, k, array, nums
 from std.List use [], ◌∷◌, map
 
 abbrev pub jobs : Data
-jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`);
-    module("Checked", `from Rattle.evolve.specs.Model use Verified
+jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`,
+  );
+  module(
+    "Checked",
+    `from Rattle.evolve.specs.Model use Verified
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Shape use aligned
 from std.Path use refl, ◌≡◌
 from std.Bool use true
-${modules(rules.map(n => "Proof"+n))}
+${modules(rules.map((n) => "Proof" + n))}
 
 pub wellFormed : aligned library ≡ true
 wellFormed = refl
 
 pub checked : Verified world library.rules
-checked = ${rules.reduceRight((t,n) => "(Proof" + n + ".sound, " + t + ")", "tt")}`);
-    return {root, specs, module, library};
+checked = ${rules.reduceRight((t, n) => "(Proof" + n + ".sound, " + t + ")", "tt")}`,
+  );
+  return { root, specs, module, library };
 }
 
 export function normalize(work, file, name) {
-    return invoke(process.env.ANTT, ["nf", "--whole", "-j", "4", "src/evolve/specs/" + file + ".antt", name],
-        work.root, {ANTT_CACHE_DIR: join(work.root,"cache")});
+  return invoke(
+    process.env.ANTT,
+    ["nf", "--whole", "-j", "4", "src/evolve/specs/" + file + ".antt", name],
+    work.root,
+    { ANTT_CACHE_DIR: join(work.root, "cache") },
+  );
 }

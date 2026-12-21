@@ -1,8 +1,7 @@
-from std.Bool use false
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.evolve.specs.Closure use Scope, close, decide, missing, permits
-from Rattle.evolve.specs.Cut use Legal, cut, every, Conditions, assess
-from Rattle.evolve.specs.Input use ready, checkable, schedule
+from Rattle.evolve.specs.Cut use Conditions, Legal, assess, cut, every
+from Rattle.evolve.specs.Input use checkable, ready, schedule
 from Rattle.evolve.specs.Logic use Bindings, identity, read, rows, same, transitive
 from Rattle.evolve.specs.Match use Instance, concatMap, keep, offers, singleton
 from Rattle.evolve.specs.Model use
@@ -10,7 +9,7 @@ from Rattle.evolve.specs.Model use
 from Rattle.evolve.specs.Network use Topology, analyze, contains, endpoints, largest, splice, valid
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
@@ -97,7 +96,12 @@ inspect w q src e sound u =
       connected = connected;
       granted = granted;
       permitted = permitted;
-      runnableNow = granted && connected && legal && permitted && ready w q.lib q.checked q.scope q.domain dst;
+      runnableNow =
+          granted
+          && connected
+          && legal
+          && permitted
+          && ready w q.lib q.checked q.scope q.domain dst;
       saturated = facts.stable;
       selected = selection;
     }
@@ -146,11 +150,11 @@ replay w q [] src = [ src ]
 replay w q (req ∷ rest) src = concatMap (replay w q rest) (advance w q src req)
 
 abbrev pub admissible : (w : World) (q : Search w) → Bool
-admissible w q = valid q.lib q.visible q.root && every (checkable q.lib q.scope q.callerProof) q.domain
+admissible w q =
+    valid q.lib q.visible q.root && every (checkable q.lib q.scope q.callerProof) q.domain
 
 abbrev pub combinations : (w : World) (q : Search w) → List Request → List (Plan w q)
-combinations w q requests =
-    cond (admissible w q) (replay w q requests (initial w q)) []
+combinations w q requests = cond (admissible w q) (replay w q requests (initial w q)) []
 
 abbrev pub complete : (w : World) (q : Search w) → Plan w q → Bool
 complete w q plan =

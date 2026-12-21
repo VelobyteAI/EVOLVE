@@ -55,22 +55,25 @@ AtPoint w o args xs = (point o args ≡ true) × (shape o (length xs) ≡ true) 
 abbrev pub Different : World → Operation → List Operation → Type 0
 Different w op [] = Unit {0}
 Different w op (o ∷ os) =
-    ((p : Nums) × (xs : List Value) × Sample op xs × (point op p ≡ true)
+    ((p : Nums) × (xs : List Value) × Sample op xs
+      × (point op p ≡ true)
       × ((w op.key p xs × ¬ AtPoint w o p xs) ⊎ (AtPoint w o p xs × ¬ w op.key p xs)))
     × Different w op os
 
 abbrev pub NewProperty : World → Library → ℕ → Type 0
 NewProperty w lib k =
     (op : Operation) × (symbol lib k ≡ some op)
-    × (p q : Nums) × (positive negative : List Value)
-    × (point op p ≡ true) × (point op q ≡ true)
-    × Sample op positive × Sample op negative
-    × w op.key p positive × (¬ w op.key q negative)
+    × (p q : Nums) × (positive negative : List Value) × (point op p ≡ true)
+    × (point op q ≡ true)
+    × Sample op positive
+    × Sample op negative
+    × w op.key p positive
+    × (¬ w op.key q negative)
     × Different w op (keep (λ o. not (eqb o.key k) && eqb op.arity o.arity) lib.operations)
 
 abbrev pub validFact : Library → Atom → Bool
 validFact lib a = elim (symbol lib a.key) [
-    none ↦ false
+  | none ↦ false
   | some op ↦ point op a.args && shape op (length a.ports)
 ]
 
@@ -102,7 +105,10 @@ newFact w lib ok id given goal hints rounds =
     let scope = scopeFor lib hints rounds in
     let base = close w given scope old.entries old.checked in
     let next = close w given scope lib.rules ok in
-    every (validFact lib) (goal ∷ given) && base.stable && not (has base.evidence.known goal) && has next.evidence.known goal
+    every (validFact lib) (goal ∷ given)
+    && base.stable
+    && not (has base.evidence.known goal)
+    && has next.evidence.known goal
 
 abbrev pub sameGraph : Graph → Graph → Bool
 sameGraph a b = covers a b && covers b a
