@@ -1,0 +1,99 @@
+import { cpSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { id, list, text, save, invoke } from "./package.mjs";
+import { nums, graph } from "./session.mjs";
+
+function certificate(schedule, output) {
+    const names = ["v0", ...schedule.map(([,,[wire]]) => "v" + wire)];
+    const clauses = schedule.map(([key,args,ports]) => `world ${id(key)} ${nums(args)} ${list(ports.map(w => "v" + w))}`);
+    const state = schedule.reduce((s,[,,[wire]]) => `write ${wire} v${wire} (${s})`, "start v0");
+    const proofs = schedule.map((_,i) => "p" + i);
+    return `from Prim.Native.Nat use ℕ
+from Rattle.entry.specs.Catalog use world
+from Rattle.entry.specs.Model use Value, State, Graph, atom
+from Rattle.entry.specs.Session use searchFor, intent
+from Rattle.entry.specs.Release use Delivers, deliver, start, write, selected, extract
+from Rattle.entry.specs.Logic use weaken
+from std.Path use refl, ◌≡◌
+from std.List use [], ◌∷◌
+
+abbrev pub Processed : Value → Value → ℕ → Type 0
+Processed input result code = (code ≡ 0) × Delivers world searchFor intent input result
+
+abbrev scheduled : Graph
+scheduled = ${graph(schedule)}
+
+pub certify : (${names.join(" ")} : Value) →
+    ${clauses.map(clause => clause + " →").join("\n    ")}
+    Delivers world searchFor intent v0 v${output}
+certify ${names.join(" ")} ${proofs.join(" ")} =
+    let s : State = ${state} in
+    let actual = weaken world scheduled (extract (selected world searchFor intent) refl).graph
+        refl s ${proofs.reduceRight((t,p) => "(" + p + ", " + t + ")", "tt")} in
+    deliver world searchFor intent refl refl refl refl v0 v${output} (s, actual, refl, refl)`;
+}
+
+function wrapper(name) {
+    return `mod native_${name};
+ghost { from Rattle.entry.specs.Op${name} use accepts as accepts_${name}, arity as arity_${name}, law as law_${name} };
+
+#[total]
+fn verified_${name}(args: &[u64], inputs: &[Vec<u8>]) -> Vec<u8>
+    requires { accepts_${name} args.now ≡ true }
+    requires { length inputs.now ≡ arity_${name} }
+    ensures { law_${name} args.now (result ∷ inputs.now) }
+{
+    native_${name}::run(args, inputs)
+}`;
+}
+
+function call([name,args,[out,...inputs]]) {
+    const sig = inputs.map((_,i) => `x${i}: &Vec<u8>`).join(", ");
+    const copied = inputs.map((_,i) => `x${i}.clone()`).join(", ");
+    return `#[total]
+fn wire_${out}(${sig}) -> Vec<u8>
+    ensures { world ${id(name)} ${nums(args)} ${list(["result", ...inputs.map((_,i) => "x"+i+".now")])} }
+{
+    verified_${name}(&[${args.join(", ")}], &[${copied}])
+}`;
+}
+
+function assemble(schedule, output) {
+    const steps = schedule.map(([,,[out,...ins]]) =>
+        `    let v${out} = wire_${out}(${ins.map(i => "&v"+i).join(", ")});`);
+    return `#[total]
+fn assemble(v0: Vec<u8>) -> Vec<u8>
+    ensures { Processed v0 result 0 }
+{
+${steps.join("\n")}
+    v${output}
+}`;
+}
+
+function proofs(schedule) {
+    const values = ["known.args.v0", ...schedule.map(([,,[i]]) => `known.wire_${i}-v${i}.result`)];
+    const laws = schedule.map(([,,[i]]) => `known.wire_${i}-v${i}.ensures.value`);
+    return `pub assemble-returns : needs.assemble-returns-goal
+assemble-returns known = (refl, certify ${[...values, ...laws].join(" ")})`;
+}
+
+export function link(work, dest, plan, output) {
+    const {schedule} = plan;
+    work.module("Run", certificate(schedule, output));
+    const entry = join(dest, "entry");
+    mkdirSync(join(entry, "src"), {recursive:true});
+    mkdirSync(join(entry, "proofs"));
+    cpSync(work.specs, join(entry, "specs"), {recursive:true});
+    const {files, executable} = work.library;
+    for (const n of executable) save(join(entry, "src/native_" + n + ".rt"), files[n].body);
+    save(join(entry, "src/main.rt"), [text("framework/toolchain/main.rt"),
+        ...executable.map(wrapper), ...schedule.map(call), assemble(schedule,output)].join("\n\n") + "\n");
+    save(join(entry, "proofs/Lib.antt"), [text("framework/toolchain/Entry.antt"),
+        proofs(schedule), ...executable.map(n => files[n].proofs || "")].join("\n"));
+    const invariants = executable.map(n => files[n].invariants).filter(Boolean);
+    if (invariants.length) save(join(entry, "proofs/Invariants.antt"), invariants.join("\n"));
+}
+
+export function compile(dest) {
+    invoke("bash", ["framework/toolchain/verdict.sh", dest], process.cwd());
+}

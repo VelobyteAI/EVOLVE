@@ -1,0 +1,61 @@
+import { id, normalize, requireThat } from "./package.mjs";
+
+export function read(work, file, name) {
+    const keys = new Map(work.library.names.map(n => [id(n), n]));
+    const nf = normalize(work, file, name);
+    const tokens = nf.replaceAll("Rattle.entry.specs.Report.", "").match(/[()]|[^\s()]+/gu);
+    let at = 0;
+    function parse() {
+        const t = tokens[at++];
+        if (t === "(") {
+            const v = parse();
+            requireThat(tokens[at++] === ")", "Unclosed normal form");
+            return v;
+        }
+        if (t === "end") return [];
+        if (t === "pair") {
+            const x = parse();
+            return [x, ...parse()];
+        }
+        const v = tokens[at++];
+        if (t === "b" && ["true", "false"].includes(v)) return v === "true";
+        if (t === "k" && keys.has(v)) return keys.get(v);
+        if (t === "n" && /^[0-9]+$/.test(v)) return Number.isSafeInteger(+v) ? +v : v;
+        throw new Error("Expected concrete EVOLVE data, got " + t + " " + v);
+    }
+    const result = parse();
+    requireThat(at === tokens.length, "Trailing normal form");
+    return result;
+}
+
+const use = ([rule, params, links]) => ({rule, params, links});
+const step = ([choice, at, evidence]) => ({...use(choice), at, evidence: evidence.map(use)});
+const option = ([choice, produces, needs, missing, guard, connected, granted, saturated, selectable]) =>
+    ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable});
+const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
+const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
+const plan = ([steps, nodes, runnable, pending, rights]) =>
+    ({steps: steps.map(step), nodes, runnable, pending, rights});
+
+export function describe(work) {
+    const [valid, finite, alternatives] = read(work, "Session", "page");
+    return {valid, finite, alternatives: alternatives.map(([path, known, saturated, evidence, options, goals]) =>
+        ({...plan(path), known, saturated, evidence: evidence.map(use), options: options.map(option),
+          goals: goals.map(goal)}))};
+}
+
+export function choose(work) {
+    const [path, schedule] = read(work, "Session", "program");
+    requireThat(path, "No runnable selection within the stated bounds. Inspect query for conditions and choices.");
+    return {...plan(path), schedule};
+}
+
+export function catalog(work) {
+    const [operations, rules] = read(work, "Session", "inventory");
+    return {
+        operations: operations.map(([key, arity, executable, rights]) => ({key, arity, executable, rights})),
+        rules: rules.map(([id, parameters, before, after, needs, hide, fresh, rights]) =>
+            ({id, parameters: parameters.map(([d]) => d === undefined ? {inferred:true} :
+                Array.isArray(d) ? {choices:d} : {open:true, default:d}), before, after, needs, hide, fresh, rights}))
+    };
+}

@@ -1,0 +1,130 @@
+import { mkdirSync, lstatSync, readFileSync, writeFileSync, readdirSync, cpSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+
+export function requireThat(value, message) {
+    if (!value) throw new Error(message);
+}
+
+export function invoke(command, args, cwd, env = {}) {
+    const job = spawnSync(command, args, {
+        cwd, encoding: "utf8", env: { ...process.env, ...env }, maxBuffer: 64 << 20
+    });
+    if (job.error) throw job.error;
+    if (job.status !== 0) {
+        throw new Error(`${command} failed (${job.signal || job.status})\n${job.stderr}${job.stdout}`);
+    }
+    return job.stdout;
+}
+
+export const text = file => readFileSync(file, "utf8");
+export const save = (file, source) => writeFileSync(file, source, {flag: "wx"});
+export const list = xs => xs.length ? "[ " + xs.join(", ") + " ]" : "[]";
+export const id = name => BigInt("0x" + Buffer.from(name).toString("hex")).toString();
+
+function regular(path) {
+    const stat = lstatSync(path);
+    requireThat(stat.isFile() && stat.nlink === 1, "Expected regular source file " + path);
+    return stat;
+}
+
+export function collect(roots) {
+    const contributions = new Map();
+    for (const root of roots) {
+        requireThat(lstatSync(root).isDirectory(), "Expected a library directory");
+        for (const name of readdirSync(root).sort()) {
+            const dir = join(root, name);
+            requireThat(/^[A-Z][a-zA-Z0-9]{0,47}$/.test(name) && lstatSync(dir).isDirectory(),
+                "Invalid package " + name);
+            const files = {};
+            for (const leaf of readdirSync(dir).sort()) {
+                const path = join(dir, leaf);
+                requireThat(/^(operation\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt)$/.test(leaf),
+                    "Unknown package file " + path);
+                regular(path);
+                const src = text(path);
+                requireThat(src.trim() && !/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/u.test(src),
+                    "Invalid source " + path);
+                files[leaf.split(".")[0]] = src;
+            }
+            requireThat(files.operation || files.rule, name + " needs an operation or a rule");
+            requireThat(!!files.rule === !!files.proof, name + " needs both rule and proof");
+            requireThat(!files.body || files.operation, name + " has no law");
+            requireThat(files.body || !(files.proofs || files.invariants), name + " has no body");
+            if (contributions.has(name)) {
+                requireThat(JSON.stringify(contributions.get(name)) === JSON.stringify(files), "Conflicting package " + name);
+            }
+            contributions.set(name, files);
+        }
+    }
+    const names = [...contributions.keys()].sort();
+    return {
+        names, files: Object.fromEntries(contributions),
+        operations: names.filter(n => contributions.get(n).operation),
+        rules: names.filter(n => contributions.get(n).rule),
+        executable: names.filter(n => contributions.get(n).body),
+    };
+}
+
+export function workspace(parent, library) {
+    const root = join(parent, "logic");
+    const src = join(root, "src");
+    const specs = join(src, "entry/specs");
+    const lib = join(process.env.EVOLVE_SOURCE, "antt/lib");
+    mkdirSync(specs, {recursive: true});
+    save(join(root, "antt-project.json"), JSON.stringify({
+        name: "Rattle", mounts: {std: lib, native: join(lib, "native")}, "native-extensions": ["nat"]
+    }));
+    save(join(src, "Lib.antt"), "pub mod entry\n");
+    save(join(src, "entry/Lib.antt"), "pub mod specs\n");
+    cpSync("framework/kernel", specs, {recursive: true});
+    const {names, files, operations, rules} = library;
+    function module(name, source) {
+        save(join(specs, name + ".antt"), source + "\n");
+        writeFileSync(join(specs, "Lib.antt"), "pub mod " + name + "\n", {flag:"a"});
+    }
+    module("Keys", "from Prim.Native.Nat use ℕ\n" + names.map(name =>
+        `abbrev pub ${name} : ℕ\n${name} = ${id(name)}\n`).join("\n"));
+    for (const n of operations) module("Op" + n, files[n].operation);
+    for (const n of rules) module("Rule" + n, files[n].rule);
+    const value = operations.reduceRight((rest, n) =>
+        `cond (eqb key ${id(n)}) Op${n}.law (\n        ${rest})`, "λ _ _. ⊥");
+    const entries = rules.map(n => `record { id = ${id(n)}; rule = Rule${n}.rule }`);
+    const ops = operations.map(n => `record {
+        key = ${id(n)}; arity = Op${n}.arity; accepts = Op${n}.accepts;
+        executable = ${!!files[n].body}; rights = Op${n}.rights
+    }`);
+    const modules = ns => ns.map(n => `use Rattle.entry.specs.${n} as ${n}`).join("\n");
+    module("Catalog", `from Rattle.entry.specs.Model use World, Library
+from native.Bool use eqb
+from std.Bool use cond, true, false
+from std.List use [], ◌∷◌
+${modules(operations.map(n => "Op"+n))}
+${modules(rules.map(n => "Rule"+n))}
+
+abbrev pub world : World
+world key = ${value}
+
+abbrev pub library : Library
+library = record { operations = ${list(ops)}; rules = ${list(entries)} }`);
+    for (const n of rules) module("Proof" + n, files[n].proof);
+    module("Tasks", `from Rattle.entry.specs.Index use tasks
+from Rattle.entry.specs.Catalog use library
+from Rattle.entry.specs.Report use Data, k, array, nums
+from std.List use [], ◌∷◌, map
+
+abbrev pub jobs : Data
+jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`);
+    module("Checked", `from Rattle.entry.specs.Model use Verified
+from Rattle.entry.specs.Catalog use world, library
+${modules(rules.map(n => "Proof"+n))}
+
+pub checked : Verified world library.rules
+checked = ${rules.reduceRight((t,n) => "(Proof" + n + ".sound, " + t + ")", "tt")}`);
+    return {root, specs, module, library};
+}
+
+export function normalize(work, file, name) {
+    return invoke(process.env.ANTT, ["nf", "--whole", "-j", "4", "src/entry/specs/" + file + ".antt", name],
+        work.root, {ANTT_CACHE_DIR: join(work.root,"cache")});
+}

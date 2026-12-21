@@ -1,0 +1,49 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
+from Rattle.entry.specs.Model use Library, Nums, Pattern, Atom, lit, var
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Path use ◌≡◌, refl
+from std.Logic use inl, inr, ◌⊎◌
+
+pub record Filter : Type 0 where
+  pub accepts : ℕ → ℕ → Bool
+  pub includes : (k : ℕ) → accepts k k ≡ true
+
+abbrev pub all : Filter
+all = record { accepts = λ _ _. true; includes = λ _. refl }
+
+abbrev pub Table : Type 0
+Table = List (ℕ × Nums)
+
+abbrev pub keys : Library → Nums
+keys lib = map (λ op. op.key) lib.operations
+
+abbrev pub bucket : ℕ → ℕ
+bucket k = 1 + k % 255
+
+abbrev pub tasks : Library → Table
+tasks lib =
+    let tags = map bucket (keys lib) in
+    map (λ k. (k, bucket k ∷ tags)) (keys lib)
+
+abbrev pub bit : Nums → Nums → ℕ → Bool
+bit [] bits k = true
+bit (_ ∷ _) [] k = false
+bit (x ∷ xs) (v ∷ vs) k = cond (eqb k x) (eqb v 1) (bit xs vs k)
+
+abbrev pub lookup : Nums → Table → ℕ → ℕ → Bool
+lookup keys [] i j = true
+lookup keys (r ∷ rest) i j =
+    cond (eqb i r.0) (bit keys r.1 j) (lookup keys rest i j)
+
+abbrev pub covers : Nums → Table → Bool
+covers keys [] = true
+covers keys (r ∷ rest) = bit keys r.1 r.0 && covers keys rest
+
+pub diagonal : (keys : Nums) (t : Table) → covers keys t ≡ true → (k : ℕ) → lookup keys t k k ≡ true
+diagonal keys [] ok k = refl
+diagonal keys (r ∷ rest) ok k = grind_qf (diagonal keys rest (grind_qf) k)
+
+abbrev pub checked : (lib : Library) (t : Table) → covers (keys lib) t ≡ true → Filter
+checked lib t ok = record { accepts = lookup (keys lib) t; includes = diagonal (keys lib) t ok }

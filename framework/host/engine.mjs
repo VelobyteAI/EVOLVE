@@ -1,0 +1,91 @@
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { collect, workspace, text, requireThat } from "./package.mjs";
+import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
+import { catalog, choose, describe, read } from "./report.mjs";
+import { session } from "./session.mjs";
+
+export function libraries(extra = []) {
+    return collect(["library", ...extra]);
+}
+
+function snapshot(library) {
+    const {EVOLVE_SDK_DIR, ANTT, EVOLVE_SOURCE} = process.env;
+    requireThat(EVOLVE_SDK_DIR && ANTT && EVOLVE_SOURCE,
+        "Set EVOLVE_SDK_DIR, EVOLVE_SOURCE and ANTT. See README.md for setup.");
+    const manifest = hashFile(join(EVOLVE_SDK_DIR, "release.json"));
+    requireThat(manifest === "1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec",
+        "Unrecognized Rattle SDK");
+    return identity({library:library.files, framework:tree("framework"), manifest, antt:hashFile(ANTT),
+        target:"x86_64-linux-v3"});
+}
+
+function worker(library, version, config) {
+    return temporary(dir => {
+        const work = workspace(dir, library);
+        const input = {nodes:[["Postings",[],[1,0]]], steps:config};
+        session(work,input,[]);
+        const plan = choose(work);
+        const record = artifact({version, input, plan, role:"index"},work,dir,plan,1);
+        const program = checkRecord(record);
+        const jobs = read(work, "Tasks", "jobs");
+        const table = jobs.map(([name, request]) => {
+            const result = spawnSync(program, [], {input:Buffer.from(request), env:{}, timeout:30000});
+            requireThat(result.status === 0 && result.stdout.length === request.length-1, "Index worker failed");
+            return [name, Array.from(result.stdout)];
+        });
+        return {record, table, catalog:catalog(work)};
+    });
+}
+
+export function open({extra=[], index=[], authority}={}) {
+    const roots = extra.map(x => resolve(x));
+    const library = libraries(roots);
+    const version = snapshot(library);
+    const engine = worker(library,version,index);
+    const state = {version, engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
+        table:identity(engine.table)};
+
+    function permissions() {
+        return authority ? JSON.parse(text(authority)) : [];
+    }
+
+    function current(grants) {
+        requireThat(snapshot(libraries(roots)) === version, "Library changed. Reopen this session.");
+        requireThat(identity(permissions()) === identity(grants), "Operator grants changed. Reopen this session.");
+        checkRecord(engine.record);
+    }
+
+    function evaluate(input, where, action) {
+        const grants = permissions();
+        current(grants);
+        return temporary(dir => {
+            const work = workspace(dir,library);
+            session(work, input, grants, where, engine.table);
+            const result = action(work,dir,grants);
+            current(grants);
+            return result;
+        });
+    }
+
+    function build(input, where="") {
+        return evaluate(input,where,(work,dir,grants) => {
+            const plan = choose(work);
+            const key = {state, input, grants, restriction:digest(where), plan, role:"program"};
+            return artifact(key,work,dir,plan,input.output ?? 1);
+        });
+    }
+
+    function authorize(record) {
+        requireThat(identity(record.receipt.key.state) === identity(state), "Stale installation");
+        current(record.receipt.key.grants);
+        return checkRecord(record);
+    }
+
+    return {
+        state, catalog:engine.catalog, build, authorize,
+        query:(input,where="") => evaluate(input,where,work => describe(work)),
+        plan:(input,where="") => evaluate(input,where,work => choose(work)),
+        index:engine.record
+    };
+}

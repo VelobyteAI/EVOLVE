@@ -1,5 +1,8 @@
 from Prim.Native.Nat use suc, ℕ
 from Rattle.entry.specs.Logic use Bindings, read
+from Rattle.entry.specs.Index use Filter, all
+from std.Path use ◌≡◌, refl, ap
+from std.Logic use inl, inr, ◌⊎◌
 from Rattle.entry.specs.Model use
     Arg, Atom, Domain, Entry, Graph, Nums, Pattern, choices, inferred, lit, member, openFrom, var
 from native.Bool use eqb
@@ -62,10 +65,23 @@ fit p a m = elim (unify m.params (p.head ∷ p.args) (a.key ∷ a.args)) [
   ]
 ]
 
-abbrev pub matches : Graph → List Pattern → Match → List Match
-matches g [] m = [ m ]
-matches g (p ∷ ps) m =
-    concatMap (λ a. elim (fit p a m) [ none ↦ [] | some next ↦ matches g ps next ]) g
+abbrev pub indexed : Filter → Pattern → Atom → Match → Option Match
+indexed index p a m = elim p.head [
+    var _ ↦ fit p a m
+  | lit key ↦ cond (index.accepts key a.key) (fit p a m) none
+  ]
+
+pub exact : (index : Filter) (p : Pattern) (a : Atom) (m : Match) → indexed index p a m ≡ fit p a m
+exact index p a m = by-head p.head refl
+  where
+    by-head : (tag : Arg) → p.head ≡ tag → indexed index p a m ≡ fit p a m
+    by-head (var i) h = grind_qf
+    by-head (lit k) h = grind_qf (index.includes k)
+
+abbrev pub matches : Filter → Graph → List Pattern → Match → List Match
+matches index g [] m = [ m ]
+matches index g (p ∷ ps) m =
+    concatMap (λ a. elim (indexed index p a m) [ none ↦ [] | some next ↦ matches index g ps next ]) g
 
 abbrev pub fits : Domain → ℕ → Bool
 fits inferred _ = true
@@ -102,9 +118,9 @@ ground e hints extra m =
     let links = extra ++ m.links in
     map (λ p. record { id = e.id; p = p; bs = links }) (product e.rule.params m.params hints 0)
 
-abbrev pub offers : Entry → Graph → Nums → ℕ → List Instance
-offers e g hints next =
-    concatMap (ground e hints (allocate e.rule.fresh next)) (matches g e.rule.before empty)
+abbrev pub offers : Filter → Entry → Graph → Nums → ℕ → List Instance
+offers index e g hints next =
+    concatMap (ground e hints (allocate e.rule.fresh next)) (matches index g e.rule.before empty)
 
-abbrev pub instances : Entry → Graph → Nums → List Instance
-instances e g hints = concatMap (ground e hints []) (matches g (e.rule.after ++ e.rule.needs) empty)
+abbrev pub instances : Filter → Entry → Graph → Nums → List Instance
+instances index e g hints = concatMap (ground e hints []) (matches index g (e.rule.after ++ e.rule.needs) empty)

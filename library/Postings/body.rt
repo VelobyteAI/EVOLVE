@@ -1,0 +1,30 @@
+ghost { from Rattle.entry.specs.OpPostings use hits, index, law };
+
+#[total]
+fn postings(key: u8, tags: &[u8]) -> Vec<u8>
+    ensures { result ≡ hits key tags.now }
+{
+    let mut out = Vec::new();
+    for &tag in tags {
+        out.push(if tag == 0 || key == tag { 1 } else { 0 });
+    }
+    out
+}
+
+#[total]
+fn build(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ index input.now }
+{
+    if input.len() == 0 {
+        return Vec::new();
+    }
+    postings(input[0], &input[1..])
+}
+
+#[total]
+pub fn run(args: &[u64], inputs: &[Vec<u8>]) -> Vec<u8>
+    requires { length inputs.now ≡ 1 }
+    ensures { law args.now (result ∷ inputs.now) }
+{
+    build(&inputs[0])
+}

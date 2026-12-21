@@ -1,0 +1,69 @@
+import { list, id, requireThat } from "./package.mjs";
+
+export function nat(v) {
+    requireThat(Number.isSafeInteger(v) && v >= 0 ||
+        typeof v === "string" && /^(0|[1-9][0-9]*)$/.test(v), "Expected an exact natural number");
+    return String(v);
+}
+export const nums = xs => list(xs.map(nat));
+export const atom = ([key,args,ports]) => `atom ${id(key)} ${nums(args)} ${nums(ports)}`;
+export const graph = xs => list(xs.map(atom));
+
+function fields(obj, allowed) {
+    requireThat(obj && Object.getPrototypeOf(obj) === Object.prototype, "Expected an object");
+    for (const key of Object.keys(obj)) requireThat(allowed.includes(key), "Unknown field " + key);
+}
+
+export function session(work, input, grants, where = "", table) {
+    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth"]);
+    const {operations,rules} = work.library;
+    const {nodes,output=1,observe=[],steps=[],ask={},goals=[],hints=[],rounds=16,depth=4} = input;
+    for (const row of [...nodes,...goals]) {
+        requireThat(Array.isArray(row) && row.length === 3 && operations.includes(row[0]), "Unknown atom " + row[0]);
+    }
+    function request(r) {
+        fields(r, ["rule","at","lock"]);
+        if (r.rule !== undefined) requireThat(rules.includes(r.rule), "Unknown rule " + r.rule);
+        const locks = Object.entries(r.lock ?? {}).map(([i,v]) => `(${nat(i)}, ${nat(v)})`);
+        return `record { ids = ${nums(r.rule ? [id(r.rule)] : [])}; sites = ${nums(r.at ?? [])}; locks = ${list(locks)} }`;
+    }
+    if (where) work.module("Restriction", where);
+    const index = table
+        ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
+        : "Index.all";
+    work.module("Session", `from Rattle.entry.specs.Model use atom
+use Rattle.entry.specs.Index as Index
+${table ? "from std.Path use refl" : ""}
+from Rattle.entry.specs.Catalog use world, library
+from Rattle.entry.specs.Checked use checked
+from Rattle.entry.specs.Select use Search
+from Rattle.entry.specs.Release use Intent
+from Rattle.entry.specs.Report use Data, catalog, query, choose
+from std.List use [], ◌∷◌
+${where ? "from Rattle.entry.specs.Restriction use allowed" : "from std.Bool use true"}
+
+abbrev pub searchFor : Search world
+searchFor = record {
+    lib = library; checked = checked;
+    root = ${graph(nodes)};
+    visible = ${nums([0,output,...observe])};
+    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(hints)}; grants = ${nums(grants)} }
+}
+
+abbrev pub intent : Intent
+intent = record {
+    actions = ${list(steps.map(request))};
+    accepts = ${where ? "allowed" : "λ _. true"};
+    ask = ${request(ask)}; goals = ${graph(goals)};
+    outputWire = ${nat(output)}; depth = ${nat(depth)}
+}
+
+abbrev pub inventory : Data
+inventory = catalog library
+
+abbrev pub page : Data
+page = query world searchFor intent
+
+abbrev pub program : Data
+program = choose world searchFor intent`);
+}
