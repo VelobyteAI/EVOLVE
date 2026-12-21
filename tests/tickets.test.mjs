@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { cpSync } from "node:fs";
+import { appendFileSync, cpSync, writeFileSync } from "node:fs";
 import { open, verify, linkClient } from "../framework/api.mjs";
 import { temporary } from "../framework/host/artifacts.mjs";
-import { text } from "../framework/host/package.mjs";
+import { invoke, text } from "../framework/host/package.mjs";
 
 test("an external caller proves ticket conservation, unique issuance and refusal on exhaustion", () => {
   temporary((folder) => {
@@ -44,3 +44,50 @@ function exercise(different) {
   assert.equal(engine.query(changed).alternatives[0].runnable, true);
   assert.throws(() => engine.build(changed, "", source), /Ledger.antt/);
 }
+
+test("an independent theorem gives two shared local values without inventing executable wires", () => {
+  const base = "examples/tickets/library";
+  const addition = "examples/tickets/split";
+  const q = JSON.parse(text("examples/tickets/witness.json"));
+  assert.deepEqual(open({ extra: [base] }).derive(q).matches, []);
+  assert.deepEqual(verify(addition, [base]).added, ["Split"]);
+  const engine = open({ extra: [base, addition] });
+  temporary((dir) => {
+    const project = join(dir, "result");
+    const page = engine.derive(q, project);
+    assert.ok(page.saturated);
+    assert.deepEqual(page.implications.find((item) => item.rule === "Split").hide, [1, 2]);
+    const [hit] = page.matches;
+    const [head, tail] = hit.witnesses;
+    assert.notEqual(head, tail);
+    assert.deepEqual(hit.rows, [
+      ["HeadTicket", [], [head, 7]],
+      ["Remaining", [], [tail, 7]],
+      ["Concatenate", [], [7, head, tail]],
+    ]);
+    assert.deepEqual(hit.proof.map((s) => s.rule), ["Split"]);
+    assert.ok(page.known.every(([, , ports]) => ports.every((n) => n === 7)));
+    const withMatch = (patch) => engine.derive({ ...q, match: { ...q.match, ...patch } });
+    assert.deepEqual(withMatch({ existential: false }).matches, []);
+    assert.deepEqual(withMatch({ bind: { 0: 7, 1: head } }).matches, []);
+    assert.deepEqual(withMatch({ rows: [q.match.rows[0]] }).matches[0].witnesses, [head]);
+    assert.deepEqual(engine.derive({ ...q, given: [] }).matches, []);
+    assert.ok(!engine.derive({ ...q, goals: [hit.rows[0]] }).goals[0].established);
+    const root = join(project, "src/evolve/specs");
+    appendFileSync(join(root, "Lib.antt"), "pub mod Consume\n");
+    writeFileSync(join(root, "Consume.antt"), `from Rattle.laws.specs.Model use State, Value, All, atom
+from Rattle.evolve.specs.Catalog use world
+from Rattle.evolve.specs.Keys use Concatenate
+from Rattle.evolve.specs.Question use assumptions, obtain
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, refl, sym, ◌∙◌
+
+pub reuse : (s : State) → All world s assumptions → (h t : Value) × (s 7 ≡ h ++ t)
+reuse s facts =
+    let result = obtain [ atom Concatenate [] [ 7, ${head}, ${tail} ] ] refl s facts in
+    let eq = result.2 7 refl in
+    (result.0 ${head}, result.0 ${tail}, sym eq ∙ result.1.0)
+`);
+    invoke(process.env.ANTT, ["check", "-j", "4", "src"], project);
+  });
+});

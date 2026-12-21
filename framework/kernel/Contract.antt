@@ -1,20 +1,22 @@
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
-from Rattle.laws.specs.Closure use decide, establish, permits
+from Rattle.laws.specs.Closure use establish, permits
 from Rattle.laws.specs.Coverage use In, Path, Reaches, defaultExists
-from Rattle.laws.specs.Cut use Legal, cut
+from Rattle.laws.specs.Cut use Legal, every
 from Rattle.laws.specs.Enumeration use advertised, grounded
-from Rattle.laws.specs.Orders use Feasible, available
-from Rattle.laws.specs.Logic use rows, same, transitive
+from Rattle.laws.specs.Orders use Feasible, Linear, available
+from Rattle.laws.specs.Input use validInputs
+from Rattle.laws.specs.Saturation use EvidenceFor, Supplied, established, provided
+from Rattle.laws.specs.Logic use rows, same
 from Rattle.laws.specs.Match use Instance, allocate, locked
 from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, World, member
-from Rattle.laws.specs.Network use largest, splice, valid
+from Rattle.laws.specs.Network use largest, runnable, splice, valid
 from Rattle.laws.specs.Relation use Env, Extends, Occurs, complete
 from Rattle.laws.specs.Release use Intent, present, selected
 from Rattle.laws.specs.Select use
-    Opportunity, Plan, Request, Search, admissible, any, discover, initial, inspect, wanted
+    Opportunity, Plan, Request, Search, admissible, any, discover, initial, inspect, successor, take, wanted
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, false, not, true, ◌||◌
+from std.Bool use Bool, false, not, true, ◌||◌, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
@@ -40,14 +42,25 @@ pub record Change (w : World) (q : Search w) (g : Graph) (n : ℕ) (r : Request)
   pub requested : wanted r entry instanceOf ≡ true
   pub granted : permits q.scope entry.rule.rights ≡ true
   pub connected : valid q.lib q.visible (splice g entry.rule instanceOf) ≡ true
+  pub premises : EvidenceFor w (splice g entry.rule instanceOf ++ q.domain) q.scope
+      q.lib.rules q.checked (required entry instanceOf)
   pub contextual :
       let dst = splice g entry.rule instanceOf ++ q.domain in
-      Legal q.visible (g ++ q.domain) dst
-        (establish w dst q.scope q.lib.rules q.checked (required entry instanceOf)).known
-        entry.rule instanceOf.p instanceOf.bs ≡ true
+      Legal q.visible (g ++ q.domain) dst (required entry instanceOf) entry.rule
+        instanceOf.p instanceOf.bs ≡ true
 
 abbrev pub Done : (w : World) → Search w → Graph → Type 0
-Done w q g = (sorted : Graph) × Feasible w q g sorted
+Done w q g =
+    (sorted : Graph) × Linear (length g) [ 0 ] g sorted
+    × (q.permitsRun sorted ≡ true)
+    × (every (runnable q.lib q.scope) sorted ≡ true)
+    × (every (validInputs q.lib) sorted ≡ true)
+    × Supplied w q.lib q.checked q.scope q.domain sorted
+
+pub feasible : (w : World) (q : Search w) (g : Graph) (done : Done w q g) → Feasible w q g done.0
+feasible w q g done =
+    let ready = provided w q.lib q.checked q.scope q.domain done.0 done.5 in
+    (done.1, rw (done.2, done.3, done.4, ready) refl)
 
 abbrev pub Completion : (w : World) → Search w → Graph → ℕ → ℕ → Type 0
 Completion w q g n zero = Done w q g
@@ -70,9 +83,11 @@ exposed w q p r c =
     advertised w q p r c.entry fit.0 c.instanceOf
       c.listed fit.1 c.grounding c.named c.rewrite c.requested
 
-accept : (b : Bool) → b ≡ true → (h : b ≡ true) × (decide b ≡ some h)
-accept false bad = absurd grind_qf
-accept true ok = (refl, refl)
+accept : {A : Type 0} (allowed b : Bool) (make : b ≡ true → A) → allowed ≡ true → b ≡ true
+    → (h : b ≡ true) × (take allowed b make ≡ some (make h))
+accept false b make bad ok = absurd grind_qf
+accept true false make good bad = absurd grind_qf
+accept true true make good ok = (refl, refl)
 
 extend : {A : Type 0} (f : A → Nums) (xs : List A) (a : A) →
     map f (xs ++ [ a ]) ≡ map f xs ++ [ f a ]
@@ -90,27 +105,22 @@ step w q p r c =
     let result = exposed w q p r c in
     let o = inspect w q p c.entry result.0 c.instanceOf in
     let dst = splice p.graph c.entry.rule c.instanceOf ++ q.domain in
-    let ok = accept (Legal q.visible (p.graph ++ q.domain) dst
-        (establish w dst q.scope q.lib.rules q.checked (required c.entry c.instanceOf)).known
-        c.entry.rule c.instanceOf.p c.instanceOf.bs) c.contextual in
-    let prior = p.graph ++ q.domain in
+    let allowed = valid q.lib q.visible (splice p.graph c.entry.rule c.instanceOf) &&
+        permits q.scope c.entry.rule.rights in
+    let supplied = established w dst q.scope q.lib.rules q.checked (required c.entry c.instanceOf) c.premises in
     let ev = establish w dst q.scope q.lib.rules q.checked (required c.entry c.instanceOf) in
-    let next : Plan w q = record {
-      graph = splice p.graph c.entry.rule c.instanceOf;
-      steps = p.steps ++ [ o.step ];
-      next = p.next + length c.entry.rule.fresh;
-      preserves = transitive w q.visible (q.root ++ q.domain) prior dst p.preserves
-        (cut w q.visible prior dst ev.known c.entry.rule c.instanceOf.p c.instanceOf.bs
-          result.0 ev.proof ok.0);
-    } in
-    (o, next, result.1, rw (c.connected, c.granted, ok.1) refl,
+    let make = successor w q p c.entry result.0 c.instanceOf ev in
+    let ok = accept allowed (Legal q.visible (p.graph ++ q.domain) dst ev.known
+        c.entry.rule c.instanceOf.p c.instanceOf.bs) make
+        (grind_qf (c.connected, c.granted)) (grind_qf c.contextual) in
+    (o, make ok.0, result.1, ok.1,
       refl, refl, extend (λ s. s.choice.p) p.steps o.step)
 
 pub realizes : (w : World) (q : Search w) (fuel : ℕ) (p : Plan w q)
     → Completion w q p.graph p.next fuel → Reaches w q fuel p
-realizes w q zero p done = available w q p.graph done.0 done.1
+realizes w q zero p done = available w q p.graph done.0 (feasible w q p.graph done)
 realizes w q (suc n) p witness = elim witness [
-  | inl done ↦ inl (available w q p.graph done.0 done.1)
+  | inl done ↦ inl (available w q p.graph done.0 (feasible w q p.graph done))
   | inr more ↦
       let s = step w q p any more.0 in
       inr (s.0, s.1, s.2, s.3, realizes w q n s.1 (rw (s.4, s.5) more.1))

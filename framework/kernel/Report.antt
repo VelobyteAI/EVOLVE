@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, suc, zero
-from Rattle.laws.specs.Closure use Reason, close, explain, focus, support
-from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Closure use Closure, Reason, Scope, close, explain, focus, names, support
+from Rattle.laws.specs.Cut use every, wires
 from Rattle.laws.specs.Input use blocked, checkable, dependencies, validInputs
 from Rattle.laws.specs.Logic use has, resolve
 from Rattle.laws.specs.Limits use bounded, completeDepth, completeProofs, exhausted
@@ -9,7 +9,7 @@ from Rattle.laws.specs.Relation use value
 from Rattle.laws.specs.Symbolic use Schema, backwards, finite, forwards, openSlots, outlines, projected
 from Rattle.laws.specs.Model use
     Arg, Atom, Domain, Entry, Graph, Library, Nums, Operation, Pattern, World, choices, inferred,
-    atom, denial, guided, lit, openFrom, var
+    atom, denial, guided, lit, member, openFrom, var
 from Rattle.laws.specs.Network use Topology, analyze, outputs, required, runnable, schedules
 from Rattle.laws.specs.Release use Intent, family, present, selected
 use Rattle.laws.specs.Outline as O
@@ -81,7 +81,7 @@ schema s =
     let render : List Pattern → Data = λ ps. array (map (λ p. template (projected s.matched p)) ps) in
     array [ k s.entry.id, nums s.sites, bindings s.matched.params, bindings s.matched.links,
       nums (openSlots s.matched.params 0 r.params), array (map domain r.params),
-      render r.before, render r.after, render r.needs, nums r.rights ]
+      render r.before, render r.after, render r.needs, nums r.rights, nums r.hide ]
 
 abbrev pub instance : Instance → Data
 instance u = array [ k u.id, nums u.p, bindings u.bs ]
@@ -147,23 +147,34 @@ why w q known trace a =
       array (map reason (concatMap (explain q.scope known (denial a)) q.lib.rules)),
       array (map (evidence q.lib) (trace [ a ])), array (map (evidence q.lib) (trace [ denial a ])) ]
 
-abbrev pub joint : Library → List Pattern → (Graph → List Instance) → Match → Data
-joint lib rows proof m =
+abbrev pub joint : Library → Nums → List Pattern → (Graph → List Instance) → Match → Data
+joint lib visible rows proof m =
     let term = value (resolve m.params) in
     let facts = map (λ r. atom (term r.head) (map term r.args) (map (resolve m.links) r.ports)) rows in
-    array [ bindings m.params, bindings m.links, graph facts, array (map (evidence lib) (proof facts)) ]
+    let private = unique (keep (λ v. not (member v visible)) (wires facts)) in
+    array [ bindings m.params, bindings m.links, graph facts, array (map (evidence lib) (proof facts)),
+        nums private ]
+
+abbrev pub inquiry : Scope → Intent → Scope
+inquiry scope i =
+    record (focus scope i.goals) { anchors = scope.anchors ++ map (λ x. x.1) i.initialMatch.links }
+
+abbrev pub searchable : {w : World} {g : Graph} {scope : Scope} → Intent → Closure w g scope → Graph
+searchable i c = cond i.existential c.context.facts c.evidence.known
 
 abbrev pub deductions : (w : World) (q : Search w) → Graph → Intent → Data
 deductions w q hypotheses i =
-    let c = close w hypotheses (focus q.scope i.goals) q.lib.rules q.checked in
+    let scope = inquiry q.scope i in
+    let c = close w hypotheses scope q.lib.rules q.checked in
     let hits : List Match = elim i.lookFor [
       | [] ↦ []
-      | x ∷ xs ↦ matches q.scope.index c.evidence.known (x ∷ xs) i.initialMatch
+      | x ∷ xs ↦ matches q.scope.index (searchable i c) (x ∷ xs) i.initialMatch
     ] in
     array [ graph hypotheses, graph c.evidence.known, b c.stable,
       array (map (evidence q.lib) c.evidence.used), array (map (why w q c.evidence.known (support c.evidence)) i.goals),
       array (map schema (concatMap (forwards q.scope c.evidence.known) q.lib.rules)),
-      b (every finite q.lib.rules), array (map (joint q.lib i.lookFor (support c.evidence)) hits) ]
+      b (every finite q.lib.rules),
+      array (map (joint q.lib (names hypotheses scope) i.lookFor (support c.evidence)) hits) ]
 
 abbrev pub patterns : (w : World) (q : Search w) → Intent → Plan w q → Data
 patterns w q i p =

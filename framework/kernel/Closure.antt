@@ -1,7 +1,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, max
 from Rattle.laws.specs.Cut use Agree, Enabled, Legal, cut, every, infer, same-values, under, wires
 from Rattle.laws.specs.Index use Filter
-from Rattle.laws.specs.Logic use Consequence, covers, has, identity, rows, same, transitive
+from Rattle.laws.specs.Logic use Consequence, covers, has, identity, rows, same, transitive, weaken
 from Rattle.laws.specs.Match use
     Instance, Match, allocate, concatMap, empty, fit, ground, instances, keep, matches, singleton, unique
 from Rattle.laws.specs.Model use
@@ -25,6 +25,7 @@ pub record Scope : Type 0 where
   pub grants : Nums
   pub rounds : ℕ
   pub goals : Graph
+  pub anchors : Nums
 
 abbrev pub focus : Scope → Graph → Scope
 focus scope goals = record scope {
@@ -48,7 +49,7 @@ pub record Context (w : World) (g : Graph) (visible : Nums) : Type 0 where
   pub ancestors : Atom → Nums
 
 abbrev pub names : Graph → Scope → Nums
-names g scope = unique (0 ∷ wires (g ++ scope.goals))
+names g scope = unique (0 ∷ (scope.anchors ++ wires (g ++ scope.goals)))
 
 abbrev pub premise : (w : World) (g : Graph) (visible : Nums) → Context w g visible
 premise w g visible = record {
@@ -58,7 +59,7 @@ premise w g visible = record {
   ancestors = λ _. [];
 }
 
-abbrev exposed : Nums → Atom → Bool
+abbrev pub exposed : Nums → Atom → Bool
 exposed visible a = every (λ i. member i visible) a.ports
 
 pub project : (w : World) (visible : Nums) (s t : State) (g : Graph)
@@ -126,10 +127,10 @@ abbrev high : Nums → ℕ
 high [] = 0
 high (n ∷ ns) = max n (high ns)
 
-abbrev complete : Nums → Pattern → Pattern
+abbrev pub complete : Nums → Pattern → Pattern
 complete p row = let a = instantiate p row in pat a.key (map lit a.args) a.ports
 
-abbrev outside : Rule → Instance → Match
+abbrev pub outside : Rule → Instance → Match
 outside r u = record {
   params = [];
   links = keep (λ b. not (member b.0 r.hide)) u.bs;
@@ -210,33 +211,47 @@ pub record Closure (w : World) (g : Graph) (scope : Scope) : Type 0 where
   pub evidence : Evidence w g
   pub stable : Bool
 
+pub witnessesFor : (w : World) (g : Graph) (scope : Scope) (c : Closure w g scope) (claims : Graph)
+    → covers c.context.facts claims ≡ true → Refines w (names g scope) claims g
+witnessesFor w g scope c claims present s h =
+    let result = c.context.justifies s h in
+    (result.0, weaken w c.context.facts claims present result.0 result.1, result.2)
+
 abbrev pub closeFrom : (w : World) (g : Graph)
     → (scope : Scope)
     → (es : List Entry) → Verified w es
     → ℕ
     → Context w g (names g scope)
-    → Closure w g scope
-closeFrom w g scope es valid zero state = record { context = state; evidence = finish state; stable = false }
+    → Context w g (names g scope) × Bool
+closeFrom w g scope es valid zero state = (state, false)
 closeFrom w g scope es valid (suc n) state =
     let next = sweep w g scope es valid state in
-    cond (eqb (length next.used) (length state.used)) record {
-      context = next; evidence = finish next; stable = true }
+    cond (eqb (length next.used) (length state.used)) (next, true)
       (closeFrom w g scope es valid n next)
 
 abbrev pub close : (w : World) (g : Graph) (scope : Scope) →
     (es : List Entry) → Verified w es → Closure w g scope
 close w g scope es valid =
     let result = closeFrom w g scope es valid scope.rounds (premise w g (names g scope)) in
-    record result { stable = result.stable
-        && every (satisfied scope result.evidence.known) es
-        && every (satisfied scope result.context.facts) es
-        && every (witnessed scope result.context.facts) es }
+    let facts = result.0.facts in
+    let evidence = finish result.0 in
+    record { context = result.0; evidence = evidence; stable = result.1
+        && covers facts g
+        && every (satisfied scope evidence.known) es
+        && every (satisfied scope facts) es
+        && every (witnessed scope facts) es }
+
+abbrev pub trim : (w : World) (g : Graph) (scope : Scope) (es : List Entry)
+    → Verified w es → Graph → Evidence w g → Evidence w g
+trim w g scope es checked goals full =
+    let small = replay w g scope es checked (support full goals) in
+    cond (covers small.known goals) small full
 
 abbrev pub establish : (w : World) (g : Graph) → Scope
     → (es : List Entry) → Verified w es → Graph → Evidence w g
 establish w g scope es checked goals =
     let facts = (close w g (focus scope goals) es checked).evidence in
-    replay w g (focus scope goals) es checked (support facts goals)
+    trim w g (focus scope goals) es checked goals facts
 
 pub record Reason : Type 0 where
   pub instance : Instance
@@ -247,15 +262,16 @@ pub record Reason : Type 0 where
 abbrev pub missing : Graph → Graph → Graph
 missing known need = keep (λ a. not (has known a)) need
 
+abbrev pub publicRows : Rule → List Pattern
+publicRows r = keep (λ a. every (λ n. not (member n r.hide)) a.ports) r.before
+
 abbrev pub explain : Scope → Graph → Atom → Entry → List Reason
 explain scope known goal e =
-    let matchesOne = concatMap (λ p. singleton (fit p goal empty)) e.rule.before in
-    let possible =
-      cond (same e.rule.hide []) (concatMap (ground e (goal ∷ known) scope.hints []) matchesOne)
-        [] in
+    let matchesOne = concatMap (λ p. singleton (fit p goal empty)) (publicRows e.rule) in
+    let possible = concatMap (ground e (goal ∷ known) scope.hints (allocate e.rule.hide 0)) matchesOne in
     map
       (λ u. record {
-        instance = u;
+        instance = record u { bs = (outside e.rule u).links };
         missing = missing known (rows u.bs u.p (e.rule.needs ++ e.rule.after));
         guarded = e.rule.guard u.p;
         granted = permits scope e.rule.rights;

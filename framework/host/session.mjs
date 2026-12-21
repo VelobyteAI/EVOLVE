@@ -74,8 +74,11 @@ function bindings(work, obj = {}, isParameter = false) {
 }
 
 function patterns(work, probe) {
-  if (probe === undefined) return "lookFor = []; initialMatch = record { params = []; links = [] }";
-  fields(probe, ["rows", "lock", "bind"]);
+  if (probe === undefined)
+    return "lookFor = []; initialMatch = record { params = []; links = [] }; existential = false";
+  fields(probe, ["rows", "lock", "bind", "existential"]);
+  requireThat(probe.existential === undefined || typeof probe.existential === "boolean",
+    "Expected a boolean existential flag");
   requireThat(Array.isArray(probe.rows) && probe.rows.length, "Expected a nonempty joint pattern");
   function term(value, head = false) {
     if (Array.isArray(value)) {
@@ -90,7 +93,7 @@ function patterns(work, probe) {
       Array.isArray(row[2]), "Invalid joint pattern");
     return `record { head = ${term(row[0], true)}; args = ${list(row[1].map((x) => term(x)))}; ports = ${nums(row[2])} }`;
   });
-  return `lookFor = ${list(rows)}; initialMatch = record {
+  return `lookFor = ${list(rows)}; existential = ${probe.existential ?? false}; initialMatch = record {
       params = ${bindings(work, probe.lock, true)}; links = ${bindings(work, probe.bind)} }`;
 }
 
@@ -120,10 +123,10 @@ export function question(work, input, grants, table) {
     "Question",
     `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Closure use close, focus
-from Rattle.laws.specs.Logic use Consequence
-from Rattle.laws.specs.Model use atom, Graph
-from Rattle.laws.specs.Report use Data, deductions
+from Rattle.laws.specs.Closure use close, names, witnessesFor
+from Rattle.laws.specs.Logic use Consequence, covers
+from Rattle.laws.specs.Model use atom, Graph, Refines
+from Rattle.laws.specs.Report use Data, deductions, inquiry
 ${match ? `from Rattle.laws.specs.Coverage use In
 from Rattle.laws.specs.Match use Match, matches
 from Rattle.laws.specs.Relation use Env, Extends, Occurs, answers
@@ -142,19 +145,33 @@ pub scoped : every (validFact library) assumptions ≡ true
 scoped = refl
 
 abbrev pub conclusions : Graph
-conclusions = (close world assumptions (focus searchFor.scope intent.goals) library.rules checked).evidence.known
+conclusions = (close world assumptions (inquiry searchFor.scope intent) library.rules checked).evidence.known
 
 pub derive : Consequence world assumptions conclusions
-derive = (close world assumptions (focus searchFor.scope intent.goals) library.rules checked).evidence.proof
+derive = (close world assumptions (inquiry searchFor.scope intent) library.rules checked).evidence.proof
+
+abbrev pub joint : Graph
+joint = (close world assumptions (inquiry searchFor.scope intent) library.rules checked).context.facts
+
+pub simultaneous : Refines world (names assumptions (inquiry searchFor.scope intent)) joint assumptions
+simultaneous = (close world assumptions (inquiry searchFor.scope intent) library.rules checked).context.justifies
+
+pub obtain : (claims : Graph) → covers joint claims ≡ true
+    → Refines world (names assumptions (inquiry searchFor.scope intent)) claims assumptions
+obtain = witnessesFor world assumptions (inquiry searchFor.scope intent)
+    (close world assumptions (inquiry searchFor.scope intent) library.rules checked)
 
 abbrev pub answer : Data
 answer = deductions world searchFor assumptions intent
 ${match ? `
+abbrev pub searched : Graph
+searched = ${match.existential ? "joint" : "conclusions"}
+
 pub exact : (f g : Env) →
-    ((m : Match) × In m (matches searchFor.scope.index conclusions intent.lookFor intent.initialMatch)
+    ((m : Match) × In m (matches searchFor.scope.index searched intent.lookFor intent.initialMatch)
         × Extends f g m)
-      ↔ (Extends f g intent.initialMatch × Occurs f g conclusions intent.lookFor)
-exact f g = answers searchFor.scope.index f g conclusions intent.lookFor intent.initialMatch
+      ↔ (Extends f g intent.initialMatch × Occurs f g searched intent.lookFor)
+exact f g = answers searchFor.scope.index f g searched intent.lookFor intent.initialMatch
 ` : ""}
 `,
   );
@@ -289,7 +306,7 @@ subject values = record {
     permitsRun = ${permits};
     callerProof = ${input.interface === "component"};
     visible = ${nums([0, output, ...observe])};
-    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${work.configured ? "values ++ " : ""}${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = [] }
+    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${work.configured ? "values ++ " : ""}${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = []; anchors = [] }
 }
 
 abbrev pub request : Nums → Intent

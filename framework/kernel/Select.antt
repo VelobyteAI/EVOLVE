@@ -1,5 +1,5 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌
-from Rattle.laws.specs.Closure use Scope, close, decide, focus, missing, permits, replay as replayProof, support
+from Rattle.laws.specs.Closure use Evidence, Scope, close, focus, missing, permits, trim
 from Rattle.laws.specs.Cut use Conditions, Legal, assess, cut, every
 from Rattle.laws.specs.Input use checkable, ready, schedule
 from Rattle.laws.specs.Logic use Bindings, has, identity, read, rows, same, transitive
@@ -12,6 +12,7 @@ from native.List use length
 from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
 
 pub record Search (w : World) : Type 0 where
   pub lib : Library
@@ -77,6 +78,28 @@ pub record Opportunity (w : World) (q : Search w) : Type 0 where
   pub saturated : Bool
   pub selected : Option (Plan w q)
 
+abbrev pub take : {A : Type 0} → Bool → (legal : Bool) → (legal ≡ true → A) → Option A
+take true true make = some (make refl)
+take _ _ _ = none
+
+abbrev pub successor : (w : World) (q : Search w) (src : Plan w q) (e : Entry)
+    → Sound w e.rule → (u : Instance)
+    → let target = splice src.graph e.rule u ++ q.domain in
+        (facts : Evidence w target)
+        → Legal q.visible (src.graph ++ q.domain) target facts.known e.rule u.p u.bs ≡ true
+        → Plan w q
+successor w q src e sound u facts ok =
+    let dst = splice src.graph e.rule u in
+    let before = src.graph ++ q.domain in
+    let after = dst ++ q.domain in
+    record {
+      graph = dst;
+      steps = src.steps ++ [ record { choice = u; sites = endpoints e.rule u; support = facts.used } ];
+      next = src.next + length e.rule.fresh;
+      preserves = transitive w q.visible (q.root ++ q.domain) before after src.preserves
+          (cut w q.visible before after facts.known e.rule u.p u.bs sound facts.proof ok);
+    }
+
 abbrev pub inspect : (w : World) (q : Search w) (src : Plan w q) (e : Entry)
     → Sound w e.rule
     → Instance
@@ -87,26 +110,13 @@ inspect w q src e sound u =
     let target = dst ++ q.domain in
     let need = rows u.bs u.p e.rule.needs in
     let facts = close w target (focus q.scope need) q.lib.rules q.checked in
-    let ev = replayProof w target (focus q.scope need) q.lib.rules q.checked (support facts.evidence need) in
+    let ev = trim w target (focus q.scope need) q.lib.rules q.checked need facts.evidence in
     let granted = permits q.scope e.rule.rights in
     let step : Step = record { choice = u; sites = endpoints e.rule u; support = ev.used } in
     let connected = valid q.lib q.visible dst in
     let allowed = q.permitsRun (arrange w q dst) in
     let legal = Legal q.visible prior target ev.known e.rule u.p u.bs in
-    let selection : Option (Plan w q) =
-      cond (connected && granted)
-        (elim (decide legal) [
-          | none ↦ none
-          | some ok ↦ some record {
-            graph = dst;
-            steps = src.steps ++ [ step ];
-            next = src.next + length e.rule.fresh;
-            preserves =
-                transitive w q.visible (q.root ++ q.domain) prior target src.preserves
-                  (cut w q.visible prior target ev.known e.rule u.p u.bs sound ev.proof ok);
-          }
-        ])
-        none in
+    let selection = take (connected && granted) legal (successor w q src e sound u ev) in
     record {
       step = step;
       produced = rows u.bs u.p e.rule.after;

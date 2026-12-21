@@ -75,8 +75,9 @@ const domains = (xs) => xs.map(([d]) =>
   d === undefined ? { inferred: true } : Array.isArray(d) ? { choices: d }
     : d === true ? { open: true, guided: true } : { open: true, default: d },
 );
-const schema = ([rule, at, bound, links, open, parameters, before, after, needs, rights]) => ({
+const schema = ([rule, at, bound, links, open, parameters, before, after, needs, rights, hide]) => ({
   rule, at, bound, links, open, parameters: domains(parameters), before, after, needs, rights,
+  ...(hide.length ? { hide } : {}),
 });
 const goal = ([row, established, reasons, sufficient, refuted, denials, proof, counterproof]) => ({
   row, established, refuted, reasons: reasons.map(reason), sufficient: sufficient.map(schema),
@@ -123,8 +124,8 @@ const knowledge = ([given, known, saturated, evidence, goals, implications, fini
   goals: goals.map(goal),
   implications: implications.map(schema),
   finite,
-  matches: hits.map(([parameters, wires, rows, trace]) => ({
-    parameters, wires, rows, proof: trace.map(use),
+  matches: hits.map(([parameters, wires, rows, trace, witnesses]) => ({
+    parameters, wires, rows, proof: trace.map(use), ...(witnesses.length ? { witnesses } : {}),
   })),
 });
 
