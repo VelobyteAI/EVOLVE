@@ -165,7 +165,7 @@ test("a caller controls resource sharing across the final schedule",()=>{
     const program=limited.build(input);
     assert.ok(program.receipt.key.plan.permitted);
     assert.equal(run(limited.authorize(program),"h").toString(),"ABh");
-    const saved=pack(limited,program,extra,"",join(scratch,"policy"));
+    const saved=pack(limited,program,join(scratch,"policy"));
     const fresh=restore(saved.path,saved.digest,authority);
     assert.deepEqual(fresh.receipt,program.receipt);
     writeFileSync(boundary,"");

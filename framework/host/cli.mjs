@@ -62,7 +62,7 @@ function main() {
     if (command === "query" || command === "plan") return print(engine[command](input, where));
     const record = engine.build(input,where,command==="link" && input.interface!=="component" ? undefined : client);
     if (command==="link") return print(linkClient(engine,record,client,dest));
-    if (dest) return print(pack(engine,record,extra,where ?? "",dest));
+    if (dest) return print(pack(engine,record,dest));
     if (command === "build") return print(record);
     const job = spawnSync(engine.authorize(record), [], {stdio:"inherit",env:{}});
     if (job.error) throw job.error;

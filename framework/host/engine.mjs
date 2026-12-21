@@ -17,8 +17,10 @@ export function extendsSnapshot(base, next) {
         Object.keys(a.files).every(name=> b.files[name] && identity(b.files[name]) === identity(a.files[name])));
 }
 
-export function libraries(extra = []) {
-    return collect(["library", ...extra]);
+export function sources(engine) {
+    const snapshot=snapshots.get(engine);
+    requireThat(snapshot,"Unrecognized engine");
+    return {roots:snapshot.roots,files:snapshot.files};
 }
 
 function immutable(value) {
@@ -71,13 +73,13 @@ function worker(library, version, config) {
     });
 }
 
-export function open({extra=[], index=[], authority, boundary}={}) {
+export function open({base="library",extra=[], index=[], authority, boundary}={}) {
     authority = authority && resolve(authority);
     boundary = boundary && resolve(boundary);
     const contract = boundary ? text(boundary) : "";
     requireThat(!boundary || contract.trim(), "Empty boundary");
-    const roots = extra.map(x => resolve(x));
-    const library = libraries(roots);
+    const roots = [base,...extra].map(x => resolve(x));
+    const library = collect(roots);
     const version = snapshot(library);
     const engine = immutable(worker(library,version,structuredClone(index)));
     const state = immutable({version, boundary:digest(contract), engine:engine.record.receipt.image, steps:engine.record.receipt.key.plan.steps,
@@ -90,7 +92,7 @@ export function open({extra=[], index=[], authority, boundary}={}) {
 
     function current(grants) {
         requireThat(!boundary || text(boundary) === contract, "Caller boundary changed. Reopen this session.");
-        requireThat(snapshot(libraries(roots)) === version, "Library changed. Reopen this session.");
+        requireThat(snapshot(collect(roots)) === version, "Library changed. Reopen this session.");
         requireThat(identity(permissions()) === identity(grants), "Operator grants changed. Reopen this session.");
         checkRecord(engine.record);
     }
@@ -142,6 +144,6 @@ export function open({extra=[], index=[], authority, boundary}={}) {
         plan:(input,where="") => evaluate(input,where,work => choose(work)),
         index:engine.record
     });
-    snapshots.set(api,{files:library.files,authority,framework:identity(tree("framework")),boundary:state.boundary});
+    snapshots.set(api,immutable({files:library.files,roots,authority,framework:identity(tree("framework")),boundary:state.boundary}));
     return api;
 }

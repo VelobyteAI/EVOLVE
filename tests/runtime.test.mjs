@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync,writeFileSync } from "node:fs";
+import { cpSync,mkdtempSync,writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { open,pin } from "../framework/host/engine.mjs";
 import { deployment } from "../framework/host/live.mjs";
@@ -89,8 +89,22 @@ test("pin the actual bindings and reopen with fresh authority",()=>{
     changed.steps[0].bind[1]=2;
     assert.throws(()=>extended.plan(changed),/No runnable/);
     const dir=join(scratch,"saved");
-    const bundle=pack(extended,record,extra,"",dir);
-    const restored=restore(dir,bundle.digest,authority);
+    const bundle=pack(extended,record,dir);
+    const after=join(scratch,"growing");
+    cpSync("framework",join(after,"framework"),{recursive:true});
+    cpSync("library",join(after,"library"),{recursive:true});
+    cpSync("examples/knowledge/library",join(after,"library"),{recursive:true});
+    const prior=process.cwd();
+    let restored;
+    try {
+        process.chdir(after);
+        writeFileSync(authority,"[7]");
+        restored=restore(dir,bundle.digest,authority);
+        assert.deepEqual(restored.receipt.key.grants,[7]);
+    } finally {
+        process.chdir(prior);
+        writeFileSync(authority,"[]");
+    }
     assert.equal(restored.receipt.image,record.receipt.image);
     assert.deepEqual(spawnSync(join(restored.path,"program"),[],{input}).stdout,expected);
     writeFileSync(join(dir,"manifest.json"),"{}");
