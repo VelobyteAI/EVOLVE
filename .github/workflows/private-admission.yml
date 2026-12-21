@@ -1,0 +1,213 @@
+name: 'EVOLVE private admission'
+
+on:
+  workflow_run:
+    workflows: ['EVOLVE checks']
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: private-admission-${{ github.event_name }}-${{ github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  reverify:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository_id == 1504251936 &&
+      github.repository == 'VelobyteAI/EVOLVE' &&
+      github.event.repository.private == true &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == 1504251936 &&
+      github.event.workflow_run.path == '.github/workflows/verify.yml' &&
+      github.event.workflow_run.pull_requests[0].number != null &&
+      github.event.workflow_run.pull_requests[0].id != null &&
+      github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
+      github.event.workflow_run.pull_requests[0].head.repo.id == 1504251936 &&
+      github.event.workflow_run.pull_requests[0].base.repo.id == 1504251936 &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+      !github.event.workflow_run.pull_requests[1] &&
+      github.event.workflow_run.actor.id != 41898282 &&
+      github.event.workflow_run.triggering_actor.id != 41898282
+    runs-on: graphide
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.reverify.outputs.eligible }}
+      lane: ${{ steps.reverify.outputs.lane }}
+      human_required: ${{ steps.reverify.outputs.human_required }}
+      policy_enabled: ${{ steps.reverify.outputs.policy_enabled }}
+      decision: ${{ steps.reverify.outputs.decision }}
+      decision_at: ${{ steps.reverify.outputs.decision_at }}
+      deadline: ${{ steps.reverify.outputs.deadline }}
+      origin: ${{ steps.reverify.outputs.origin }}
+      began: ${{ steps.reverify.outputs.began }}
+      ended: ${{ steps.reverify.outputs.ended }}
+      pr_number: ${{ steps.reverify.outputs.pr_number }}
+      pr_id: ${{ steps.reverify.outputs.pr_id }}
+      pr_head: ${{ steps.reverify.outputs.pr_head }}
+      trigger_run_id: ${{ steps.reverify.outputs.trigger_run_id }}
+      trigger_run_attempt: ${{ steps.reverify.outputs.trigger_run_attempt }}
+      admitted_trigger_run_id: ${{ steps.reverify.outputs.admitted_trigger_run_id }}
+      admitted_trigger_run_attempt: ${{ steps.reverify.outputs.admitted_trigger_run_attempt }}
+      reverify_run_attempt: ${{ steps.reverify.outputs.reverify_run_attempt }}
+      admitted_reverify_run_id: ${{ steps.reverify.outputs.admitted_reverify_run_id }}
+      admitted_reverify_run_attempt: ${{ steps.reverify.outputs.admitted_reverify_run_attempt }}
+      publisher_sha256: ${{ steps.reverify.outputs.publisher_sha256 }}
+      admitted_publisher_sha256: ${{ steps.reverify.outputs.admitted_publisher_sha256 }}
+      ticket_nonce: ${{ steps.reverify.outputs.ticket_nonce }}
+      protected_goal: ${{ steps.reverify.outputs.protected_goal }}
+      private_policy_sha256: ${{ steps.reverify.outputs.private_policy_sha256 }}
+      public_policy_sha256: ${{ steps.reverify.outputs.public_policy_sha256 }}
+      opt_in_sha256: ${{ steps.reverify.outputs.opt_in_sha256 }}
+      export_manifest_sha256: ${{ steps.reverify.outputs.export_manifest_sha256 }}
+      evidence_artifact_name: ${{ steps.reverify.outputs.evidence_artifact_name }}
+      evidence_artifact_id: ${{ steps.upload_evidence.outputs.artifact-id }}
+      evidence_artifact_digest: ${{ steps.upload_evidence.outputs.artifact-digest }}
+      admitted_evidence_artifact_name: ${{ steps.reverify.outputs.admitted_evidence_artifact_name }}
+      admitted_evidence_artifact_id: ${{ steps.reverify.outputs.admitted_evidence_artifact_id }}
+      admitted_evidence_artifact_digest: ${{ steps.reverify.outputs.admitted_evidence_artifact_digest }}
+      evidence_json: ${{ steps.reverify.outputs.evidence_json }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run trusted read-only re-verification
+        id: reverify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          TRIGGER_EVENT: ${{ github.event.workflow_run.event }}
+          TRIGGER_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          TRIGGER_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          TRIGGER_HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          EVENT_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          EVENT_PR_ID: ${{ github.event.workflow_run.pull_requests[0].id }}
+          EVENT_PR_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          EVENT_PR_HEAD_REPO_ID: ${{ github.event.workflow_run.pull_requests[0].head.repo.id }}
+          EVENT_PR_BASE_REPO_ID: ${{ github.event.workflow_run.pull_requests[0].base.repo.id }}
+          EVENT_PR_BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+          EVOLVE_EVIDENCE_EXPORT_DIR: ${{ runner.temp }}/evolve-private-evidence
+          EVOLVE_PRIVATE_PUBLISH_OPT_IN: ${{ vars.EVOLVE_PRIVATE_PUBLISH_OPT_IN || '' }}
+          EVOLVE_PRIVATE_NO_BYPASS_ATTESTED: ${{ vars.EVOLVE_PRIVATE_NO_BYPASS_ATTESTED || '' }}
+        run: |
+          set -euo pipefail
+          [ ! -L framework/ci/private-report.mjs ] && [ -f framework/ci/private-report.mjs ] || { echo "Missing framework/ci/private-report.mjs" >&2; exit 1; }
+          node framework/ci/private-report.mjs
+      - name: Ship verified evidence artifact
+        id: upload_evidence
+        if: >-
+          steps.reverify.outputs.eligible == 'true' &&
+          steps.reverify.outputs.lane == 'implementation' &&
+          steps.reverify.outputs.human_required == 'false' &&
+          steps.reverify.outputs.policy_enabled == 'true' &&
+          steps.reverify.outputs.decision == 'write' &&
+          vars.EVOLVE_PRIVATE_PUBLISH_OPT_IN == '1' &&
+          vars.EVOLVE_PRIVATE_NO_BYPASS_ATTESTED == '1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.reverify.outputs.evidence_artifact_name }}
+          path: |
+            ${{ runner.temp }}/evolve-private-evidence/manifest.sha256
+            ${{ runner.temp }}/evolve-private-evidence/subject.json
+            ${{ runner.temp }}/evolve-private-evidence/receipt.json
+            ${{ runner.temp }}/evolve-private-evidence/observation.json
+            ${{ runner.temp }}/evolve-private-evidence/measurement.json
+            ${{ runner.temp }}/evolve-private-evidence/before/proof-hashes.txt
+            ${{ runner.temp }}/evolve-private-evidence/after/proof-hashes.txt
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+          include-hidden-files: false
+
+  publish:
+    needs: [reverify]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.reverify.result == 'success' &&
+      needs.reverify.outputs.eligible == 'true' &&
+      needs.reverify.outputs.lane == 'implementation' &&
+      needs.reverify.outputs.human_required == 'false' &&
+      needs.reverify.outputs.policy_enabled == 'true' &&
+      vars.EVOLVE_PRIVATE_PUBLISH_OPT_IN == '1' &&
+      vars.EVOLVE_PRIVATE_NO_BYPASS_ATTESTED == '1'
+    concurrency:
+      group: private-admission-publish-main
+      cancel-in-progress: false
+    runs-on: graphide
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Run least-privilege private publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          TRIGGER_RUN_ID: ${{ needs.reverify.outputs.trigger_run_id }}
+          TRIGGER_RUN_ATTEMPT: ${{ needs.reverify.outputs.trigger_run_attempt }}
+          TRIGGER_EVENT: ${{ github.event.workflow_run.event }}
+          TRIGGER_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          TRIGGER_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          TRIGGER_HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          EVENT_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          EVENT_PR_ID: ${{ github.event.workflow_run.pull_requests[0].id }}
+          EVENT_PR_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          EVENT_PR_HEAD_REPO_ID: ${{ github.event.workflow_run.pull_requests[0].head.repo.id }}
+          EVENT_PR_BASE_REPO_ID: ${{ github.event.workflow_run.pull_requests[0].base.repo.id }}
+          EVENT_PR_BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+          REVERIFY_ADMITTED_TRIGGER_RUN_ID: ${{ needs.reverify.outputs.admitted_trigger_run_id }}
+          REVERIFY_ADMITTED_TRIGGER_RUN_ATTEMPT: ${{ needs.reverify.outputs.admitted_trigger_run_attempt }}
+          PR_NUMBER: ${{ needs.reverify.outputs.pr_number }}
+          PR_ID: ${{ needs.reverify.outputs.pr_id }}
+          PR_HEAD: ${{ needs.reverify.outputs.pr_head }}
+          REVERIFY_DEADLINE: ${{ needs.reverify.outputs.deadline }}
+          REVERIFY_ORIGIN: ${{ needs.reverify.outputs.origin }}
+          REVERIFY_BEGAN: ${{ needs.reverify.outputs.began }}
+          REVERIFY_ENDED: ${{ needs.reverify.outputs.ended }}
+          REVERIFY_RUN_ATTEMPT: ${{ needs.reverify.outputs.reverify_run_attempt }}
+          REVERIFY_ADMITTED_RUN_ID: ${{ needs.reverify.outputs.admitted_reverify_run_id }}
+          REVERIFY_ADMITTED_RUN_ATTEMPT: ${{ needs.reverify.outputs.admitted_reverify_run_attempt }}
+          REVERIFY_PUBLISHER_SHA256: ${{ needs.reverify.outputs.publisher_sha256 }}
+          REVERIFY_ADMITTED_PUBLISHER_SHA256: ${{ needs.reverify.outputs.admitted_publisher_sha256 }}
+          REVERIFY_TICKET_NONCE: ${{ needs.reverify.outputs.ticket_nonce }}
+          REVERIFY_DECISION: ${{ needs.reverify.outputs.decision }}
+          REVERIFY_DECISION_AT: ${{ needs.reverify.outputs.decision_at }}
+          REVERIFY_PROTECTED_GOAL: ${{ needs.reverify.outputs.protected_goal }}
+          REVERIFY_PRIVATE_POLICY_SHA256: ${{ needs.reverify.outputs.private_policy_sha256 }}
+          REVERIFY_PUBLIC_POLICY_SHA256: ${{ needs.reverify.outputs.public_policy_sha256 }}
+          REVERIFY_OPT_IN_SHA256: ${{ needs.reverify.outputs.opt_in_sha256 }}
+          REVERIFY_EXPORT_MANIFEST_SHA256: ${{ needs.reverify.outputs.export_manifest_sha256 }}
+          REVERIFY_EVIDENCE_ARTIFACT_NAME: ${{ needs.reverify.outputs.evidence_artifact_name }}
+          REVERIFY_EVIDENCE_ARTIFACT_ID: ${{ needs.reverify.outputs.evidence_artifact_id }}
+          REVERIFY_EVIDENCE_ARTIFACT_DIGEST: ${{ needs.reverify.outputs.evidence_artifact_digest }}
+          REVERIFY_ADMITTED_EVIDENCE_ARTIFACT_NAME: ${{ needs.reverify.outputs.admitted_evidence_artifact_name }}
+          REVERIFY_ADMITTED_EVIDENCE_ARTIFACT_ID: ${{ needs.reverify.outputs.admitted_evidence_artifact_id }}
+          REVERIFY_ADMITTED_EVIDENCE_ARTIFACT_DIGEST: ${{ needs.reverify.outputs.admitted_evidence_artifact_digest }}
+          REVERIFY_EVIDENCE_JSON: ${{ needs.reverify.outputs.evidence_json }}
+          EVOLVE_PRIVATE_PUBLISH_OPT_IN: ${{ vars.EVOLVE_PRIVATE_PUBLISH_OPT_IN || '' }}
+          EVOLVE_PRIVATE_NO_BYPASS_ATTESTED: ${{ vars.EVOLVE_PRIVATE_NO_BYPASS_ATTESTED || '' }}
+        run: |
+          set -euo pipefail
+          [ ! -L framework/ci/private-publish.mjs ] && [ -f framework/ci/private-publish.mjs ] || { echo "Missing framework/ci/private-publish.mjs" >&2; exit 1; }
+          node framework/ci/private-publish.mjs
