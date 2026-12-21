@@ -14,7 +14,8 @@ toolchain_fail() {
 toolchain_fetch() {
   local dest="$1" repo="$2" scratch
   [ ! -e "$dest" ] || toolchain_fail "toolchain destination already exists: $dest"
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/evolve-toolchain.XXXXXX")"
+  mkdir -p "$(dirname "$dest")"
+  scratch="$(mktemp -d "$(dirname "$dest")/evolve-toolchain.XXXXXX")"
   gh release download "$toolchain_tag" -R "$repo" -p "$toolchain_asset" -O "$scratch/$toolchain_asset"
   printf '%s  %s\n' "$toolchain_asset_sha" "$scratch/$toolchain_asset" | sha256sum -c --quiet
   mkdir -p "$scratch/unpacked"
@@ -23,7 +24,6 @@ toolchain_fetch() {
   local root="$scratch/unpacked"
   [ -f "$root/release.json" ] || root="$(find "$scratch/unpacked" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
   [ -f "$root/release.json" ] || toolchain_fail "toolchain archive has no release.json"
-  mkdir -p "$(dirname "$dest")"
   mv "$root" "$dest"
   rm -rf "$scratch"
 }

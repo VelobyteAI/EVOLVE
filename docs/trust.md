@@ -36,8 +36,9 @@ also gets an executable, with a verdict that covers the whole of it:
 - It has no undefined behavior.
 
 `evolve run` checks the realization against its record before it starts the
-executable. The record covers the problem, the selection, the library entries, the
-source of every crate that was proved and the executable.
+executable. The record covers the problem, the selection, the plan, the library
+entries, the source of every crate that was proved and the executable. It guards
+against drift, and not against someone who can rewrite the record.
 
 ## What is not proved
 
@@ -80,6 +81,10 @@ else. Keep the machine lane to contributors you would let open a pull request.
   step that needs it is taken before the rewrite.
 - **It does not check sorts.** An entry that applies a function to the wrong sort
   is refused by AnTT at admission, with AnTT's message.
+- **A program is a pure function.** Its inputs and its result are values. Input
+  and output happen only in the adapter around a realized program. State that
+  outlives a call, effects in the middle of a program and ownership of resources
+  have no form in the library yet.
 - **It runs only first-order values.** An implementation takes and returns
   numbers, byte strings and a package's own Rattle types. A binder of function
   sort can appear in knowledge, as in `algebra.swap`, and not as an

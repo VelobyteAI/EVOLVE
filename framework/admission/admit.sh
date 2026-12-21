@@ -51,6 +51,7 @@ main() {
   sdk="$(cd "${EVOLVE_SDK_DIR:?}" && pwd -P)"
   scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/evolve-admission.XXXXXX")"
   mkdir -p "$scratch/tmp"
+  sandbox true || stop "bubblewrap cannot start a namespace on this runner, so nothing can be verified in isolation"
   for attempt in 1 2 3 4 5 6; do
     for package in "${packages[@]}"; do
       rm -rf "library/$package"

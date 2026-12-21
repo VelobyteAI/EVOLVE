@@ -79,6 +79,9 @@ whose conclusion is `(same L R)` is a rewrite, usable in both directions at any
 site that fits. A `know` with any other conclusion is a fact that premises can be
 derived from. A binder that no site determines is a parameter of the step.
 
+Only a proved equality replaces a term, and only where its premises are proved.
+A one-way statement is a fact: it can satisfy a premise, and it never rewrites.
+
 ```
 (package blocks
   (use text)
@@ -167,8 +170,8 @@ term that nothing computes.
 
 `evolve realize -p PROBLEM [-l LOG] NAME OUT` writes the selected program as a
 Rattle function with its proof, has Rattle verify it, and keeps in `OUT` the
-problem, the steps, the library entries, the source of every crate that was
-proved, the order to build them in, and a record of their hashes. A problem from
+problem, the steps, the plan, the library entries, the source of every crate that
+was proved, the order to build them in, and a record of their hashes. A problem from
 bytes to bytes also becomes the executable `OUT/NAME.run`, which reads standard
 input and writes standard output. `evolve run OUT NAME` checks the record and
 starts it.
