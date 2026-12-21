@@ -1,0 +1,171 @@
+use crate::Term;
+
+ghost { use Rattle.evolve.specs.Terms as twin };
+
+pub fn same_name(a: &Vec<u8>, b: &Vec<u8>) -> bool
+    ensures { result ≡ twin.same_name a.now b.now }
+{
+    a == b
+}
+
+pub fn same_term(a: &Term, b: &Term) -> bool
+    ensures { result ≡ twin.same_term a.now b.now }
+{
+    match (a, b) {
+        (Term::Hole(x), Term::Hole(y)) => same_name(x, y),
+        (Term::Var(x), Term::Var(y)) => same_name(x, y),
+        (Term::Num(x), Term::Num(y)) => *x == *y,
+        (Term::Sym(x), Term::Sym(y)) => same_name(x, y),
+        (Term::Op(x), Term::Op(y)) => *x == *y,
+        (Term::App(f, x), Term::App(g, y)) => same_term(f, g) && same_term(x, y),
+        _ => false,
+    }
+}
+
+pub fn lookup(entries: &[(Vec<u8>, Term)], name: &Vec<u8>) -> Option<Term>
+    ensures { result ≡ twin.lookup name.now entries.now }
+{
+    match entries {
+        [] => None,
+        [first, rest @ ..] => {
+            if same_name(&first.0, name) {
+                Some(first.1.clone())
+            } else {
+                lookup(rest, name)
+            }
+        }
+    }
+}
+
+pub fn fill(bindings: &[(Vec<u8>, Term)], term: &Term) -> Term
+    ensures { result ≡ twin.fill bindings.now term.now }
+{
+    match term {
+        Term::Hole(x) => match lookup(bindings, x) {
+            None => Term::Hole(x.clone()),
+            Some(bound) => bound,
+        },
+        Term::Var(x) => Term::Var(x.clone()),
+        Term::Num(n) => Term::Num(*n),
+        Term::Sym(x) => Term::Sym(x.clone()),
+        Term::Op(code) => Term::Op(*code),
+        Term::App(f, a) => Term::App(Box::new(fill(bindings, f)), Box::new(fill(bindings, a))),
+    }
+}
+
+pub fn replace(bindings: &[(Vec<u8>, Term)], term: &Term) -> Term
+    ensures { result ≡ twin.replace bindings.now term.now }
+{
+    match term {
+        Term::Hole(x) => Term::Hole(x.clone()),
+        Term::Var(x) => match lookup(bindings, x) {
+            None => Term::Var(x.clone()),
+            Some(bound) => bound,
+        },
+        Term::Num(n) => Term::Num(*n),
+        Term::Sym(x) => Term::Sym(x.clone()),
+        Term::Op(code) => Term::Op(*code),
+        Term::App(f, a) => Term::App(Box::new(replace(bindings, f)), Box::new(replace(bindings, a))),
+    }
+}
+
+pub fn is_ground(term: &Term) -> bool
+    ensures { result ≡ twin.is_ground term.now }
+{
+    match term {
+        Term::Hole(_) => false,
+        Term::Var(_) => true,
+        Term::Num(_) => true,
+        Term::Sym(_) => true,
+        Term::Op(_) => true,
+        Term::App(f, a) => is_ground(f) && is_ground(a),
+    }
+}
+
+pub fn fit(pattern: &Term, subject: &Term, bindings: Vec<(Vec<u8>, Term)>) -> Option<Vec<(Vec<u8>, Term)>>
+    ensures { result ≡ twin.fit pattern.now subject.now bindings }
+{
+    match pattern {
+        Term::Hole(x) => match lookup(&bindings, x) {
+            None => {
+                let mut grown = bindings;
+                grown.push((x.clone(), subject.clone()));
+                Some(grown)
+            }
+            Some(bound) => {
+                if same_term(&bound, subject) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+        },
+        Term::Var(x) => match subject {
+            Term::Var(y) => {
+                if same_name(x, y) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Num(n) => match subject {
+            Term::Num(m) => {
+                if *n == *m {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Sym(x) => match subject {
+            Term::Sym(y) => {
+                if same_name(x, y) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Op(code) => match subject {
+            Term::Op(other) => {
+                if *code == *other {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::App(f, a) => match subject {
+            Term::App(g, b) => match fit(f, g, bindings) {
+                None => None,
+                Some(grown) => fit(a, b, grown),
+            },
+            _ => None,
+        },
+    }
+}
+
+pub fn copy_bindings(bindings: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Term)>
+    ensures { result ≡ bindings.now }
+{
+    let mut copy = Vec::new();
+    for entry in bindings {
+        copy.push((entry.0.clone(), entry.1.clone()));
+    }
+    copy
+}
+
+pub fn copy_terms(terms: &[Term]) -> Vec<Term>
+    ensures { result ≡ terms.now }
+{
+    let mut copy = Vec::new();
+    for term in terms {
+        copy.push(term.clone());
+    }
+    copy
+}

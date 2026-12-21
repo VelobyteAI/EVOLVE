@@ -1,0 +1,25 @@
+from Rattle.evolve.types use App, Hole, Num, Op, Sym, Term, Var
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, ℕ, ◌++◌, ◌∷◌
+
+abbrev pub part : Term → List ℕ → Option Term
+part t [] = Some t
+part t (turn ∷ rest) = elim t [ App f a ↦ cond (eqb turn 0) (part f rest) (part a rest) | other ↦ None ]
+
+abbrev pub swap : Term → List ℕ → Term → Option Term
+swap t [] new = Some new
+swap t (turn ∷ rest) new =
+    elim t [
+      | App f a ↦
+          cond (eqb turn 0)
+            (elim (swap f rest new) [ None ↦ None | Some changed ↦ Some (App changed a) ])
+            (elim (swap a rest new) [ None ↦ None | Some changed ↦ Some (App f changed) ])
+      | other ↦ None
+    ]
+
+abbrev pub walk : Term → List ℕ → List (List ℕ)
+walk (Hole _) prefix = [ prefix ]
+walk (Var _) prefix = [ prefix ]
+walk (Num _) prefix = [ prefix ]
+walk (Sym _) prefix = [ prefix ]
+walk (Op _) prefix = [ prefix ]
+walk (App f a) prefix = [ prefix ] ++ (walk f (prefix ++ [ 0 ]) ++ walk a (prefix ++ [ 1 ]))

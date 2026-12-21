@@ -1,0 +1,111 @@
+#![targets("x86_64-linux")]
+
+pub mod numbers;
+pub mod offers;
+pub mod sites;
+pub mod solve;
+pub mod terms;
+pub mod wires;
+
+pub const TYPE: u8 = 0;
+pub const PROP: u8 = 1;
+pub const NAT: u8 = 2;
+pub const BYTES: u8 = 3;
+pub const FN: u8 = 4;
+pub const SAME: u8 = 5;
+pub const LE: u8 = 6;
+pub const LT: u8 = 7;
+pub const ADD: u8 = 8;
+pub const MUL: u8 = 9;
+pub const SUB: u8 = 10;
+pub const DIV: u8 = 11;
+pub const MOD: u8 = 12;
+pub const COMPUTED: u8 = 100;
+pub const GIVEN: u8 = 101;
+pub const BY: u8 = 102;
+
+#[derive(Clone, Drop)]
+pub enum Term {
+    Hole(Vec<u8>),
+    Var(Vec<u8>),
+    Num(u64),
+    Sym(Vec<u8>),
+    Op(u8),
+    App(Box<Term>, Box<Term>),
+}
+
+#[derive(Clone, Drop)]
+pub enum Reading {
+    Whole(u64),
+    Waits(u8),
+    Holds(u8, u64),
+    Truth(bool),
+    Stuck,
+}
+
+#[derive(Clone, Drop)]
+pub struct Binder {
+    pub name: Vec<u8>,
+    pub sort: Term,
+}
+
+#[derive(Clone, Drop)]
+pub struct Mean {
+    pub name: Vec<u8>,
+    pub binders: Vec<Binder>,
+    pub sort: Term,
+}
+
+#[derive(Clone, Drop)]
+pub struct Know {
+    pub name: Vec<u8>,
+    pub binders: Vec<Binder>,
+    pub premises: Vec<Term>,
+    pub conclusions: Vec<Term>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Impl {
+    pub name: Vec<u8>,
+    pub binders: Vec<Binder>,
+    pub premises: Vec<Term>,
+    pub pattern: Term,
+    pub sort: Term,
+}
+
+#[derive(Clone, Drop)]
+pub enum Verdict {
+    Proved(Term),
+    Refuted,
+    Unknown,
+    Waiting,
+}
+
+#[derive(Clone, Drop)]
+pub struct Need {
+    pub atom: Term,
+    pub verdict: Verdict,
+}
+
+#[derive(Clone, Drop)]
+pub struct Offer {
+    pub wire: u64,
+    pub path: Vec<u8>,
+    pub kind: u8,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub anchor: u64,
+    pub bindings: Vec<(Vec<u8>, Term)>,
+    pub needs: Vec<Need>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Setting {
+    pub knows: Vec<Know>,
+    pub impls: Vec<Impl>,
+    pub facts: Vec<(Term, Term)>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub flat: Vec<(Vec<u8>, Term)>,
+    pub reach: u64,
+    pub depth: u64,
+}

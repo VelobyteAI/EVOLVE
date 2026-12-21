@@ -1,0 +1,35 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.evolve.specs.Terms use lookup, replace, same_name, same_term
+from Rattle.evolve.types use App, Hole, Num, Op, Sym, Term, Var
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, ℕ, ◌++◌, ◌∷◌
+
+abbrev pub expose : ℕ → List (List ℕ × Term) → Term → Term
+expose zero ws t = t
+expose (suc fuel) ws t =
+    elim t [ Var x ↦ elim (lookup x ws) [ None ↦ Var x | Some definition ↦ expose fuel ws definition ] | other ↦ other ]
+
+abbrev pub flatten : List (List ℕ × Term) → List (List ℕ × Term) → List (List ℕ × Term)
+flatten flat [] = flat
+flatten flat (wire ∷ rest) = flatten (flat ++ [ (wire.0, replace flat wire.1) ]) rest
+
+abbrev pub fit_in :
+    List (List ℕ × Term) → List (List ℕ × Term) → ℕ → Term → Term → List (List ℕ × Term)
+    → Option (List (List ℕ × Term))
+fit_in ws flat fuel (Hole x) t s =
+    elim (lookup x s) [
+      | None ↦ Some (s ++ [ (x, t) ])
+      | Some bound ↦ cond (same_term (replace flat bound) (replace flat t)) (Some s) None
+    ]
+fit_in ws flat fuel (Var x) t s =
+    elim (expose fuel ws t) [ Var y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+fit_in ws flat fuel (Num n) t s =
+    elim (expose fuel ws t) [ Num m ↦ cond (eqb n m) (Some s) None | other ↦ None ]
+fit_in ws flat fuel (Sym x) t s =
+    elim (expose fuel ws t) [ Sym y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+fit_in ws flat fuel (Op code) t s =
+    elim (expose fuel ws t) [ Op other ↦ cond (eqb code other) (Some s) None | unlike ↦ None ]
+fit_in ws flat fuel (App f a) t s =
+    elim (expose fuel ws t) [
+      | App g b ↦ elim (fit_in ws flat fuel f g s) [ None ↦ None | Some grown ↦ fit_in ws flat fuel a b grown ]
+      | other ↦ None
+    ]

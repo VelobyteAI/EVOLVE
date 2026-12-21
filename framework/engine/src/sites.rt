@@ -1,0 +1,66 @@
+use crate::Term;
+
+ghost { use Rattle.evolve.specs.Sites as twin };
+
+pub fn part(term: &Term, path: &[u8]) -> Option<Term>
+    ensures { result ≡ twin.part term.now path.now }
+{
+    match path {
+        [] => Some(term.clone()),
+        [turn, rest @ ..] => match term {
+            Term::App(f, a) => {
+                if *turn == 0 {
+                    part(f, rest)
+                } else {
+                    part(a, rest)
+                }
+            }
+            _ => None,
+        },
+    }
+}
+
+pub fn swap(term: &Term, path: &[u8], new: &Term) -> Option<Term>
+    ensures { result ≡ twin.swap term.now path.now new.now }
+{
+    match path {
+        [] => Some(new.clone()),
+        [turn, rest @ ..] => match term {
+            Term::App(f, a) => {
+                if *turn == 0 {
+                    match swap(f, rest, new) {
+                        None => None,
+                        Some(changed) => Some(Term::App(Box::new(changed), a.clone())),
+                    }
+                } else {
+                    match swap(a, rest, new) {
+                        None => None,
+                        Some(changed) => Some(Term::App(f.clone(), Box::new(changed))),
+                    }
+                }
+            }
+            _ => None,
+        },
+    }
+}
+
+pub fn walk(term: &Term, prefix: &Vec<u8>) -> Vec<Vec<u8>>
+    ensures { result ≡ twin.walk term.now prefix.now }
+{
+    let mut found = Vec::new();
+    found.push(prefix.clone());
+    match term {
+        Term::App(f, a) => {
+            let mut left = prefix.clone();
+            left.push(0);
+            let mut right = prefix.clone();
+            right.push(1);
+            let mut below = walk(f, &left);
+            found.append(&mut below);
+            let mut beside = walk(a, &right);
+            found.append(&mut beside);
+        }
+        _ => {}
+    }
+    found
+}

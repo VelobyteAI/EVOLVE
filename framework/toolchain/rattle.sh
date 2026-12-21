@@ -1,0 +1,122 @@
+toolchain_tag="rattle-3237c1496bb7-linux-x86_64"
+toolchain_asset="rattle-sdk-1a4905df3398.tar.zst"
+toolchain_asset_sha="15c606e0a9786a95e1ca3583ee4d4f238641474352d72218d2d6a04f2368b883"
+toolchain_release_sha="1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec"
+toolchain_compiler_sha="f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+toolchain_library_crates="core,os,access,global,alloc,heap,std"
+toolchain_out="bazel-out/k8-fastbuild/bin"
+
+toolchain_fail() {
+  echo "evolve: $1" >&2
+  exit 1
+}
+
+toolchain_fetch() {
+  local dest="$1" repo="$2" scratch
+  [ ! -e "$dest" ] || toolchain_fail "toolchain destination already exists: $dest"
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/evolve-toolchain.XXXXXX")"
+  gh release download "$toolchain_tag" -R "$repo" -p "$toolchain_asset" -O "$scratch/$toolchain_asset"
+  printf '%s  %s\n' "$toolchain_asset_sha" "$scratch/$toolchain_asset" | sha256sum -c --quiet
+  mkdir -p "$scratch/unpacked"
+  tar --zstd --no-same-owner -xf "$scratch/$toolchain_asset" -C "$scratch/unpacked"
+  rm -f "$scratch/$toolchain_asset"
+  local root="$scratch/unpacked"
+  [ -f "$root/release.json" ] || root="$(find "$scratch/unpacked" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  [ -f "$root/release.json" ] || toolchain_fail "toolchain archive has no release.json"
+  mkdir -p "$(dirname "$dest")"
+  mv "$root" "$dest"
+  rm -rf "$scratch"
+}
+
+toolchain_open() {
+  toolchain_sdk="$(cd "$1" && pwd)"
+  toolchain_work="$2"
+  [ -x "$toolchain_sdk/rattle" ] && [ -f "$toolchain_sdk/release.json" ] || toolchain_fail "no Rattle toolchain at $1"
+  (
+    cd "$toolchain_sdk"
+    printf '%s  release.json\n%s  rattle\n' "$toolchain_release_sha" "$toolchain_compiler_sha" | sha256sum -c --quiet
+  ) || toolchain_fail "the Rattle toolchain at $1 is not the pinned release"
+  mkdir -p "$toolchain_work/sdk" "$toolchain_work/$toolchain_out"
+  ln -sfn "$toolchain_sdk/bazel-out" "$toolchain_work/sdk/bazel-out"
+  ln -sfn "$toolchain_sdk/external" "$toolchain_work/sdk/external"
+  local rebase='map(sub("^(?<p>([^=]*=)?)(?<q>bazel-out/|external/)"; "\(.p)sdk/\(.q)"))[]'
+  mapfile -t toolchain_std_interfaces < <(jq -r ".actions[0][7:11] | $rebase" "$toolchain_sdk/release.json")
+  mapfile -t toolchain_std_layouts < <(jq -r ".actions[0][11:15] | $rebase" "$toolchain_sdk/release.json")
+  mapfile -t toolchain_logic < <(jq -r ".actions[1][7:-4] | $rebase" "$toolchain_sdk/release.json")
+  toolchain_threads="${EVOLVE_THREADS:-$(nproc)}"
+}
+
+toolchain_step() {
+  (cd "$toolchain_work" && "$toolchain_sdk/rattle" "$@") || toolchain_fail "rattle $1 refused crate $3"
+}
+
+toolchain_antt() {
+  local base="$1" prefix="$2" file
+  [ -d "$toolchain_work/$base" ] || return 0
+  while IFS= read -r file; do
+    printf -- '--antt\n%s%s=%s/%s\n' "$prefix" "$file" "$base" "$file"
+  done < <(cd "$toolchain_work/$base" && find . -type f -name '*.antt' | sed 's|^\./||' | LC_ALL=C sort)
+}
+
+toolchain_crate() {
+  local kind="$1" name="$2" source="$3" dep
+  shift 3
+  local out="$toolchain_out/$name/$name" root="$name/src/lib.rt"
+  [ "$kind" = lib ] || root="$name/src/main.rt"
+  mkdir -p "$toolchain_work/$toolchain_out/$name"
+  ln -sfn "$(cd "$source" && pwd)" "$toolchain_work/$name"
+  local -a interfaces=() layouts=() contracts=() specs=() proofs=()
+  for dep in "$@"; do
+    interfaces+=(--interface "$toolchain_out/$dep/$dep.rti")
+    layouts+=(--codegen-interface "$toolchain_out/$dep/$dep.rtc")
+    contracts+=(--contracts "$toolchain_out/$dep/$dep.contracts")
+  done
+  mapfile -t specs < <(toolchain_antt "$name/specs" ""; toolchain_antt "$name/lemmas" "Lemmas/")
+  mapfile -t proofs < <(toolchain_antt "$name/proofs" "")
+  if [ "$kind" = lib ]; then
+    toolchain_step interface --crate-name "$name" --threads 1 --output "$out.rti" \
+      "${toolchain_std_interfaces[@]}" "${interfaces[@]}" "$root"
+    toolchain_step bodies --crate-name "$name" --threads 1 --output "$out.rtb" \
+      "${toolchain_std_interfaces[@]}" "${interfaces[@]}" "${toolchain_std_layouts[@]}" "${layouts[@]}" \
+      --export-output "$out.rtg" "$root"
+    toolchain_step codegen-interface --crate-name "$name" --threads 1 --output "$out.rtc" \
+      "${toolchain_std_interfaces[@]}" "${interfaces[@]}" "${toolchain_std_layouts[@]}" "${layouts[@]}" "$root"
+    toolchain_step contracts --crate-name "$name" --threads 1 --library-crates "$toolchain_library_crates" \
+      --output "$out.contracts" "${toolchain_logic[@]}" "${interfaces[@]}" "${toolchain_std_layouts[@]}" \
+      "${layouts[@]}" "${contracts[@]}" "${specs[@]}" "$root"
+    toolchain_step theorem --crate-name "$name" --threads "$toolchain_threads" \
+      --library-crates "$toolchain_library_crates" --output "$out.theorem" "${toolchain_logic[@]}" \
+      "${interfaces[@]}" "${toolchain_std_layouts[@]}" "${layouts[@]}" "${contracts[@]}" \
+      --contracts "$out.contracts" "${proofs[@]}" "$root"
+  else
+    toolchain_step bodies --crate-name "$name" --threads 1 --output "$out.rtb" \
+      "${toolchain_std_interfaces[@]}" "${interfaces[@]}" "${toolchain_std_layouts[@]}" "${layouts[@]}" \
+      --export-output "$out.rtg" "$root"
+    toolchain_step theorem --crate-name "$name" --threads "$toolchain_threads" \
+      --library-crates "$toolchain_library_crates" --output "$out.theorem" "${toolchain_logic[@]}" \
+      "${interfaces[@]}" "${toolchain_std_layouts[@]}" "${layouts[@]}" "${contracts[@]}" "${specs[@]}" \
+      "${proofs[@]}" "$root"
+  fi
+}
+
+toolchain_link() {
+  local main="$1" crates
+  shift
+  crates="$(printf '%s\n' "$@" | jq -R . | jq -s .)"
+  local -a args=()
+  mapfile -t args < <(jq -r --arg main "$main" --argjson crates "$crates" '
+    .actions[2] | reduce .[] as $i ([];
+      if $i == "candidate" then . + [$main]
+      elif $i == "bazel-out/k8-fastbuild/bin/candidate/candidate.verdict" then
+        . + ["bazel-out/k8-fastbuild/bin/\($main)/\($main).verdict"]
+      elif $i == "bazel-out/k8-fastbuild/bin/candidate/candidate.rtb" then
+        . + ($crates | to_entries | map((if .key == 0 then [] else ["--bodies"] end)
+              + ["bazel-out/k8-fastbuild/bin/\(.value)/\(.value).rtb"]) | add)
+      elif $i == "bazel-out/k8-fastbuild/bin/candidate/candidate.theorem" then
+        . + ($crates | map("bazel-out/k8-fastbuild/bin/\(.)/\(.).theorem"))
+      else . + [$i] end
+    ) | map(sub("^(?<p>([^=]*=)?)(?<q>bazel-out/k8-fastbuild/bin/external/|external/)"; "\(.p)sdk/\(.q)"))[]
+  ' "$toolchain_sdk/release.json")
+  (cd "$toolchain_work" && "$toolchain_sdk/rattle" "${args[@]}") || toolchain_fail "rattle verdict refused $main"
+  printf '%s\n' "$toolchain_work/$toolchain_out/$main/$main.verdict"
+}

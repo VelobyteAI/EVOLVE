@@ -1,0 +1,279 @@
+use crate::numbers::decide;
+use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
+use crate::{Binder, Know, Term, Verdict, BY, COMPUTED};
+
+ghost { use Rattle.evolve.specs.Solve as twin };
+
+pub fn known(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.known facts.now atom.now }
+{
+    for fact in facts {
+        if same_term(&fact.0, atom) {
+            return Some(fact.1.clone());
+        }
+    }
+    None
+}
+
+pub fn settled(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.settled facts.now atom.now }
+{
+    match decide(atom) {
+        Some(holds) => {
+            if holds {
+                Some(Term::Op(COMPUTED))
+            } else {
+                known(facts, atom)
+            }
+        }
+        None => known(facts, atom),
+    }
+}
+
+pub fn fits(
+    goal: &Term,
+    facts: &[(Term, Term)],
+    bindings: &Vec<(Vec<u8>, Term)>,
+) -> Vec<(Vec<(Vec<u8>, Term)>, Term)>
+    ensures { result ≡ twin.fits goal.now facts.now bindings.now }
+{
+    let mut found = Vec::new();
+    for fact in facts {
+        match fit(goal, &fact.0, copy_bindings(bindings)) {
+            None => {}
+            Some(grown) => found.push((grown, fact.1.clone())),
+        }
+    }
+    found
+}
+
+pub fn cite_arguments(head: Term, binders: &[Binder], bindings: &[(Vec<u8>, Term)]) -> Option<Term>
+    ensures { result ≡ twin.cite_arguments head binders.now bindings.now }
+{
+    match binders {
+        [] => Some(head),
+        [binder, rest @ ..] => match lookup(bindings, &binder.name) {
+            None => None,
+            Some(value) => cite_arguments(Term::App(Box::new(head), Box::new(value)), rest, bindings),
+        },
+    }
+}
+
+pub fn apply_all(head: Term, arguments: &[Term]) -> Term
+    ensures { result ≡ twin.apply_all head arguments.now }
+{
+    match arguments {
+        [] => head,
+        [argument, rest @ ..] => apply_all(Term::App(Box::new(head), Box::new(argument.clone())), rest),
+    }
+}
+
+pub fn cite(rule: &Know, index: u64, bindings: &[(Vec<u8>, Term)], proofs: &[Term]) -> Option<Term>
+    ensures { result ≡ twin.cite rule.now index bindings.now proofs.now }
+{
+    let named = Term::App(Box::new(Term::Op(BY)), Box::new(Term::Sym(rule.name.clone())));
+    let head = Term::App(Box::new(named), Box::new(Term::Num(index)));
+    match cite_arguments(head, &rule.binders, bindings) {
+        None => None,
+        Some(applied) => Some(apply_all(applied, proofs)),
+    }
+}
+
+pub fn prove(fuel: u64, knows: &[Know], facts: &[(Term, Term)], atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.prove fuel knows.now facts.now atom.now }
+{
+    match settled(facts, atom) {
+        Some(proof) => Some(proof),
+        None => {
+            if fuel == 0 {
+                None
+            } else {
+                by_rules(fuel - 1, knows, facts, atom)
+            }
+        }
+    }
+}
+
+fn by_rules(fuel: u64, knows: &[Know], facts: &[(Term, Term)], atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.by_rules (twin.prove fuel knows.now facts.now) facts.now knows.now atom.now }
+{
+    for rule in knows {
+        match by_rule(fuel, knows, facts, rule, 0, &rule.conclusions, atom) {
+            Some(proof) => return Some(proof),
+            None => {}
+        }
+    }
+    None
+}
+
+fn by_rule(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    rule: &Know,
+    index: u64,
+    conclusions: &[Term],
+    atom: &Term,
+) -> Option<Term>
+    ensures {
+        result ≡ twin.by_rule (twin.prove fuel knows.now facts.now) facts.now rule.now index conclusions.now atom.now
+    }
+{
+    match conclusions {
+        [] => None,
+        [conclusion, later @ ..] => match attempt(fuel, knows, facts, rule, index, conclusion, atom) {
+            Some(proof) => Some(proof),
+            None => by_rule(fuel, knows, facts, rule, index.saturating_add(1), later, atom),
+        },
+    }
+}
+
+fn attempt(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    rule: &Know,
+    index: u64,
+    conclusion: &Term,
+    atom: &Term,
+) -> Option<Term>
+    ensures {
+        result ≡ twin.attempt (twin.prove fuel knows.now facts.now) facts.now rule.now index conclusion.now atom.now
+    }
+{
+    match fit(conclusion, atom, Vec::new()) {
+        None => None,
+        Some(bindings) => match first(fuel, knows, facts, &rule.premises, bindings, Vec::new()) {
+            None => None,
+            Some(solution) => cite(rule, index, &solution.0, &solution.1),
+        },
+    }
+}
+
+pub fn first(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    premises: &[Term],
+    bindings: Vec<(Vec<u8>, Term)>,
+    done: Vec<Term>,
+) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)>
+    ensures { result ≡ twin.first (twin.prove fuel knows.now facts.now) facts.now premises.now bindings done }
+{
+    match premises {
+        [] => Some((bindings, done)),
+        [premise, later @ ..] => {
+            let goal = fill(&bindings, premise);
+            if is_ground(&goal) {
+                match prove(fuel, knows, facts, &goal) {
+                    None => None,
+                    Some(proof) => {
+                        let mut proofs = done;
+                        proofs.push(proof);
+                        first(fuel, knows, facts, later, bindings, proofs)
+                    }
+                }
+            } else {
+                let options = fits(&goal, facts, &bindings);
+                first_option(fuel, knows, facts, later, &options, &done)
+            }
+        }
+    }
+}
+
+fn first_option(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    later: &[Term],
+    options: &[(Vec<(Vec<u8>, Term)>, Term)],
+    done: &Vec<Term>,
+) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)>
+    ensures {
+        result ≡ twin.first_option (twin.prove fuel knows.now facts.now) facts.now later.now options.now done.now
+    }
+{
+    for option in options {
+        let mut proofs = copy_terms(done);
+        proofs.push(option.1.clone());
+        match first(fuel, knows, facts, later, copy_bindings(&option.0), proofs) {
+            Some(solution) => return Some(solution),
+            None => {}
+        }
+    }
+    None
+}
+
+pub fn all(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    premises: &[Term],
+    bindings: Vec<(Vec<u8>, Term)>,
+) -> Vec<Vec<(Vec<u8>, Term)>>
+    ensures { result ≡ twin.all (twin.prove fuel knows.now facts.now) facts.now premises.now bindings }
+{
+    match premises {
+        [] => {
+            let mut only = Vec::new();
+            only.push(bindings);
+            only
+        }
+        [premise, later @ ..] => {
+            let goal = fill(&bindings, premise);
+            if is_ground(&goal) {
+                match prove(fuel, knows, facts, &goal) {
+                    None => Vec::new(),
+                    Some(_) => all(fuel, knows, facts, later, bindings),
+                }
+            } else {
+                let options = fits(&goal, facts, &bindings);
+                all_options(fuel, knows, facts, later, &options)
+            }
+        }
+    }
+}
+
+fn all_options(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    later: &[Term],
+    options: &[(Vec<(Vec<u8>, Term)>, Term)],
+) -> Vec<Vec<(Vec<u8>, Term)>>
+    ensures { result ≡ twin.all_options (twin.prove fuel knows.now facts.now) facts.now later.now options.now }
+{
+    let mut found = Vec::new();
+    for option in options {
+        let mut more = all(fuel, knows, facts, later, copy_bindings(&option.0));
+        found.append(&mut more);
+    }
+    found
+}
+
+pub fn judge(fuel: u64, knows: &[Know], facts: &[(Term, Term)], atom: &Term) -> Verdict
+    ensures { result ≡ twin.judge fuel knows.now facts.now atom.now }
+{
+    if !is_ground(atom) {
+        return Verdict::Waiting;
+    }
+    match decide(atom) {
+        Some(holds) => {
+            if holds {
+                verdict_of(prove(fuel, knows, facts, atom))
+            } else {
+                Verdict::Refuted
+            }
+        }
+        None => verdict_of(prove(fuel, knows, facts, atom)),
+    }
+}
+
+fn verdict_of(proof: Option<Term>) -> Verdict
+    ensures { result ≡ twin.verdict_of proof }
+{
+    match proof {
+        Some(found) => Verdict::Proved(found),
+        None => Verdict::Unknown,
+    }
+}

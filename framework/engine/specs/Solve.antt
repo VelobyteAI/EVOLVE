@@ -1,0 +1,122 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.evolve.specs.Numbers use decide
+from Rattle.evolve.specs.Terms use fill, fit, is_ground, lookup, same_term
+from Rattle.evolve.types use App, Binder, Know, Num, Op, Proved, Refuted, Sym, Term, Unknown, Verdict, Waiting
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, min, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌^◌, ◌∷◌
+
+abbrev pub seek : {A B : Type 0} → (A → Option B) → List A → Option B
+seek f [] = None
+seek f (x ∷ rest) = elim (f x) [ None ↦ seek f rest | Some found ↦ Some found ]
+
+abbrev pub gather : {A B : Type 0} → (A → List B) → List A → List B
+gather f [] = []
+gather f (x ∷ rest) = f x ++ gather f rest
+
+abbrev pub bump : ℕ → ℕ
+bump n = min (n + 1) (2 ^ 64 - 1)
+
+abbrev pub known : List (Term × Term) → Term → Option Term
+known [] atom = None
+known (fact ∷ rest) atom = cond (same_term fact.0 atom) (Some fact.1) (known rest atom)
+
+abbrev pub settled : List (Term × Term) → Term → Option Term
+settled facts atom =
+    elim (decide atom) [ Some holds ↦ cond holds (Some (Op 100)) (known facts atom) | None ↦ known facts atom ]
+
+abbrev pub fits :
+    Term → List (Term × Term) → List (List ℕ × Term) → List (List (List ℕ × Term) × Term)
+fits goal [] s = []
+fits goal (fact ∷ rest) s =
+    elim (fit goal fact.0 s) [ None ↦ fits goal rest s | Some grown ↦ (grown, fact.1) ∷ fits goal rest s ]
+
+abbrev pub cite_arguments : Term → List Binder → List (List ℕ × Term) → Option Term
+cite_arguments head [] s = Some head
+cite_arguments head (binder ∷ rest) s =
+    elim (lookup binder.name s) [ None ↦ None | Some value ↦ cite_arguments (App head value) rest s ]
+
+abbrev pub apply_all : Term → List Term → Term
+apply_all head [] = head
+apply_all head (argument ∷ rest) = apply_all (App head argument) rest
+
+abbrev pub cite : Know → ℕ → List (List ℕ × Term) → List Term → Option Term
+cite rule index s proofs =
+    elim (cite_arguments (App (App (Op 102) (Sym rule.name)) (Num index)) rule.binders s) [
+      | None ↦ None
+      | Some applied ↦ Some (apply_all applied proofs)
+    ]
+
+abbrev pub first :
+    (Term → Option Term) → List (Term × Term) → List Term → List (List ℕ × Term) → List Term
+    → Option (List (List ℕ × Term) × List Term)
+first rec facts [] s done = Some (s, done)
+first rec facts (premise ∷ later) s done =
+    cond (is_ground (fill s premise))
+      (elim (rec (fill s premise)) [ None ↦ None | Some proof ↦ first rec facts later s (done ++ [ proof ]) ])
+      (seek (λ option. first rec facts later option.0 (done ++ [ option.1 ])) (fits (fill s premise) facts s))
+
+abbrev pub first_option :
+    (Term → Option Term) → List (Term × Term) → List Term → List (List (List ℕ × Term) × Term) → List Term
+    → Option (List (List ℕ × Term) × List Term)
+first_option rec facts later options done =
+    seek (λ option. first rec facts later option.0 (done ++ [ option.1 ])) options
+
+abbrev pub attempt : (Term → Option Term) → List (Term × Term) → Know → ℕ → Term → Term → Option Term
+attempt rec facts rule index conclusion atom =
+    elim (fit conclusion atom []) [
+      | None ↦ None
+      | Some s ↦ elim (first rec facts rule.premises s []) [
+          | None ↦ None
+          | Some solution ↦ cite rule index solution.0 solution.1
+        ]
+    ]
+
+abbrev pub by_rule :
+    (Term → Option Term) → List (Term × Term) → Know → ℕ → List Term → Term → Option Term
+by_rule rec facts rule index [] atom = None
+by_rule rec facts rule index (conclusion ∷ later) atom =
+    elim (attempt rec facts rule index conclusion atom) [
+      | Some proof ↦ Some proof
+      | None ↦ by_rule rec facts rule (bump index) later atom
+    ]
+
+abbrev pub by_rules : (Term → Option Term) → List (Term × Term) → List Know → Term → Option Term
+by_rules rec facts [] atom = None
+by_rules rec facts (rule ∷ later) atom =
+    elim (by_rule rec facts rule 0 rule.conclusions atom) [
+      | Some proof ↦ Some proof
+      | None ↦ by_rules rec facts later atom
+    ]
+
+abbrev pub prove : ℕ → List Know → List (Term × Term) → Term → Option Term
+prove zero knows facts atom = settled facts atom
+prove (suc fuel) knows facts atom =
+    elim (settled facts atom) [
+      | Some proof ↦ Some proof
+      | None ↦ by_rules (λ goal. prove fuel knows facts goal) facts knows atom
+    ]
+
+abbrev pub all :
+    (Term → Option Term) → List (Term × Term) → List Term → List (List ℕ × Term) → List (List (List ℕ × Term))
+all rec facts [] s = [ s ]
+all rec facts (premise ∷ later) s =
+    cond (is_ground (fill s premise))
+      (elim (rec (fill s premise)) [ None ↦ [] | Some proof ↦ all rec facts later s ])
+      (gather (λ option. all rec facts later option.0) (fits (fill s premise) facts s))
+
+abbrev pub all_options :
+    (Term → Option Term) → List (Term × Term) → List Term → List (List (List ℕ × Term) × Term)
+    → List (List (List ℕ × Term))
+all_options rec facts later options = gather (λ option. all rec facts later option.0) options
+
+abbrev pub verdict_of : Option Term → Verdict
+verdict_of proof = elim proof [ Some found ↦ Proved found | None ↦ Unknown ]
+
+abbrev pub judge : ℕ → List Know → List (Term × Term) → Term → Verdict
+judge fuel knows facts atom =
+    cond (is_ground atom)
+      (elim (decide atom) [
+        | Some holds ↦ cond holds (verdict_of (prove fuel knows facts atom)) Refuted
+        | None ↦ verdict_of (prove fuel knows facts atom)
+      ])
+      Waiting
