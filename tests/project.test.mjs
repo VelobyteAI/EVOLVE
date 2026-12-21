@@ -44,6 +44,7 @@ test("an open caller value can control a subsequent rewrite without enumerating 
   const first = explore(engine, open);
   assert.equal(first.configurations().closed, false);
   const chosen = first.set(0, "18446744073709551614");
+  assert.equal(chosen.configurations().closed, true);
   assert.deepEqual(chosen.plan().schedule, [
     ["ScaledTag", ["18446744073709551614", 1], [1, 0]],
   ]);
@@ -70,4 +71,32 @@ test("a dead first root cannot strand an available alternative", () => {
   assert.equal(limited.status, "depth-limit");
   assert.deepEqual(limited.cases.map((c) => c.status), ["unresolved", "depth-limit"]);
   assert.deepEqual(search.plan(request).settings, [0]);
+});
+
+test("an external client can decide exact points in a sixty-dimensional space", () => {
+  const input = {
+    settings: Array.from({ length: 60 }, () => ({ choices: [0, 1] })),
+    nodes: [["Postings", [], [1, 0]]],
+    constraints: [["=", ["setting", 0], ["setting", 59]]],
+  };
+  temporary((dir) => {
+    const dest = join(dir, "checked");
+    engine.space(input, dest);
+    const path = join(dest, "src/evolve/specs/Space.antt");
+    const vector = Array(60).fill(1);
+    appendFileSync(path, `
+pub distant : linkableAt [ ${vector.join(", ")} ] [] ≡ true
+distant = refl
+`);
+    vector[0] = 0;
+    appendFileSync(path, `
+pub adjacent : linkableAt [ ${vector.join(", ")} ] [] ≡ false
+adjacent = refl
+`);
+    invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], dest);
+    const fixed = Object.fromEntries(vector.entries());
+    assert.throws(() => engine.plan({ ...input, fixed }), /No runnable/);
+    fixed[0] = 1;
+    assert.deepEqual(engine.plan({ ...input, fixed }).settings, Array(60).fill(1));
+  });
 });

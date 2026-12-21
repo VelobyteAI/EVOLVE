@@ -41,7 +41,7 @@ from Rattle.laws.specs.Coverage use realized
 from Rattle.laws.specs.Execution use Log, Recorded
 ${[...guarded].map((n) => "use Rattle.laws.specs.Pre" + n + " as Pre" + n).join("\n")}
 from Rattle.evolve.specs.Session use searchFor, intent, project, active
-from Rattle.laws.specs.Project use valid
+from Rattle.laws.specs.Project use valid, configured
 from std.Bool use true
 ${caller ? "use Rattle.evolve.specs.Boundary as Boundary\nfrom Rattle.evolve.specs.Session use reflects" : ""}
 from Rattle.laws.specs.Release use Delivers, Joint, observe, start, write, selected, extract
@@ -59,7 +59,7 @@ abbrev pub Accepts : Value → Type 0
 Accepts input = All world (start input) searchFor.domain
 
 pub configuration : valid project active ≡ true
-configuration = refl
+configuration = configured world project active refl
 
 ${schedule.map((a, i) => (guarded.has(a[0]) ? applyEvidence(a, schedule.slice(0, i)) : "")).join("\n")}
 
