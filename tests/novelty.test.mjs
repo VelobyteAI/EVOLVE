@@ -4,11 +4,36 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporary } from "../framework/host/artifacts.mjs";
 import { obligations } from "../framework/host/admit.mjs";
-import { collect, workspace } from "../framework/host/package.mjs";
+import { collect, invoke, workspace } from "../framework/host/package.mjs";
 
 function prove(roots, names) {
   return temporary((dir) => obligations(workspace(dir, collect(["library", ...roots])), names));
 }
+
+test("a gratuitous extra setting of a property is provably unable to distinguish its subject", () => {
+  temporary((dir) => {
+    const work = workspace(dir, collect(["library", "tests/fixtures/reindex"]));
+    work.module("NoAlias", `from Rattle.evolve.specs.Catalog use world, library
+from Rattle.evolve.specs.Keys use Shifted, Commutative
+from Rattle.laws.specs.Gain use Distinguishes, noReindexing
+from Rattle.laws.specs.Network use symbol
+from Rattle.laws.specs.Release use extract
+from Rattle.laws.specs.Model use Operation
+from native.List use drop
+from std.Path use refl
+
+abbrev original : Operation
+original = extract (symbol library Commutative) refl
+
+abbrev alias : Operation
+alias = extract (symbol library Shifted) refl
+
+pub duplicate : ¬ Distinguishes world alias original
+duplicate = noReindexing world alias original λ p ok.
+    (drop 1 p, ok, refl, λ xs sample. (λ h. h, λ h. h))`);
+    invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], work.root);
+  });
+});
 
 test("a proved decomposition loses its novelty after another path reaches it", () => {
   temporary((root) => {

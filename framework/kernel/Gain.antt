@@ -92,13 +92,32 @@ NewMeaning w lib k =
 abbrev pub AtPoint : World → Operation → Nums → List Value → Type 0
 AtPoint w o args xs = (point o args ≡ true) × (shape o (length xs) ≡ true) × w o.key args xs
 
+abbrev pub Distinguishes : World → Operation → Operation → Type 0
+Distinguishes w op o =
+    (p : Nums) × (xs : List Value) × Sample op xs
+    × (point op p ≡ true)
+    × ((w op.key p xs × ¬ AtPoint w o p xs) ⊎ (AtPoint w o p xs × ¬ w op.key p xs))
+    × ((q : Nums) → point o q ≡ true → op.references p ≡ o.references q
+        → (ys : List Value) × Sample op ys
+          × ((w op.key p ys × ¬ w o.key q ys) ⊎ (w o.key q ys × ¬ w op.key p ys)))
+
+pub noReindexing : (w : World) (op o : Operation)
+    → ((p : Nums) → point op p ≡ true
+        → (q : Nums) × (point o q ≡ true) × (op.references p ≡ o.references q)
+          × ((ys : List Value) → Sample op ys → (w op.key p ys ↔ w o.key q ys)))
+    → ¬ Distinguishes w op o
+noReindexing w op o covered gain =
+    let same = covered gain.0 gain.3 in
+    let apart = gain.5 same.0 same.1 same.2 in
+    let both = same.3 apart.0 apart.1 in
+    elim apart.2 [
+      | inl added ↦ added.1 (both.0 added.0)
+      | inr prior ↦ prior.1 (both.1 prior.0)
+    ]
+
 abbrev pub Different : World → Operation → List Operation → Type 0
 Different w op [] = Unit {0}
-Different w op (o ∷ os) =
-    ((p : Nums) × (xs : List Value) × Sample op xs
-      × (point op p ≡ true)
-      × ((w op.key p xs × ¬ AtPoint w o p xs) ⊎ (AtPoint w o p xs × ¬ w op.key p xs)))
-    × Different w op os
+Different w op (o ∷ os) = Distinguishes w op o × Different w op os
 
 abbrev pub NewProperty : World → Library → ℕ → Type 0
 NewProperty w lib k =

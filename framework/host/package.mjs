@@ -144,6 +144,7 @@ export function workspace(parent, library, declarationsOnly = false) {
   const ops = operations.map(
     (n) => `record {
         key = ${id(n)}; arity = Op${n}.arity; accepts = ${accepts(n)};
+        references = (definitions.get ${id(n)}).uses;
         requires = ${files[n].requires ? "Pre" + n + ".needs" : "λ _. []"};
         executable = ${!!files[n].body}; decidable = ${!!files[n].accept}; rights = Op${n}.rights
     }`,
