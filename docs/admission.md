@@ -1,0 +1,106 @@
+# Private repository admission
+
+**Review checkpoint.** Local verification and an isolated Git rehearsal
+exercise the implementation. No live private admission or publication was
+performed for this revision. Leave automatic publication disabled pending
+owner review and an authorized hosted trial.
+
+## What the controller does
+
+1. [EVOLVE checks](../.github/workflows/verify.yml) runs structural checks,
+   the controller tests and a scope preflight on the PR. A same-repository
+   change outside the additive route also sets up the kit and runs the
+   library tests. The PR job has read access. Treat its success as a trigger.
+2. [EVOLVE private admission](../.github/workflows/admit.yml) runs on
+   completion of the named workflow. It checks out the default-branch
+   revision, fetches the PR head as Git objects and checks its exact SHA.
+   It uses the controller, framework and comparison library from the base.
+3. [Transition](../framework/ci/transition.mjs) compares complete Git trees.
+   All existing paths must retain their mode and object. Only regular
+   non-executable blobs in entirely new `library/Name/` folders with
+   recognized package filenames qualify. The comparison base must be an
+   ancestor of the head. The current limits are 256 new files, 512 KiB per
+   file and 2 MiB total. Other changes require human review. A failed
+   validation cannot produce an automatic decision.
+4. [Sandbox](../framework/ci/sandbox.mjs) provides the trusted framework,
+   library, kit and candidate in read-only mounts. Bubblewrap creates
+   isolated namespaces, clears the environment, drops capabilities and
+   provides writable scratch. The child runs the same `verify` command
+   described in [Contributing](../CONTRIBUTING.md). This stage does not
+   pass GitHub credentials to the candidate. Protect the runner itself
+   with job isolation, resource controls and disposable workspaces.
+5. [Publication](../framework/ci/publication.mjs) binds the result to the
+   policy, identities, trigger and controller runs, PR, base, head, tree,
+   files, evidence hash and timestamps. A separate job with write access
+   revalidates the candidate tree, repository, PR, branch, both workflow
+   runs and effective protections. It asks for a squash pinned to the
+   expected head. It checks the resulting tree and sole parent and records
+   the decision hash in the commit message.
+
+The ten-minute budget starts at the triggering verification run's creation
+time. It includes time between jobs. Both runs must be first attempts. The
+controller checks the budget again before submitting the merge and reserves
+five seconds for publication. Job timeouts alone do not enforce this budget.
+A timeout, stale base, missing field, failed check or invalid proof gives
+no automatic approval. Rebase onto the current base and submit a fresh
+candidate. Retain failed evidence.
+
+## Operator prerequisites
+
+The installed policy is [policy.json](../framework/ci/policy.json). The
+repository name, IDs, branch, ruleset, required checks and budget are
+installation-specific. The private exception accepts no fork or public
+repository. It does not depend on independent vendor-signed receipts.
+This implementation has no public publication route.
+
+Before enabling a reviewed installation, its owner needs to do the following.
+
+- Provision isolated, ephemeral Linux runners with the `graphide` label,
+  the [setup dependencies](setup.md), access to the pinned SDK release, and
+  working unprivileged bubblewrap namespaces. [Sign up for Graphide](https://graphide.com/signin/?intent=start&next=/dashboard/).
+  Confirm the runner can finish from a cold start within the overall budget.
+- Review the controller identity, workflow paths and pinned checkout action.
+  Enforce strict, current Actions checks `framework` and `report`, linear
+  history, squash merges, deletion and force-push protection, code-owner
+  review, stale-review dismissal and resolved conversations. Verify no
+  bypass privilege applies to the publishing identity.
+- Inspect [CODEOWNERS](../.github/CODEOWNERS) and **all** identities able to
+  write or merge. Its exemptions for package files also match edits inside
+  existing packages. Tree comparison routes those edits to humans in the
+  controller. The file alone cannot enforce review on all manual paths.
+  The preflight checks alone cannot guarantee the trusted verification ran.
+  Confirm host controls separately before authorizing autonomous use.
+- Only after that review, the two opt-in Actions variables are
+  `EVOLVE_PRIVATE_PUBLISH` set to the decimal repository ID and
+  `EVOLVE_STRICT_NO_BYPASS` set to `1`. The second variable is an operator
+  attestation. The controller cannot independently establish every bypass
+  configuration. Disable publication by removing the opt-in.
+- Reusing this machinery in another project requires an owner-reviewed
+  policy, repository identities, branch protections, workflow paths,
+  workload definitions, tool distribution and ownership rules there.
+  Copying this tree confers no publisher credentials or consent.
+
+## What to inspect in an authorized trial
+
+Use a new additive submission against an explicitly approved base. Capture
+the trigger and controller payloads, trusted source revision, installed
+policy, evidence and elapsed time. Verify the actual commit's parent and
+tree. Open a clean checkout of that commit. With no additional registration
+or extra library flag, confirm that discovery reports the new contribution,
+pin it and exercise the checked image. For an index change, compare the
+old and new executable digests, tables and corresponding discovery answers.
+
+Also check the hosted behavior for concurrent changes, new base commits,
+new head commits, stale attempts, protected edits, denied credentials and
+expired budgets. A response lost after sending a merge request has an
+unknown outcome. Inspect the actual PR and branch before any further
+publication. A mismatch detected after the write needs human investigation.
+There is no transaction here that can undo that write.
+
+The merge request includes a head SHA. Its base protection relies on the
+host's strict up-to-date rules and lack of bypass. See GitHub's
+[merge endpoint](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
+and [protected branch behavior](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+The controller is operational code outside the AnTT proof. An admission or
+merge does not activate an installation, authorize external effects or
+enable any telemetry.

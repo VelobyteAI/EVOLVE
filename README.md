@@ -6,6 +6,10 @@ select compatible changes, and run a linked program. The library itself uses a
 Rattle program from the same collection to index rules. A project can add
 knowledge locally or contribute it by pull request.
 
+**Review checkpoint.** Start with the [technical handoff](HANDOFF.md) for
+the verified code revision, evidence, trust assumptions and unresolved work.
+The private publication route still needs an authorized hosted trial.
+
 ## Start locally
 
 Use Linux x86-64-v3, Node 22, Bash, GNU coreutils, Git, jq and the Rattle kit
@@ -65,6 +69,20 @@ its input. [twins.json](examples/letters/twins.json) changes just one of two
 uses. [default.json](examples/letters/default.json) demonstrates an abstract
 request with a dead end. Pass `--grants examples/letters/grants.json` to allow
 its working realization.
+
+## Reuse a proof or a checked component
+
+```sh
+./evolve derive examples/property/question.json --library examples/property/library
+printf HELLO | ./evolve run examples/caller/program.json "${base[@]}" --client examples/caller
+```
+
+The first question asks whether concatenation is order-sensitive,
+associative and commutative. The installed theorems establish the first two.
+The second command runs a Rattle client that proves the input conditions
+of a selected component before it calls the component. It writes `ABHELLO`.
+The [use guide](docs/use.md) also shows how to export an AnTT search space,
+consume intermediate values and restore an installation.
 
 ## Where to look
 
