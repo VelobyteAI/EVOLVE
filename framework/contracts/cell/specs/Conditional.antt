@@ -1,5 +1,5 @@
 from Rattle.cell.specs.Model use
-    Law, Library, Key, Use, Proposition, Claim, List, Has, TrueAt, Opportunity,
+    Law, Library, Key, Use, Seal, Proposition, Claim, List, Has, TrueAt, Opportunity,
     ℕ, [], ◌∷◌, ◌≡◌, ◌↔◌, ◌⊎◌, refl, sym, subst, inl, inr
 from Rattle.cell.specs.Model.Claim use assertion, executable
 from Rattle.cell.specs.Rules use
@@ -30,11 +30,26 @@ mod _ (p : Law) {A : Type 0} (s : Schema A) where
       (i : ℕ) (j : Proposition) → get_elem? (s.outputs e a) i ≡ some j →
       Part e a i j
 
+  abbrev pub Productive : Type 0
+  Productive = (e : Key) × p.authorized e × (a : A) × s.scope e a ×
+      All (TrueAt p.caller e) (s.inputs e a) × (i : ℕ) × (out : Proposition) ×
+      (get_elem? (s.outputs e a) i ≡ some out)
+
   pub record Declaration (e : Key) (u : Use) (j : Proposition) : Type 0 where
+    pub productive : Productive
+    pub knowledge : (ctx : Key) (v : Use) (seal : Seal) → v.member ≡ u.member →
+        p.authorized ctx → p.applies ctx v → p.conclusion ctx v ≡ executable seal → ⊥
     pub free : j.subjects ≡ []
     pub denotes : Denotes p e j Theorem
     pub result : p.conclusion e u ≡ assertion j
     pub no_inputs : p.premises e u ≡ []
+
+  pub consequence : (e : Key) (u : Use) (j : Proposition) → Declaration e u j → Theorem →
+      (ctx : Key) × p.authorized ctx × (a : A) × s.scope ctx a ×
+      (i : ℕ) × (out : Proposition) × (get_elem? (s.outputs ctx a) i ≡ some out) × Part ctx a i out
+  consequence e u j decl proof =
+      let h = decl.productive in
+      (h.0, h.1, h.2, h.3, h.5, h.6, h.7, proof h.0 h.2 h.3 h.4 h.5 h.6 h.7)
 
   pub introduce : (e : Key) (u : Use) (j : Proposition) →
       Declaration e u j → Theorem → TrueAt p.caller e (p.conclusion e u)

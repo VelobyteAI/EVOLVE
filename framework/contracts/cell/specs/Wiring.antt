@@ -1,10 +1,11 @@
 from Rattle.cell.specs.Model use
-    Law, Key, Use, Site, Library, Seal, List, ℕ, Live, ◌≡◌, refl, sym
-from Rattle.cell.specs.Layers use Revision, View, Edit, Checked
+    Law, Key, Use, Site, Library, Seal, List, ℕ, Live, Run, Sees, Same, ◌≡◌, ◌↔◌, ◌<◌, [], ◌∷◌, refl, sym, subst
+from Rattle.cell.specs.Layers use Revision, View, Edit, Checked, preserves
 from Rattle.cell.specs.Rules use Valid
-from Rattle.cell.specs.Binding use Selection, Permission, Bound, Option, some, none
+from Rattle.cell.specs.Binding use Selection, Permission, Bound, realized, Option, some, none
 from Rattle.cell.specs.Lowering use Inputs, Receptive, Fulfills, optimized
 from native.List use get_elem?
+from Prim.Native.Nat use zero, suc
 from std.Option use some_inj, none-ne-some
 from std.Path use ap, ◌∙◌
 
@@ -42,15 +43,77 @@ mod _ {A B : Type 0} (ports : Projection A B) (e : Key) (g : Revision) (want : L
   pub malformed : (a : A) → ports e g a ≡ none → Exact a → ⊥
   malformed a bad h = none-ne-some want (sym bad ∙ h)
 
-abbrev pub Ready : Law → Library → Key → View → Revision → Selection → Type 0
-Ready p l e v t s = Permission p l s e × (s.root ≡ v.root t)
 
-pub composed : {B : Type 0} → (p : Law) (l : Library) (d : Inputs) (valid : Valid p l) (respond : Receptive p d)
-    (b : Site) (e : Key) (v : View) (g t : Revision) (steps : List (List Edit))
-    (ports : Projection Selection B) (want : List (Slot B)) (s : Selection) (a : Seal) →
-    (v.root g).site ≡ b → Live p.caller e (v.root g) → Checked p l e v g steps t →
-    Choice ports e t want (Ready p l e v t) (some s) → Bound p l s e (some a) →
-    (ports e t s ≡ some want) × Fulfills p l d valid respond b s e a
-composed p l d valid respond b e v g t steps ports want s a boundary live checked chosen bound =
-    (chosen.1, optimized p l d valid respond b s e a v g t steps boundary live checked
-      chosen.0.1 bound)
+abbrev pub Edges : Type 0
+Edges = List (Slot Use)
+
+abbrev pub Tracks : (Key → Option (Slot Use)) → List Key → Edges → Type 0
+Tracks _ [] [] = Unit
+Tracks _ [] (_ ∷ _) = ⊥
+Tracks _ (_ ∷ _) [] = ⊥
+Tracks decode (k ∷ keys) (x ∷ xs) = (decode k ≡ some x) × Tracks decode keys xs
+
+pub record Boundary : Type 0 where
+  pub route : Key → Option (Slot Use)
+  pub linked : Key → Key → Key → Key → Option (Edges × Edges)
+  pub result : Run → ℕ → Key
+  pub observe : Key → Run → ℕ → Key
+  pub scope : Site → ℕ → Key
+  pub encode : Site → Run → ℕ → Key
+
+pub record Routed (b : Boundary) (site : Site) (a : Seal) : Type 0 where
+  pub ports : Edges
+  pub observers : Edges
+  pub frontier : Tracks b.route site.ports ports
+  pub exports : Tracks b.route site.observers observers
+  pub actual : b.linked a.closure a.recipe a.proof a.bytes ≡ some (ports, observers)
+
+pub position : (read : Key → Option (Slot Use)) (keys : List Key) (xs : Edges) →
+    Tracks read keys xs → (n : ℕ) (k : Key) → get_elem? keys n ≡ some k →
+    (x : Slot Use) × (get_elem? xs n ≡ some x) × (read k ≡ some x)
+position read [] xs ok zero k absent = absurd (none-ne-some k absent)
+position read [] xs ok (suc _) k absent = absurd (none-ne-some k absent)
+position read (_ ∷ _) [] impossible _ _ _ = absurd impossible
+position read (j ∷ keys) (x ∷ xs) h zero k here =
+    (x, refl, sym (ap read (some_inj.0 here)) ∙ h.0)
+position read (j ∷ keys) (x ∷ xs) h (suc n) k here =
+    position read keys xs h.1 n k here
+
+mod _ (p : Law) (d : Inputs) (b : Boundary) (e : Key) where
+  abbrev pub Together : Site → Run → Run → ℕ → Type 0
+  Together site r t n = (i : ℕ) → i < n →
+      (d.arrivals r i ≡ d.arrivals t i) × (b.result r i ≡ b.result t i) × (p.caller.effects r i ≡ p.caller.effects t i) ×
+      ((j : ℕ) (k : Key) → get_elem? site.observers j ≡ some k → b.observe k r i ≡ b.observe k t i)
+
+  abbrev pub Faithful : Use → Type 0
+  Faithful u = (r : Run) (n : ℕ) →
+      Sees p.caller e u (b.scope u.site n) (b.encode u.site r n) ↔
+      ((t : Run) × p.caller.runs e u t × Together u.site r t n)
+
+  pub joint : (x y : Use) → Same p.caller e x y → Faithful x → Faithful y →
+      (r : Run) → p.caller.runs e y r → (n : ℕ) →
+      (t : Run) × p.caller.runs e x t × Together x.site r t n
+  joint x y same left right r ran n =
+      let observed = (right r n).1 (r, ran, λ _ _. (refl, refl, refl, λ _ _ _. refl)) in
+      let at = subst (λ site. Sees p.caller e y (b.scope site n) (b.encode site r n))
+          (sym same.0) observed in
+      (left r n).0 ((same.1 _ _).1 at)
+
+pub composed : (p : Law) (l : Library) (d : Inputs) (valid : Valid p l) (respond : Receptive p d)
+    (b : Boundary) (e : Key) (v : View) (g t : Revision) (steps : List (List Edit))
+    (s : Selection) (a : Seal) →
+    Live p.caller e (v.root g) → Checked p l e v g steps t →
+    s.root ≡ v.root t → Bound p l s e (some a) → Routed b (v.root g).site a →
+    Faithful p d b e (v.root g) → Faithful p d b e (v.root t) →
+    Fulfills p l d valid respond (v.root g).site s e a ×
+    ((r : Run) → p.caller.executes e a r → (n : ℕ) →
+      (u : Run) × p.caller.runs e (v.root g) u × Together p d b e (v.root g).site r u n) ×
+    ((j : ℕ) (k : Key) → get_elem? (v.root g).site.observers j ≡ some k →
+      (x : Slot Use) × (b.route k ≡ some x))
+composed p l d valid respond b e v g t steps s a live checked pinned bound route left right =
+    (optimized p l d valid respond _ s e a v g t steps refl live checked pinned bound,
+     λ r ran. joint p d b e _ _ (preserves p l e v valid g t steps live checked) left right r
+       (subst (λ u. p.caller.runs e u r) (ap (λ y. y.choice) bound.1 ∙ bound.0.exact ∙ pinned)
+         (((realized p l s e a valid bound).exact r).0 ran)),
+     λ j k used. let h = position b.route (v.root g).site.observers route.observers route.exports j k used in
+         (h.0, h.2))

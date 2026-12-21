@@ -80,6 +80,8 @@ pub record Plan (A B I : Type 0) : Type 1 where
   pub preferred : Region A
   pub conflicts : Key → Region A
   pub guards : Key → Region A
+  pub compatible : (x : A) → joint x → (u : Use) → Has u (uses x) →
+      guards u.member x × (conflicts u.member x → ⊥)
   pub axes : List Key
   pub project : Key → A → Key
   pub needs : A → List Claim
@@ -214,6 +216,12 @@ mod _ {A B I P : Type 0} (p : Law) (c : Codec p) (source : Protected p c A B I)
     pub legal : (x : A) → v.selectable x → Legal p l q plan keep x
     legal x hit = ((exact p l q plan keep _ _ issued.answers x).0
         ((described.9 x).0 hit)).0
+
+    pub consistent : (x : A) → v.selectable x → (u : Use) → Has u (plan.uses x) →
+        v.guards u.member x × (v.conflicts u.member x → ⊥)
+    consistent x hit u used =
+        let ok = plan.compatible x (legal x hit).0.0.0.0.0 u used in
+        ((described.5 u.member x).1 ok.0, λ conflict. ok.1 ((described.6 u.member x).0 conflict))
 
     pub possible : (x : A) → Domain p l q plan keep x → v.possible x
     possible x h = (described.8 x).1 h

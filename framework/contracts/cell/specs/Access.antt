@@ -2,7 +2,7 @@ from Rattle.cell.specs.Delivery use Scan, Emits
 from Rattle.cell.specs.Model use Key, List, [], Library, Law, Use, Bool, Claim, Seal, Has,
     TrueAt, true, ◌≡◌, ◌↔◌, Octets, refl, sym, subst
 from Rattle.cell.specs.Model.Claim use executable
-from std.Path use ◌∙◌
+from std.Path use ap, ◌∙◌
 from Rattle.cell.specs.Interface use Codec, QueryResult, Bind
 from Rattle.cell.specs.Search use Page, Query, Response, Included, Cold, Question
 from Rattle.cell.specs.Search.Question use missing, selected
@@ -33,6 +33,15 @@ Listed wire bytes u item =
     (tag : Key) × Contains tag (wire.tags bytes) × (x : Key) × Octets x ×
       Contains (u, item) (wire.rows bytes tag x)
 
+abbrev pub Resolution : Type 0
+Resolution = List Use × List Claim × Use
+
+abbrev pub Resolve : Type 0
+Resolve = Key → Key → Key → Key → Option Resolution
+
+abbrev pub resolve : Resolve → Seal → Option Resolution
+resolve f a = f a.closure a.recipe a.proof a.bytes
+
 pub record Program (p : Law) (c : Codec p) : Type 1 where
   pub wire : Readout
   pub reader : Reader
@@ -60,6 +69,13 @@ pub record Program (p : Law) (c : Codec p) : Type 1 where
       let plan = space.original l raw tag in
       Legal p l q plan (space.restricted l raw) x →
       plan.root x ≡ s.root → Permission p l s q.context → plan.installed s.artifact ≡ some x
+  pub unpack : Resolve
+  pub resolved : (l : Library) (raw tag : Key) (q : Query) → Valid p l → c.query raw ≡ some q →
+      space.offered l raw tag → (x : Key) (s : Selection) →
+      let plan = space.original l raw tag in
+      Legal p l q plan (space.restricted l raw) x →
+      plan.root x ≡ s.root → Permission p l s q.context →
+      resolve unpack s.artifact ≡ some (plan.uses x, plan.needs x, plan.root x)
   pub indexed : (l : Library) (raw : Key) (q : Query) → Valid p l → c.query raw ≡ some q →
       (u : Use) → Included q u → Match p l q.context u →
       (tag : Key) × Octets tag × space.offered l raw tag ×
@@ -90,6 +106,28 @@ pub record Program (p : Law) (c : Codec p) : Type 1 where
       space.offered l at.request at.tag × (plan.root at.parameters ≡ s.root) ×
       (plan.installed s.artifact ≡ some at.parameters) ×
       Legal p l q plan (space.restricted l at.request) at.parameters
+
+abbrev pub resolves : (p : Law) (c : Codec p) → Program p c → Library → Point → Resolution
+resolves p c view l at =
+    let plan = view.space.original l at.request at.tag in
+    (plan.uses at.parameters, plan.needs at.parameters, plan.root at.parameters)
+
+mod _ (p : Law) (c : Codec p) (view : Program p c) where
+  pub linked : (l : Library) (bytes e : Key) (s : Selection) → Valid p l →
+      c.select bytes ≡ some s → Permission p l s e →
+      resolve view.unpack s.artifact ≡ some (resolves p c view l (view.point bytes e))
+  linked l bytes e s v picked permit =
+      let h = view.bound l bytes e s v picked permit in
+      let at = view.point bytes e in
+      view.resolved l at.request at.tag h.3 v h.4 h.6 at.parameters s h.9 h.7
+          (subst (Permission p l s) (sym h.5) permit)
+
+  pub coherent : (l k : Library) (x y e f : Key) (s t : Selection) →
+      Valid p l → Valid p k → c.select x ≡ some s → c.select y ≡ some t →
+      Permission p l s e → Permission p k t f → s.artifact ≡ t.artifact →
+      resolves p c view l (view.point x e) ≡ resolves p c view k (view.point y f)
+  coherent l k x y e f s t vl vk left right first second eq =
+      some_inj.0 (sym (linked l x e s vl left first) ∙ ap (resolve view.unpack) eq ∙ linked k y f t vk right second)
 
 abbrev Empty : Option (Descriptor Key) → Type 0
 Empty none = Unit

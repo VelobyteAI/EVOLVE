@@ -22,7 +22,7 @@ from Rattle.cell.specs.Registration use Twin, Reader, Corresponds, Readable, Rea
 from Rattle.cell.specs.Joint use Plan, Protected, Descriptor, Domain, Legal, Choices
 from Rattle.cell.specs.Delivery use Step, Emits, Scan
 from Rattle.cell.specs.Delivery.Emits use here, later
-from Rattle.cell.specs.Access use Point, Enumeration, Contains, Readout, Program, Posted, Shown, Loaded
+from Rattle.cell.specs.Access use Point, Enumeration, Contains, Readout, Program, Posted, Shown, Loaded, Resolution, Resolve, resolve
 
 abbrev pub MAX_START : ℕ
 MAX_START = 65535
@@ -1242,7 +1242,7 @@ greedy_describe body tag =
                     (st : ℕ) × (st ≤ pd.env.max_start) × (x ≡ enc_varint st)
                     × (bit_selectable (get_or entry.flags st 0) ≡ true);
                 default = λ _. ⊥;
-                guards = λ _ _. ⊥;
+                guards = λ _ _. Unit;
                 conflicts = λ _ _. ⊥;
                 obligations = λ x. req_fact_of (make_use tag x);
                 axes = [];
@@ -1268,7 +1268,8 @@ greedy_plan raw tag = record {
   rooted = λ _ _. inl refl;
   preferred = λ _. ⊥;
   conflicts = λ _ _. ⊥;
-  guards = λ _ _. ⊥;
+  guards = λ _ _. Unit;
+  compatible = λ _ _ _ _. (tt, λ b. b);
   axes = [];
   project = λ _ _. [];
   needs = λ x. req_fact_of (make_use tag x);
@@ -3276,7 +3277,7 @@ greedy_params_scan body tag d eq_d =
                             (st : ℕ) × (st ≤ pd.env.max_start) × (x ≡ enc_varint st)
                             × (bit_selectable (get_or entry.flags st 0) ≡ true);
                         default = λ _. ⊥;
-                        guards = λ _ _. ⊥;
+                        guards = λ _ _. Unit;
                         conflicts = λ _ _. ⊥;
                         obligations = λ x. req_fact_of (make_use tag x);
                         axes = [];
@@ -3293,6 +3294,35 @@ greedy_params_scan body tag d eq_d =
             ] refl h
     ] refl eq_d
 
+abbrev pub greedy_unpack : Resolve
+greedy_unpack closure recipe proof bytes =
+    cond (eq_key proof [] && eq_key bytes (0x53 ∷ (enc_bytes closure ++ enc_bytes recipe)))
+        (elim (dec_member closure) [
+            | none ↦ none
+            | some _ ↦ elim (dec_varint_exact recipe) [
+                | none ↦ none
+                | some st ↦
+                    cond (leb st MAX_START)
+                        (let u = make_use closure recipe in
+                         some (u ∷ [], req_fact_of u, u))
+                        none
+            ]
+        ])
+        none
+
+pub greedy_unpack-some : (closure recipe proof bytes : Key) (m : MemberData) (st : ℕ) →
+    proof ≡ [] →
+    bytes ≡ 0x53 ∷ (enc_bytes closure ++ enc_bytes recipe) →
+    dec_member closure ≡ some m →
+    dec_varint_exact recipe ≡ some st →
+    st ≤ MAX_START →
+    let u = make_use closure recipe in
+    greedy_unpack closure recipe proof bytes ≡ some (u ∷ [], req_fact_of u, u)
+greedy_unpack-some closure recipe proof bytes m st hp hb dm dv st_le =
+    let eq_p : eq_key proof [] ≡ true = (eq_key-iff _ _).1 hp in
+    let eq_b : eq_key bytes (0x53 ∷ (enc_bytes closure ++ enc_bytes recipe)) ≡ true = (eq_key-iff _ _).1 hb in
+    grind only (eq_p, eq_b, dm, dv, st_le)
+
 abbrev pub greedy_view : Program greedy_law greedy_codec
 greedy_view = record {
     wire = greedy_wire;
@@ -3306,6 +3336,8 @@ greedy_view = record {
     covers = covers_proof;
     native = λ _ _ _ _ _ _ _ x dom. subst Octets (sym dom.0.0.0.4) (enc_varint-octets dom.0.0.0.2);
     mounted = mounted_proof;
+    unpack = greedy_unpack;
+    resolved = resolved_proof;
     indexed = indexed_proof;
     represented = represented_proof;
     encode = encode_proof;
@@ -3335,12 +3367,17 @@ greedy_view = record {
              sym r.4.1,
              sym r.4.2,
              sym r.4.3))
-    mounted_proof : (l : Library) (raw tag : Key) (q : Query) → Valid greedy_law l → query_bytes raw ≡ some q →
-        greedy_space.offered l raw tag → (x : Key) (s : Selection) →
-        let plan = greedy_space.original l raw tag in
-        Legal greedy_law l q plan (greedy_space.restricted l raw) x →
-        plan.root x ≡ s.root → Permission greedy_law l s q.context → plan.installed s.artifact ≡ some x
-    mounted_proof l raw tag q _ dq _ x s leg root_eq perm =
+    seal_ingredients : (raw tag : Key) (q : Query) → query_bytes raw ≡ some q →
+        (x : Key) (s : Selection) (l : Library) →
+        Legal greedy_law l q (greedy_plan raw tag) (λ _. Unit) x →
+        make_use tag x ≡ s.root → Permission greedy_law l s q.context →
+        (qd : QueryData) × (dec_query raw ≡ some qd) × (st : ℕ) ×
+        (st ≤ qd.env.max_start) × (x ≡ enc_varint st) ×
+        (s.artifact.caller ≡ qd.env_bytes) × (s.artifact.closure ≡ tag) ×
+        (s.artifact.recipe ≡ x) × (s.artifact.proof ≡ []) ×
+        (s.artifact.bytes ≡ 0x53 ∷ (enc_bytes tag ++ enc_bytes x)) ×
+        (dec_varint_exact s.artifact.recipe ≡ some st)
+    seal_ingredients raw tag q dq x s l leg root_eq perm =
         let dom = leg.0.0.0.0.0 in
         let qd = dom.0 in
         let dqr : dec_query raw ≡ some qd = dom.1 in
@@ -3355,15 +3392,48 @@ greedy_view = record {
         let a_caller : s.artifact.caller ≡ qd.env_bytes = ap (λ a. a.caller) (sym art_eq) ∙ sym ctx_eq in
         let a_closure : s.artifact.closure ≡ tag = ap (λ a. a.closure) (sym art_eq) ∙ sym rm_eq in
         let a_recipe : s.artifact.recipe ≡ x = ap (λ a. a.recipe) (sym art_eq) ∙ sym rp_eq in
+        let a_proof : s.artifact.proof ≡ [] = ap (λ a. a.proof) (sym art_eq) in
         let a_bytes : s.artifact.bytes ≡ 0x53 ∷ (enc_bytes tag ++ enc_bytes x) =
             ap (λ a. a.bytes) (sym art_eq) ∙ (λ i. 0x53 ∷ (enc_bytes (sym rm_eq i) ++ enc_bytes (sym rp_eq i))) in
-        let eq1 : eq_key s.artifact.caller qd.env_bytes ≡ true = (eq_key-iff _ _).1 a_caller in
-        let eq2 : eq_key s.artifact.closure tag ≡ true = (eq_key-iff _ _).1 a_closure in
-        let eq3 : eq_key s.artifact.bytes (0x53 ∷ (enc_bytes tag ++ enc_bytes s.artifact.recipe)) ≡ true =
-            (eq_key-iff _ _).1 (a_bytes ∙ ap (λ r. 0x53 ∷ (enc_bytes tag ++ enc_bytes r)) (sym a_recipe)) in
         let dv : dec_varint_exact s.artifact.recipe ≡ some st =
             ap dec_varint_exact (a_recipe ∙ x_eq) ∙ dec_varint_exact-enc_varint st in
-        grind only (dqr, eq1, eq2, eq3, dv, st_le, a_recipe)
+        (qd, dqr, st, st_le, x_eq, a_caller, a_closure, a_recipe, a_proof, a_bytes, dv)
+    mounted_proof : (l : Library) (raw tag : Key) (q : Query) → Valid greedy_law l → query_bytes raw ≡ some q →
+        greedy_space.offered l raw tag → (x : Key) (s : Selection) →
+        let plan = greedy_space.original l raw tag in
+        Legal greedy_law l q plan (greedy_space.restricted l raw) x →
+        plan.root x ≡ s.root → Permission greedy_law l s q.context → plan.installed s.artifact ≡ some x
+    mounted_proof l raw tag q _ dq _ x s leg root_eq perm =
+        let ing = seal_ingredients raw tag q dq x s l leg root_eq perm in
+        let eq1 : eq_key s.artifact.caller ing.0.env_bytes ≡ true = (eq_key-iff _ _).1 ing.5 in
+        let eq2 : eq_key s.artifact.closure tag ≡ true = (eq_key-iff _ _).1 ing.6 in
+        let eq3 : eq_key s.artifact.bytes (0x53 ∷ (enc_bytes tag ++ enc_bytes s.artifact.recipe)) ≡ true =
+            (eq_key-iff _ _).1 (ing.9 ∙ ap (λ r. 0x53 ∷ (enc_bytes tag ++ enc_bytes r)) (sym ing.7)) in
+        grind only (ing.1, eq1, eq2, eq3, ing.10, ing.3, ing.7)
+    resolved_proof : (l : Library) (raw tag : Key) (q : Query) → Valid greedy_law l → query_bytes raw ≡ some q →
+        greedy_space.offered l raw tag → (x : Key) (s : Selection) →
+        let plan = greedy_space.original l raw tag in
+        Legal greedy_law l q plan (greedy_space.restricted l raw) x →
+        plan.root x ≡ s.root → Permission greedy_law l s q.context →
+        resolve greedy_unpack s.artifact ≡ some (plan.uses x, plan.needs x, plan.root x)
+    resolved_proof l raw tag q v dq off x s leg root_eq perm =
+        let ing = seal_ingredients raw tag q dq x s l leg root_eq perm in
+        let a_bytes_canon : s.artifact.bytes ≡ 0x53 ∷ (enc_bytes s.artifact.closure ++ enc_bytes s.artifact.recipe) =
+            ing.9 ∙ (λ i. 0x53 ∷ (enc_bytes (sym ing.6 i) ++ enc_bytes (sym ing.7 i))) in
+        let hm = valid-has-dec_member l v tag off in
+        let dm : dec_member s.artifact.closure ≡ some hm.0 = ap dec_member ing.6 ∙ hm.1 in
+        let max_le : ing.0.env.max_start ≤ MAX_START =
+            dec_env-max_start ing.0.env_bytes ing.0.env (dec_query-env raw ing.0 ing.1) in
+        let st_le_max : ing.2 ≤ MAX_START = omega only (ing.3, max_le) in
+        let u_eq : make_use s.artifact.closure s.artifact.recipe ≡ make_use tag x =
+            λ i. make_use (ing.6 i) (ing.7 i) in
+        let lhs : Resolution = (make_use s.artifact.closure s.artifact.recipe ∷ [],
+                      req_fact_of (make_use s.artifact.closure s.artifact.recipe),
+                      make_use s.artifact.closure s.artifact.recipe) in
+        let rhs : Resolution = (make_use tag x ∷ [], req_fact_of (make_use tag x), make_use tag x) in
+        let res_eq : lhs ≡ rhs = ap (λ u. (u ∷ [], req_fact_of u, u)) u_eq in
+        greedy_unpack-some s.artifact.closure s.artifact.recipe s.artifact.proof s.artifact.bytes
+            hm.0 ing.2 ing.8 a_bytes_canon dm ing.10 st_le_max ∙ ap some res_eq
     indexed_proof : (l : Library) (raw : Key) (q : Query) → Valid greedy_law l → query_bytes raw ≡ some q →
         (u : Use) → Rattle.cell.specs.Search.Included q u → Match greedy_law l q.context u →
         (tag : Key) × Octets tag × greedy_space.offered l raw tag ×
@@ -4490,7 +4560,7 @@ build_page_shown l raw qd v dq =
                         (st : ℕ) × (st ≤ qd.env.max_start) × (x ≡ enc_varint st)
                         × (bit_selectable (get_or entry0.flags st 0) ≡ true);
                     default = λ _. ⊥;
-                    guards = λ _ _. ⊥;
+                    guards = λ _ _. Unit;
                     conflicts = λ _ _. ⊥;
                     obligations = λ x. req_fact_of (make_use tag x);
                     axes = [];

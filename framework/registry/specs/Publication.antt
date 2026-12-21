@@ -13,9 +13,19 @@ from Rattle.registry.specs.Continuity use published, decoded
 from Rattle.registry.specs.Capacity use Readable, accessible
 from native.Nat use lt_of_lt_of_le
 
-pub record Subject : Type 0 where
+pub data Profile : Type 0 where
+  publicPair : Profile
+  privateRun : Profile
+
+pub record Scope : Type 0 where
   pub repository : Key
   pub audience : Key
+  pub installation : Key
+  pub epoch : Key
+  pub profile : Profile
+
+pub record Subject : Type 0 where
+  pub scope : Scope
   pub request : Key
   pub base : Key
   pub head : Key
@@ -42,10 +52,13 @@ pub record Result : Type 0 where
   pub began : ℕ
   pub ended : ℕ
 
+pub data EvidenceSet : Type 0 where
+  signedPair : Key → Key → EvidenceSet
+  localRun : Key → EvidenceSet
+
 pub record Delivery : Type 0 where
   pub result : Result
-  pub verification : Key
-  pub inspection : Key
+  pub evidence : EvidenceSet
 
 pub data Role : Type 0 where
   check : Role
@@ -83,7 +96,24 @@ view ds = records_store (rows ds)
 abbrev pub Spent : Key → Log → Type 0
 Spent n ds = (x : Event) × Has x ds × (nonce x ≡ n)
 
+pub record Execution : Type 0 where
+  pub result : Result
+  pub controller : Key
+  pub workflow : Key
+  pub checker : Key
+  pub objective : Key
+
 pub record Installation : Type 1 where
+  pub scope : Scope
+  pub observed : Key → ℕ → Option Scope
+  pub private : Key → ℕ → Option Bool
+  pub operator : Scope → ℕ → Option Key
+  pub execution : Key → Option Execution
+  pub workflow : Key
+  pub checker : Key
+  pub objective : Result → Key
+  pub isolated : Execution → Type 0
+  pub qualified : Store → Result → Type 0
   pub issue : Key → Option Ticket
   pub current : Key → Key → Log → ℕ → Option Ticket
   pub first : Key → Key → Key → ℕ
@@ -100,10 +130,10 @@ pub record Installation : Type 1 where
   pub input : ℕ
 
 abbrev pub origin : Installation → Subject → ℕ
-origin p s = p.first s.repository s.request s.head
+origin p s = p.first s.scope.repository s.request s.head
 
 abbrev pub live : Installation → Subject → Log → ℕ → Option Ticket
-live p s = p.current s.repository s.request
+live p s = p.current s.scope.repository s.request
 
 pub record Endorsed (p : Installation) (r : Result) (role : Role) (raw : Key) (now : ℕ) : Type 0 where
   pub key : Key
@@ -116,6 +146,36 @@ pub record Endorsed (p : Installation) (r : Result) (role : Role) (raw : Key) (n
   pub live : p.active role r.ticket.subject key now
   pub timely : r.ticket.issued ≤ began × began ≤ finished × finished ≤ now
 
+abbrev pub Visible : Installation → ℕ → Profile → Type 0
+Visible p now privateRun = p.private p.scope.repository now ≡ some true
+Visible _ _ publicPair = Unit
+
+abbrev pub Current : Installation → Scope → ℕ → Type 0
+Current p scope now = (scope ≡ p.scope) × (p.observed p.scope.repository now ≡ some p.scope) ×
+    Visible p now p.scope.profile
+
+pub record Dual (p : Installation) (r : Result) (v i : Key) (now : ℕ) : Type 0 where
+  pub proof : Endorsed p r check v now
+  pub inspection : Endorsed p r scan i now
+  pub separate : p.signer proof.key ≡ p.signer inspection.key → ⊥
+  pub duration : proof.began ≤ r.began × r.ended ≤ proof.finished × r.ended ≤ inspection.finished
+
+pub record Local (p : Installation) (r : Result) (raw : Key) (now : ℕ) : Type 0 where
+  pub authority : Key
+  pub independent : authority ≡ p.author r.ticket.subject → ⊥
+  pub permitted : (t : ℕ) → r.ticket.issued ≤ t → t ≤ now →
+      (p.operator p.scope t ≡ some authority) × (p.private p.scope.repository t ≡ some true)
+  pub trusted : p.execution raw ≡ some (record {
+      result = r; controller = authority; workflow = p.workflow; checker = p.checker; objective = p.objective r })
+  pub isolated : p.isolated (record {
+      result = r; controller = authority; workflow = p.workflow; checker = p.checker; objective = p.objective r })
+
+abbrev pub Approved : Installation → Result → ℕ → Profile → EvidenceSet → Type 0
+Approved p r now publicPair (signedPair v i) = Dual p r v i now
+Approved p r now privateRun (localRun raw) = Local p r raw now
+Approved _ _ _ publicPair (localRun _) = ⊥
+Approved _ _ _ privateRun (signedPair _ _) = ⊥
+
 pub record Publish (w : World) (p : Installation) (ds : Log) (d : Delivery) (hash : Key) (now : ℕ) : Type 0 where
   pub issued : p.issue d.result.ticket.nonce ≡ some d.result.ticket
   pub fresh : Spent d.result.ticket.nonce ds → ⊥
@@ -127,12 +187,13 @@ pub record Publish (w : World) (p : Installation) (ds : Log) (d : Delivery) (has
   pub started : d.result.ticket.subject.origin ≤ d.result.ticket.issued
   pub expires : now < d.result.ticket.expiry
   pub budget : d.result.ticket.expiry ≤ d.result.ticket.subject.origin + 600
-  pub proof : Endorsed p d.result check d.verification now
-  pub inspection : Endorsed p d.result scan d.inspection now
-  pub separate : p.signer proof.key ≡ p.signer inspection.key → ⊥
+  pub scope : Current p d.result.ticket.subject.scope now
+  pub unchanged : (t : ℕ) → d.result.ticket.issued ≤ t → t ≤ now →
+      p.observed p.scope.repository t ≡ some p.scope
+  pub evidence : Approved p d.result now p.scope.profile d.evidence
+  pub duration : d.result.ticket.issued ≤ d.result.began × d.result.began ≤ d.result.ended × d.result.ended ≤ now
   pub assessed : p.assess d.result.receipt d.result.observations ≡ some (view ds, d.result)
-  pub duration : proof.began ≤ d.result.began × d.result.began ≤ d.result.ended ×
-      d.result.ended ≤ proof.finished × d.result.ended ≤ inspection.finished
+  pub qualified : p.qualified (view ds) d.result
   pub recovery : p.complete d.result
   pub reviewed : Reviewed w (view ds) d.result.member (some d.result.member)
   pub gain : (reviewed.0 refl).1.0 ≡ d.result.goal
@@ -167,41 +228,71 @@ safe w p _ (append {ds} d hash now prior h) =
     (r.2, (accessible p.cap (view ds) e (view (event d hash now ∷ ds)) (some e) _ q.1.0
        old.1 r.1 q.1.1 fit).0)
 
+pub scoped : (w : World) (p : Installation) (ds : Log) → Ledger w p ds →
+    (x : Event) → Has x ds → x.delivery.result.ticket.subject.scope ≡ p.scope
+scoped _ _ _ start _ absent = absurd absent
+scoped w p _ (append {ds} d hash now old h) x (inl eq) = ap (λ z. z.delivery.result.ticket.subject.scope) eq ∙ h.scope.0
+scoped w p _ (append {ds} d hash now old h) x (inr found) = scoped w p ds old x found
+
+pub separate : (p : Installation) (r : Result) (now : ℕ) (v i : Key) →
+    Approved p r now publicPair (signedPair v i) →
+    (v ≡ i → ⊥) × (p.verified v ≡ none → ⊥) × (p.verified i ≡ none → ⊥)
+separate p r now v i h =
+    (λ eq. h.separate (ap (λ x. p.signer x.signer) (some_inj.0
+       (sym h.proof.signature ∙ ap p.verified eq ∙ h.inspection.signature))),
+     λ absent. some-ne-none _ (sym h.proof.signature ∙ absent),
+     λ absent. some-ne-none _ (sym h.inspection.signature ∙ absent))
+
 pub data Decision (w : World) (p : Installation) (ds : Log) (d : Delivery) (now : ℕ) :
     Log → Event → Bool → Type 0 where
-  write : {hash : Key} → Publish w p ds d hash now →
+  write : {hash : Key} → Ledger w p ds → Publish w p ds d hash now →
       Decision w p ds d now (event d hash now ∷ ds) (event d hash now) true
-  prior : {x : Event} → Has x ds → x.delivery ≡ d → Decision w p ds d now ds x false
+  prior : {x : Event} → Ledger w p ds → Current p d.result.ticket.subject.scope now → Has x ds → x.delivery ≡ d → Decision w p ds d now ds x false
 
 mod _ (w : World) (p : Installation) (ds : Log) (d : Delivery) (now : ℕ) where
+  pub known : (next : Log) (x : Event) (changed : Bool) → Decision w p ds d now next x changed →
+      Ledger w p ds × Current p d.result.ticket.subject.scope now
+  known _ _ _ (write old h) = (old, h.scope)
+  known _ _ _ (prior old scope _ _) = (old, scope)
+
   pub one-use : (next : Log) (x : Event) → Spent d.result.ticket.nonce ds → Decision w p ds d now next x true → ⊥
-  one-use _ _ used (write h) = h.fresh used
+  one-use _ _ used (write _ h) = h.fresh used
 
   pub retry : (next : Log) (x : Event) → Decision w p ds d now next x false → (next ≡ ds) × Has x ds × (x.delivery ≡ d)
-  retry _ _ (prior found eq) = (refl, found, eq)
+  retry _ _ (prior _ _ found eq) = (refl, found, eq)
 
   pub step : (next : Log) (x : Event) (changed : Bool) → Ledger w p ds →
       Decision w p ds d now next x changed → Ledger w p next × Spent d.result.ticket.nonce next
-  step _ x _ old (prior found eq) = (old, (x, found, ap (λ b. b.result.ticket.nonce) eq))
-  step _ _ _ old (write {hash} h) = (append d hash now old h, (event d hash now, inl refl, refl))
+  step _ x _ old (prior _ _ found eq) = (old, (x, found, ap (λ b. b.result.ticket.nonce) eq))
+  step _ _ _ old (write {hash} _ h) = (append d hash now old h, (event d hash now, inl refl, refl))
 
   pub authorized : (next : Log) (x : Event) → Decision w p ds d now next x true →
       (live p d.result.ticket.subject ds now ≡ some d.result.ticket) ×
       (now < origin p d.result.ticket.subject + 600) ×
-      (d.verification ≡ d.inspection → ⊥) ×
-      (p.verified d.verification ≡ none → ⊥) × (p.verified d.inspection ≡ none → ⊥)
-  authorized _ _ (write h) =
+      Current p d.result.ticket.subject.scope now × Approved p d.result now p.scope.profile d.evidence
+  authorized _ _ (write _ h) =
       (h.current, subst (λ a. now < a + 600) h.anchored (lt_of_lt_of_le h.expires h.budget),
-       λ eq. h.separate (ap (λ x. p.signer x.signer) (some_inj.0
-         (sym h.proof.signature ∙ ap p.verified eq ∙ h.inspection.signature))),
-       λ none. some-ne-none _ (sym h.proof.signature ∙ none),
-       λ none. some-ne-none _ (sym h.inspection.signature ∙ none))
+       h.scope, h.evidence)
+
+  pub private_only : (next : Log) (x : Event) (k : Key) → d.evidence ≡ localRun k →
+      Decision w p ds d now next x true →
+      (p.private p.scope.repository now ≡ some true) × (p.execution k ≡ none → ⊥)
+  private_only next x k eq (write _ h) =
+      extract p.scope.profile (subst (Approved p d.result now p.scope.profile) eq h.evidence)
+    where
+      extract : (a : Profile) → Approved p d.result now a (localRun k) →
+          (p.private p.scope.repository now ≡ some true) × (p.execution k ≡ none → ⊥)
+      extract publicPair impossible = absurd impossible
+      extract privateRun local =
+          let dur = h.duration in
+          ((local.permitted now (omega only (dur.0, dur.1, dur.2)) omega).1,
+           λ absent. some-ne-none _ (sym local.trusted ∙ absent))
 
   pub added : (next : Log) (x : Event) → Ledger w p ds → Decision w p ds d now next x true →
       (Supported w (view next) d.result.goal × (Supported w (view ds) d.result.goal → ⊥)) ×
       ((facts : List Evidence) (page : List QueryItem) → QuerySpec (view next) d.result.member.law facts page →
        Has (record { entry = d.result.member; availability = status_for facts d.result.member }) page)
-  added _ _ old (write {hash} h) =
+  added _ _ old (write {hash} _ h) =
       let e = d.result.member in
       let r = published w e (some e) (rows ds) (rows (event d hash now ∷ ds)) h.committed.0
           (safe w p ds old).0 h.reviewed h.wellformed h.requested.1 h.committed.1 in
@@ -213,8 +304,8 @@ mod _ (w : World) (p : Installation) (ds : Log) (d : Delivery) (now : ℕ) where
 pub retained-use : (w : World) (p : Installation) (ds : Log) (d : Delivery)
     (now : ℕ) (next : Log) (x : Event) (changed : Bool) (n : Key) →
     Decision w p ds d now next x changed → Spent n ds → Spent n next
-retained-use _ _ _ _ _ _ _ _ _ (prior _ _) used = used
-retained-use _ _ _ _ _ _ _ _ _ (write _) used = (used.0, inr used.1, used.2)
+retained-use _ _ _ _ _ _ _ _ _ (prior _ _ _ _) used = used
+retained-use _ _ _ _ _ _ _ _ _ (write _ _) used = (used.0, inr used.1, used.2)
 
 record-cost : (ds : Log) → ValidRecords (rows ds) →
     length (encode_records (rows ds)) ≤ length (encode_entries (view ds)) + length (encode_entries (view ds))
