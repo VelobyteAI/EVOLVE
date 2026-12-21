@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Closure use
-    Scope, available, close, existsHere, permits, satisfied, settled, subjects, witnessed, witnesses
+    Scope, available, close, conforms, existsHere, permits, satisfied, settled, subjects, witnessed, witnesses
 from Rattle.laws.specs.Coverage use
     Allowed, FitsAll, In, completeMatch, completeParams, enter, image, kept, registered
 from Rattle.laws.specs.Cut use Enabled, every, wires
@@ -109,9 +109,10 @@ pub closed :
       → permits scope e.rule.rights ≡ true
       → FitsAll known (e.rule.after ++ e.rule.needs) empty m
       → grounded e (known ++ scope.goals) scope.hints [] m u
+      → conforms scope e.rule u ≡ true
       → Enabled known e.rule u.p u.bs ≡ true
       → covers known (rows u.bs u.p e.rule.before) ≡ true
-closed w g scope es ok e m u stable listed granted fitted solved active =
+closed w g scope es ok e m u stable listed granted fitted solved typed active =
     let known = (close w g scope es ok).evidence.known in
     let full = each (satisfied scope known) es e grind_qf listed in
     let patterns = e.rule.after ++ e.rule.needs in
@@ -120,10 +121,10 @@ closed w g scope es ok e m u stable listed granted fitted solved active =
     let reached =
       enter (ground e (known ++ scope.goals) scope.hints []) all m u binds
         (reaches e (known ++ scope.goals) scope.hints [] m u solved) in
-    let allClosed : every (settled known e) (instances scope.index e known scope.goals scope.hints) ≡ true =
+    let allClosed : every (settled scope known e) (instances scope.index e known scope.goals scope.hints) ≡ true =
       grind_qf in
     let done =
-      each (settled known e) (instances scope.index e known scope.goals scope.hints) u allClosed reached in
+      each (settled scope known e) (instances scope.index e known scope.goals scope.hints) u allClosed reached in
     grind_qf
 
 pub recovered :
@@ -133,12 +134,12 @@ pub recovered :
       c.stable ≡ true → In e es → permits scope e.rule.rights ≡ true
       → same e.rule.hide [] ≡ false
       → In u (subjects scope c.context.facts e)
-      → available c.context.facts e.rule u ≡ true
+      → available scope c.context.facts e.rule u ≡ true
       → (m : Match) × In m (witnesses scope c.context.facts e.rule u)
 recovered w g scope es ok e u stable listed rights hidden occurs enabled =
     let facts = (close w g scope es ok).context.facts in
     let complete = each (witnessed scope facts) es e grind_qf listed in
-    let found = each (λ v. not (available facts e.rule v) || existsHere (witnesses scope facts e.rule v))
+    let found = each (λ v. not (available scope facts e.rule v) || existsHere (witnesses scope facts e.rule v))
           (subjects scope facts e) u grind_qf occurs in
     witness (witnesses scope facts e.rule u) grind_qf
   where

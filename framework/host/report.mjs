@@ -112,7 +112,7 @@ const option = ([
   preserves: { sufficient, realized, aliases, observable, retained, context },
   linkable,
 });
-const reason = ([choice, missing, guard, granted]) => ({ ...use(choice), missing, guard, granted });
+const reason = ([choice, missing, guard, granted, typed]) => ({ ...use(choice), missing, guard, granted, typed });
 const domains = (xs) => xs.map(([d]) =>
   d === undefined ? { inferred: true } : Array.isArray(d) ? { choices: d }
     : d === true ? { open: true, guided: true } : { open: true, default: d },

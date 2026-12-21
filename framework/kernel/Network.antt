@@ -3,10 +3,10 @@ from Rattle.laws.specs.Closure use Scope, permits
 from Rattle.laws.specs.Cut use every, wires
 from Rattle.laws.specs.Logic use has, rows
 from Rattle.laws.specs.Match use Instance, concatMap, first, keep
-from Rattle.laws.specs.Model use Atom, Graph, Library, Nums, Operation, Rule, at, member
+from Rattle.laws.specs.Model use Atom, Graph, Library, Nums, Operation, Rule, at, atom, member
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
@@ -61,6 +61,21 @@ symbol lib k = first (λ op. eqb op.key k) lib.operations
 
 abbrev pub word : ℕ → Bool
 word n = ltb n 18446744073709551616
+
+abbrev pub shape : Operation → ℕ → Bool
+shape op n = eqb n (suc op.arity) || (not op.executable && eqb op.arity 0 && eqb n 0)
+
+abbrev positive : Library → Atom → Bool
+positive lib a = elim (symbol lib a.key) [
+  | none ↦ false
+  | some op ↦ op.accepts a.args && shape op (length a.ports)
+]
+
+abbrev pub validFact : Library → Atom → Bool
+validFact lib a =
+    cond (eqb a.key 0)
+      (elim a.args [ [] ↦ false | k ∷ args ↦ positive lib (atom k args a.ports) ])
+      (positive lib a)
 
 abbrev pub wellFormed : Library → Atom → Bool
 wellFormed lib a = elim (symbol lib a.key) [

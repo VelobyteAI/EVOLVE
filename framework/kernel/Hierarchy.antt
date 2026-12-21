@@ -1,7 +1,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.laws.specs.Cut use every, under
 from Rattle.laws.specs.Match use keep
-from Rattle.laws.specs.Model use Atom, Holds, Law, Nums, State, Value, World, denial, member
+from Rattle.laws.specs.Model use Atom, Holds, Law, Nums, State, Value, World, atom, denial, member, opposite
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use List, [], map, ◌∷◌
@@ -24,6 +24,20 @@ pub refutes : (v : View) → v.defined 0 ≡ false → (s : State) (a : Atom)
 refutes v reserved s a h =
     let proof : negative v (a.key ∷ a.args) (map s a.ports) = rw reserved at h in
     λ fact. proof.1 (rw proof.0 at fact)
+
+pub contrary : (v : View) → v.defined 0 ≡ false → (s : State) (a : Atom)
+    → Holds (signed v) s (opposite a) → ¬ Holds (signed v) s a
+contrary v reserved s a h = cases a.args refl
+  where
+    cases : (p : Nums) → a.args ≡ p → ¬ Holds (signed v) s a
+    cases [] eq = let same : opposite a ≡ denial a = grind_qf in refutes v reserved s a (rw same at h)
+    cases (k ∷ ps) eq =
+        let split : (a.key ≡ 0) ⊎ (eqb a.key 0 ≡ false) = grind_qf in
+        elim split [
+          | inr positive ↦ refutes v reserved s a (rw positive at h)
+          | inl denied ↦ λ fact.
+              refutes v reserved s (atom k ps a.ports) (rw (denied, eq) at fact) (rw (denied, eq) at h)
+        ]
 
 abbrev pub Predicate : Type 1
 Predicate = Nums → List Law → List Value → Type 0

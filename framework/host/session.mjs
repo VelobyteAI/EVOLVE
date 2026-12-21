@@ -8,7 +8,7 @@ export function nat(v) {
   return String(v);
 }
 export const nums = (xs) => list(xs.map(nat));
-export const atom = ([key, args, ports]) => `atom ${id(key)} ${nums(args)} ${nums(ports)}`;
+export const atom = ([key, args, ports]) => `atom ${key === "!" ? 0 : id(key)} ${nums(args)} ${nums(ports)}`;
 export const graph = (xs) => list(xs.map(atom));
 
 function fields(obj, allowed) {
@@ -16,10 +16,11 @@ function fields(obj, allowed) {
   for (const key of Object.keys(obj)) requireThat(allowed.includes(key), "Unknown field " + key);
 }
 
-function checkAtoms(work, rows) {
+function checkAtoms(work, rows, signed = false) {
   for (const row of rows) {
     requireThat(
-      Array.isArray(row) && row.length === 3 && work.library.operations.includes(row[0]),
+      Array.isArray(row) && row.length === 3 &&
+        (work.library.operations.includes(row[0]) || (signed && row[0] === "!")),
       "Unknown or malformed relation " + row?.[0],
     );
   }
@@ -35,8 +36,8 @@ function parameters(work, args) {
   });
 }
 
-function relations(work, rows) {
-  checkAtoms(work, rows);
+function relations(work, rows, signed = false) {
+  checkAtoms(work, rows, signed);
   return rows.map(([name, args, ports]) => [name, parameters(work, args), ports]);
 }
 
@@ -55,12 +56,13 @@ function configuration(work, axes, fixed) {
       "Unknown caller setting");
     return "var " + nat(v[1]);
   }
-  function rows(atoms) {
-    if (!axes.length) return graph(relations(work, atoms));
+  function rows(atoms, signed = false) {
+    if (!axes.length) return graph(relations(work, atoms, signed));
     return "map (instantiate values) " + list(atoms.map((row) => {
       requireThat(Array.isArray(row) && row.length === 3 && Array.isArray(row[1]), "Expected an atom");
       const [key, args, ports] = row;
-      return `record { head = ${term(key, true)}; args = ${list(args.map((a) => term(a)))}; ports = ${nums(ports)} }`;
+      const tag = signed && key === "!" ? "lit 0" : term(key, true);
+      return `record { head = ${tag}; args = ${list(args.map((a) => term(a)))}; ports = ${nums(ports)} }`;
     }));
   }
   return { domains: list(domains), locks, rows };
@@ -117,22 +119,22 @@ function formula(data, numeric = false) {
 export function question(work, input, grants, table) {
   fields(input, ["given", "goals", "hints", "rounds", "match"]);
   const { given = [], goals = [], hints, rounds, match } = input;
-  const assumptions = relations(work, given);
+  const assumptions = relations(work, given, true);
   session(work, { nodes: [], goals, hints, rounds, match }, grants, "", table);
   work.module(
     "Question",
     `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
-from Rattle.laws.specs.Closure use close, names, witnessesFor
+from Rattle.laws.specs.Closure use close, names, witnessesFor, wellFormed
 from Rattle.laws.specs.Logic use Consequence, covers
 from Rattle.laws.specs.Model use atom, Graph, Refines
+from Rattle.laws.specs.Network use validFact
 from Rattle.laws.specs.Report use Data, deductions, inquiry
 ${match ? `from Rattle.laws.specs.Coverage use In
 from Rattle.laws.specs.Match use Match, matches
 from Rattle.laws.specs.Relation use Env, Extends, Occurs, answers
 from std.Logic use ◌↔◌` : ""}
 from Rattle.laws.specs.Cut use every
-from Rattle.laws.specs.Gain use validFact
 from std.Path use refl, ◌≡◌
 from std.Bool use true
 from Rattle.evolve.specs.Session use searchFor, intent
@@ -149,6 +151,9 @@ conclusions = (close world assumptions (inquiry searchFor.scope intent) library.
 
 pub derive : Consequence world assumptions conclusions
 derive = (close world assumptions (inquiry searchFor.scope intent) library.rules checked).evidence.proof
+
+pub valid : every (validFact library) conclusions ≡ true
+valid = wellFormed world assumptions (inquiry searchFor.scope intent) library.rules checked scoped
 
 abbrev pub joint : Graph
 joint = (close world assumptions (inquiry searchFor.scope intent) library.rules checked).context.facts
@@ -271,6 +276,7 @@ ${table ? "from std.Path use refl" : ""}
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Select use Search, automatic
+from Rattle.laws.specs.Network use validFact
 from Rattle.laws.specs.Assignments use specialize, prefix
 from Rattle.laws.specs.Release use Intent
 from Rattle.laws.specs.Report use Data, browse, catalog, query, choose, analysis, diagnose, outline, sequences, configurations, unresolved
@@ -278,7 +284,6 @@ ${order ? "from Rattle.laws.specs.Logic use same\nfrom Rattle.laws.specs.Network
 from std.List use [], ◌∷◌${work.configured ? ", map, ◌++◌" : ""}
 from std.Bool use true, false, ◌&&◌
 ${goals.length ? `from Rattle.laws.specs.Cut use every
-from Rattle.laws.specs.Gain use validFact
 ${!boundary ? "from std.Path use ◌≡◌" : ""}
 ${!table ? "from std.Path use refl" : ""}` : ""}
 ${constraints.length ? `from Rattle.laws.specs.Constraint use constant, position, combine, compare, both, either, negate, restrict
@@ -306,14 +311,14 @@ subject values = record {
     permitsRun = ${permits};
     callerProof = ${input.interface === "component"};
     visible = ${nums([0, output, ...observe])};
-    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${work.configured ? "values ++ " : ""}${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = []; anchors = [] }
+    scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${work.configured ? "values ++ " : ""}${nums(parameters(work, hints))}; grants = ${nums(grants)}; goals = []; anchors = []; accepts = validFact library }
 }
 
 abbrev pub request : Nums → Intent
 request values = record {
     actions = ${list(steps.map(request))};
     accepts = λ ps. ${accepts};
-    ask = ${request(ask)}; goals = ${project.rows(goals)};
+    ask = ${request(ask)}; goals = ${project.rows(goals, true)};
     ${patterns(work, input.match)};
     outputWire = ${nat(output)}; depth = ${depth === undefined ? "automatic (subject values)" : nat(depth)}
 }

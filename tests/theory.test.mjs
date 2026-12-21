@@ -23,6 +23,17 @@ test("a requested point and wire guide instantiation but do not become facts", (
     [true, false], [false, false], [false, true],
   ]);
   assert.equal(answers.goals[2].denials[0].rule, "ZeroCapacity");
+  const inverted = ask.goals.map(([key, args, ports]) => ["!", [{ key }, ...args], ports]);
+  const negativeAnswers = extended.derive({ goals: inverted });
+  assert.deepEqual(negativeAnswers.goals.map((g) => [g.established, g.refuted]), [
+    [false, true], [false, false], [true, false],
+  ]);
+  assert.equal(negativeAnswers.goals[0].counterproof[0].rule, "Capacity");
+  assert.equal(negativeAnswers.goals[2].proof[0].rule, "ZeroCapacity");
+  assert.equal(theory.derive({ given: [inverted[2]], goals: ask.goals }).goals[2].refuted, true);
+  assert.equal(theory.derive(ask).goals[2].refuted, false);
+  assert.throws(() => theory.query({ nodes: [], output: 0, given: [inverted[2]] }), /Unknown field/);
+  assert.throws(() => theory.query({ nodes: [inverted[2]] }), /Unknown or malformed/);
   assert.equal(extended.derive({ ...ask, rounds: 0 }).goals[2].refuted, false);
   assert.equal(result.finite, false);
   assert.deepEqual(result.given, []);

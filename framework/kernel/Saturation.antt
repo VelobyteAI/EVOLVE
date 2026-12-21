@@ -1,6 +1,6 @@
 from Rattle.laws.specs.Closure use
     Evidence, Scope, available, close, complete, establish, exposed, focus, missing, names, outside,
-    permits, replay, satisfied, settled, support, trim
+    conforms, permits, replay, satisfied, settled, support, trim
 from Rattle.laws.specs.Coverage use FitsAll, In, completeMatch, correctMatch, enter
 from Rattle.laws.specs.Cut use Enabled, every
 from Rattle.laws.specs.Enumeration use each, grounded, reaches, recovered
@@ -18,6 +18,7 @@ pub record Closed (scope : Scope) (es : List Entry) (facts : Graph) : Type 0 whe
       → In e es → permits scope e.rule.rights ≡ true
       → FitsAll facts (e.rule.after ++ e.rule.needs) empty m
       → grounded e (facts ++ scope.goals) scope.hints [] m u
+      → conforms scope e.rule u ≡ true
       → Enabled facts e.rule u.p u.bs ≡ true
       → covers facts (rows u.bs u.p e.rule.before) ≡ true
   pub joint : (e : Entry) (m : Match) (u : Instance)
@@ -25,7 +26,7 @@ pub record Closed (scope : Scope) (es : List Entry) (facts : Graph) : Type 0 whe
       → same e.rule.hide [] ≡ false
       → FitsAll facts (e.rule.after ++ e.rule.needs) empty m
       → grounded e (facts ++ scope.goals) scope.hints (allocate e.rule.hide 0) m u
-      → available facts e.rule u ≡ true
+      → available scope facts e.rule u ≡ true
       → (result : Match) × FitsAll facts (map (complete u.p) e.rule.before) (outside e.rule u) result
 
 abbrev pub Entails : Scope → List Entry → Graph → Graph → Type 0
@@ -38,7 +39,7 @@ pub fixed : (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Veri
 fixed w g scope es ok stable =
     let facts = (close w g scope es ok).context.facts in
     record {
-      direct = λ e m u listed granted fit solved enabled.
+      direct = λ e m u listed granted fit solved typed enabled.
         let all = each (satisfied scope facts) es e grind_qf listed in
         let patterns = e.rule.after ++ e.rule.needs in
         let hit = completeMatch scope.index facts patterns empty m fit in
@@ -47,9 +48,9 @@ fixed w g scope es ok stable =
               (matches scope.index facts patterns empty) m u hit
               (reaches e (facts ++ scope.goals) scope.hints [] m u solved) in
         let satisfiedAll :
-            every (settled facts e) (instances scope.index e facts scope.goals scope.hints) ≡ true =
+            every (settled scope facts e) (instances scope.index e facts scope.goals scope.hints) ≡ true =
               grind_qf in
-        let result = each (settled facts e) (instances scope.index e facts scope.goals scope.hints)
+        let result = each (settled scope facts e) (instances scope.index e facts scope.goals scope.hints)
             u satisfiedAll reached in grind_qf;
       joint = λ e m u listed granted hidden fit solved enabled.
         let patterns = e.rule.after ++ e.rule.needs in

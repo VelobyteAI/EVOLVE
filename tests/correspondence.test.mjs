@@ -2,8 +2,37 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { temporary } from "../framework/host/artifacts.mjs";
 import { collect, invoke, text, workspace } from "../framework/host/package.mjs";
-import { certifyPlan, choose } from "../framework/host/report.mjs";
-import { session } from "../framework/host/session.mjs";
+import { certifyPlan, choose, implications } from "../framework/host/report.mjs";
+import { question, session } from "../framework/host/session.mjs";
+
+test("an equation ignoring extra parameters cannot put an out-of-domain claim into closure", () => {
+  const lib = collect(["library"]);
+  lib.rules.push("OffDomain");
+  lib.names.push("OffDomain");
+  lib.files.OffDomain = {
+    rule: `from Rattle.evolve.specs.Keys use Postings
+from Rattle.laws.specs.Model use Rule, pat, lit, implies
+from std.List use [], ◌∷◌
+
+abbrev pub rule : Rule
+rule = implies [ pat Postings [] [ 1, 0 ] ] [ pat Postings [ lit 7 ] [ 1, 0 ] ]`,
+    proof: `from Rattle.evolve.specs.Catalog use world
+from Rattle.evolve.specs.RuleOffDomain use rule
+from Rattle.laws.specs.Model use Sound
+
+pub sound : Sound world rule
+sound p s guard needs after = (s, needs)`,
+  };
+  temporary((dir) => {
+    const work = workspace(dir, lib);
+    const given = [["Postings", [], [1, 0]]];
+    question(work, { given }, []);
+    const answer = implications(work, true);
+    assert.equal(answer.saturated, true);
+    assert.deepEqual(answer.known.filter(([k]) => k === "Postings"), given);
+    assert.ok(!answer.evidence.some((u) => u.rule === "OffDomain"));
+  });
+});
 
 test("the recorded derivation, visible rights and choices must match even for the same schedule", () => {
   const source = "examples/letters/";

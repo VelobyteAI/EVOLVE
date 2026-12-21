@@ -6,11 +6,11 @@ printf 'pub mod laws\n' > "$root/src/Lib.antt"
 printf 'pub mod specs\n' > "$root/src/laws/Lib.antt"
 theorems=(
   Relation.answers Match.sameInstances Match.sameOffers Cut.cut Closure.project Closure.witnessesFor
-  Enumeration.recovered Saturation.fixed Saturation.established Saturation.provided Release.observe
+  Closure.wellFormed Enumeration.recovered Saturation.fixed Saturation.established Saturation.provided Release.observe
   Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive History.lift History.progress Encoding.compose
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual
-  Hierarchy.isolated Hierarchy.extends Gain.noSpecialization
+  Hierarchy.contrary Hierarchy.isolated Hierarchy.extends Gain.noSpecialization
 )
 show=()
 for name in "${theorems[@]}"; do show+=(--show "Rattle.laws.specs.$name"); done

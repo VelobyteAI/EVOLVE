@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc, ℕ
+from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Closure use Scope, close, focus, names
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Index use all
@@ -9,6 +9,7 @@ from Rattle.laws.specs.Model use
     All, Atom, Entry, Graph, Library, Nums, Operation, State, Value, Verified, World, atom
 from Rattle.laws.specs.Cut use wires
 from Rattle.laws.specs.Network use symbol, valid, word
+pub from Rattle.laws.specs.Network use shape, validFact
 from Rattle.laws.specs.Release use present
 from Rattle.laws.specs.Separation use Fact, Change, excludes
 from Rattle.laws.specs.Select use Opportunity, Search, any, discover, initial
@@ -23,9 +24,6 @@ from std.Path use ◌≡◌
 abbrev pub point : Operation → Nums → Bool
 point op args = op.accepts args && (not (op.executable || op.decidable) || every word args)
 
-abbrev pub shape : Operation → ℕ → Bool
-shape op n = eqb n (suc op.arity) || (not op.executable && eqb op.arity 0 && eqb n 0)
-
 abbrev pub Sample : Operation → List Value → Type 0
 Sample op xs = (shape op (length xs) ≡ true) × (every (every λ v. ltb v 256) xs ≡ true)
 
@@ -36,18 +34,6 @@ Apart w op p other =
     → point other q ≡ true
     → (xs : List Value) × Sample op xs
       × ((w op.key p xs × ¬ w other.key q xs) ⊎ (w other.key q xs × ¬ w op.key p xs))
-
-abbrev positive : Library → Atom → Bool
-positive lib a = elim (symbol lib a.key) [
-  | none ↦ false
-  | some op ↦ point op a.args && shape op (length a.ports)
-]
-
-abbrev pub validFact : Library → Atom → Bool
-validFact lib a =
-    cond (eqb a.key 0)
-      (elim a.args [ [] ↦ false | k ∷ args ↦ positive lib (atom k args a.ports) ])
-      (positive lib a)
 
 abbrev pub Accessible : World → Library → Operation → Nums → List Value → Type 0
 Accessible w lib op p xs = elim (op.requires p) [
@@ -153,6 +139,7 @@ scopeFor lib hints rounds = record {
   rounds = rounds;
   goals = [];
   anchors = [];
+  accepts = validFact lib;
   grants = concatMap (λ e. e.rule.rights) lib.rules ++ concatMap (λ op. op.rights) lib.operations;
 }
 
