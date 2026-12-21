@@ -4,30 +4,36 @@ mod Closure ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cell.crate.needs use
     closure-add_given-returns-clause-at-goal,
+    closure-add_given-returns-clause-exact-goal,
     closure-add_given-returns-clause-member-goal,
     closure-add_given-returns-clause-nodup-goal,
     closure-add_given-returns-clause-prefix-goal,
     closure-add_given-returns-clause-rows_snoc-goal,
+    closure-add_requirement-returns-clause-exact-goal,
     closure-add_requirement-returns-clause-member-goal,
     closure-add_requirement-returns-clause-nodup-goal,
     closure-add_requirement-returns-clause-prefix-goal,
     closure-add_requirement-returns-clause-req_snoc-goal,
     closure-add_rule-loop-j-init-goal,
     closure-add_rule-loop-j-preserved-goal,
+    closure-add_rule-returns-clause-exact-goal,
     closure-add_rule-returns-clause-member-goal,
     closure-add_rule-returns-clause-nodup-goal,
     closure-add_rule-returns-clause-prefix-goal,
     closure-add_rule-returns-clause-rows_snoc-goal,
     closure-intern_claim-returns-clause-at-goal,
+    closure-intern_claim-returns-clause-exact-goal,
     closure-intern_claim-returns-clause-member-goal,
     closure-intern_claim-returns-clause-nodup-goal,
     closure-intern_claim-returns-clause-prefix-goal,
     closure-intern_claim-returns-then-eq_bytes-clause-at-goal,
+    closure-intern_claim-returns-then-eq_bytes-clause-exact-goal,
     closure-intern_claim-returns-then-eq_bytes-clause-member-goal,
     closure-intern_claim-returns-then-eq_bytes-clause-prefix-goal,
     closure-intern_claims-loop-j-init-goal,
     closure-intern_claims-loop-j-preserved-goal,
     closure-intern_claims-returns-clause-aligned-goal,
+    closure-intern_claims-returns-clause-exact-goal,
     closure-intern_claims-returns-clause-member-goal,
     closure-intern_claims-returns-clause-nodup-goal,
     closure-intern_claims-returns-clause-prefix-goal
@@ -36,6 +42,11 @@ from Rattle.cell.specs.ClosureBody use
     NoDupKeys,
     get_elem?-prefix,
     get_elem?-snoc-at,
+    intern_key,
+    intern_key-absent,
+    intern_key-present,
+    intern_keys,
+    intern_keys-append,
     keys_aligned-extend,
     keys_aligned-snoc,
     nodup_keys-snoc,
@@ -79,6 +90,17 @@ closure-intern_claim-returns-then-eq_bytes-clause-member known k =
             | inl h ↦ h
             | inr eq ↦ subst (λ v. Has v known.args.table.old) (sym eq) hk_old
           ]))
+
+pub closure-intern_claim-returns-then-eq_bytes-clause-exact {𝓁} :
+    closure-intern_claim-returns-then-eq_bytes-clause-exact-goal {𝓁}
+closure-intern_claim-returns-then-eq_bytes-clause-exact known =
+    let elem_in : get_elem? known.args.table.old known.loop-i.i ≡ some known.element-value.value =
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let at_old : get_elem? known.args.table.old known.loop-i.i ≡ some known.args.key.now =
+        elem_in ∙ ap some (sym known.as_slice.ensures.value ∙ known.eq_bytes.ensures.value.0 known.if-eq_bytes.is) in
+    let hk_old : Has known.args.key.now known.args.table.old =
+        elem-has known.args.key.now known.args.table.old known.loop-i.i at_old in
+    known.end-table ∙ sym (intern_key-present known.args.table.old known.args.key.now hk_old)
 
 pub closure-intern_claim-returns-clause-nodup {𝓁} :
     closure-intern_claim-returns-clause-nodup-goal {𝓁}
@@ -129,6 +151,24 @@ closure-intern_claim-returns-clause-member known k =
                 (has-snoc-right known.args.key.now known.args.table.old)
           ]))
 
+pub closure-intern_claim-returns-clause-exact {𝓁} :
+    closure-intern_claim-returns-clause-exact-goal {𝓁}
+closure-intern_claim-returns-clause-exact known =
+    let miss : (j : ℕ) → get_elem? known.args.table.old j ≢ some known.args.key.now = λ j eq.
+        let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
+        elim cases [
+          | inl lt ↦ known.loop-i.invariant.1 j lt eq
+          | inr ge ↦
+              some-ne-none _
+                  (sym eq ∙ get_elem?-eq-none known.args.table.old {n = j}
+                      (omega only (ge, known.loop-i-test.is, known.len.ensures.value)))
+        ] in
+    let not_in : Has known.args.key.now known.args.table.old → ⊥ =
+        no-elem-not-has known.args.key.now known.args.table.old miss in
+    known.push.ensures.value
+    ∙ ap (λ v. known.args.table.old ++ [ v ]) known.copy_bytes.ensures.value
+    ∙ sym (intern_key-absent known.args.table.old known.args.key.now not_in)
+
 pub closure-add_given-returns-clause-nodup {𝓁} :
     closure-add_given-returns-clause-nodup-goal {𝓁}
 closure-add_given-returns-clause-nodup known =
@@ -149,6 +189,11 @@ pub closure-add_given-returns-clause-member {𝓁} :
 closure-add_given-returns-clause-member known k =
     known.intern_claim-id.ensures.member k
 
+pub closure-add_given-returns-clause-exact {𝓁} :
+    closure-add_given-returns-clause-exact-goal {𝓁}
+closure-add_given-returns-clause-exact known =
+    known.intern_claim-id.ensures.exact
+
 pub closure-add_given-returns-clause-rows_snoc {𝓁} :
     closure-add_given-returns-clause-rows_snoc-goal {𝓁}
 closure-add_given-returns-clause-rows_snoc known =
@@ -163,7 +208,8 @@ closure-intern_claims-loop-j-init known =
      known.requires.nodup,
      take-length known.args.table.old,
      subst (λ xs. KeysAligned known.args.table.old xs []) (sym known.new-ids.ensures.value) tt,
-     λ k. ((λ h. inl h), (λ c. elim c [ | inl h ↦ h | inr bad ↦ absurd bad ])))
+     λ k. ((λ h. inl h), (λ c. elim c [ | inl h ↦ h | inr bad ↦ absurd bad ])),
+     refl)
 
 pub closure-intern_claims-loop-j-preserved {𝓁} :
     closure-intern_claims-loop-j-preserved-goal {𝓁}
@@ -219,7 +265,14 @@ closure-intern_claims-loop-j-preserved known =
                     | inr eq ↦ m1.1 (inr (eq ∙ sym sl_eq))
                   ]
               ])) in
-    (j_le, known.intern_claim-id.ensures.nodup, pref_all, al_next, mem_next)
+    let exact_next : t1 ≡ intern_keys known.args.table.old (take known.j.result known.args.keys.now) =
+        known.intern_claim-id.ensures.exact
+        ∙ ap (λ v. intern_key known.loop-j.table v) sl_eq
+        ∙ ap (λ t. intern_key t key_j) inv.5
+        ∙ sym (intern_keys-append known.args.table.old (take known.loop-j.j known.args.keys.now) [ key_j ])
+        ∙ ap (intern_keys known.args.table.old) (sym take_eq)
+        ∙ ap (λ n. intern_keys known.args.table.old (take n known.args.keys.now)) j_step in
+    (j_le, known.intern_claim-id.ensures.nodup, pref_all, al_next, mem_next, exact_next)
 
 pub closure-intern_claims-returns-clause-nodup {𝓁} :
     closure-intern_claims-returns-clause-nodup-goal {𝓁}
@@ -253,6 +306,15 @@ closure-intern_claims-returns-clause-member known k =
         (subst (λ ks. Has k known.loop-j.table ↔ (Has k known.args.table.old ⊎ Has k ks)) take_full
             (known.loop-j.invariant.4 k))
 
+pub closure-intern_claims-returns-clause-exact {𝓁} :
+    closure-intern_claims-returns-clause-exact-goal {𝓁}
+closure-intern_claims-returns-clause-exact known =
+    let j_eq : known.loop-j.j ≡ length known.args.keys.now =
+        omega only (known.loop-j.invariant.0, known.loop-j-test.is, known.len.ensures.value) in
+    let take_full : take known.loop-j.j known.args.keys.now ≡ known.args.keys.now =
+        ap (λ n. take n known.args.keys.now) j_eq ∙ take-length known.args.keys.now in
+    known.end-table ∙ known.loop-j.invariant.5 ∙ ap (intern_keys known.args.table.old) take_full
+
 pub closure-add_rule-loop-j-init {𝓁} :
     closure-add_rule-loop-j-init-goal {𝓁}
 closure-add_rule-loop-j-init known =
@@ -270,7 +332,8 @@ closure-add_rule-loop-j-init known =
              | inl ho ↦ m.1 (inl ho)
              | inr (inl eq) ↦ m.1 (inr eq)
              | inr (inr bad) ↦ absurd bad
-           ])))
+           ])),
+     known.intern_claim-head.ensures.exact)
 
 pub closure-add_rule-loop-j-preserved {𝓁} :
     closure-add_rule-loop-j-preserved-goal {𝓁}
@@ -333,7 +396,14 @@ closure-add_rule-loop-j-preserved known =
                     | inr eq ↦ m1.1 (inr (eq ∙ sym sl_eq))
                   ]
               ])) in
-    (j_le, known.intern_claim-id.ensures.nodup, pref_all, head_at, (old_needs ++ [ id ], row_eq, al_next), mem_next)
+    let exact_next : t1 ≡ intern_keys (intern_key known.args.table.old known.args.head_key.now) (take known.j.result known.args.premise_keys.now) =
+        known.intern_claim-id.ensures.exact
+        ∙ ap (λ v. intern_key known.loop-j.table v) sl_eq
+        ∙ ap (λ t. intern_key t key_j) inv.6
+        ∙ sym (intern_keys-append (intern_key known.args.table.old known.args.head_key.now) (take known.loop-j.j known.args.premise_keys.now) [ key_j ])
+        ∙ ap (intern_keys (intern_key known.args.table.old known.args.head_key.now)) (sym take_eq)
+        ∙ ap (λ n. intern_keys (intern_key known.args.table.old known.args.head_key.now) (take n known.args.premise_keys.now)) j_step in
+    (j_le, known.intern_claim-id.ensures.nodup, pref_all, head_at, (old_needs ++ [ id ], row_eq, al_next), mem_next, exact_next)
 
 pub closure-add_rule-returns-clause-nodup {𝓁} :
     closure-add_rule-returns-clause-nodup-goal {𝓁}
@@ -377,6 +447,16 @@ closure-add_rule-returns-clause-member known k =
         (subst (λ ks. Has k known.loop-j.table ↔ (Has k known.args.table.old ⊎ (k ≡ known.args.head_key.now) ⊎ Has k ks))
             take_full (known.loop-j.invariant.5 k))
 
+pub closure-add_rule-returns-clause-exact {𝓁} :
+    closure-add_rule-returns-clause-exact-goal {𝓁}
+closure-add_rule-returns-clause-exact known =
+    let j_eq : known.loop-j.j ≡ length known.args.premise_keys.now =
+        omega only (known.loop-j.invariant.0, known.loop-j-test.is, known.len.ensures.value) in
+    let take_full : take known.loop-j.j known.args.premise_keys.now ≡ known.args.premise_keys.now =
+        ap (λ n. take n known.args.premise_keys.now) j_eq ∙ take-length known.args.premise_keys.now in
+    known.end-table ∙ known.loop-j.invariant.6
+    ∙ ap (intern_keys (intern_key known.args.table.old known.args.head_key.now)) take_full
+
 pub closure-add_requirement-returns-clause-nodup {𝓁} :
     closure-add_requirement-returns-clause-nodup-goal {𝓁}
 closure-add_requirement-returns-clause-nodup known =
@@ -398,3 +478,8 @@ pub closure-add_requirement-returns-clause-member {𝓁} :
     closure-add_requirement-returns-clause-member-goal {𝓁}
 closure-add_requirement-returns-clause-member known k =
     known.intern_claims-ids.ensures.member k
+
+pub closure-add_requirement-returns-clause-exact {𝓁} :
+    closure-add_requirement-returns-clause-exact-goal {𝓁}
+closure-add_requirement-returns-clause-exact known =
+    known.intern_claims-ids.ensures.exact

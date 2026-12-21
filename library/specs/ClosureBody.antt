@@ -1,6 +1,7 @@
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
 from native.List use drop, get_elem?, length, take, take-length
-from std.Bool use Bool, false, true, true≢false
+from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌, append_assoc
 from std.Logic use ◌↔◌, ◌⊎◌, inl, inr, ◌≢◌
 from std.Option use Option, none, some, some-ne-none, some_inj
@@ -17,6 +18,81 @@ from Rattle.cell.specs.Search.Question use known, missing, selected
 abbrev pub NoDupKeys : List Key → Type 0
 NoDupKeys [] = Unit
 NoDupKeys (x ∷ xs) = (Has x xs → ⊥) × NoDupKeys xs
+
+abbrev pub eq_nat_list : Key → Key → Bool
+eq_nat_list [] [] = true
+eq_nat_list (_ ∷ _) [] = false
+eq_nat_list [] (_ ∷ _) = false
+eq_nat_list (a ∷ xs) (b ∷ ys) = eqb a b && eq_nat_list xs ys
+
+abbrev pub has_nat_list : List Key → Key → Bool
+has_nat_list [] _ = false
+has_nat_list (x ∷ xs) k = eq_nat_list x k || has_nat_list xs k
+
+abbrev pub intern_key : List Key → Key → List Key
+intern_key table k = cond (has_nat_list table k) table (table ++ [ k ])
+
+abbrev pub intern_keys : List Key → List Key → List Key
+intern_keys table [] = table
+intern_keys table (k ∷ ks) = intern_keys (intern_key table k) ks
+
+pub eq_nat_list-iff : (a b : Key) → (eq_nat_list a b ≡ true) ↔ (a ≡ b)
+eq_nat_list-iff [] [] = (λ _. refl, λ _. refl)
+eq_nat_list-iff (_ ∷ _) [] = (λ h. absurd (true≢false (sym h)), λ h. absurd (grind only h))
+eq_nat_list-iff [] (_ ∷ _) = (λ h. absurd (true≢false (sym h)), λ h. absurd (grind only h))
+eq_nat_list-iff (a ∷ xs) (b ∷ ys) =
+    let ih = eq_nat_list-iff xs ys in
+    ((λ h.
+        let ca : (a ≡ b) ⊎ (a ≢ b) = omega in
+        elim ca [
+          | inr ne ↦ absurd (true≢false (sym h ∙ grind only ne))
+          | inl ea ↦
+              let tl : eq_nat_list xs ys ≡ true = sym (grind only ea) ∙ h in
+              λ i. ea i ∷ ih.0 tl i
+        ]),
+     λ eq.
+        let ea : a ≡ b = ap (λ zs. elim zs [ | [] ↦ a | x ∷ _ ↦ x ]) eq in
+        let et : xs ≡ ys = ap (drop 1) eq in
+        grind only (ea, ih.1 et))
+
+pub has_nat_list-iff : (xs : List Key) (k : Key) → (has_nat_list xs k ≡ true) ↔ Has k xs
+has_nat_list-iff [] _ = (λ h. absurd (true≢false (sym h)), λ h. absurd h)
+has_nat_list-iff (x ∷ xs) k =
+    let ih = has_nat_list-iff xs k in
+    ((λ h.
+        elim (eq_nat_list x k) as (λ b. eq_nat_list x k ≡ b → b || has_nat_list xs k ≡ true → Has k (x ∷ xs)) [
+          | true ↦ λ eb _. inl (sym ((eq_nat_list-iff x k).0 eb))
+          | false ↦ λ _ h2. inr (ih.0 h2)
+        ] refl h),
+     λ h. elim h [
+       | inl eq ↦ grind only ((eq_nat_list-iff x k).1 (sym eq))
+       | inr tl ↦ grind only (ih.1 tl)
+     ])
+
+pub has_nat_list-false : (xs : List Key) (k : Key) → (Has k xs → ⊥) → has_nat_list xs k ≡ false
+has_nat_list-false xs k nh =
+    elim (has_nat_list xs k) as (λ b. has_nat_list xs k ≡ b → b ≡ false) [
+      | false ↦ λ _. refl
+      | true ↦ λ ht. absurd (nh ((has_nat_list-iff xs k).0 ht))
+    ] refl
+
+pub intern_key-present : (t : List Key) (k : Key) → Has k t → intern_key t k ≡ t
+intern_key-present t k h = grind only ((has_nat_list-iff t k).1 h)
+
+pub intern_key-absent : (t : List Key) (k : Key) → (Has k t → ⊥) → intern_key t k ≡ t ++ [ k ]
+intern_key-absent t k nh = grind only (has_nat_list-false t k nh)
+
+pub intern_keys-append : (t xs ys : List Key) →
+    intern_keys t (xs ++ ys) ≡ intern_keys (intern_keys t xs) ys
+intern_keys-append _ [] _ = refl
+intern_keys-append t (x ∷ xs) ys = intern_keys-append (intern_key t x) xs ys
+
+pub intern_keys-present : (t ks : List Key) →
+    ((k : Key) → Has k ks → Has k t) → intern_keys t ks ≡ t
+intern_keys-present _ [] _ = refl
+intern_keys-present t (k ∷ ks) all =
+    ap (λ t0. intern_keys t0 ks) (intern_key-present t k (all k (inl refl)))
+    ∙ intern_keys-present t ks (λ x hx. all x (inr hx))
 
 abbrev pub KeysAligned : List Key → Key → List Key → Type 0
 KeysAligned _ [] [] = Unit

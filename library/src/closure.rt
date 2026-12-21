@@ -10,7 +10,7 @@ ghost { from std.List use [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌↔◌, ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 ghost { from RattleDescriptions.Mode use IsWithin, allocations };
-ghost { from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys };
+ghost { from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys, intern_key, intern_keys };
 ghost { from Rattle.cell.specs.Index use Report };
 ghost { from Rattle.cell.specs.Model use Has, Key };
 
@@ -20,6 +20,7 @@ pub fn intern_claim(table: &mut Vec<Vec<u8>>, key: &[u8]) -> usize
     ensures at { get_elem? table.new result ≡ Some key.now }
     ensures prefix { take (length table.old) table.new ≡ table.old }
     ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ (k ≡ key.now)) }
+    ensures exact { table.new ≡ intern_key table.old key.now }
     spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
 {
     let mut i = 0;
@@ -40,6 +41,7 @@ pub fn add_given(table: &mut Vec<Vec<u8>>, rows: &mut Vec<Vec<usize>>, key: &[u8
     ensures at { get_elem? table.new result ≡ Some key.now }
     ensures prefix { take (length table.old) table.new ≡ table.old }
     ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ (k ≡ key.now)) }
+    ensures exact { table.new ≡ intern_key table.old key.now }
     ensures rows_snoc { rows.new ≡ rows.old ++ [ [ result ] ] }
     spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
 {
@@ -56,6 +58,7 @@ pub fn intern_claims(table: &mut Vec<Vec<u8>>, keys: &[Vec<u8>]) -> Vec<usize>
     ensures prefix { take (length table.old) table.new ≡ table.old }
     ensures aligned { KeysAligned table.new result keys.now }
     ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ Has k keys.now) }
+    ensures exact { table.new ≡ intern_keys table.old keys.now }
     spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
 {
     let mut ids = Vec::new();
@@ -86,6 +89,7 @@ pub fn add_rule(
     ensures member {
         (k : Key) → Has k table.new ↔ (Has k table.old ⊎ (k ≡ head_key.now) ⊎ Has k premise_keys.now)
     }
+    ensures exact { table.new ≡ intern_keys (intern_key table.old head_key.now) premise_keys.now }
     spec { λ run. total (λ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let head = intern_claim(table, head_key);
@@ -114,6 +118,7 @@ pub fn add_requirement(
         KeysAligned table.new ids premise_keys.now
     }
     ensures member { (k : Key) → Has k table.new ↔ (Has k table.old ⊎ Has k premise_keys.now) }
+    ensures exact { table.new ≡ intern_keys table.old premise_keys.now }
     spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let ids = intern_claims(table, premise_keys);

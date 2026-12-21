@@ -1,32 +1,52 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Insertion ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ℕ, suc, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.cell.crate.needs use
-    insertion-admit_store-returns-else-decode_offer-goal,
-    insertion-admit_store-returns-then-not-eq_key_list-goal,
-    insertion-admit_store-returns-then-not-can_admit-goal,
-    insertion-admit_store-returns-goal
+    insertion-elaborate_archive-returns-else-decode_archive-clause-ok-goal,
+    insertion-elaborate_archive-returns-else-decode_offer-clause-ok-goal,
+    insertion-elaborate_archive-returns-then-not-eq_key_list-clause-ok-goal,
+    insertion-elaborate_archive-returns-then-not-can_admit-clause-ok-goal,
+    insertion-elaborate_archive-returns-then-not-ok-clause-ok-goal,
+    insertion-elaborate_archive-returns-clause-ok-goal
 from Rattle.cell.specs.AdmissionBody use
     decode_offer,
     decode_offer-eq-dec_offer,
     admit_refuse_none,
     admit_refuse_base,
     admit_refuse_can_admit,
-    admit_accept_extend
-from Rattle.cell.specs.CodecBridge use dec_bytes-eq, dec_key_list-eq
+    admit_accept,
+    admit_accept_extend,
+    build_receipt-none
+from Rattle.cell.specs.CodecBridge use dec_archive-eq, dec_bytes-eq, dec_key_list-eq
+from Rattle.cell.specs.Extension use Offer, Eligible
 from Rattle.cell.specs.Model use Has, Key, Library, Octets
-from Rattle.cell.specs.Provider use dec_offer, can_admit as spec_can_admit
+from Rattle.cell.specs.Provider use
+    admission_of_can_admit,
+    build_receipt,
+    build_receipt-some,
+    can_admit as spec_can_admit,
+    dec_archive,
+    dec_offer,
+    enc_archive,
+    greedy_codec,
+    greedy_law,
+    greedy_reader,
+    greedy_ready,
+    greedy_view,
+    observed_offer
+from Rattle.cell.specs.Restore use decode_archive
+from Rattle.cell.specs.Rules use Valid
 from Rattle.cell.specs.Unsigned use U64_LIMIT, u64_limit_pow
 from RattleChecker.Goals.EachItem {0} use EachItem
-from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleLanguage.Target use PointerSize, Target, bits32, bits64, address_space
 from RattleSpecs.ThisTarget use bits_in, usize_bits
 from native.Bits use two-pow-le-two-pow
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true, true≢false
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌↔◌
-from std.Option use none, some
+from std.Option use Option, none, some, some-ne-none, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 has-to-get_elem? : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
@@ -54,6 +74,30 @@ u64_limit-ge-addr =
     subst (λ u. 2 ^ usize_bits ≤ u) (sym u64_limit_pow)
         (two-pow-le-two-pow usize_bits 64 usize_bits-le-64)
 
+dec_archive_base : (target : Target) (slice bytes : Key) (expected : Option Library) →
+    address_space target ≡ 2 ^ usize_bits →
+    slice ≡ bytes →
+    EachItem ℕ (λ item. item < 2 ^ 8) slice →
+    (2 * length slice) < address_space target →
+    decode_archive slice ≡ expected →
+    dec_archive bytes ≡ expected
+dec_archive_base _ slice _ _ tw slice_eq items len_lt dec_r =
+    ap dec_archive (sym slice_eq)
+    ∙ dec_archive-eq slice (octets-of-each_item slice items) (omega only (len_lt, tw, u64_limit-ge-addr))
+    ∙ dec_r
+
+load_to_dec_archive : (bytes : Key) (l : Library) →
+    greedy_view.reader.load bytes ≡ some l → dec_archive bytes ≡ some l
+load_to_dec_archive bytes l h =
+    elim (dec_archive bytes) as (λ o. dec_archive bytes ≡ o → greedy_reader.load bytes ≡ some l → o ≡ some l) [
+      | none ↦ λ eo h2. absurd (some-ne-none l (sym h2 ∙ unfold greedy_reader in grind only eo))
+      | some l0 ↦ λ eo h2.
+          elim (Rattle.cell.specs.Provider.valid_library_bool l0) as (λ b. Rattle.cell.specs.Provider.valid_library_bool l0 ≡ b → greedy_reader.load bytes ≡ some l → some l0 ≡ some l) [
+            | false ↦ λ eb h3. absurd (some-ne-none l (sym h3 ∙ unfold greedy_reader in grind only (eo, eb)))
+            | true ↦ λ eb h3. sym (unfold greedy_reader in grind only (eo, eb)) ∙ h3
+          ] refl h2
+    ] refl h
+
 dec_offer-of-slice : (xs : Key) →
     EachItem ℕ (λ item. item < 2 ^ 8) xs →
     length xs < U64_LIMIT →
@@ -73,75 +117,187 @@ can_admit-at-members {l1 = l1} {k2 = k2} {b = b} l_eq k_eq ca_eq r_eq =
     subst (λ m. spec_can_admit m k2 ≡ b) l_eq
         (subst (λ k. spec_can_admit l1 k ≡ b) k_eq (sym ca_eq ∙ r_eq))
 
-pub insertion-admit_store-returns-else-decode_offer {𝓁} :
-    insertion-admit_store-returns-else-decode_offer-goal {𝓁}
-insertion-admit_store-returns-else-decode_offer known =
+pub insertion-elaborate_archive-returns-else-decode_archive-clause-ok {𝓁} :
+    insertion-elaborate_archive-returns-else-decode_archive-clause-ok-goal {𝓁}
+insertion-elaborate_archive-returns-else-decode_archive-clause-ok known =
+    let da_none : dec_archive known.args.base.now.bytes ≡ none =
+        dec_archive_base known.target known.as_slice.result.now known.args.base.now.bytes none
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            (known.decode_archive-base_members.ensures.decode_none.0 known.in-None.is) in
+    let da_some : dec_archive known.args.base.now.bytes ≡ some known.requires.valid_base.0 =
+        load_to_dec_archive known.args.base.now.bytes known.requires.valid_base.0 known.requires.valid_base.2 in
+    absurd (some-ne-none known.requires.valid_base.0 (sym da_some ∙ da_none))
+
+pub insertion-elaborate_archive-returns-else-decode_offer-clause-ok {𝓁} :
+    insertion-elaborate_archive-returns-else-decode_offer-clause-ok-goal {𝓁}
+insertion-elaborate_archive-returns-else-decode_offer-clause-ok known =
     let dec_r : decode_offer known.args.contribution.now ≡ none =
-        known.decode_offer-offer.ensures.decode_none.0 known.in-None.is in
+        known.decode_offer-offer.ensures.decode_none.0 known.in-None-decode_offer.is in
     let dec_p : dec_offer known.args.contribution.now ≡ none =
         sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
             (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
         ∙ dec_r in
-    admit_refuse_none known.args.l.members known.args.contribution.now dec_p
+    let off_none : greedy_codec.offer known.args.contribution.now ≡ none =
+        observed_offer known.args.contribution.now ∙ grind only dec_p in
+    ((λ l load_l _ k pkt.
+        let l_eq : known.requires.valid_base.0 ≡ l = some_inj.0 (sym known.requires.valid_base.2 ∙ load_l) in
+        let v_l : Valid greedy_law l = subst (Valid greedy_law) l_eq known.requires.valid_base.1 in
+        let hit = (greedy_codec.certified l k known.args.contribution.now v_l).0 pkt in
+        some-ne-none hit.0 (sym hit.1 ∙ off_none)),
+     λ _ _ next eq. absurd (some-ne-none next (sym eq)))
 
-pub insertion-admit_store-returns-then-not-eq_key_list {𝓁} :
-    insertion-admit_store-returns-then-not-eq_key_list-goal {𝓁}
-insertion-admit_store-returns-then-not-eq_key_list known =
-    let off = known.in-Some.field-0 in
+pub insertion-elaborate_archive-returns-then-not-eq_key_list-clause-ok {𝓁} :
+    insertion-elaborate_archive-returns-then-not-eq_key_list-clause-ok-goal {𝓁}
+insertion-elaborate_archive-returns-then-not-eq_key_list-clause-ok known =
+    let bm = known.in-Some.field-0 in
+    let da_bm : dec_archive known.args.base.now.bytes ≡ some bm =
+        dec_archive_base known.target known.as_slice.result.now known.args.base.now.bytes (some bm)
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            ((known.decode_archive-base_members.ensures.decode_some bm).0 known.in-Some.is) in
+    let off = known.in-Some-decode_offer.field-0 in
     let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
-        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some.is in
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some-decode_offer.is in
     let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
         sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
             (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
         ∙ dec_r in
-    let neq : off.base ≡ known.args.l.members → ⊥ = λ eq.
-        let eq_slices : known.as_slice.result.now ≡ known.as_slice-2.result.now =
-            known.as_slice.ensures.value ∙ eq ∙ sym known.as_slice-2.ensures.value in
-        true≢false (sym (known.eq_key_list.ensures.value.1 eq_slices) ∙ known.if-not-eq_key_list.is) in
-    admit_refuse_base known.args.l.members known.args.contribution.now off.base off.member dec_p neq
+    let d : Offer greedy_law = record { base = off.base; member = off.member; receipt = build_receipt off.base off.member } in
+    let off_eq : greedy_codec.offer known.args.contribution.now ≡ some d =
+        observed_offer known.args.contribution.now ∙ grind only dec_p in
+    ((λ l load_l _ k pkt.
+        let l_eq : known.requires.valid_base.0 ≡ l = some_inj.0 (sym known.requires.valid_base.2 ∙ load_l) in
+        let v_l : Valid greedy_law l = subst (Valid greedy_law) l_eq known.requires.valid_base.1 in
+        let bm_eq : bm ≡ l = some_inj.0 (sym da_bm ∙ load_to_dec_archive known.args.base.now.bytes l load_l) in
+        let hit = (greedy_codec.certified l k known.args.contribution.now v_l).0 pkt in
+        let d_eq : d ≡ hit.0 = some_inj.0 (sym off_eq ∙ hit.1) in
+        let base_eq : off.base ≡ l = ap (λ x. x.base) d_eq ∙ hit.3.0 in
+        let eq_sl : known.as_slice-2.result.now ≡ known.as_slice-3.result.now =
+            known.as_slice-2.ensures.value ∙ base_eq ∙ sym bm_eq ∙ sym known.as_slice-3.ensures.value in
+        true≢false (sym (known.eq_key_list.ensures.value.1 eq_sl) ∙ known.if-not-eq_key_list.is)),
+     λ _ _ next eq. absurd (some-ne-none next (sym eq)))
 
-pub insertion-admit_store-returns-then-not-can_admit {𝓁} :
-    insertion-admit_store-returns-then-not-can_admit-goal {𝓁}
-insertion-admit_store-returns-then-not-can_admit known =
-    let off = known.in-Some.field-0 in
+pub insertion-elaborate_archive-returns-then-not-can_admit-clause-ok {𝓁} :
+    insertion-elaborate_archive-returns-then-not-can_admit-clause-ok-goal {𝓁}
+insertion-elaborate_archive-returns-then-not-can_admit-clause-ok known =
+    let bm = known.in-Some.field-0 in
+    let da_bm : dec_archive known.args.base.now.bytes ≡ some bm =
+        dec_archive_base known.target known.as_slice.result.now known.args.base.now.bytes (some bm)
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            ((known.decode_archive-base_members.ensures.decode_some bm).0 known.in-Some.is) in
+    let off = known.in-Some-decode_offer.field-0 in
     let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
-        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some.is in
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some-decode_offer.is in
     let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
         sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
             (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
         ∙ dec_r in
-    let base_eq : off.base ≡ known.args.l.members =
-        sym known.as_slice.ensures.value
+    let base_eq : off.base ≡ bm =
+        sym known.as_slice-2.ensures.value
         ∙ known.eq_key_list.ensures.value.0 known.if-not-eq_key_list.is
-        ∙ known.as_slice-2.ensures.value in
-    let ca_false : spec_can_admit known.args.l.members off.member ≡ false =
-        can_admit-at-members known.as_slice-3.ensures.value known.as_slice-4.ensures.value
+        ∙ known.as_slice-3.ensures.value in
+    let ca_false : spec_can_admit bm off.member ≡ false =
+        can_admit-at-members known.as_slice-4.ensures.value known.as_slice-5.ensures.value
             known.can_admit.ensures.value known.if-not-can_admit.is in
-    admit_refuse_can_admit known.args.l.members known.args.contribution.now off.base off.member
-        dec_p base_eq ca_false
+    let d : Offer greedy_law = record { base = off.base; member = off.member; receipt = build_receipt off.base off.member } in
+    let off_eq : greedy_codec.offer known.args.contribution.now ≡ some d =
+        observed_offer known.args.contribution.now ∙ grind only dec_p in
+    let rec_none : build_receipt off.base off.member ≡ none =
+        build_receipt-none off.base off.member (subst (λ m. spec_can_admit m off.member ≡ false) (sym base_eq) ca_false) in
+    ((λ l load_l _ k pkt.
+        let l_eq : known.requires.valid_base.0 ≡ l = some_inj.0 (sym known.requires.valid_base.2 ∙ load_l) in
+        let v_l : Valid greedy_law l = subst (Valid greedy_law) l_eq known.requires.valid_base.1 in
+        let hit = (greedy_codec.certified l k known.args.contribution.now v_l).0 pkt in
+        let d_eq : d ≡ hit.0 = some_inj.0 (sym off_eq ∙ hit.1) in
+        let has_r : Offer greedy_law → Bool = λ x. elim x.receipt [ | none ↦ false | some _ ↦ true ] in
+        let r_f : has_r d ≡ false = grind only rec_none in
+        let r_t : has_r hit.0 ≡ true = grind only hit.3.1.1 in
+        true≢false (sym r_t ∙ sym (ap has_r d_eq) ∙ r_f)),
+     λ _ _ next eq. absurd (some-ne-none next (sym eq)))
 
-pub insertion-admit_store-returns {𝓁} :
-    insertion-admit_store-returns-goal {𝓁}
-insertion-admit_store-returns known =
-    let off = known.in-Some.field-0 in
+pub insertion-elaborate_archive-returns-then-not-ok-clause-ok {𝓁} :
+    insertion-elaborate_archive-returns-then-not-ok-clause-ok-goal {𝓁}
+insertion-elaborate_archive-returns-then-not-ok-clause-ok known =
+    let bm = known.in-Some.field-0 in
+    let off = known.in-Some-decode_offer.field-0 in
     let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
-        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some.is in
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some-decode_offer.is in
     let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
         sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
             (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
         ∙ dec_r in
-    let base_eq : off.base ≡ known.args.l.members =
-        sym known.as_slice.ensures.value
+    let base_eq : off.base ≡ bm =
+        sym known.as_slice-2.ensures.value
         ∙ known.eq_key_list.ensures.value.0 known.if-not-eq_key_list.is
-        ∙ known.as_slice-2.ensures.value in
-    let ca_true : spec_can_admit known.args.l.members off.member ≡ true =
-        can_admit-at-members known.as_slice-3.ensures.value known.as_slice-4.ensures.value
+        ∙ known.as_slice-3.ensures.value in
+    let ca_true : spec_can_admit bm off.member ≡ true =
+        can_admit-at-members known.as_slice-4.ensures.value known.as_slice-5.ensures.value
             known.can_admit.ensures.value known.if-not-can_admit.is in
     let ext = known.extend_snapshot-next_members.ensures.value in
     let ext_iff =
         subst (λ b. (known.extend_snapshot-next_members.result.1 ≡ true) ↔
-                    ((b ≡ known.args.l.members) × (Has off.member known.args.l.members → ⊥)))
-            known.as_slice-5.ensures.value ext.0 in
-    (admit_accept_extend known.args.l.members known.args.contribution.now off.base off.member
-        known.extend_snapshot-next_members.result.0 known.extend_snapshot-next_members.result.1
-        dec_p base_eq ca_true ext_iff ext.1 ext.2).2
+                    ((b ≡ bm) × (Has off.member bm → ⊥)))
+            known.as_slice-6.ensures.value ext.0 in
+    let ok_t : known.extend_snapshot-next_members.result.1 ≡ true =
+        (admit_accept_extend bm known.args.contribution.now off.base off.member
+            known.extend_snapshot-next_members.result.0 known.extend_snapshot-next_members.result.1
+            dec_p base_eq ca_true ext_iff ext.1 ext.2).0 in
+    absurd (true≢false (sym ok_t ∙ known.if-not-ok.is))
+
+pub insertion-elaborate_archive-returns-clause-ok {𝓁} :
+    insertion-elaborate_archive-returns-clause-ok-goal {𝓁}
+insertion-elaborate_archive-returns-clause-ok known =
+    let bm = known.in-Some.field-0 in
+    let da_bm : dec_archive known.args.base.now.bytes ≡ some bm =
+        dec_archive_base known.target known.as_slice.result.now known.args.base.now.bytes (some bm)
+            known.target-width known.as_slice.ensures.value known.as_slice.range-items
+            known.as_slice.range-length
+            ((known.decode_archive-base_members.ensures.decode_some bm).0 known.in-Some.is) in
+    let off = known.in-Some-decode_offer.field-0 in
+    let dec_r : decode_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        (known.decode_offer-offer.ensures.decode_some off.base off.member).0 known.in-Some-decode_offer.is in
+    let dec_p : dec_offer known.args.contribution.now ≡ some (off.base, off.member) =
+        sym (dec_offer-of-slice known.args.contribution.now known.ranges.contribution-items
+            (omega only (known.ranges.contribution-length, known.target-width, u64_limit-ge-addr)))
+        ∙ dec_r in
+    let base_eq : off.base ≡ bm =
+        sym known.as_slice-2.ensures.value
+        ∙ known.eq_key_list.ensures.value.0 known.if-not-eq_key_list.is
+        ∙ known.as_slice-3.ensures.value in
+    let ca_true : spec_can_admit bm off.member ≡ true =
+        can_admit-at-members known.as_slice-4.ensures.value known.as_slice-5.ensures.value
+            known.can_admit.ensures.value known.if-not-can_admit.is in
+    let ext = known.extend_snapshot-next_members.ensures.value in
+    let ext_iff =
+        subst (λ b. (known.extend_snapshot-next_members.result.1 ≡ true) ↔
+                    ((b ≡ bm) × (Has off.member bm → ⊥)))
+            known.as_slice-6.ensures.value ext.0 in
+    let next_m_eq : known.extend_snapshot-next_members.result.0 ≡ off.member ∷ bm =
+        (admit_accept_extend bm known.args.contribution.now off.base off.member
+            known.extend_snapshot-next_members.result.0 known.extend_snapshot-next_members.result.1
+            dec_p base_eq ca_true ext_iff ext.1 ext.2).1 in
+    let bytes_eq : known.encode_archive-bytes.result ≡ enc_archive (off.member ∷ bm) =
+        known.encode_archive-bytes.ensures.provider
+        ∙ ap enc_archive (known.as_slice-7.ensures.value ∙ next_m_eq) in
+    ((λ _ _ eq. absurd (some-ne-none _ eq)),
+     λ l load_l next eq_next.
+        let l_eq : known.requires.valid_base.0 ≡ l = some_inj.0 (sym known.requires.valid_base.2 ∙ load_l) in
+        let v_l : Valid greedy_law l = subst (Valid greedy_law) l_eq known.requires.valid_base.1 in
+        let bm_eq : bm ≡ l = some_inj.0 (sym da_bm ∙ load_to_dec_archive known.args.base.now.bytes l load_l) in
+        let base_l : off.base ≡ l = base_eq ∙ bm_eq in
+        let ca_l : spec_can_admit l off.member ≡ true = subst (λ m. spec_can_admit m off.member ≡ true) bm_eq ca_true in
+        let ca_off : spec_can_admit off.base off.member ≡ true = subst (λ m. spec_can_admit m off.member ≡ true) (sym base_l) ca_l in
+        let br = build_receipt-some off.base off.member ca_off in
+        let d : Offer greedy_law = record { base = off.base; member = off.member; receipt = build_receipt off.base off.member } in
+        let off_eq : greedy_codec.offer known.args.contribution.now ≡ some d =
+            observed_offer known.args.contribution.now ∙ grind only dec_p in
+        let elig : Eligible greedy_law l d = (base_l, (br.0, br.1)) in
+        let pkt = (greedy_codec.certified l off.member known.args.contribution.now v_l).1 (d, off_eq, refl, elig) in
+        let v_next : Valid greedy_law (off.member ∷ l) = (v_l, admission_of_can_admit l off.member ca_l) in
+        let rd = greedy_ready (off.member ∷ l) v_next in
+        let next_bytes_eq : next.bytes ≡ enc_archive (off.member ∷ l) =
+            ap (λ a. a.bytes) (sym (some_inj.0 eq_next))
+            ∙ bytes_eq ∙ ap (λ m. enc_archive (off.member ∷ m)) bm_eq in
+        (off.member, pkt, ap greedy_view.reader.load next_bytes_eq ∙ rd.restore))

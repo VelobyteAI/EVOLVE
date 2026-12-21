@@ -1,39 +1,33 @@
+use std::vec::Vec;
+use crate::{Native, Origin};
+use crate::ordinary::{Physical, QueryProjection, SelectionProjection};
+use crate::selection::{ParsedSelection, decode_selection};
 use crate::validation::validate_library;
-pub use crate::member::{ParsedMember, TAG_CONDITIONAL, TAG_DIRECT, decode_member};
-pub use crate::unsigned::{decode_varint, decode_varint_exact};
 pub use crate::environment::{MAGIC_ENVIRONMENT, MAX_START, ParsedEnv, decode_env};
 pub use crate::extend::copy_bytes as clone_bytes;
 pub use crate::fact::{ParsedFact, eq_bytes, eq_fact, has_fact};
-pub use crate::insertion::admit_store;
+pub use crate::freeze::{GreedyArchive, GreedyStore, encode_archive, encode_bytes, encode_key_list};
 pub use crate::lookup::encode_varint;
+pub use crate::member::{ParsedMember, TAG_CONDITIONAL, TAG_DIRECT, decode_member};
 pub use crate::membership::{ParsedSeal, eq_key_list, has_member, has_seal};
 pub use crate::offer::{MAGIC_CONTRIBUTION, ParsedOffer, decode_offer};
-pub use crate::request::{MAGIC_QUERY, ParsedQuery, QUERY_FULL, QUERY_SCOPED, decode_query};
-use crate::selection::decode_selection;
-
-ghost { from std.Bool use false, cond };
-ghost { from std.List use [], ◌∷◌ };
-ghost { from std.Option use none, some };
-ghost { from Rattle.cell.specs.Rules use Valid };
-ghost { from Rattle.cell.specs.Interface use Bind };
-ghost { from Rattle.cell.specs.Invocation use Called, Granted };
-ghost { from Rattle.cell.specs.InvocationBody use read_pin_fields };
-ghost {
-    from Rattle.cell.specs.Provider use
-        dec_member as spec_dec_member,
-        dec_varint_exact as spec_dec_varint_exact,
-        greedy_codec,
-        greedy_law,
-        make_seal as spec_make_seal
-};
-ghost { from std.Path use ◌≡◌, refl };
-use std::vec::Vec;
-use crate::Origin;
-pub use crate::freeze::{GreedyArchive, GreedyStore, encode_archive, encode_bytes, encode_key_list};
-ghost { from RattleDescriptions.Mode use IsWithin, allocations };
-pub struct Greedy;
-
 pub use crate::page::GreedyPage;
+pub use crate::request::{MAGIC_QUERY, ParsedQuery, QUERY_FULL, QUERY_SCOPED, decode_query};
+pub use crate::restore::{decode_archive, decode_bytes, decode_key_list};
+pub use crate::unsigned::{decode_varint, decode_varint_exact};
+
+ghost { from std.List use [] };
+ghost { from std.Option use some };
+ghost { from std.Path use ◌≡◌, refl };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Binding use Permission, Selection };
+ghost { from Rattle.cell.specs.Interface use Bind };
+ghost { from Rattle.cell.specs.Invocation use Called };
+ghost { from Rattle.cell.specs.InvocationBody use read_pin_fields };
+ghost { from Rattle.cell.specs.Rules use Valid };
+ghost { from Rattle.cell.specs.Provider use greedy_codec, greedy_law };
+
+pub struct Greedy;
 
 #[derive(Clone)]
 pub struct GreedyPin {
@@ -47,7 +41,7 @@ impl Drop for GreedyPin {
     fn drop(&mut self)
         spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures };
 }
-pub use crate::restore::{decode_archive, decode_bytes, decode_key_list};
+
 pub fn empty() -> GreedyStore
     ensures value { result ≡ record { members = [] } }
     ensures model { result.members ≡ [] }
@@ -130,67 +124,105 @@ pub fn invoke_store(
     Some(crate::execute::run_lookup(input, m.target.as_slice(), start))
 }
 
-pub fn bind_store(l: &GreedyStore, selection: &[u8], environment: &[u8]) -> Option<GreedyPin>
-    requires valid { Valid greedy_law l.now.members }
-    ensures {
-        Granted greedy_law l.now.members (greedy_codec.select selection.now) environment.now
-            (λ pin. read_pin_fields pin.active pin.caller pin.member pin.param) result
+pub fn mount_pin_store(
+    l: &GreedyStore,
+    selection: &[u8],
+    environment: &[u8],
+) -> GreedyPin
+    requires pre {
+        Valid greedy_law l.now.members ×
+        ((s : Selection) ×
+         (greedy_codec.select selection.now ≡ some s) ×
+         Permission greedy_law l.now.members s environment.now)
+    }
+    ensures post {
+        (s : Selection) →
+        greedy_codec.select selection.now ≡ some s →
+        read_pin_fields result.active result.caller result.member result.param ≡ some s.artifact
     }
     spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let Some(sel) = decode_selection(selection) else {
-        return None;
+        return GreedyPin {
+            active: false,
+            caller: Vec::new(),
+            member: Vec::new(),
+            param: Vec::new(),
+        };
     };
-    if !eq_bytes(sel.query_env_bytes.as_slice(), environment) {
-        return None;
-    }
-    if !eq_key_list(sel.snapshot.as_slice(), l.members.as_slice()) {
-        return None;
-    }
-    if !eq_bytes(sel.artifact_member.as_slice(), sel.root_member.as_slice())
-        || !eq_bytes(sel.artifact_param.as_slice(), sel.root_param.as_slice())
-    {
-        return None;
-    }
-    let Some(env) = decode_env(environment) else {
-        return None;
-    };
-    if !has_seal(
-        env.seals.as_slice(),
-        sel.artifact_member.as_slice(),
-        sel.artifact_param.as_slice(),
-    ) {
-        return None;
-    }
-    if !has_member(l.members.as_slice(), sel.root_member.as_slice()) {
-        return None;
-    }
-    let Some(start) = decode_varint_exact(sel.root_param.as_slice()) else {
-        return None;
-    };
-    if start > env.max_start {
-        return None;
-    }
-    let Some(m) = decode_member(sel.root_member.as_slice()) else {
-        return None;
-    };
-    if m.kind == TAG_CONDITIONAL {
-        if !has_member(l.members.as_slice(), m.producer_member.as_slice()) {
-            return None;
-        }
-        let req = crate::reply::make_required_fact(
-            sel.root_member.as_slice(),
-            &m,
-            sel.root_param.as_slice(),
-        );
-        if !has_fact(env.facts.as_slice(), &req) {
-            return None;
-        }
-    }
-    Some(GreedyPin {
+    let ParsedSelection {
+        snapshot: _,
+        root_member: _,
+        root_param: _,
+        artifact_member,
+        artifact_param,
+        request: _,
+        query_env_bytes: _,
+    } = sel;
+    GreedyPin {
         active: true,
         caller: crate::extend::copy_bytes(environment),
-        member: sel.artifact_member,
-        param: sel.artifact_param,
-    })
+        member: artifact_member,
+        param: artifact_param,
+    }
+}
+
+impl Physical for Greedy {
+    fn dispose_store(store: Self::Store) {
+        let GreedyStore { members: _ } = store;
+    }
+
+    fn dispose_archive(archive: Self::Archive) {
+        let GreedyArchive { bytes: _ } = archive;
+    }
+
+    fn elaborate(base: &Self::Archive, contribution: &[u8]) -> Option<Self::Archive> {
+        crate::insertion::elaborate_archive(base, contribution)
+    }
+
+    fn project_query(store: &Self::Store, requirement: &[u8]) -> Option<QueryProjection> {
+        crate::reply::project_query_store(store, requirement)
+    }
+
+    fn invalid_page(store: &Self::Store, requirement: &[u8]) -> Self::Page {
+        crate::reply::invalid_page_store(store, requirement)
+    }
+
+    fn render_page(
+        store: &Self::Store,
+        requirement: &[u8],
+        proj: &QueryProjection,
+        known: &[usize],
+        flags: &[bool],
+    ) -> Self::Page {
+        crate::reply::render_page_store(store, requirement, proj, known, flags)
+    }
+
+    fn project_selection(
+        store: &Self::Store,
+        selection: &[u8],
+        environment: &[u8],
+    ) -> Option<SelectionProjection> {
+        crate::reply::project_selection_store(store, selection, environment)
+    }
+
+    fn mount_pin(
+        store: &Self::Store,
+        selection: &[u8],
+        environment: &[u8],
+    ) -> Self::Pin {
+        mount_pin_store(store, selection, environment)
+    }
+}
+
+impl Native<Greedy> for Greedy {
+    fn invoke(
+        store: &<Greedy as Origin>::Store,
+        selection: &[u8],
+        environment: &[u8],
+        pin: &<Greedy as Origin>::Pin,
+        input: &[u8],
+    ) -> Option<Vec<u8>> {
+        invoke_store(store, selection, environment, pin, input)
+    }
 }

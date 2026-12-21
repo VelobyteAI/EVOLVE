@@ -1,0 +1,371 @@
+from Prim.Native.Nat use ℕ, zero
+from native.List use get_elem?
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌
+from std.Option use Option, some, none, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.specs.Model use Key, Library, Octets, Has, Use, Claim, Seal, Law, Site
+from Rattle.cell.specs.Model.Claim use executable
+from Rattle.cell.specs.Rules use Valid, Admission, Match, Closed, Derives
+from Rattle.cell.specs.Extension use Offer, Eligible, Transition
+from Rattle.cell.specs.Search use Query, Question, Page, Response, Active
+from Rattle.cell.specs.Search.Question use offers, selected, known, missing, established
+from Rattle.cell.specs.Binding use Selection, Permission, Bound
+from Rattle.cell.specs.Interface use Codec, Admit, QueryResult, Bind
+from Rattle.cell.specs.Joint use Plan, Region, Domain, Legal, Choices, Descriptor, Exposes
+from Rattle.cell.specs.Access use Program, Point, Contains, Posted, Shown, Resolve, resolve, resolves, linked
+from Rattle.cell.specs.Postings use Rows, Solved, exact
+from Rattle.cell.specs.Index use
+    Address, Names, Ordered, Projection, Scope, Recorded, returned, answers,
+    Decisions, Report, per_occurrence
+use Rattle.cell.specs.Open as Open
+use Rattle.cell.specs.Release as Release
+
+pub admit_of_none : (p : Law) (c : Codec p) (l : Library) (bytes : Key) →
+    Valid p l → ((k : Key) → p.packet bytes l k → ⊥) →
+    Admit p l (c.offer bytes) l false
+admit_of_none p c l bytes valid absent =
+    elim (c.offer bytes) as (λ o. c.offer bytes ≡ o → Admit p l o l false) [
+      | none ↦ λ _. (refl, refl)
+      | some d ↦ λ eq. (refl, λ elig. absent d.member ((c.certified l d.member bytes valid).1 (d, eq, refl, elig)))
+    ] refl
+
+pub admit_of_packet : (p : Law) (c : Codec p) (l next : Library) (bytes k : Key) →
+    Valid p l → p.packet bytes l k → next ≡ k ∷ l →
+    Admit p l (c.offer bytes) next true
+admit_of_packet p c l next bytes k valid pkt next_eq =
+    let hit = (c.certified l k bytes valid).0 pkt in
+    subst (λ o. Admit p l o next true) (sym hit.1) (hit.3, next_eq ∙ ap (λ m. m ∷ l) (sym hit.2))
+
+pub open_packet : (o : Open.Origin) (d : Open.Definitions) (bytes : Key) (l : Library) (k : Key) →
+    o.fixed.packet bytes l k → Admission (Open.elaboration o d) l k →
+    (Open.language o d).packet bytes l k
+open_packet o d bytes l k env adm = (env, adm)
+
+pub proposal_packet : (o : Open.Origin) (r : Release.Reference o) (id bytes : Key) (l : Library) (k : Key) →
+    Release.Proposal o r id bytes l k →
+    (Open.language o (r.definitions (r.extend id k))).packet bytes l k
+proposal_packet o r id bytes l k prop = (prop.envelope, prop.certificate)
+
+pub release_step_ready : (o : Open.Origin) (r : Release.Reference o) (m : Release.Machine)
+    (proof : Release.Complete o r m) (id bytes k : Key) (l : Library)
+    (base : Release.Built o r id l) (prop : Release.Proposal o r id bytes l k) →
+    let after = r.extend id k in
+    let next = proof.opened after (k ∷ l) (Release.Built.append base prop) in
+    (Open.language o (r.definitions after)).packet bytes l k ×
+    (r.host.reader.load after ≡ some (k ∷ l)) ×
+    Valid (Open.language o (r.definitions after)) (k ∷ l)
+release_step_ready o r m proof id bytes k l base prop =
+    let after = r.extend id k in
+    let next = proof.opened after (k ∷ l) (Release.Built.append base prop) in
+    ((prop.envelope, prop.certificate), next.image.opened.restore, next.image.opened.valid)
+
+pub proof_only_admit : (o : Open.Origin) (d : Open.Definitions) (c : Codec (Open.language o d))
+    (l : Library) (bytes k : Key) →
+    Valid (Open.language o d) l → o.fixed.packet bytes l k → Admission (Open.elaboration o d) l k →
+    Admit (Open.language o d) l (c.offer bytes) (k ∷ l) true
+proof_only_admit o d c l bytes k valid env adm =
+    admit_of_packet (Open.language o d) c l (k ∷ l) bytes k valid (env, adm) refl
+
+abbrev pub EmptyDescriptor : Option (Descriptor Key) → Type 0
+EmptyDescriptor none = Unit
+EmptyDescriptor (some _) = ⊥
+
+abbrev pub DescriptorMatches : {A B I : Type 0} (p : Law) (c : Codec p)
+    (source : Rattle.cell.specs.Joint.Protected p c A B I)
+    (report_page : Page) (l : Library) (raw : Key) (q : Query) → Key → Option (Descriptor A) → Type 0
+DescriptorMatches {A = A} p c source report_page l raw q tag none = source.offered l raw tag → ⊥
+DescriptorMatches {A = A} p c source report_page l raw q tag (some v) =
+    let plan = source.original l raw tag in
+    let keep = source.restricted l raw in
+    source.offered l raw tag ×
+    (v.sites ≡ plan.sites) × (v.axes ≡ plan.axes) × (v.field ≡ plan.project) ×
+    ((x : A) → v.default x ↔ plan.preferred x) ×
+    ((k : Key) (x : A) → v.guards k x ↔ plan.guards k x) ×
+    ((k : Key) (x : A) → v.conflicts k x ↔ plan.conflicts k x) ×
+    (v.obligations ≡ plan.needs) × ((x : A) → v.possible x ↔ Domain p l q plan keep x) ×
+    ((x : A) → v.selectable x ↔ Choices p l q plan keep report_page x)
+
+pub shown_none : {Pg : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (report : Pg → Page) (payload : Pg → Key)
+    (l : Library) (raw : Key) (page : Pg) (b : Bool) →
+    c.query raw ≡ none →
+    (b ≡ false) →
+    ((u : Use) (x : Question) → report page u x → ⊥) →
+    ((tag : Key) → EmptyDescriptor (view.describe (payload page) tag)) →
+    (view.wire.status (payload page) ≡ none) →
+    ((address : Key) → view.wire.tags (payload page) address ≡ none) →
+    Shown p c view l raw (c.query raw) (report page) (payload page) b
+shown_none p c view report payload l raw page b dec b_false empty_rows empty_desc no_status no_tags =
+    subst (λ o. Shown p c view l raw o (report page) (payload page) b) (sym dec)
+        ((b_false, empty_rows), empty_desc, no_status, no_tags)
+
+pub response_equiv : (p : Law) (l : Library) (q : Query) (p1 p2 : Page) (b : Bool) →
+    Response p l q p1 b →
+    ((u : Use) (item : Question) → p2 u item ↔ p1 u item) →
+    Response p l q p2 b
+response_equiv p l q p1 p2 b r eq =
+    (r.0, λ u item.
+        ((λ h. (r.1 u item).0 ((eq u item).0 h)),
+         λ h. (eq u item).1 ((r.1 u item).1 h)))
+
+pub shown_some : {Pg : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (report : Pg → Page) (payload : Pg → Key)
+    (l : Library) (raw : Key) (q : Query) (a : Address) (rows : Rows)
+    (proj : Projection p l q.context rows a) (scope : Scope p l q a)
+    (answer : Key) (solved : Solved rows answer)
+    (page : Pg) (b : Bool) →
+    c.query raw ≡ some q →
+    (b ≡ q.full) →
+    ((u : Use) (item : Question) → report page u item ↔ returned p l q a answer u item) →
+    ((tag : Key) → DescriptorMatches p c view.space (report page) l raw q tag (view.describe (payload page) tag)) →
+    (view.wire.status (payload page) ≡ some b) →
+    ((tag : Key) → Contains tag (view.wire.tags (payload page)) ↔ view.space.offered l raw tag) →
+    ((tag : Key) → Contains tag (view.wire.tags (payload page)) → Octets tag) →
+    ((tag x : Key) → Contains tag (view.wire.tags (payload page)) → Octets x →
+        (u : Use) (item : Question) →
+        Contains (u, item) (view.wire.rows (payload page) tag x) ↔
+        (Has u ((view.space.original l raw tag).uses x) × report page u item)) →
+    Shown p c view l raw (c.query raw) (report page) (payload page) b
+shown_some p c view report payload l raw q a rows proj scope answer solved page b dec b_eq rep_eq cov st dir rd det =
+    let base_resp : Response p l q (returned p l q a answer) q.full =
+        answers p l q a rows proj scope answer solved in
+    let page_resp : Response p l q (report page) b =
+        subst (Response p l q (report page)) (sym b_eq) (response_equiv p l q (returned p l q a answer) (report page) q.full base_resp rep_eq) in
+    let posted : Posted p c view l raw q (report page) (payload page) b = record {
+        exact = record {
+            answers = page_resp;
+            coverage = cov;
+        };
+        status = st;
+        directory = dir;
+        readable = rd;
+        details = det;
+    } in
+    subst (λ o. Shown p c view l raw o (report page) (payload page) b) (sym dec) posted
+
+pub returned_selected_of_flag : (p : Law) (l : Library) (q : Query) (a : Address) (rows : Rows)
+    (g : Projection p l q.context rows a) (scope : Scope p l q a)
+    (requirements : Rows) (answer : Key) (flags : List Bool) →
+    Report rows requirements answer flags →
+    (u : Use) → Active p l q u → (at : ℕ) (needs : Key) (flag : Bool) →
+    get_elem? requirements at ≡ some needs → get_elem? flags at ≡ some flag →
+    Ordered a needs (p.premises q.context u) →
+    (flag ≡ true) ↔ (returned p l q a answer u selected)
+returned_selected_of_flag p l q a rows g scope reqs ans fs rep u live at needs flag got_r got_f ord =
+    let po = per_occurrence p l q a rows g reqs ans fs rep u live at needs flag got_r got_f ord in
+    let r = answers p l q a rows g scope ans rep.0 in
+    ((λ fl. (r.1 u selected).1 ((live.0, live.1), po.0 fl)),
+     λ hit. po.1 ((r.1 u selected).0 hit).1)
+
+pub returned_known_of_has : (p : Law) (l : Library) (q : Query) (a : Address)
+    (answer : Key) (u : Use) (c : Claim) →
+    Active p l q u → Has c (p.premises q.context u) →
+    (i : ℕ) → Names a i c → Has i answer →
+    returned p l q a answer u (known c)
+returned_known_of_has p l q a answer u c live needed i name hit =
+    (live, (needed, (i, name, hit)))
+
+pub returned_missing_of_unrecorded : (p : Law) (l : Library) (q : Query) (a : Address)
+    (answer : Key) (u : Use) (c : Claim) →
+    Active p l q u → Has c (p.premises q.context u) →
+    (Recorded a answer c → ⊥) →
+    returned p l q a answer u (missing c)
+returned_missing_of_unrecorded p l q a answer u c live needed absent =
+    (live, (needed, absent))
+
+pub returned_established_of_has : (p : Law) (l : Library) (q : Query) (a : Address)
+    (answer : Key) (u : Use) (c : Claim) →
+    Active p l q u → Rattle.cell.specs.Search.Relevant u c →
+    (i : ℕ) → Names a i c → Has i answer →
+    returned p l q a answer u (established c)
+returned_established_of_has p l q a answer u c live rel i name hit =
+    (live, (rel, (i, name, hit)))
+
+pub choices_of_returned : {A B I : Type 0} (p : Law) (l : Library) (q : Query)
+    (plan : Plan A B I) (keep : Region B) (report_page : Page) (a : Address) (answer : Key) →
+    ((u : Use) → report_page u selected ↔ returned p l q a answer u selected) →
+    (x : A) →
+    Choices p l q plan keep report_page x ↔
+    ((Domain p l q plan keep x × Rattle.cell.specs.Joint.Ready p l q plan keep x) ×
+     ((u : Use) → Has u (plan.uses x) → returned p l q a answer u selected))
+choices_of_returned p l q plan keep report_page a answer eq x =
+    ((λ c. (c.0, λ u hu. (eq u).0 (c.1 u hu))),
+     λ c. (c.0, λ u hu. (eq u).1 (c.1 u hu)))
+
+abbrev pub universal_query : Key → Query
+universal_query e = record {
+    context = e;
+    scope = λ _. Unit;
+    window = λ _. Unit;
+    full = true;
+}
+
+pub closed_of_single_flag : (p : Law) (l : Library) (e : Key) (u : Use) (rows : Rows)
+    (a : Address) (g : Projection p l e rows a) (needs ans : Key) (fs : List Bool) →
+    Report rows (needs ∷ []) ans fs →
+    Match p l e u →
+    Ordered a needs (p.premises e u) →
+    (flag : Bool) × (fs ≡ flag ∷ []) × ((flag ≡ true) ↔ Closed p l e u)
+closed_of_single_flag p l e u rows a g needs ans [] rep _ _ = absurd rep.1
+closed_of_single_flag p l e u rows a g needs ans (flag ∷ []) rep m ord =
+    let live : Active p l (universal_query e) u = ((tt, inl refl), m) in
+    let po = per_occurrence p l (universal_query e) a rows g (needs ∷ []) ans (flag ∷ []) rep u live 0 needs flag refl refl ord in
+    (flag, refl, po)
+closed_of_single_flag p l e u rows a g needs ans (_ ∷ _ ∷ _) rep _ _ = absurd rep.1.1
+
+pin_for_member : (p : Law) (l : Library) (e : Key) (u : Use) (a : Seal) →
+    Valid p l → Has u.member l → p.applies e u → p.conclusion e u ≡ executable a → a.choice ≡ u
+pin_for_member p [] e u a v impossible = absurd impossible
+pin_for_member p (k ∷ l) e u a v (inl h) = v.1.exact e u a h
+pin_for_member p (k ∷ l) e u a v (inr h) = pin_for_member p l e u a v.0 h
+
+pub permission_of_closed : (p : Law) (l : Library) (s : Selection) (e : Key) →
+    Valid p l →
+    s.snapshot ≡ l →
+    Has s.artifact (p.caller.available e) →
+    p.conclusion e s.root ≡ executable s.artifact →
+    Closed p l e s.root →
+    Permission p l s e
+permission_of_closed p l s e valid snap mounted pinned closed = record {
+    current = snap;
+    exact = pin_for_member p l e s.root s.artifact valid closed.0.0 closed.0.1.0 pinned;
+    mounted = mounted;
+    available = closed;
+    pinned = pinned;
+}
+
+pub bind_none_of_decode_none : (p : Law) (c : Codec p) (l : Library) (sel e : Key) (r : Option Seal) →
+    c.select sel ≡ none → r ≡ none → Bind p l (c.select sel) e r
+bind_none_of_decode_none p c l sel e r dec none_r =
+    subst (λ o. Bind p l o e r) (sym dec) none_r
+
+pub bind_none_of_not_perm : (p : Law) (c : Codec p) (l : Library) (sel e : Key) (s : Selection) (r : Option Seal) →
+    c.select sel ≡ some s → (Permission p l s e → ⊥) → r ≡ none → Bind p l (c.select sel) e r
+bind_none_of_not_perm p c l sel e s r dec denied none_r =
+    subst (λ o. Bind p l o e r) (sym dec) (subst (Bound p l s e) (sym none_r) denied)
+
+pub bind_none_of_denied : (p : Law) (c : Codec p) (l : Library) (sel e : Key) →
+    ((s : Selection) → c.select sel ≡ some s → Permission p l s e → ⊥) →
+    Bind p l (c.select sel) e none
+bind_none_of_denied p c l sel e denied =
+    elim (c.select sel) as (λ o. c.select sel ≡ o → Bind p l o e none) [
+      | none ↦ λ _. refl
+      | some s ↦ λ eq. denied s eq
+    ] refl
+
+pub bind_some_of_perm : (p : Law) (c : Codec p) (l : Library) (sel e : Key) (s : Selection) (r : Option Seal) →
+    c.select sel ≡ some s → Permission p l s e → r ≡ some s.artifact → Bind p l (c.select sel) e r
+bind_some_of_perm p c l sel e s r dec perm some_r =
+    subst (λ o. Bind p l o e r) (sym dec) (subst (Bound p l s e) (sym some_r) (perm, refl))
+
+pub joint_point_of_bound : (p : Law) (c : Codec p) (view : Program p c)
+    (l : Library) (bytes e : Key) (s : Selection) (a : Seal) →
+    Valid p l → c.select bytes ≡ some s → Bound p l s e (some a) →
+    let at = view.point bytes e in
+    let plan = view.space.original l at.request at.tag in
+    (resolve view.unpack a ≡ some (resolves p c view l at)) ×
+    (q : Query) × (c.query at.request ≡ some q) × (q.context ≡ e) ×
+    Legal p l q plan (view.space.restricted l at.request) at.parameters
+joint_point_of_bound p c view l bytes e s a valid picked bound =
+    let h = view.bound l bytes e s valid picked bound.0 in
+    let lkd = ap (resolve view.unpack) bound.1 ∙ linked p c view l bytes e s valid picked bound.0 in
+    (lkd, h.3, h.4, h.5, h.9)
+
+abbrev pub QueryNone : Option Query → Type 0
+QueryNone none = Unit
+QueryNone (some _) = ⊥
+
+pub query_none_elim : (o : Option Query) → QueryNone o → o ≡ none
+query_none_elim none _ = refl
+query_none_elim (some _) bad = absurd bad
+
+pub query_none_intro : (o : Option Query) → o ≡ none → QueryNone o
+query_none_intro _ eq = subst QueryNone (sym eq) tt
+
+abbrev pub QueryProjectOkAt : (p : Law) (c : Codec p) (addr : Library → Key → Address)
+    (reqs_ok : Library → Key → Rows → Type 0)
+    (l : Library) (req : Key) (rows reqs : Rows) (full : Bool) → Option Query → Type 0
+QueryProjectOkAt _ _ _ _ _ _ _ _ _ none = ⊥
+QueryProjectOkAt p c addr reqs_ok l req rows reqs full (some q) =
+    (full ≡ q.full) ×
+    Projection p l q.context rows (addr l req) ×
+    Scope p l q (addr l req) ×
+    reqs_ok l req reqs
+
+abbrev pub QueryProjectOk : (p : Law) (c : Codec p) (addr : Library → Key → Address)
+    (reqs_ok : Library → Key → Rows → Type 0)
+    (l : Library) (req : Key) (rows reqs : Rows) (full : Bool) → Type 0
+QueryProjectOk p c addr reqs_ok l req rows reqs full =
+    QueryProjectOkAt p c addr reqs_ok l req rows reqs full (c.query req)
+
+abbrev pub InvalidPageOk : {Pg : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (report : Pg → Page) (payload : Pg → Key) (renders : Library → Key → Key → Type 0)
+    (l : Library) (req : Key) (page : Pg) → Type 0
+InvalidPageOk p c view report payload renders l req page =
+    ((u : Use) (x : Question) → report page u x → ⊥) ×
+    ((tag : Key) → EmptyDescriptor (view.describe (payload page) tag)) ×
+    (view.wire.status (payload page) ≡ none) ×
+    ((address : Key) → view.wire.tags (payload page) address ≡ none) ×
+    renders l req (payload page)
+
+abbrev pub RenderPagePreAt : (p : Law) (c : Codec p) (addr : Library → Key → Address)
+    (reqs_ok : Library → Key → Rows → Type 0)
+    (l : Library) (req : Key) (rows reqs : Rows) (full : Bool)
+    (ans : Key) (flags : List Bool) → Option Query → Type 0
+RenderPagePreAt _ _ _ _ _ _ _ _ _ _ _ none = ⊥
+RenderPagePreAt p c addr reqs_ok l req rows reqs full ans flags (some q) =
+    (full ≡ q.full) ×
+    Projection p l q.context rows (addr l req) ×
+    Scope p l q (addr l req) ×
+    reqs_ok l req reqs ×
+    Report rows reqs ans flags ×
+    Response p l q (returned p l q (addr l req) ans) q.full
+
+abbrev pub RenderPagePre : (p : Law) (c : Codec p) (addr : Library → Key → Address)
+    (reqs_ok : Library → Key → Rows → Type 0)
+    (l : Library) (req : Key) (rows reqs : Rows) (full : Bool)
+    (ans : Key) (flags : List Bool) → Type 0
+RenderPagePre p c addr reqs_ok l req rows reqs full ans flags =
+    RenderPagePreAt p c addr reqs_ok l req rows reqs full ans flags (c.query req)
+
+abbrev pub RenderPagePostAt : {Pg : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (report : Pg → Page) (payload : Pg → Key) (renders : Library → Key → Key → Type 0)
+    (addr : Library → Key → Address)
+    (l : Library) (req ans : Key) (page : Pg) → Option Query → Type 0
+RenderPagePostAt _ _ _ _ _ _ _ _ _ _ _ none = Unit
+RenderPagePostAt p c view report payload renders addr l req ans page (some q) =
+    ((u : Use) (item : Question) →
+        report page u item ↔ returned p l q (addr l req) ans u item) ×
+    ((tag : Key) →
+        DescriptorMatches p c view.space (report page) l req q tag (view.describe (payload page) tag)) ×
+    (view.wire.status (payload page) ≡ some q.full) ×
+    ((tag : Key) → Contains tag (view.wire.tags (payload page)) ↔ view.space.offered l req tag) ×
+    ((tag : Key) → Contains tag (view.wire.tags (payload page)) → Octets tag) ×
+    ((tag x : Key) → Contains tag (view.wire.tags (payload page)) → Octets x →
+        (u : Use) (item : Question) →
+        Contains (u, item) (view.wire.rows (payload page) tag x) ↔
+        (Has u ((view.space.original l req tag).uses x) × report page u item)) ×
+    renders l req (payload page)
+
+abbrev pub RenderPagePost : {Pg : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (report : Pg → Page) (payload : Pg → Key) (renders : Library → Key → Key → Type 0)
+    (addr : Library → Key → Address)
+    (l : Library) (req ans : Key) (page : Pg) → Type 0
+RenderPagePost p c view report payload renders addr l req ans page =
+    RenderPagePostAt p c view report payload renders addr l req ans page (c.query req)
+
+abbrev pub SelectionProjectOk : (p : Law) (c : Codec p) (addr : Library → Key → Key → Address)
+    (l : Library) (sel env : Key) (rows : Rows) (needs : Key) → Type 0
+SelectionProjectOk p c addr l sel env rows needs =
+    elim (c.select sel) [
+      | none ↦ ⊥
+      | some s ↦
+          (s.snapshot ≡ l) ×
+          Match p l env s.root ×
+          Has s.artifact (p.caller.available env) ×
+          (p.conclusion env s.root ≡ executable s.artifact) ×
+          Projection p l env rows (addr l sel env) ×
+          Ordered (addr l sel env) needs (p.premises env s.root)
+    ]

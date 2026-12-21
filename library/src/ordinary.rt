@@ -1,0 +1,200 @@
+use std::vec::Vec;
+use crate::{Cell, Origin};
+use crate::postings::assess;
+
+ghost { from std.Bool use Bool, false, true };
+ghost { from std.List use List, [], ◌∷◌ };
+ghost { from std.Option use Option, none, some };
+ghost { from std.Path use ◌≡◌ };
+ghost { from RattleDescriptions.Mode use IsWithin, allocations };
+ghost { from Rattle.cell.specs.Model use Key, Library };
+ghost { from Rattle.cell.specs.Rules use Valid };
+ghost { from Rattle.cell.specs.Binding use Selection, Permission };
+ghost { from Rattle.cell.specs.Index use Address };
+ghost { from Rattle.cell.specs.Postings use Rows };
+ghost {
+    from Rattle.cell.specs.OrdinaryBody use
+        InvalidPageOk, QueryNone, QueryProjectOk, RenderPagePost, RenderPagePre, SelectionProjectOk
+};
+
+#[derive(Clone, Drop)]
+pub struct QueryProjection {
+    pub rows: Vec<Vec<usize>>,
+    pub requirements: Vec<Vec<usize>>,
+    pub full: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct SelectionProjection {
+    pub rows: Vec<Vec<usize>>,
+    pub needs: Vec<usize>,
+}
+
+pub trait Physical: Origin {
+    ghost query_address: { Library → Key → Address };
+    ghost query_reqs: { Library → Key → Rows → Type 0 };
+    ghost select_address: { Library → Key → Key → Address };
+
+    fn dispose_store(store: Self::Store)
+        spec { λ run. total (λ _ _. IsWithin allocations) (λ _ _. ⊤) run (λ _ _ _. ⊤) };
+
+    fn dispose_archive(archive: Self::Archive)
+        spec { λ run. total (λ _ _. IsWithin allocations) (λ _ _. ⊤) run (λ _ _ _. ⊤) };
+
+    fn elaborate(base: &Self::Archive, contribution: &[u8]) -> Option<Self::Archive>
+        spec {
+            λ run. total (λ _ _ _. IsWithin allocations)
+                (λ _ base _.
+                    (l : Library) × Valid Self-Origin.law l ×
+                    ((Self-Origin.view).reader.load (Self-Origin.archived base.now) ≡ some l)) run
+                (λ _ base contribution result.
+                    ((l : Library) →
+                        (Self-Origin.view).reader.load (Self-Origin.archived base.now) ≡ some l →
+                        result ≡ None →
+                        (k : Key) → Self-Origin.law.packet contribution.now l k → ⊥)
+                    ×
+                    ((l : Library) →
+                        (Self-Origin.view).reader.load (Self-Origin.archived base.now) ≡ some l →
+                        (next : Self-Archive) →
+                        result ≡ Some next →
+                        (k : Key) × Self-Origin.law.packet contribution.now l k ×
+                        ((Self-Origin.view).reader.load (Self-Origin.archived next) ≡ some (k ∷ l))))
+        };
+
+    fn project_query(store: &Self::Store, requirement: &[u8]) -> Option<QueryProjection>
+        spec {
+            λ run. total (λ _ _ _. IsWithin allocations)
+                (λ _ store _. Valid Self-Origin.law (Self-Origin.model store.now)) run
+                (λ _ store requirement result.
+                    (result ≡ None → QueryNone ((Self-Origin.codec).query requirement.now))
+                    ×
+                    ((proj : types.ordinary-QueryProjection) →
+                        result ≡ Some proj →
+                        QueryProjectOk Self-Origin.law Self-Origin.codec
+                            Self-Physical.query_address Self-Physical.query_reqs
+                            (Self-Origin.model store.now) requirement.now
+                            proj.rows proj.requirements proj.full))
+        };
+
+    fn invalid_page(store: &Self::Store, requirement: &[u8]) -> Self::Page
+        spec {
+            λ run. total (λ _ _ _. IsWithin allocations)
+                (λ _ store requirement.
+                    Valid Self-Origin.law (Self-Origin.model store.now) ×
+                    QueryNone ((Self-Origin.codec).query requirement.now)) run
+                (λ _ store requirement result.
+                    InvalidPageOk Self-Origin.law Self-Origin.codec Self-Origin.view
+                        Self-Origin.report Self-Origin.payload Self-Origin.renders
+                        (Self-Origin.model store.now) requirement.now result)
+        };
+
+    fn render_page(
+        store: &Self::Store,
+        requirement: &[u8],
+        proj: &QueryProjection,
+        known: &[usize],
+        flags: &[bool],
+    ) -> Self::Page
+        spec {
+            λ run. total (λ _ _ _ _ _ _. IsWithin allocations)
+                (λ _ store requirement proj known flags.
+                    Valid Self-Origin.law (Self-Origin.model store.now) ×
+                    RenderPagePre Self-Origin.law Self-Origin.codec
+                        Self-Physical.query_address Self-Physical.query_reqs
+                        (Self-Origin.model store.now) requirement.now
+                        proj.now.rows proj.now.requirements proj.now.full known.now flags.now) run
+                (λ _ store requirement _ known _ result.
+                    RenderPagePost Self-Origin.law Self-Origin.codec Self-Origin.view
+                        Self-Origin.report Self-Origin.payload Self-Origin.renders
+                        Self-Physical.query_address (Self-Origin.model store.now)
+                        requirement.now known.now result)
+        };
+
+    fn project_selection(
+        store: &Self::Store,
+        selection: &[u8],
+        environment: &[u8],
+    ) -> Option<SelectionProjection>
+        spec {
+            λ run. total (λ _ _ _ _. IsWithin allocations)
+                (λ _ store _ _. Valid Self-Origin.law (Self-Origin.model store.now)) run
+                (λ _ store selection environment result.
+                    (result ≡ None →
+                        ((s : Selection) →
+                         (Self-Origin.codec).select selection.now ≡ some s →
+                         Permission Self-Origin.law (Self-Origin.model store.now) s environment.now → ⊥))
+                    ×
+                    ((proj : types.ordinary-SelectionProjection) →
+                        result ≡ Some proj →
+                        SelectionProjectOk Self-Origin.law Self-Origin.codec Self-Physical.select_address
+                            (Self-Origin.model store.now) selection.now environment.now proj.rows proj.needs))
+        };
+
+    fn mount_pin(
+        store: &Self::Store,
+        selection: &[u8],
+        environment: &[u8],
+    ) -> Self::Pin
+        spec {
+            λ run. total (λ _ _ _ _. IsWithin allocations)
+                (λ _ store selection environment.
+                    Valid Self-Origin.law (Self-Origin.model store.now) ×
+                    ((s : Selection) ×
+                     ((Self-Origin.codec).select selection.now ≡ some s) ×
+                     Permission Self-Origin.law (Self-Origin.model store.now) s environment.now)) run
+                (λ _ _ selection _ result.
+                    (s : Selection) →
+                    (Self-Origin.codec).select selection.now ≡ some s →
+                    Self-Origin.read result ≡ some s.artifact)
+        };
+}
+
+pub struct OrdinaryCell;
+
+impl<P: Physical> Cell<P> for OrdinaryCell {
+    fn admit(l: P::Store, contribution: &[u8]) -> (P::Store, bool) {
+        let base_archive = P::freeze(&l);
+        let Some(next_archive) = P::elaborate(&base_archive, contribution) else {
+            P::dispose_archive(base_archive);
+            return (l, false);
+        };
+        P::dispose_archive(base_archive);
+        match P::restore(&next_archive) {
+            Some(next_store) => {
+                P::dispose_archive(next_archive);
+                P::dispose_store(l);
+                (next_store, true)
+            }
+            None => {
+                P::dispose_archive(next_archive);
+                (l, false)
+            }
+        }
+    }
+
+    fn query(l: &P::Store, requirement: &[u8]) -> (P::Page, bool) {
+        let Some(proj) = P::project_query(l, requirement) else {
+            let page = P::invalid_page(l, requirement);
+            return (page, false);
+        };
+        let (known, flags) = assess(proj.rows.as_slice(), proj.requirements.as_slice());
+        let page = P::render_page(l, requirement, &proj, known.as_slice(), flags.as_slice());
+        let full = proj.full;
+        (page, full)
+    }
+
+    fn bind(l: &P::Store, selection: &[u8], environment: &[u8]) -> Option<P::Pin> {
+        let Some(proj) = P::project_selection(l, selection, environment) else {
+            return None;
+        };
+        let SelectionProjection { rows, needs } = proj;
+        let mut reqs = Vec::new();
+        reqs.push(needs);
+        let (_known, flags) = assess(rows.as_slice(), reqs.as_slice());
+        if flags.len() == 1 && flags[0] {
+            Some(P::mount_pin(l, selection, environment))
+        } else {
+            None
+        }
+    }
+}

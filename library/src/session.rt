@@ -3,7 +3,7 @@ use crate::Origin;
 use crate::bootstrap::{
     Greedy, GreedyArchive, GreedyPage, GreedyStore, clone_bytes,
 };
-use crate::cell_impl::LibraryCell;
+use crate::ordinary::OrdinaryCell;
 use crate::framing::{
     ERR_BAD_MODE, ERR_EMPTY_STREAM, ERR_NO_ARCHIVE, ERR_NO_PAGE, ERR_NO_SELECTION, ERR_NO_STORE,
     ERR_UNKNOWN_OP, OP_ADMIT, OP_BIND_EXEC, OP_ERROR, OP_FREEZE, OP_QUERY, OP_RESTORE, OP_SELECT,
@@ -306,7 +306,7 @@ fn handle_admit(
         admitted,
         archive: frozen,
         prior,
-    } = install_store::<Greedy, LibraryCell>(current, contrib.as_slice());
+    } = install_store::<Greedy, OrdinaryCell>(current, contrib.as_slice());
     if let Some(prev) = prior {
         let GreedyStore { members: _ } = prev;
     }
@@ -411,7 +411,7 @@ fn handle_query(
         page,
         descriptor,
         complete,
-    } = query_reopened::<Greedy, LibraryCell>(current, requirement.as_slice());
+    } = query_reopened::<Greedy, OrdinaryCell>(current, requirement.as_slice());
     emit_frame(OP_QUERY, bool_byte(complete), descriptor.as_slice(), out);
     sess.last_page = Some(descriptor);
     sess.last_request = Some(requirement);
@@ -539,7 +539,7 @@ fn handle_bind_exec(
     let Some(current) = &sess.store else {
         return Err(ERR_NO_STORE);
     };
-    let InvokedSelection { pin: _, output } = bind_and_invoke::<Greedy, LibraryCell, LibraryCell>(
+    let InvokedSelection { pin: _, output } = bind_and_invoke::<Greedy, OrdinaryCell, Greedy>(
         current,
         sel_bytes.as_slice(),
         env_bytes.as_slice(),

@@ -12,33 +12,40 @@ from Rattle.cell.specs.ClosureBody use
     NoDupKeys,
     RequirementsAligned,
     get_elem?-prefix,
+    intern_key,
+    intern_keys,
+    intern_keys-append,
+    names_of_elem,
     nodup_keys-unique,
     occurrence_closed,
+    ordered_of_aligned,
     premise_derived,
     table_address
-from Rattle.cell.specs.Index use Address, Decisions, Projection, Report
-from Rattle.cell.specs.Model use Claim, Fact, Has, Key, Library, Octets, Use
-from Rattle.cell.specs.Model.Claim use assertion, fact
+from Rattle.cell.specs.Index use Address, Decisions, Names, Ordered, Projection, Report, Scope, returned
+from Rattle.cell.specs.Model use Claim, Fact, Has, Key, Library, Live, Octets, Seal, Use
+from Rattle.cell.specs.Model.Claim use assertion, equivalent, executable, fact
+from Rattle.cell.specs.OrdinaryBody use RenderPagePostAt
 from Rattle.cell.specs.Postings use Rows
 from Rattle.cell.specs.PostingsBody use elem-has, elem-lt-length
 from Rattle.cell.specs.Provider use
-    EnvData, MemberData, QueryData, PageEntry,
+    EnvData, MemberData, QueryData, PageEntry, SelectionData,
     applies_fn, authorized_env,
-    greedy_law, greedy_report_bytes, dec_varint, dec_varint_exact, dec_bytes, dec_bytes-canonical,
+    greedy_caller, greedy_codec, greedy_law, greedy_report_bytes, greedy_view,
+    dec_varint, dec_varint_exact, dec_bytes, dec_bytes-canonical, dec_bytes-enc_bytes,
     dec_member, dec_member-info, dec_fact_step, dec_fact_step-enc_fact, dec_fact_items, dec_seal_items,
-    dec_env, dec_query, dec_query-env, dec_query-env_octets, dec_varint_exact-enc_varint,
+    dec_env, dec_query, dec_query-env, dec_query-env_octets, dec_selection, dec_varint_exact-enc_varint,
     enc_varint, enc_varint-octets, enc_bytes, enc_fact, enc_page_entries, enc_page, enc_selection_point,
     dec_selection-enc_selection_point,
     build_page, build_page_entries, build_page_shown, build_flags_up_to,
-    bind_eval, eq_key-refl, eq_key_list-refl, has_fact, has_fact-iff, has_key-iff,
-    make_seal, make_use, rendered_page, req_fact_of, req_fact_of_member,
+    bind_eval, eq_key-refl, eq_key_list-refl, eval_matcher, has_fact, has_fact-iff, has_key-iff,
+    make_seal, make_use, octets-nil, rendered_page, req_fact_of, req_fact_of_member,
     to_query, valid-all-octets, valid-entries-tags, valid-has-dec_member, valid-subset-deps,
     derives_classify, given_fn, within_region_bool-iff
 from Rattle.cell.specs.Rules use Closed, Derives, Match, Valid
 from Rattle.cell.specs.Rules.Derives use given, apply, identity, flip, join, plug
-from Rattle.cell.specs.Search use Active, Included
+from Rattle.cell.specs.Search use Active, Included, Question, Relevant, Response
 from Rattle.cell.specs.Search.Question use known, missing, selected
-from Rattle.cell.types use fact-ParsedFact, member-ParsedMember
+from Rattle.cell.types use fact-ParsedFact, member-ParsedMember, page-GreedyPage
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 
 abbrev pub to_member_data : member-ParsedMember → MemberData
@@ -75,6 +82,18 @@ enc_parsed_fact f =
     ++ (enc_bytes f.input_port
     ++ (enc_bytes f.statement
     ++ enc_bytes f.generation))))))
+
+abbrev pub enc_claim_fact : Fact → Key
+enc_claim_fact f = 0 ∷ enc_fact f
+
+abbrev pub enc_parsed_fact_claim : fact-ParsedFact → Key
+enc_parsed_fact_claim f = 0 ∷ enc_parsed_fact f
+
+abbrev pub enc_claim_equiv : Key → Key → Key
+enc_claim_equiv tag param = 1 ∷ (enc_bytes tag ++ enc_bytes param)
+
+abbrev pub enc_claim_exec : Key → Key → Key → Key
+enc_claim_exec eb tag param = 2 ∷ (enc_bytes eb ++ (enc_bytes tag ++ enc_bytes param))
 
 pub dec_env-max_start : (eb : Key) (env : EnvData) → dec_env eb ≡ some env → env.max_start ≤ 65535
 unfolding dec_env
@@ -364,12 +383,47 @@ has-map-inv-fact (x ∷ xs) pf h =
     ]
 
 abbrev pub greedy_decode_claim : Key → Option Claim
-greedy_decode_claim k =
-    elim (dec_fact_step k) [
+greedy_decode_claim [] = none
+greedy_decode_claim (zero ∷ rest) =
+    elim (dec_fact_step rest) [
       | none ↦ none
       | some (f, []) ↦ some (fact f)
       | some (_, _ ∷ _) ↦ none
     ]
+greedy_decode_claim (suc zero ∷ rest) =
+    elim (dec_bytes rest) [
+      | none ↦ none
+      | some p1 ↦ elim (dec_bytes p1.1) [
+          | none ↦ none
+          | some (param, []) ↦ elim (dec_member p1.0) [
+              | none ↦ none
+              | some _ ↦ elim (dec_varint_exact param) [
+                  | none ↦ none
+                  | some _ ↦ some (equivalent (make_use p1.0 param) (make_use p1.0 param))
+                ]
+            ]
+          | some (_, _ ∷ _) ↦ none
+        ]
+    ]
+greedy_decode_claim (suc (suc zero) ∷ rest) =
+    elim (dec_bytes rest) [
+      | none ↦ none
+      | some p1 ↦ elim (dec_bytes p1.1) [
+          | none ↦ none
+          | some p2 ↦ elim (dec_bytes p2.1) [
+              | none ↦ none
+              | some (param, []) ↦ elim (dec_member p2.0) [
+                  | none ↦ none
+                  | some _ ↦ elim (dec_varint_exact param) [
+                      | none ↦ none
+                      | some _ ↦ some (executable (make_seal p1.0 p2.0 param))
+                    ]
+                ]
+              | some (_, _ ∷ _) ↦ none
+            ]
+        ]
+    ]
+greedy_decode_claim (suc (suc (suc _)) ∷ _) = none
 
 abbrev pub greedy_default_claim : Claim
 greedy_default_claim = assertion (record { meaning = []; subjects = []; witness = [] })
@@ -377,52 +431,258 @@ greedy_default_claim = assertion (record { meaning = []; subjects = []; witness 
 abbrev pub greedy_address : List Key → Address
 greedy_address table = table_address table greedy_decode_claim greedy_default_claim
 
-pub greedy_decode-exact : (k : Key) (c : Claim) →
-    greedy_decode_claim k ≡ some c → (f : Fact) × (c ≡ fact f) × (k ≡ enc_fact f)
+pub greedy_decode-fact-rt : (f : Fact) →
+    dec_fact_step (enc_fact f) ≡ some (f, []) →
+    greedy_decode_claim (enc_claim_fact f) ≡ some (fact f)
 unfolding greedy_decode_claim
-greedy_decode-exact k c h =
-    elim (dec_fact_step k) as (λ o. dec_fact_step k ≡ o → greedy_decode_claim k ≡ some c → (f : Fact) × (c ≡ fact f) × (k ≡ enc_fact f)) [
+greedy_decode-fact-rt _ rt = grind only rt
+
+pub greedy_decode-equiv-rt : (tag : Key) (m : MemberData) (st : ℕ) →
+    dec_member tag ≡ some m →
+    greedy_decode_claim (enc_claim_equiv tag (enc_varint st))
+    ≡ some (equivalent (make_use tag (enc_varint st)) (make_use tag (enc_varint st)))
+unfolding greedy_decode_claim
+greedy_decode-equiv-rt tag m st dm =
+    let info = dec_member-info tag m dm in
+    let d1 = dec_bytes-enc_bytes tag (enc_bytes (enc_varint st)) info.0 in
+    let d2 = ap dec_bytes (sym (append-nil (enc_bytes (enc_varint st))))
+        ∙ dec_bytes-enc_bytes (enc_varint st) [] (enc_varint-octets st) in
+    let dv = dec_varint_exact-enc_varint st in
+    grind only (d1, d2, dm, dv)
+
+pub greedy_decode-exec-rt : (eb tag : Key) (m : MemberData) (st : ℕ) →
+    Octets eb → dec_member tag ≡ some m →
+    greedy_decode_claim (enc_claim_exec eb tag (enc_varint st))
+    ≡ some (executable (make_seal eb tag (enc_varint st)))
+unfolding greedy_decode_claim
+greedy_decode-exec-rt eb tag m st ok_eb dm =
+    let info = dec_member-info tag m dm in
+    let d1 = dec_bytes-enc_bytes eb (enc_bytes tag ++ enc_bytes (enc_varint st)) ok_eb in
+    let d2 = dec_bytes-enc_bytes tag (enc_bytes (enc_varint st)) info.0 in
+    let d3 = ap dec_bytes (sym (append-nil (enc_bytes (enc_varint st))))
+        ∙ dec_bytes-enc_bytes (enc_varint st) [] (enc_varint-octets st) in
+    let dv = dec_varint_exact-enc_varint st in
+    grind only (d1, d2, d3, dm, dv)
+
+pub greedy_decode-exact-fact : (k : Key) (f : Fact) →
+    greedy_decode_claim k ≡ some (fact f) → k ≡ enc_claim_fact f
+unfolding greedy_decode_claim
+greedy_decode-exact-fact [] _ h = absurd (some-ne-none _ (sym h))
+greedy_decode-exact-fact (zero ∷ rest) f h =
+    elim (dec_fact_step rest) as (λ o. dec_fact_step rest ≡ o → greedy_decode_claim (0 ∷ rest) ≡ some (fact f) → 0 ∷ rest ≡ enc_claim_fact f) [
+      | none ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
+      | some (f0, _ ∷ _) ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
+      | some (f0, []) ↦ λ eo h2.
+          let eqc : fact f0 ≡ fact f = some_inj.0 (sym (grind only eo) ∙ h2) in
+          let eqf : f0 ≡ f = cc only eqc in
+          let inf = dec_fact_step-info rest f0 [] eo in
+          ap (λ xs. 0 ∷ xs) (inf.1 ∙ append-nil (enc_fact f0) ∙ ap enc_fact eqf)
+    ] refl h
+greedy_decode-exact-fact (suc zero ∷ rest) f h =
+    elim (dec_bytes rest) as (λ o1. dec_bytes rest ≡ o1 → greedy_decode_claim (1 ∷ rest) ≡ some (fact f) → 1 ∷ rest ≡ enc_claim_fact f) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p1 ↦ λ e1 h1.
+          elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → greedy_decode_claim (1 ∷ rest) ≡ some (fact f) → 1 ∷ rest ≡ enc_claim_fact f) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some (_, _ ∷ _) ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some (param, []) ↦ λ e2 h2.
+                elim (dec_member p1.0) as (λ om. dec_member p1.0 ≡ om → greedy_decode_claim (1 ∷ rest) ≡ some (fact f) → 1 ∷ rest ≡ enc_claim_fact f) [
+                  | none ↦ λ em h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, em)))
+                  | some _ ↦ λ em h3.
+                      elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → greedy_decode_claim (1 ∷ rest) ≡ some (fact f) → 1 ∷ rest ≡ enc_claim_fact f) [
+                        | none ↦ λ ev h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, em, ev)))
+                        | some _ ↦ λ ev h4.
+                            let eqc : equivalent (make_use p1.0 param) (make_use p1.0 param) ≡ fact f =
+                                some_inj.0 (sym (grind only (e1, e2, em, ev)) ∙ h4) in
+                            absurd (cc only eqc)
+                      ] refl h3
+                ] refl h2
+          ] refl h1
+    ] refl h
+greedy_decode-exact-fact (suc (suc zero) ∷ rest) f h =
+    elim (dec_bytes rest) as (λ o1. dec_bytes rest ≡ o1 → greedy_decode_claim (2 ∷ rest) ≡ some (fact f) → 2 ∷ rest ≡ enc_claim_fact f) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p1 ↦ λ e1 h1.
+          elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → greedy_decode_claim (2 ∷ rest) ≡ some (fact f) → 2 ∷ rest ≡ enc_claim_fact f) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h2.
+                elim (dec_bytes p2.1) as (λ o3. dec_bytes p2.1 ≡ o3 → greedy_decode_claim (2 ∷ rest) ≡ some (fact f) → 2 ∷ rest ≡ enc_claim_fact f) [
+                  | none ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some (_, _ ∷ _) ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some (param, []) ↦ λ e3 h3.
+                      elim (dec_member p2.0) as (λ om. dec_member p2.0 ≡ om → greedy_decode_claim (2 ∷ rest) ≡ some (fact f) → 2 ∷ rest ≡ enc_claim_fact f) [
+                        | none ↦ λ em h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3, em)))
+                        | some _ ↦ λ em h4.
+                            elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → greedy_decode_claim (2 ∷ rest) ≡ some (fact f) → 2 ∷ rest ≡ enc_claim_fact f) [
+                              | none ↦ λ ev h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, em, ev)))
+                              | some _ ↦ λ ev h5.
+                                  let eqc : executable (make_seal p1.0 p2.0 param) ≡ fact f =
+                                      some_inj.0 (sym (grind only (e1, e2, e3, em, ev)) ∙ h5) in
+                                  absurd (cc only eqc)
+                            ] refl h4
+                      ] refl h3
+                ] refl h2
+          ] refl h1
+    ] refl h
+greedy_decode-exact-fact (suc (suc (suc _)) ∷ _) _ h = absurd (some-ne-none _ (sym h))
+
+pub greedy_decode-exact-equiv : (k : Key) (a b : Use) →
+    greedy_decode_claim k ≡ some (equivalent a b) →
+    (rest : Key) × (k ≡ 1 ∷ rest)
+unfolding greedy_decode_claim
+greedy_decode-exact-equiv [] _ _ h = absurd (some-ne-none _ (sym h))
+greedy_decode-exact-equiv (zero ∷ rest) a b h =
+    elim (dec_fact_step rest) as (λ o. dec_fact_step rest ≡ o → greedy_decode_claim (0 ∷ rest) ≡ some (equivalent a b) → (r : Key) × (0 ∷ rest ≡ 1 ∷ r)) [
+      | none ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
+      | some (_, _ ∷ _) ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
+      | some (f0, []) ↦ λ eo h2.
+          let eqc : fact f0 ≡ equivalent a b = some_inj.0 (sym (grind only eo) ∙ h2) in
+          absurd (cc only eqc)
+    ] refl h
+greedy_decode-exact-equiv (suc zero ∷ rest) _ _ _ = (rest, refl)
+greedy_decode-exact-equiv (suc (suc zero) ∷ rest) a b h =
+    elim (dec_bytes rest) as (λ o1. dec_bytes rest ≡ o1 → greedy_decode_claim (2 ∷ rest) ≡ some (equivalent a b) → (r : Key) × (2 ∷ rest ≡ 1 ∷ r)) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p1 ↦ λ e1 h1.
+          elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → greedy_decode_claim (2 ∷ rest) ≡ some (equivalent a b) → (r : Key) × (2 ∷ rest ≡ 1 ∷ r)) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h2.
+                elim (dec_bytes p2.1) as (λ o3. dec_bytes p2.1 ≡ o3 → greedy_decode_claim (2 ∷ rest) ≡ some (equivalent a b) → (r : Key) × (2 ∷ rest ≡ 1 ∷ r)) [
+                  | none ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some (_, _ ∷ _) ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some (param, []) ↦ λ e3 h3.
+                      elim (dec_member p2.0) as (λ om. dec_member p2.0 ≡ om → greedy_decode_claim (2 ∷ rest) ≡ some (equivalent a b) → (r : Key) × (2 ∷ rest ≡ 1 ∷ r)) [
+                        | none ↦ λ em h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3, em)))
+                        | some _ ↦ λ em h4.
+                            elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → greedy_decode_claim (2 ∷ rest) ≡ some (equivalent a b) → (r : Key) × (2 ∷ rest ≡ 1 ∷ r)) [
+                              | none ↦ λ ev h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, em, ev)))
+                              | some _ ↦ λ ev h5.
+                                  let eqc : executable (make_seal p1.0 p2.0 param) ≡ equivalent a b =
+                                      some_inj.0 (sym (grind only (e1, e2, e3, em, ev)) ∙ h5) in
+                                  absurd (cc only eqc)
+                            ] refl h4
+                      ] refl h3
+                ] refl h2
+          ] refl h1
+    ] refl h
+greedy_decode-exact-equiv (suc (suc (suc _)) ∷ _) _ _ h = absurd (some-ne-none _ (sym h))
+
+pub greedy_decode-exact-exec : (k : Key) (s : Seal) →
+    greedy_decode_claim k ≡ some (executable s) →
+    k ≡ enc_claim_exec s.caller s.choice.member s.choice.values
+unfolding greedy_decode_claim
+greedy_decode-exact-exec [] _ h = absurd (some-ne-none _ (sym h))
+greedy_decode-exact-exec (zero ∷ rest) s h =
+    elim (dec_fact_step rest) as (λ o. dec_fact_step rest ≡ o → greedy_decode_claim (0 ∷ rest) ≡ some (executable s) → 0 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+      | none ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
+      | some (_, _ ∷ _) ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
+      | some (f0, []) ↦ λ eo h2.
+          let eqc : fact f0 ≡ executable s = some_inj.0 (sym (grind only eo) ∙ h2) in
+          absurd (cc only eqc)
+    ] refl h
+greedy_decode-exact-exec (suc zero ∷ rest) s h =
+    elim (dec_bytes rest) as (λ o1. dec_bytes rest ≡ o1 → greedy_decode_claim (1 ∷ rest) ≡ some (executable s) → 1 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p1 ↦ λ e1 h1.
+          elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → greedy_decode_claim (1 ∷ rest) ≡ some (executable s) → 1 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some (_, _ ∷ _) ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some (param, []) ↦ λ e2 h2.
+                elim (dec_member p1.0) as (λ om. dec_member p1.0 ≡ om → greedy_decode_claim (1 ∷ rest) ≡ some (executable s) → 1 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+                  | none ↦ λ em h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, em)))
+                  | some _ ↦ λ em h3.
+                      elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → greedy_decode_claim (1 ∷ rest) ≡ some (executable s) → 1 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+                        | none ↦ λ ev h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, em, ev)))
+                        | some _ ↦ λ ev h4.
+                            let eqc : equivalent (make_use p1.0 param) (make_use p1.0 param) ≡ executable s =
+                                some_inj.0 (sym (grind only (e1, e2, em, ev)) ∙ h4) in
+                            absurd (cc only eqc)
+                      ] refl h3
+                ] refl h2
+          ] refl h1
+    ] refl h
+greedy_decode-exact-exec (suc (suc zero) ∷ rest) s h =
+    elim (dec_bytes rest) as (λ o1. dec_bytes rest ≡ o1 → greedy_decode_claim (2 ∷ rest) ≡ some (executable s) → 2 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+      | none ↦ λ e1 h1. absurd (some-ne-none _ (sym h1 ∙ grind only e1))
+      | some p1 ↦ λ e1 h1.
+          elim (dec_bytes p1.1) as (λ o2. dec_bytes p1.1 ≡ o2 → greedy_decode_claim (2 ∷ rest) ≡ some (executable s) → 2 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+            | none ↦ λ e2 h2. absurd (some-ne-none _ (sym h2 ∙ grind only (e1, e2)))
+            | some p2 ↦ λ e2 h2.
+                elim (dec_bytes p2.1) as (λ o3. dec_bytes p2.1 ≡ o3 → greedy_decode_claim (2 ∷ rest) ≡ some (executable s) → 2 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+                  | none ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some (_, _ ∷ _) ↦ λ e3 h3. absurd (some-ne-none _ (sym h3 ∙ grind only (e1, e2, e3)))
+                  | some (param, []) ↦ λ e3 h3.
+                      elim (dec_member p2.0) as (λ om. dec_member p2.0 ≡ om → greedy_decode_claim (2 ∷ rest) ≡ some (executable s) → 2 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+                        | none ↦ λ em h4. absurd (some-ne-none _ (sym h4 ∙ grind only (e1, e2, e3, em)))
+                        | some _ ↦ λ em h4.
+                            elim (dec_varint_exact param) as (λ ov. dec_varint_exact param ≡ ov → greedy_decode_claim (2 ∷ rest) ≡ some (executable s) → 2 ∷ rest ≡ enc_claim_exec s.caller s.choice.member s.choice.values) [
+                              | none ↦ λ ev h5. absurd (some-ne-none _ (sym h5 ∙ grind only (e1, e2, e3, em, ev)))
+                              | some _ ↦ λ ev h5.
+                                  let eqc : executable (make_seal p1.0 p2.0 param) ≡ executable s =
+                                      some_inj.0 (sym (grind only (e1, e2, e3, em, ev)) ∙ h5) in
+                                  let eqs : make_seal p1.0 p2.0 param ≡ s = cc only eqc in
+                                  let c1 = dec_bytes-canonical rest p1.0 p1.1 e1 in
+                                  let c2 = dec_bytes-canonical p1.1 p2.0 p2.1 e2 in
+                                  let c3 = dec_bytes-canonical p2.1 param [] e3 in
+                                  let rest_eq : rest ≡ enc_bytes p1.0 ++ (enc_bytes p2.0 ++ enc_bytes param) =
+                                      c1.0 ∙ ap (λ z. enc_bytes p1.0 ++ z) (c2.0 ∙ ap (λ z. enc_bytes p2.0 ++ z) (c3.0 ∙ append-nil (enc_bytes param))) in
+                                  ap (λ xs. 2 ∷ xs) rest_eq
+                                  ∙ (λ i. enc_claim_exec (ap (λ z. z.caller) eqs i) (ap (λ z. z.choice.member) eqs i) (ap (λ z. z.choice.values) eqs i))
+                            ] refl h4
+                      ] refl h3
+                ] refl h2
+          ] refl h1
+    ] refl h
+greedy_decode-exact-exec (suc (suc (suc _)) ∷ _) _ h = absurd (some-ne-none _ (sym h))
+
+pub greedy_decode-exact-tag0 : (rest : Key) (c : Claim) →
+    greedy_decode_claim (0 ∷ rest) ≡ some c → (f : Fact) × (c ≡ fact f) × (0 ∷ rest ≡ enc_claim_fact f)
+unfolding greedy_decode_claim
+greedy_decode-exact-tag0 rest c h =
+    elim (dec_fact_step rest) as (λ o. dec_fact_step rest ≡ o → greedy_decode_claim (0 ∷ rest) ≡ some c → (f : Fact) × (c ≡ fact f) × (0 ∷ rest ≡ enc_claim_fact f)) [
       | none ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
       | some (f, _ ∷ _) ↦ λ eo h2. absurd (some-ne-none _ (sym h2 ∙ grind only eo))
       | some (f, []) ↦ λ eo h2.
           let eqc : fact f ≡ c = some_inj.0 (sym (grind only eo) ∙ h2) in
-          let inf = dec_fact_step-info k f [] eo in
-          (f, sym eqc, inf.1 ∙ append-nil (enc_fact f))
+          let inf = dec_fact_step-info rest f [] eo in
+          (f, sym eqc, ap (λ xs. 0 ∷ xs) (inf.1 ∙ append-nil (enc_fact f)))
     ] refl h
 
-pub greedy_projection : (l : Library) (qd : QueryData) →
-    dec_env qd.env_bytes ≡ some qd.env →
+pub greedy_selection_projection : (l : Library) (env_b : Key) (env : EnvData) →
+    dec_env env_b ≡ some env →
     (table_given table : List Key) (rows : Rows) →
     NoDupKeys table →
     take (length table_given) table ≡ table_given →
-    ((pf : fact-ParsedFact) → Has pf (map to_parsed_fact qd.env.facts) →
-        (id : ℕ) × (get_elem? table_given id ≡ some (enc_parsed_fact pf)) × Has [ id ] rows) →
+    ((i : ℕ) (k : Key) → get_elem? table i ≡ some k → (rest : Key) × (k ≡ 0 ∷ rest)) →
+    ((pf : fact-ParsedFact) → Has pf (map to_parsed_fact env.facts) →
+        (id : ℕ) × (get_elem? table_given id ≡ some (enc_parsed_fact_claim pf)) × Has [ id ] rows) →
     ((r : Key) → Has r rows →
         (id : ℕ) × (pf : fact-ParsedFact) × (r ≡ [ id ]) ×
-        Has pf (map to_parsed_fact qd.env.facts) ×
-        (get_elem? table_given id ≡ some (enc_parsed_fact pf))) →
-    Projection greedy_law l qd.env_bytes rows (greedy_address table)
-greedy_projection l qd de table_given table rows nodup pref given_present rows_from_facts =
+        Has pf (map to_parsed_fact env.facts) ×
+        (get_elem? table_given id ≡ some (enc_parsed_fact_claim pf))) →
+    Projection greedy_law l env_b rows (greedy_address table)
+greedy_selection_projection l env_b env de table_given table rows nodup pref only_tag0 given_present rows_from_facts =
     let a = greedy_address table in
-    let given_eq : given_fn qd.env_bytes ≡ qd.env.facts = grind only de in
+    let given_eq : given_fn env_b ≡ env.facts = grind only de in
     record {
       checked = λ i ns hit.
           let r = rows_from_facts (i ∷ ns) hit in
-          let inv = has-map-inv-fact qd.env.facts r.1 r.3 in
+          let inv = has-map-inv-fact env.facts r.1 r.3 in
           let f = inv.0 in
-          let hf_env : Has f qd.env.facts = inv.1 in
+          let hf_env : Has f env.facts = inv.1 in
           let i_eq : i ≡ r.0 = ap (λ xs. elim xs [ | [] ↦ i | y ∷ _ ↦ y ]) r.2 in
           let ns_eq : ns ≡ [] = ap (drop 1) r.2 in
-          let at_given : get_elem? table_given i ≡ some (enc_fact f) =
-              ap (get_elem? table_given) i_eq ∙ r.4 ∙ ap (λ z. some (enc_parsed_fact z)) (sym inv.2) in
-          let at_full : get_elem? table i ≡ some (enc_fact f) =
-              get_elem?-prefix table_given table i (enc_fact f) pref at_given in
+          let at_given : get_elem? table_given i ≡ some (enc_claim_fact f) =
+              ap (get_elem? table_given) i_eq ∙ r.4 ∙ ap (λ z. some (enc_parsed_fact_claim z)) (sym inv.2) in
+          let at_full : get_elem? table i ≡ some (enc_claim_fact f) =
+              get_elem?-prefix table_given table i (enc_claim_fact f) pref at_given in
           let rt : dec_fact_step (enc_fact f) ≡ some (f, []) =
-              dec_env-facts-roundtrip qd.env_bytes qd.env de f hf_env in
-          let read_eq : a.read i ≡ fact f = grind only (at_full, rt) in
-          let hf_g : Has f (given_fn qd.env_bytes) = subst (Has f) (sym given_eq) hf_env in
-          ([], subst (λ zs. Rattle.cell.specs.Index.Ordered a zs []) (sym ns_eq) tt,
-           λ _. subst (Derives greedy_law l qd.env_bytes) (sym read_eq) (given hf_g hf_g));
+              dec_env-facts-roundtrip env_b env de f hf_env in
+          let dec_ok = greedy_decode-fact-rt f rt in
+          let read_eq : a.read i ≡ fact f = grind only (at_full, dec_ok) in
+          let hf_g : Has f (given_fn env_b) = subst (Has f) (sym given_eq) hf_env in
+          ([], subst (λ zs. Ordered a zs []) (sym ns_eq) tt,
+           λ _. subst (Derives greedy_law l env_b) (sym read_eq) (given hf_g hf_g));
       support = λ c h i nm.
           let k = nm.0.0 in
           let at_i : get_elem? table i ≡ some k = nm.0.1 in
@@ -430,20 +690,21 @@ greedy_projection l qd de table_given table rows nodup pref given_present rows_f
           let dec_k : greedy_decode_claim k ≡ some c0 = nm.0.3 in
           let read_c0 : a.read i ≡ c0 = grind only (at_i, dec_k) in
           let c0_eq : c0 ≡ c = sym read_c0 ∙ nm.1 in
-          let ex = greedy_decode-exact k c (dec_k ∙ ap some c0_eq) in
+          let t0 = only_tag0 i k at_i in
+          let ex = greedy_decode-exact-tag0 t0.0 c (ap greedy_decode_claim (sym t0.1) ∙ dec_k ∙ ap some c0_eq) in
           let f = ex.0 in
           let cf : c ≡ fact f = ex.1 in
-          let k_eq : k ≡ enc_fact f = ex.2 in
-          let at_i_f : get_elem? table i ≡ some (enc_fact f) = at_i ∙ ap some k_eq in
-          elim h as (λ c' h'. (c' ≡ fact f) → (ns : Key) × Has (i ∷ ns) rows × Rattle.cell.specs.Index.Ordered a ns (Rattle.cell.specs.Index.parents greedy_law l qd.env_bytes c' h')) [
+          let k_eq : k ≡ enc_claim_fact f = t0.1 ∙ ex.2 in
+          let at_i_f : get_elem? table i ≡ some (enc_claim_fact f) = at_i ∙ ap some k_eq in
+          elim h as (λ c' h'. (c' ≡ fact f) → (ns : Key) × Has (i ∷ ns) rows × Ordered a ns (Rattle.cell.specs.Index.parents greedy_law l env_b c' h')) [
             | given {f = f'} hf_g _ ↦ λ eqf.
                 let ff : f' ≡ f = cc only eqf in
-                let hf_env : Has f qd.env.facts =
-                    subst (λ z. Has z qd.env.facts) ff (subst (Has f') given_eq hf_g) in
-                let gp = given_present (to_parsed_fact f) (map-has to_parsed_fact qd.env.facts f hf_env) in
-                let at_id : get_elem? table gp.0 ≡ some (enc_fact f) =
-                    get_elem?-prefix table_given table gp.0 (enc_fact f) pref gp.1 in
-                let id_eq : gp.0 ≡ i = nodup_keys-unique table gp.0 i (enc_fact f) nodup at_id at_i_f in
+                let hf_env : Has f env.facts =
+                    subst (λ z. Has z env.facts) ff (subst (Has f') given_eq hf_g) in
+                let gp = given_present (to_parsed_fact f) (map-has to_parsed_fact env.facts f hf_env) in
+                let at_id : get_elem? table gp.0 ≡ some (enc_claim_fact f) =
+                    get_elem?-prefix table_given table gp.0 (enc_claim_fact f) pref gp.1 in
+                let id_eq : gp.0 ≡ i = nodup_keys-unique table gp.0 i (enc_claim_fact f) nodup at_id at_i_f in
                 ([], subst (λ z. Has [ z ] rows) id_eq gp.2, tt)
             | apply _ _ _ ↦ λ bad. absurd (cc only bad)
             | identity _ _ ↦ λ bad. absurd (cc only bad)
@@ -455,7 +716,67 @@ greedy_projection l qd de table_given table rows nodup pref given_present rows_f
 
 abbrev pub premise_keys_for : Key → MemberData → ℕ → List Key
 premise_keys_for tag m st =
-    cond (eqb m.kind 1) [] [ enc_fact (req_fact_of_member m (make_use tag (enc_varint st))) ]
+    cond (eqb m.kind 1) [] [ enc_claim_fact (req_fact_of_member m (make_use tag (enc_varint st))) ]
+
+abbrev pub member_claim_keys : Key → Key → MemberData → ℕ → List Key
+member_claim_keys _ _ _ zero = []
+member_claim_keys eb tag m (suc n) =
+    member_claim_keys eb tag m n
+    ++ (premise_keys_for tag m n ++ (enc_claim_equiv tag (enc_varint n) ∷ enc_claim_exec eb tag (enc_varint n) ∷ []))
+
+abbrev pub query_claim_keys : Key → Library → ℕ → List Key
+query_claim_keys _ [] _ = []
+query_claim_keys eb (tag ∷ rest) n =
+    elim (dec_member tag) [
+      | none ↦ query_claim_keys eb rest n
+      | some m ↦ member_claim_keys eb tag m n ++ query_claim_keys eb rest n
+    ]
+
+pub query_claim_keys-append : (eb : Key) (xs ys : Library) (n : ℕ) →
+    query_claim_keys eb (xs ++ ys) n ≡ query_claim_keys eb xs n ++ query_claim_keys eb ys n
+query_claim_keys-append _ [] _ _ = refl
+query_claim_keys-append eb (tag ∷ xs) ys n =
+    elim (dec_member tag) as (λ o. dec_member tag ≡ o → query_claim_keys eb ((tag ∷ xs) ++ ys) n ≡ query_claim_keys eb (tag ∷ xs) n ++ query_claim_keys eb ys n) [
+      | none ↦ λ eq.
+          grind only eq ∙ query_claim_keys-append eb xs ys n ∙ sym (grind only eq)
+      | some m ↦ λ eq.
+          grind only eq
+          ∙ ap (λ zs. member_claim_keys eb tag m n ++ zs) (query_claim_keys-append eb xs ys n)
+          ∙ sym (append_assoc (member_claim_keys eb tag m n) (query_claim_keys eb xs n) (query_claim_keys eb ys n))
+          ∙ sym (grind only eq)
+    ] refl
+
+abbrev pub spec_query_table : Library → Key → List Key
+spec_query_table l raw =
+    elim (dec_query raw) [
+      | none ↦ []
+      | some qd ↦
+          intern_keys (intern_keys [] (map enc_claim_fact qd.env.facts))
+              (query_claim_keys qd.env_bytes l (suc qd.env.max_start))
+    ]
+
+abbrev pub greedy_query_address : Library → Key → Address
+greedy_query_address l raw = greedy_address (spec_query_table l raw)
+
+abbrev pub spec_select_table : Library → Key → Key → List Key
+spec_select_table _ sel env_b =
+    elim (dec_selection sel) [
+      | none ↦ []
+      | some sd ↦ elim (dec_env env_b) [
+          | none ↦ []
+          | some env ↦
+              let base = intern_keys [] (map enc_claim_fact env.facts) in
+              elim (dec_member sd.root_member) [
+                | none ↦ base
+                | some m ↦ cond (eqb m.kind 2)
+                    (intern_key base (enc_claim_fact (req_fact_of_member m (make_use sd.root_member sd.root_param))))
+                    base
+              ]
+        ]
+    ]
+
+abbrev pub greedy_select_address : Library → Key → Key → Address
+greedy_select_address l sel env_b = greedy_address (spec_select_table l sel env_b)
 
 abbrev pub member_premise_keys : Key → MemberData → ℕ → List (List Key)
 member_premise_keys _ _ zero = []
@@ -535,12 +856,12 @@ premise_keys_decoded tag m st dm =
               (subst (DecodedList greedy_decode_claim []) (sym rf_eq) tt)
       | inr c2 ↦
           let rf = req_fact_of_member m (make_use tag (enc_varint st)) in
-          let pk_eq : premise_keys_for tag m st ≡ [ enc_fact rf ] = grind only c2.0 in
+          let pk_eq : premise_keys_for tag m st ≡ [ enc_claim_fact rf ] = grind only c2.0 in
           let rf_eq : req_fact_of (make_use tag (enc_varint st)) ≡ [ fact rf ] = grind only (dm, c2.0) in
           let rt = req_fact-roundtrip tag m st dm c2.0 in
-          let dec_ok : greedy_decode_claim (enc_fact rf) ≡ some (fact rf) = grind only rt in
+          let dec_ok : greedy_decode_claim (enc_claim_fact rf) ≡ some (fact rf) = greedy_decode-fact-rt rf rt in
           subst (λ ps. DecodedList greedy_decode_claim ps (req_fact_of (make_use tag (enc_varint st)))) (sym pk_eq)
-              (subst (DecodedList greedy_decode_claim [ enc_fact rf ]) (sym rf_eq) (dec_ok, tt))
+              (subst (DecodedList greedy_decode_claim [ enc_claim_fact rf ]) (sym rf_eq) (dec_ok, tt))
     ]
 
 pub drop-cons-at : {A : Type 0} (xs : List A) (i : ℕ) (x : A) (tl : List A) →
@@ -659,14 +980,14 @@ pub greedy_premise_known_iff : (l : Library) (qd : QueryData) →
     (tag : Key) (m : MemberData) (st pid : ℕ) →
     dec_member tag ≡ some m → m.kind ≡ 2 →
     let rf = req_fact_of_member m (make_use tag (enc_varint st)) in
-    get_elem? table pid ≡ some (enc_fact rf) →
+    get_elem? table pid ≡ some (enc_claim_fact rf) →
     Has pid ans ↔ (has_fact qd.env.facts rf ≡ true)
 greedy_premise_known_iff l qd de table rows reqs ans flags proj report tag m st pid dm k2 at_pid =
     let rf = req_fact_of_member m (make_use tag (enc_varint st)) in
     let rt = req_fact-roundtrip tag m st dm k2 in
-    let dec_ok : greedy_decode_claim (enc_fact rf) ≡ some (fact rf) = grind only rt in
+    let dec_ok : greedy_decode_claim (enc_claim_fact rf) ≡ some (fact rf) = greedy_decode-fact-rt rf rt in
     let pd = premise_derived greedy_law l (to_query qd) table greedy_decode_claim greedy_default_claim
-        rows proj reqs ans flags report pid (enc_fact rf) (fact rf) at_pid dec_ok in
+        rows proj reqs ans flags report pid (enc_claim_fact rf) (fact rf) at_pid dec_ok in
     let given_eq : given_fn qd.env_bytes ≡ qd.env.facts = grind only de in
     ((λ h.
         let hf_g : Has rf (given_fn qd.env_bytes) = derives_classify l qd.env_bytes (fact rf) (pd.0 h) in
@@ -823,3 +1144,368 @@ bind_changes_when_premise_withheld l v tag m st hk dm k2 req_with req_without qd
         ] refl in
     (unfold bind_eval in grind only (dsel1, eq_key-refl qd1.env_bytes, eq_key_list-refl l, eq_key-refl tag, eq_key-refl x, de1, seal1, hk_t, dv_x, le1, dm, k2, dep_t, hf1),
      unfold bind_eval in grind only (dsel2, eq_key-refl qd2.env_bytes, eq_key_list-refl l, eq_key-refl tag, eq_key-refl x, de2, hk_t, dv_x, le2, dm, k2, dep_t, hf2))
+
+abbrev pub greedy_query_reqs : Library → Key → Rows → Type 0
+greedy_query_reqs l raw reqs =
+    elim (dec_query raw) [
+      | none ↦ ⊥
+      | some qd ↦
+          RequirementsAligned (spec_query_table l raw) reqs
+              (query_premise_keys l (suc qd.env.max_start))
+    ]
+
+abbrev pub ValidQueryRow : Library → QueryData → List Key → Key → Type 0
+ValidQueryRow l qd table r =
+    ((id : ℕ) × (f : Fact) × (r ≡ [ id ]) × Has f qd.env.facts ×
+        (get_elem? table id ≡ some (enc_claim_fact f)))
+    ⊎
+    ((id : ℕ) × (tag : Key) × (m : MemberData) × (st : ℕ) ×
+        Has tag l × (dec_member tag ≡ some m) × (st ≤ qd.env.max_start) ×
+        (get_elem? table id ≡ some (enc_claim_equiv tag (enc_varint st))) ×
+        ((r ≡ [ id ]) ⊎ (r ≡ id ∷ id ∷ []) ⊎ (r ≡ id ∷ id ∷ id ∷ [])))
+    ⊎
+    ((id : ℕ) × (ns : Key) × (tag : Key) × (m : MemberData) × (st : ℕ) ×
+        (r ≡ id ∷ ns) × Has tag l × (dec_member tag ≡ some m) × (st ≤ qd.env.max_start) ×
+        (get_elem? table id ≡ some (enc_claim_exec qd.env_bytes tag (enc_varint st))) ×
+        KeysAligned table ns (premise_keys_for tag m st))
+
+abbrev pub MemberSlotCovered : Key → Key → MemberData → ℕ → List Key → Rows → Type 0
+MemberSlotCovered eb tag m st table rows =
+    ((id_eq : ℕ) × (get_elem? table id_eq ≡ some (enc_claim_equiv tag (enc_varint st))) ×
+     Has [ id_eq ] rows × Has (id_eq ∷ id_eq ∷ []) rows × Has (id_eq ∷ id_eq ∷ id_eq ∷ []) rows)
+    ×
+    ((id_ex : ℕ) × (ns : Key) ×
+     (get_elem? table id_ex ≡ some (enc_claim_exec eb tag (enc_varint st))) ×
+     KeysAligned table ns (premise_keys_for tag m st) × Has (id_ex ∷ ns) rows)
+    ×
+    (m.kind ≡ 2 → (id_p : ℕ) ×
+     (get_elem? table id_p ≡ some (enc_claim_fact (req_fact_of_member m (make_use tag (enc_varint st))))))
+
+abbrev pub EquivKeysCovered : List Key → Rows → Type 0
+EquivKeysCovered table rows =
+    (i : ℕ) (rest : Key) → get_elem? table i ≡ some (1 ∷ rest) →
+    Has [ i ] rows × Has (i ∷ i ∷ []) rows × Has (i ∷ i ∷ i ∷ []) rows
+
+pub greedy_query_projection : (l : Library) (raw : Key) (qd : QueryData) →
+    Valid greedy_law l → dec_query raw ≡ some qd →
+    (table : List Key) (rows : Rows) →
+    NoDupKeys table →
+    ((f : Fact) → Has f qd.env.facts →
+        (id : ℕ) × (get_elem? table id ≡ some (enc_claim_fact f)) × Has [ id ] rows) →
+    ((r : Key) → Has r rows → ValidQueryRow l qd table r) →
+    ((tag : Key) (m : MemberData) (st : ℕ) →
+        Has tag l → dec_member tag ≡ some m → st ≤ qd.env.max_start →
+        MemberSlotCovered qd.env_bytes tag m st table rows) →
+    EquivKeysCovered table rows →
+    Projection greedy_law l qd.env_bytes rows (greedy_address table)
+greedy_query_projection l raw qd v dq table rows nodup given_present rows_valid members_cov equiv_cov =
+    let a = greedy_address table in
+    let de : dec_env qd.env_bytes ≡ some qd.env = dec_query-env raw qd dq in
+    let ok_eb : Octets qd.env_bytes = dec_query-env_octets raw qd dq in
+    let given_eq : given_fn qd.env_bytes ≡ qd.env.facts = grind only de in
+    record {
+      checked = λ i ns hit.
+          elim (rows_valid (i ∷ ns) hit) [
+            | inl r ↦
+                let id = r.0 in
+                let f = r.1 in
+                let i_eq : i ≡ id = ap (λ xs. elim xs [ | [] ↦ i | y ∷ _ ↦ y ]) r.2 in
+                let ns_eq : ns ≡ [] = ap (drop 1) r.2 in
+                let at_i : get_elem? table i ≡ some (enc_claim_fact f) = ap (get_elem? table) i_eq ∙ r.4 in
+                let rt = dec_env-facts-roundtrip qd.env_bytes qd.env de f r.3 in
+                let dec_ok = greedy_decode-fact-rt f rt in
+                let read_eq : a.read i ≡ fact f = grind only (at_i, dec_ok) in
+                let hf_g : Has f (given_fn qd.env_bytes) = subst (Has f) (sym given_eq) r.3 in
+                ([], subst (λ zs. Ordered a zs []) (sym ns_eq) tt,
+                 λ _. subst (Derives greedy_law l qd.env_bytes) (sym read_eq) (given hf_g hf_g))
+            | inr (inl r) ↦
+                let id = r.0 in
+                let tag = r.1 in
+                let m = r.2 in
+                let st = r.3 in
+                let hk = r.4 in
+                let dm = r.5 in
+                let st_le = r.6 in
+                let at_id = r.7 in
+                let u = make_use tag (enc_varint st) in
+                let dec_ok = greedy_decode-equiv-rt tag m st dm in
+                let m_u = greedy_match_of l raw qd v dq tag m st hk dm st_le in
+                let live_u : Live greedy_caller qd.env_bytes u =
+                    (m_u.1.0, (λ n. cond (eqb n 0) [] (eval_matcher u []), (m_u.1.0, octets-nil, refl))) in
+                elim r.8 [
+                  | inl req0 ↦
+                      let i_eq : i ≡ id = ap (λ xs. elim xs [ | [] ↦ i | y ∷ _ ↦ y ]) req0 in
+                      let ns_eq : ns ≡ [] = ap (drop 1) req0 in
+                      let at_i : get_elem? table i ≡ some (enc_claim_equiv tag (enc_varint st)) =
+                          ap (get_elem? table) i_eq ∙ at_id in
+                      let read_eq : a.read i ≡ equivalent u u = grind only (at_i, dec_ok) in
+                      ([], subst (λ zs. Ordered a zs []) (sym ns_eq) tt,
+                       λ _. subst (Derives greedy_law l qd.env_bytes) (sym read_eq) (identity hk live_u))
+                  | inr (inl req1) ↦
+                      let i_eq : i ≡ id = ap (λ xs. elim xs [ | [] ↦ i | y ∷ _ ↦ y ]) req1 in
+                      let ns_eq : ns ≡ [ id ] = ap (drop 1) req1 in
+                      let at_i : get_elem? table i ≡ some (enc_claim_equiv tag (enc_varint st)) =
+                          ap (get_elem? table) i_eq ∙ at_id in
+                      let read_eq : a.read i ≡ equivalent u u = grind only (at_i, dec_ok) in
+                      let nm_id : Names a id (equivalent u u) =
+                          names_of_elem table greedy_decode_claim greedy_default_claim id
+                              (enc_claim_equiv tag (enc_varint st)) (equivalent u u) at_id dec_ok in
+                      ([ equivalent u u ],
+                       subst (λ zs. Ordered a zs [ equivalent u u ]) (sym ns_eq) (nm_id, tt),
+                       λ all. subst (Derives greedy_law l qd.env_bytes) (sym read_eq) (flip (all (equivalent u u) (inl refl))))
+                  | inr (inr req2) ↦
+                      let i_eq : i ≡ id = ap (λ xs. elim xs [ | [] ↦ i | y ∷ _ ↦ y ]) req2 in
+                      let ns_eq : ns ≡ id ∷ id ∷ [] = ap (drop 1) req2 in
+                      let at_i : get_elem? table i ≡ some (enc_claim_equiv tag (enc_varint st)) =
+                          ap (get_elem? table) i_eq ∙ at_id in
+                      let read_eq : a.read i ≡ equivalent u u = grind only (at_i, dec_ok) in
+                      let nm_id : Names a id (equivalent u u) =
+                          names_of_elem table greedy_decode_claim greedy_default_claim id
+                              (enc_claim_equiv tag (enc_varint st)) (equivalent u u) at_id dec_ok in
+                      (equivalent u u ∷ equivalent u u ∷ [],
+                       subst (λ zs. Ordered a zs (equivalent u u ∷ equivalent u u ∷ [])) (sym ns_eq) (nm_id, (nm_id, tt)),
+                       λ all. subst (Derives greedy_law l qd.env_bytes) (sym read_eq)
+                           (join (all (equivalent u u) (inl refl)) (all (equivalent u u) (inr (inl refl)))))
+                ]
+            | inr (inr r) ↦
+                let id = r.0 in
+                let ns0 = r.1 in
+                let tag = r.2 in
+                let m = r.3 in
+                let st = r.4 in
+                let i_eq : i ≡ id = ap (λ xs. elim xs [ | [] ↦ i | y ∷ _ ↦ y ]) r.5 in
+                let ns_eq : ns ≡ ns0 = ap (drop 1) r.5 in
+                let hk = r.6 in
+                let dm = r.7 in
+                let st_le = r.8 in
+                let at_i : get_elem? table i ≡ some (enc_claim_exec qd.env_bytes tag (enc_varint st)) =
+                    ap (get_elem? table) i_eq ∙ r.9 in
+                let u = make_use tag (enc_varint st) in
+                let dec_ok = greedy_decode-exec-rt qd.env_bytes tag m st ok_eb dm in
+                let read_eq : a.read i ≡ executable (make_seal qd.env_bytes tag (enc_varint st)) =
+                    grind only (at_i, dec_ok) in
+                let ord0 : Ordered a ns0 (req_fact_of u) =
+                    ordered_of_aligned table greedy_decode_claim greedy_default_claim ns0
+                        (premise_keys_for tag m st) (req_fact_of u) r.10 (premise_keys_decoded tag m st dm) in
+                let m_u = greedy_match_of l raw qd v dq tag m st hk dm st_le in
+                (req_fact_of u,
+                 subst (λ zs. Ordered a zs (req_fact_of u)) (sym ns_eq) ord0,
+                 λ all. subst (Derives greedy_law l qd.env_bytes) (sym read_eq) (apply u m_u all))
+          ];
+      support = λ c h i nm.
+          let k = nm.0.0 in
+          let at_i : get_elem? table i ≡ some k = nm.0.1 in
+          let c0 = nm.0.2 in
+          let dec_k : greedy_decode_claim k ≡ some c0 = nm.0.3 in
+          let read_c0 : a.read i ≡ c0 = grind only (at_i, dec_k) in
+          let c0_eq : c0 ≡ c = sym read_c0 ∙ nm.1 in
+          let dec_c : greedy_decode_claim k ≡ some c = dec_k ∙ ap some c0_eq in
+          elim h as (λ c' h'. (greedy_decode_claim k ≡ some c') → Names a i c' →
+              (ns : Key) × Has (i ∷ ns) rows × Ordered a ns (Rattle.cell.specs.Index.parents greedy_law l qd.env_bytes c' h')) [
+            | given {f = f} hf_g _ ↦ λ dk _.
+                let k_eq : k ≡ enc_claim_fact f = greedy_decode-exact-fact k f dk in
+                let at_i_f : get_elem? table i ≡ some (enc_claim_fact f) = at_i ∙ ap some k_eq in
+                let hf_env : Has f qd.env.facts = subst (Has f) given_eq hf_g in
+                let gp = given_present f hf_env in
+                let id_eq : gp.0 ≡ i = nodup_keys-unique table gp.0 i (enc_claim_fact f) nodup gp.1 at_i_f in
+                ([], subst (λ z. Has [ z ] rows) id_eq gp.2, tt)
+            | apply u m _ ↦ λ dk _.
+                let hk : Has u.member l = m.0 in
+                let app : applies_fn qd.env_bytes u = m.1.0 in
+                let md = app.0.1.0 in
+                let dm : dec_member u.member ≡ some md = app.0.1.1 in
+                let env' = app.2.0 in
+                let de' = app.2.1 in
+                let st = app.2.2 in
+                let val_eq : u.values ≡ enc_varint st = app.2.3 in
+                let st_le' : st ≤ env'.max_start = app.2.4 in
+                let env_eq : env' ≡ qd.env = some_inj.0 (sym de' ∙ de) in
+                let st_le : st ≤ qd.env.max_start = subst (λ z. st ≤ z.max_start) env_eq st_le' in
+                let u_eq : u ≡ make_use u.member (enc_varint st) =
+                    λ j. record { member = u.member; site = app.1 j; values = val_eq j } in
+                let k_eq : k ≡ enc_claim_exec qd.env_bytes u.member (enc_varint st) =
+                    greedy_decode-exact-exec k (make_seal qd.env_bytes u.member u.values) dk
+                    ∙ ap (enc_claim_exec qd.env_bytes u.member) val_eq in
+                let at_i_ex : get_elem? table i ≡ some (enc_claim_exec qd.env_bytes u.member (enc_varint st)) =
+                    at_i ∙ ap some k_eq in
+                let cov = (members_cov u.member md st hk dm st_le).1 in
+                let id_eq : cov.0 ≡ i = nodup_keys-unique table cov.0 i
+                    (enc_claim_exec qd.env_bytes u.member (enc_varint st)) nodup cov.2 at_i_ex in
+                let ord0 : Ordered a cov.1 (req_fact_of (make_use u.member (enc_varint st))) =
+                    ordered_of_aligned table greedy_decode_claim greedy_default_claim cov.1
+                        (premise_keys_for u.member md st) (req_fact_of (make_use u.member (enc_varint st)))
+                        cov.3 (premise_keys_decoded u.member md st dm) in
+                (cov.1,
+                 subst (λ z. Has (z ∷ cov.1) rows) id_eq cov.4,
+                 subst (λ z. Ordered a cov.1 (req_fact_of z)) (sym u_eq) ord0)
+            | identity {a = u} _ _ ↦ λ dk _.
+                let ex = greedy_decode-exact-equiv k u u dk in
+                let cov = equiv_cov i ex.0 (at_i ∙ ap some ex.1) in
+                ([], cov.0, tt)
+            | flip {a = u1} {b = u2} h1 ↦ λ dk nmi.
+                let ex = greedy_decode-exact-equiv k u2 u1 dk in
+                let eq12 : u1 ≡ u2 = derives_classify l qd.env_bytes (equivalent u1 u2) h1 in
+                let cov = equiv_cov i ex.0 (at_i ∙ ap some ex.1) in
+                let nm_par : Names a i (equivalent u1 u2) =
+                    subst (λ z. Names a i (equivalent z u2)) (sym eq12)
+                        (subst (λ z. Names a i (equivalent u2 z)) eq12 nmi) in
+                ([ i ], cov.1, (nm_par, tt))
+            | join {a = u1} {b = u2} {c = u3} h1 h2 ↦ λ dk nmi.
+                let ex = greedy_decode-exact-equiv k u1 u3 dk in
+                let eq12 : u1 ≡ u2 = derives_classify l qd.env_bytes (equivalent u1 u2) h1 in
+                let eq23 : u2 ≡ u3 = derives_classify l qd.env_bytes (equivalent u2 u3) h2 in
+                let cov = equiv_cov i ex.0 (at_i ∙ ap some ex.1) in
+                let nm12 : Names a i (equivalent u1 u2) =
+                    subst (λ z. Names a i (equivalent u1 z)) (sym eq23) nmi in
+                let nm23 : Names a i (equivalent u2 u3) =
+                    subst (λ z. Names a i (equivalent z u3)) eq12 nmi in
+                (i ∷ i ∷ [], cov.2, (nm12, (nm23, tt)))
+            | plug _ _ fr _ ↦ λ _ _. absurd fr.registered.0
+          ] dec_c nm;
+    }
+
+pub greedy_query_scope : (l : Library) (raw : Key) (qd : QueryData) →
+    Valid greedy_law l → dec_query raw ≡ some qd →
+    (table : List Key) (rows : Rows) →
+    ((f : Fact) → Has f qd.env.facts →
+        (id : ℕ) × (get_elem? table id ≡ some (enc_claim_fact f)) × Has [ id ] rows) →
+    ((tag : Key) (m : MemberData) (st : ℕ) →
+        Has tag l → dec_member tag ≡ some m → st ≤ qd.env.max_start →
+        MemberSlotCovered qd.env_bytes tag m st table rows) →
+    Scope greedy_law l (to_query qd) (greedy_address table)
+greedy_query_scope l raw qd v dq table rows given_present members_cov =
+    let a = greedy_address table in
+    let de : dec_env qd.env_bytes ≡ some qd.env = dec_query-env raw qd dq in
+    let ok_eb : Octets qd.env_bytes = dec_query-env_octets raw qd dq in
+    let given_eq : given_fn qd.env_bytes ≡ qd.env.facts = grind only de in
+    record {
+      required = λ u live c hc.
+          let m = live.1 in
+          let hk : Has u.member l = m.0 in
+          let app : applies_fn qd.env_bytes u = m.1.0 in
+          let md = app.0.1.0 in
+          let dm : dec_member u.member ≡ some md = app.0.1.1 in
+          let env' = app.2.0 in
+          let de' = app.2.1 in
+          let st = app.2.2 in
+          let val_eq : u.values ≡ enc_varint st = app.2.3 in
+          let st_le' : st ≤ env'.max_start = app.2.4 in
+          let env_eq : env' ≡ qd.env = some_inj.0 (sym de' ∙ de) in
+          let st_le : st ≤ qd.env.max_start = subst (λ z. st ≤ z.max_start) env_eq st_le' in
+          let u_eq : u ≡ make_use u.member (enc_varint st) =
+              λ j. record { member = u.member; site = app.1 j; values = val_eq j } in
+          let info = dec_member-info u.member md dm in
+          elim info.1 [
+            | inl k1 ↦
+                let eq_nil : req_fact_of u ≡ [] = grind only (dm, k1) in
+                absurd (subst (Has c) eq_nil hc)
+            | inr c2 ↦
+                let rf = req_fact_of_member md (make_use u.member (enc_varint st)) in
+                let peq : req_fact_of u ≡ fact rf ∷ [] =
+                    ap req_fact_of u_eq ∙ grind only (dm, c2.0) in
+                let hc2 : (c ≡ fact rf) ⊎ ⊥ = subst (Has c) peq hc in
+                elim hc2 [
+                  | inr bad ↦ absurd bad
+                  | inl eqc ↦
+                      let cov_p = (members_cov u.member md st hk dm st_le).2 c2.0 in
+                      let rt = req_fact-roundtrip u.member md st dm c2.0 in
+                      let dec_ok = greedy_decode-fact-rt rf rt in
+                      (cov_p.0,
+                       subst (Names a cov_p.0) (sym eqc)
+                           (names_of_elem table greedy_decode_claim greedy_default_claim cov_p.0
+                               (enc_claim_fact rf) (fact rf) cov_p.1 dec_ok))
+                ]
+          ];
+      facts = λ u live c rel deriv.
+          let m = live.1 in
+          let hk : Has u.member l = m.0 in
+          let app : applies_fn qd.env_bytes u = m.1.0 in
+          let md = app.0.1.0 in
+          let dm : dec_member u.member ≡ some md = app.0.1.1 in
+          let env' = app.2.0 in
+          let de' = app.2.1 in
+          let st = app.2.2 in
+          let val_eq : u.values ≡ enc_varint st = app.2.3 in
+          let st_le' : st ≤ env'.max_start = app.2.4 in
+          let env_eq : env' ≡ qd.env = some_inj.0 (sym de' ∙ de) in
+          let st_le : st ≤ qd.env.max_start = subst (λ z. st ≤ z.max_start) env_eq st_le' in
+          let u_eq : u ≡ make_use u.member (enc_varint st) =
+              λ j. record { member = u.member; site = app.1 j; values = val_eq j } in
+          elim c as (λ c0. Relevant u c0 → Derives greedy_law l qd.env_bytes c0 → (i : ℕ) × Names a i c0) [
+            | assertion _ ↦ λ _ d. absurd (derives_classify l qd.env_bytes _ d)
+            | fact f ↦ λ _ d.
+                let hf_g : Has f (given_fn qd.env_bytes) = derives_classify l qd.env_bytes (fact f) d in
+                let hf_env : Has f qd.env.facts = subst (Has f) given_eq hf_g in
+                let gp = given_present f hf_env in
+                let rt = dec_env-facts-roundtrip qd.env_bytes qd.env de f hf_env in
+                let dec_ok = greedy_decode-fact-rt f rt in
+                (gp.0, names_of_elem table greedy_decode_claim greedy_default_claim gp.0
+                    (enc_claim_fact f) (fact f) gp.1 dec_ok)
+            | equivalent u1 u2 ↦ λ r d.
+                let eq12 : u1 ≡ u2 = derives_classify l qd.env_bytes (equivalent u1 u2) d in
+                let eq_u1 : u ≡ u1 = elim r [ | inl h ↦ h | inr h ↦ h ∙ sym eq12 ] in
+                let eq_u2 : u ≡ u2 = eq_u1 ∙ eq12 in
+                let cov_eq = (members_cov u.member md st hk dm st_le).0 in
+                let dec_ok = greedy_decode-equiv-rt u.member md st dm in
+                let c_eq : equivalent (make_use u.member (enc_varint st)) (make_use u.member (enc_varint st))
+                        ≡ equivalent u1 u2 =
+                    λ j. equivalent ((sym u_eq ∙ eq_u1) j) ((sym u_eq ∙ eq_u2) j) in
+                (cov_eq.0,
+                 subst (Names a cov_eq.0) c_eq
+                     (names_of_elem table greedy_decode_claim greedy_default_claim cov_eq.0
+                         (enc_claim_equiv u.member (enc_varint st))
+                         (equivalent (make_use u.member (enc_varint st)) (make_use u.member (enc_varint st)))
+                         cov_eq.1 dec_ok))
+            | executable s ↦ λ r d.
+                let cl = derives_classify l qd.env_bytes (executable s) d in
+                let u' = cl.0 in
+                let s_eq : make_seal qd.env_bytes u'.member u'.values ≡ s = cl.2 in
+                let u_ch : u ≡ make_use u'.member u'.values = r ∙ ap (λ z. z.choice) (sym s_eq) in
+                let s_eq_u : make_seal qd.env_bytes u.member (enc_varint st) ≡ s =
+                    (λ j. make_seal qd.env_bytes (ap (λ z. z.member) u_ch j) ((sym val_eq ∙ ap (λ z. z.values) u_ch) j))
+                    ∙ s_eq in
+                let cov_ex = (members_cov u.member md st hk dm st_le).1 in
+                let dec_ok = greedy_decode-exec-rt qd.env_bytes u.member md st ok_eb dm in
+                (cov_ex.0,
+                 subst (Names a cov_ex.0) (ap executable s_eq_u)
+                     (names_of_elem table greedy_decode_claim greedy_default_claim cov_ex.0
+                         (enc_claim_exec qd.env_bytes u.member (enc_varint st))
+                         (executable (make_seal qd.env_bytes u.member (enc_varint st)))
+                         cov_ex.2 dec_ok))
+          ] rel deriv;
+    }
+
+pub render_page_post_of_body : (l : Library) (raw : Key) (qd : QueryData) →
+    Valid greedy_law l → dec_query raw ≡ some qd →
+    (ans : Key) →
+    Response greedy_law l (to_query qd) (returned greedy_law l (to_query qd) (greedy_query_address l raw) ans) qd.full →
+    (page : page-GreedyPage) →
+    page.bytes ≡ build_page l qd →
+    RenderPagePostAt greedy_law greedy_codec greedy_view
+        (λ p. greedy_report_bytes p.bytes) (λ p. p.bytes)
+        (λ lib r bs. bs ≡ rendered_page lib r)
+        greedy_query_address l raw ans page (some (to_query qd))
+render_page_post_of_body l raw qd v dq ans resp page body_eq =
+    let sh = build_page_shown l raw qd v dq in
+    let rep_iff : (u : Use) (item : Question) →
+            greedy_report_bytes (build_page l qd) u item ↔
+            returned greedy_law l (to_query qd) (greedy_query_address l raw) ans u item = λ u item.
+        ((λ h. (resp.1 u item).1 ((sh.exact.answers.1 u item).0 h)),
+         λ h. (sh.exact.answers.1 u item).1 ((resp.1 u item).0 h)) in
+    subst (λ b.
+        ((u : Use) (item : Question) →
+            greedy_report_bytes b u item ↔
+            returned greedy_law l (to_query qd) (greedy_query_address l raw) ans u item) ×
+        ((tag : Key) →
+            Rattle.cell.specs.OrdinaryBody.DescriptorMatches greedy_law greedy_codec greedy_view.space
+                (greedy_report_bytes b) l raw (to_query qd) tag (greedy_view.describe b tag)) ×
+        (greedy_view.wire.status b ≡ some qd.full) ×
+        ((tag : Key) → Rattle.cell.specs.Access.Contains tag (greedy_view.wire.tags b) ↔ greedy_view.space.offered l raw tag) ×
+        ((tag : Key) → Rattle.cell.specs.Access.Contains tag (greedy_view.wire.tags b) → Octets tag) ×
+        ((tag x : Key) → Rattle.cell.specs.Access.Contains tag (greedy_view.wire.tags b) → Octets x →
+            (u : Use) (item : Question) →
+            Rattle.cell.specs.Access.Contains (u, item) (greedy_view.wire.rows b tag x) ↔
+            (Has u ((greedy_view.space.original l raw tag).uses x) × greedy_report_bytes b u item)) ×
+        (b ≡ rendered_page l raw))
+        (sym body_eq)
+        (rep_iff, sh.exact.coverage, sh.status, sh.directory, sh.readable, sh.details, sym (grind only dq))

@@ -6,7 +6,7 @@ from Rattle.cell.crate.given use
     closure-add_rule-given,
     closure-intern_claim-given,
     closure-intern_claims-given
-from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys
+from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys, intern_key, intern_keys
 from Rattle.cell.specs.Model use Has, Key
 from native.List use get_elem?, length, take
 from std.List use ◌∷◌
@@ -29,7 +29,8 @@ inv-closure-intern_claims = record {
     × NoDupKeys now.table.old
     × (take (length now.args.table.old) now.table.old ≡ now.args.table.old)
     × KeysAligned now.table.old now.ids (take now.j now.keys.now)
-    × ((k : Key) → Has k now.table.old ↔ (Has k now.args.table.old ⊎ Has k (take now.j now.keys.now)));
+    × ((k : Key) → Has k now.table.old ↔ (Has k now.args.table.old ⊎ Has k (take now.j now.keys.now)))
+    × (now.table.old ≡ intern_keys now.args.table.old (take now.j now.keys.now));
   loop-j-measure = λ now. length now.keys - now.j;
 }
 
@@ -43,6 +44,7 @@ inv-closure-add_rule = record {
     × ((needs : Key) × (now.row ≡ now.head ∷ needs) ×
         KeysAligned now.table.old needs (take now.j now.premise_keys.now))
     × ((k : Key) → Has k now.table.old ↔
-        (Has k now.args.table.old ⊎ (k ≡ now.head_key.now) ⊎ Has k (take now.j now.premise_keys.now)));
+        (Has k now.args.table.old ⊎ (k ≡ now.head_key.now) ⊎ Has k (take now.j now.premise_keys.now)))
+    × (now.table.old ≡ intern_keys (intern_key now.args.table.old now.head_key.now) (take now.j now.premise_keys.now));
   loop-j-measure = λ now. length now.premise_keys - now.j;
 }

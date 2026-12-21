@@ -1,29 +1,55 @@
-use crate::freeze::GreedyStore;
-use crate::offer::decode_offer;
+use std::vec::Vec;
+use crate::freeze::{GreedyArchive, encode_archive};
 use crate::membership::eq_key_list;
+use crate::offer::decode_offer;
+use crate::restore::decode_archive;
 use crate::validation::can_admit;
 
+ghost { from std.List use ◌∷◌ };
+ghost { from std.Option use some };
+ghost { from std.Path use ◌≡◌ };
 ghost { from RattleDescriptions.Mode use IsWithin, allocations };
-ghost { from Rattle.cell.specs.Interface use Admit };
-ghost { from Rattle.cell.specs.Provider use greedy_law, greedy_codec };
+ghost { from Rattle.cell.specs.Model use Key, Library };
+ghost { from Rattle.cell.specs.Rules use Valid };
+ghost { from Rattle.cell.specs.Provider use greedy_law, greedy_view };
 
-pub fn admit_store(l: GreedyStore, contribution: &[u8]) -> (GreedyStore, bool)
-    ensures {
-        Admit greedy_law l.members (greedy_codec.offer contribution.now) result.0.members result.1
+pub fn elaborate_archive(base: &GreedyArchive, contribution: &[u8]) -> Option<GreedyArchive>
+    requires valid_base {
+        (l : Library) × Valid greedy_law l ×
+        (greedy_view.reader.load base.now.bytes ≡ some l)
+    }
+    ensures ok {
+        ((l : Library) →
+            greedy_view.reader.load base.now.bytes ≡ some l →
+            result ≡ None →
+            (k : Key) → greedy_law.packet contribution.now l k → ⊥)
+        ×
+        ((l : Library) →
+            greedy_view.reader.load base.now.bytes ≡ some l →
+            (next : types.freeze-GreedyArchive) →
+            result ≡ Some next →
+            (k : Key) × greedy_law.packet contribution.now l k ×
+            (greedy_view.reader.load next.bytes ≡ some (k ∷ l)))
     }
     spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
 {
-    let Some(offer) = decode_offer(contribution) else {
-        return (l, false);
+    let Some(base_members) = decode_archive(base.bytes.as_slice()) else {
+        return None;
     };
-    if !eq_key_list(offer.base.as_slice(), l.members.as_slice()) {
-        return (l, false);
+    let Some(offer) = decode_offer(contribution) else {
+        return None;
+    };
+    if !eq_key_list(offer.base.as_slice(), base_members.as_slice()) {
+        return None;
     }
-    if !can_admit(l.members.as_slice(), offer.member.as_slice()) {
-        return (l, false);
+    if !can_admit(base_members.as_slice(), offer.member.as_slice()) {
+        return None;
     }
-    let GreedyStore { members } = l;
     let (next_members, ok) =
-        crate::extend::extend_snapshot(members, offer.base.as_slice(), offer.member);
-    (GreedyStore { members: next_members }, ok)
+        crate::extend::extend_snapshot(base_members, offer.base.as_slice(), offer.member);
+    if !ok {
+        return None;
+    }
+    let bytes = encode_archive(next_members.as_slice());
+    Some(GreedyArchive { bytes })
 }

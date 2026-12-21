@@ -1,31 +1,44 @@
 from RattleGenerated.Prelude use ThisTarget
 mod ReplyInvariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, suc, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, suc, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cell.crate.given use
-    reply-collect_member_requirements-given,
+    reply-collect_member_projection-given,
     reply-load_given_facts-given,
-    reply-query_store-given
-from Rattle.cell.specs.ClosureBody use NoDupKeys, RequirementsAligned
+    reply-project_query_store-given,
+    reply-render_page_store-given
+from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys, RequirementsAligned, intern_keys
 from Rattle.cell.specs.Index use Decisions
 from Rattle.cell.specs.Model use Has, Key
 from Rattle.cell.specs.Postings use Rows
 from Rattle.cell.specs.Provider use
+    MemberData,
     QueryData,
     build_flags_up_to,
     build_page,
     build_page_entries,
     dec_member,
     dec_query,
-    enc_page_entries
+    enc_page_entries,
+    enc_varint
 from Rattle.cell.specs.ReplyBody use
-    enc_parsed_fact,
+    EquivKeysCovered,
+    MemberSlotCovered,
+    ValidQueryRow,
+    enc_claim_equiv,
+    enc_claim_exec,
+    enc_parsed_fact_claim,
+    member_claim_keys,
     member_premise_keys,
+    premise_keys_for,
+    query_claim_keys,
     query_premise_keys,
+    spec_query_table,
     to_member_data
 from Rattle.cell.types use fact-ParsedFact
 from native.List use drop, get_elem?, length, take
-from std.List use [], ◌++◌, ◌∷◌
+from std.List use [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -34,41 +47,78 @@ inv-reply-load_given_facts = record {
   loop-i = λ now.
     (now.i ≤ length now.facts.now)
     × NoDupKeys now.table.old
+    × (now.table.old ≡ intern_keys [] (map enc_parsed_fact_claim (take now.i now.facts.now)))
+    × ((j : ℕ) (k : Key) → get_elem? now.table.old j ≡ some k → (rest : Key) × (k ≡ 0 ∷ rest))
     × ((f : fact-ParsedFact) → Has f (take now.i now.facts.now) →
-        (id : ℕ) × (get_elem? now.table.old id ≡ some (enc_parsed_fact f)) × Has [ id ] now.rows.old)
+        (id : ℕ) × (get_elem? now.table.old id ≡ some (enc_parsed_fact_claim f)) × Has [ id ] now.rows.old)
     × ((r : Key) → Has r now.rows.old →
         (id : ℕ) × (f : fact-ParsedFact) × (r ≡ [ id ]) ×
-        Has f (take now.i now.facts.now) × (get_elem? now.table.old id ≡ some (enc_parsed_fact f)));
+        Has f (take now.i now.facts.now) × (get_elem? now.table.old id ≡ some (enc_parsed_fact_claim f)));
   loop-i-measure = λ now. length now.facts - now.i;
 }
 
-abbrev pub inv-reply-collect_member_requirements {𝓁} : reply-collect_member_requirements-given {𝓁, _}
-inv-reply-collect_member_requirements = record {
+abbrev pub inv-reply-collect_member_projection {𝓁} : reply-collect_member_projection-given {𝓁, _}
+inv-reply-collect_member_projection = record {
   loop-start = λ now.
     (now.start ≤ now.row_count)
     × NoDupKeys now.table.old
     × (take (length now.args.table.old) now.table.old ≡ now.args.table.old)
+    × (now.table.old ≡ intern_keys now.args.table.old
+        (member_claim_keys now.env_bytes.now now.tag.now (to_member_data now.m.now) now.start))
     × ((added : Rows) × (now.requirements.old ≡ now.args.requirements.old ++ added) ×
         RequirementsAligned now.table.old added
-            (member_premise_keys now.tag.now (to_member_data now.m.now) now.start));
+            (member_premise_keys now.tag.now (to_member_data now.m.now) now.start))
+    × ((added_rows : Rows) × (now.rows.old ≡ now.args.rows.old ++ added_rows))
+    × ((r : Key) → Has r now.rows.old →
+        Has r now.args.rows.old
+        ⊎ ((id : ℕ) × (st : ℕ) × (st < now.start) ×
+            (get_elem? now.table.old id ≡ some (enc_claim_equiv now.tag.now (enc_varint st))) ×
+            ((r ≡ [ id ]) ⊎ (r ≡ id ∷ id ∷ []) ⊎ (r ≡ id ∷ id ∷ id ∷ [])))
+        ⊎ ((id : ℕ) × (ns : Key) × (st : ℕ) × (r ≡ id ∷ ns) × (st < now.start) ×
+            (get_elem? now.table.old id ≡ some (enc_claim_exec now.env_bytes.now now.tag.now (enc_varint st))) ×
+            KeysAligned now.table.old ns (premise_keys_for now.tag.now (to_member_data now.m.now) st)))
+    × ((st : ℕ) → st < now.start →
+        MemberSlotCovered now.env_bytes.now now.tag.now (to_member_data now.m.now) st now.table.old now.rows.old)
+    × ((i : ℕ) (rest : Key) → get_elem? now.table.old i ≡ some (1 ∷ rest) →
+        (get_elem? now.args.table.old i ≡ some (1 ∷ rest))
+        ⊎ (Has [ i ] now.rows.old × Has (i ∷ i ∷ []) now.rows.old × Has (i ∷ i ∷ i ∷ []) now.rows.old));
   loop-start-measure = λ now. now.row_count - now.start;
 }
 
-abbrev pub inv-reply-query_store {𝓁} : reply-query_store-given {𝓁, _}
-inv-reply-query_store = record {
+abbrev pub inv-reply-project_query_store {𝓁} : reply-project_query_store-given {𝓁, _}
+inv-reply-project_query_store = record {
   loop-bi = λ now.
     (now.bi ≤ length now.l.now.members)
     × NoDupKeys now.table
     × (take (length now.table-initial) now.table ≡ now.table-initial)
+    × (now.table ≡ intern_keys now.table-initial
+        (query_claim_keys now.q.env_bytes (take now.bi now.l.now.members) now.row_count))
     × RequirementsAligned now.table now.requirements
-        (query_premise_keys (take now.bi now.l.now.members) now.row_count);
+        (query_premise_keys (take now.bi now.l.now.members) now.row_count)
+    × ((added_rows : Rows) × (now.rows ≡ now.rows-initial ++ added_rows))
+    × ((qd : QueryData) →
+        dec_query now.requirement.now ≡ some qd →
+        (r : Key) → Has r now.rows → ValidQueryRow now.l.now.members qd now.table r)
+    × ((qd : QueryData) →
+        dec_query now.requirement.now ≡ some qd →
+        (tag : Key) (m : MemberData) (st : ℕ) →
+        Has tag (take now.bi now.l.now.members) →
+        dec_member tag ≡ some m →
+        st ≤ qd.env.max_start →
+        MemberSlotCovered qd.env_bytes tag m st now.table now.rows)
+    × EquivKeysCovered now.table now.rows;
   loop-bi-measure = λ now. length now.l.members - now.bi;
+}
+
+abbrev pub inv-reply-render_page_store {𝓁} : reply-render_page_store-given {𝓁, _}
+inv-reply-render_page_store = record {
   loop-i = λ now.
     (now.i ≤ length now.l.now.members)
-    × (now.occ ≤ length now.requirements)
-    × RequirementsAligned now.table (drop now.occ now.requirements)
+    × (now.occ ≤ length now.proj.now.requirements)
+    × RequirementsAligned (spec_query_table now.l.now.members now.requirement.now)
+        (drop now.occ now.proj.now.requirements)
         (query_premise_keys (drop now.i now.l.now.members) now.row_count)
-    × Decisions (drop now.occ now.requirements) now.known_ids (drop now.occ now.eligible_flags)
+    × Decisions (drop now.occ now.proj.now.requirements) now.known.now (drop now.occ now.flags.now)
     × ((qd : QueryData) →
         dec_query now.requirement.now ≡ some qd →
         now.out ++ enc_page_entries (build_page_entries now.l.now.members qd (drop now.i now.l.now.members))
@@ -76,11 +126,12 @@ inv-reply-query_store = record {
   loop-i-measure = λ now. length now.l.members - now.i;
   loop-start = λ now.
     (now.start ≤ now.row_count)
-    × (now.occ ≤ length now.requirements)
-    × RequirementsAligned now.table (drop now.occ now.requirements)
+    × (now.occ ≤ length now.proj.now.requirements)
+    × RequirementsAligned (spec_query_table now.l.now.members now.requirement.now)
+        (drop now.occ now.proj.now.requirements)
         (drop now.start (member_premise_keys now.tag.now (to_member_data now.m) now.row_count)
          ++ query_premise_keys (drop (suc now.i) now.l.now.members) now.row_count)
-    × Decisions (drop now.occ now.requirements) now.known_ids (drop now.occ now.eligible_flags)
+    × Decisions (drop now.occ now.proj.now.requirements) now.known.now (drop now.occ now.flags.now)
     × ((qd : QueryData) →
         dec_query now.requirement.now ≡ some qd →
         dec_member now.tag.now ≡ some (to_member_data now.m) →

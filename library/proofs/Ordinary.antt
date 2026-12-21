@@ -1,0 +1,295 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ordinary ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from native.List use get_elem?, length
+from std.Bool use Bool, true, false, true≢false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌↔◌, ◌⊎◌, inl, inr
+from std.Option use Option, some, none, some-ne-none, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.cell.crate.needs use
+    ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns-else-elaborate-goal,
+    ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns-goal,
+    ordinary-impl-Cell-P-for-OrdinaryCell-query-render_page-page-requires-goal,
+    ordinary-impl-Cell-P-for-OrdinaryCell-query-returns-goal,
+    ordinary-impl-Cell-P-for-OrdinaryCell-bind-mount_pin-requires-goal,
+    ordinary-impl-Cell-P-for-OrdinaryCell-bind-returns-goal
+from Rattle.cell.specs.Model use Key, Library, Law, Has
+from Rattle.cell.specs.Rules use Valid
+from Rattle.cell.specs.Search use Query, Page
+from Rattle.cell.specs.Binding use Selection, Permission
+from Rattle.cell.specs.Interface use Codec, Admit, Bind
+from Rattle.cell.specs.Invocation use Granted, active_pin
+from Rattle.cell.specs.Registration use Ready
+from Rattle.cell.specs.Access use Program, Loaded, Shown
+from Rattle.cell.specs.Postings use Rows
+from Rattle.cell.specs.Index use Address, Report, returned, answers
+from Rattle.cell.specs.OrdinaryBody use
+    QueryProjectOkAt, RenderPagePreAt, RenderPagePostAt,
+    admit_of_none, admit_of_packet, shown_some,
+    closed_of_single_flag, permission_of_closed, bind_none_of_denied, bind_none_of_not_perm, bind_some_of_perm
+
+mk_render_pre : (p : Law) (c : Codec p) (addr : Library → Key → Address)
+    (reqs_ok : Library → Key → Rows → Type 0)
+    (l : Library) (req : Key) (rows reqs : Rows) (full : Bool) (ans : Key) (flags : List Bool) →
+    (o : Option Query) → c.query req ≡ o →
+    QueryProjectOkAt p c addr reqs_ok l req rows reqs full o →
+    Report rows reqs ans flags →
+    RenderPagePreAt p c addr reqs_ok l req rows reqs full ans flags o
+mk_render_pre _ _ _ _ _ _ _ _ _ _ _ none _ pok _ = absurd pok
+mk_render_pre p c addr reqs_ok l req rows reqs full ans flags (some q) _ pok rep =
+    let resp = answers p l q (addr l req) rows pok.1 pok.2 ans rep.0 in
+    (pok.0, pok.1, pok.2, pok.3, rep, resp)
+
+mk_query_shown : {Pg : Type 0} (p : Law) (c : Codec p) (view : Program p c)
+    (report : Pg → Page) (payload : Pg → Key) (renders : Library → Key → Key → Type 0)
+    (addr : Library → Key → Address) (reqs_ok : Library → Key → Rows → Type 0)
+    (l : Library) (req : Key) (rows reqs : Rows) (full : Bool) (ans : Key) (flags : List Bool)
+    (page : Pg) (o : Option Query) → c.query req ≡ o →
+    QueryProjectOkAt p c addr reqs_ok l req rows reqs full o →
+    Report rows reqs ans flags →
+    RenderPagePostAt p c view report payload renders addr l req ans page o →
+    Shown p c view l req o (report page) (payload page) full ×
+    renders l req (payload page)
+mk_query_shown _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ none _ pok _ _ = absurd pok
+mk_query_shown p c view report payload renders addr reqs_ok l req rows reqs full ans flags page (some q) dec pok rep post =
+    let s = shown_some p c view report payload l req q (addr l req) rows
+            pok.1 pok.2 ans rep.0 page full dec pok.0
+            post.0 post.1 (post.2 ∙ ap some (sym pok.0)) post.3 post.4 post.5 in
+    (subst (λ o. Shown p c view l req o (report page) (payload page) full) dec s,
+     post.6)
+
+mk_bind_mount : (p : Law) (c : Codec p) (addr : Library → Key → Key → Address)
+    (l : Library) (sel env : Key) (rows : Rows) (needs ans : Key) (flags : List Bool) →
+    Valid p l →
+    (o : Option Selection) → c.select sel ≡ o →
+    (elim o [
+      | none ↦ ⊥
+      | some s ↦
+          (s.snapshot ≡ l) ×
+          Rattle.cell.specs.Rules.Match p l env s.root ×
+          Has s.artifact (p.caller.available env) ×
+          (p.conclusion env s.root ≡ Rattle.cell.specs.Model.Claim.executable s.artifact) ×
+          Rattle.cell.specs.Index.Projection p l env rows (addr l sel env) ×
+          Rattle.cell.specs.Index.Ordered (addr l sel env) needs (p.premises env s.root)
+    ]) →
+    Report rows (needs ∷ []) ans flags →
+    (flags_slice : List Bool) → flags ≡ flags_slice →
+    (v : Bool) → get_elem? flags_slice 0 ≡ some v → v ≡ true →
+    (s : Selection) × (c.select sel ≡ some s) × Permission p l s env
+mk_bind_mount _ _ _ _ _ _ _ _ _ _ _ none _ sok _ _ _ _ _ _ = absurd sok
+mk_bind_mount p c addr l sel env rows needs ans flags valid (some s) dec sok rep flags_slice eq_sl v got_v v_true =
+    let cl = closed_of_single_flag p l env s.root rows (addr l sel env)
+            sok.4 needs ans flags rep sok.1 sok.5 in
+    let got0 : get_elem? (cl.0 ∷ []) 0 ≡ some v =
+        ap (λ xs. get_elem? xs 0) (sym cl.1 ∙ eq_sl) ∙ got_v in
+    let flag_true : cl.0 ≡ true = some_inj.0 got0 ∙ v_true in
+    let hclosed = cl.2.0 flag_true in
+    let hperm = permission_of_closed p l s env valid sok.0 sok.2 sok.3 hclosed in
+    (s, dec, hperm)
+
+mk_bind_unmounted : (p : Law) (c : Codec p) (addr : Library → Key → Key → Address)
+    (l : Library) (sel env : Key) (rows : Rows) (needs ans : Key) (flags : List Bool)
+    (r : Option Rattle.cell.specs.Model.Seal) →
+    (o : Option Selection) → c.select sel ≡ o →
+    (elim o [
+      | none ↦ ⊥
+      | some s ↦
+          (s.snapshot ≡ l) ×
+          Rattle.cell.specs.Rules.Match p l env s.root ×
+          Has s.artifact (p.caller.available env) ×
+          (p.conclusion env s.root ≡ Rattle.cell.specs.Model.Claim.executable s.artifact) ×
+          Rattle.cell.specs.Index.Projection p l env rows (addr l sel env) ×
+          Rattle.cell.specs.Index.Ordered (addr l sel env) needs (p.premises env s.root)
+    ]) →
+    Report rows (needs ∷ []) ans flags →
+    ((length flags ≡ 1 → ⊥) ⊎
+     ((flags_slice : List Bool) × (flags ≡ flags_slice) ×
+      (v : Bool) × (get_elem? flags_slice 0 ≡ some v) × (v ≡ false))) →
+    r ≡ none →
+    Bind p l o env r
+mk_bind_unmounted _ _ _ _ _ _ _ _ _ _ _ none _ sok _ _ _ = absurd sok
+mk_bind_unmounted p c addr l sel env rows needs ans flags r (some s) dec sok rep branch r_none =
+    let cl = closed_of_single_flag p l env s.root rows (addr l sel env)
+            sok.4 needs ans flags rep sok.1 sok.5 in
+    let not_closed : Rattle.cell.specs.Rules.Closed p l env s.root → ⊥ =
+        elim branch [
+          | inl not_len1 ↦ λ _. absurd (not_len1 (ap length cl.1))
+          | inr (flags_slice, eq_sl, v, got_v, v_false) ↦ λ hc.
+              let got0 : get_elem? (cl.0 ∷ []) 0 ≡ some v =
+                  ap (λ xs. get_elem? xs 0) (sym cl.1 ∙ eq_sl) ∙ got_v in
+              let flag_false : cl.0 ≡ false = some_inj.0 got0 ∙ v_false in
+              true≢false (sym (cl.2.1 hc) ∙ flag_false)
+        ] in
+    subst (λ o. Bind p l o env r) dec
+        (bind_none_of_not_perm p c l sel env s r dec (λ perm. not_closed perm.available) r_none)
+
+pub ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns-else-elaborate {𝓁} :
+    ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns-else-elaborate-goal {𝓁}
+ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns-else-elaborate generics known =
+    let P = generics.P-Origin in
+    let l0 = known.args.l in
+    let contrib = known.args.contribution.now in
+    let valid0 : Valid P.law (P.model l0) = known.requires in
+    let reg0 : Ready P.law P.view.reader (P.identity l0) (P.model l0) = P.registered l0 valid0 in
+    let load_base : P.view.reader.load (P.archived known.freeze-base_archive.result) ≡ some (P.model l0) =
+        ap P.view.reader.load known.freeze-base_archive.ensures.value ∙ reg0.restore in
+    let absent = known.elaborate-next_archive.ensures.value.0 (P.model l0) load_base known.in-None.is in
+    admit_of_none P.law P.codec (P.model l0) contrib valid0 absent
+
+pub ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns {𝓁} :
+    ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns-goal {𝓁}
+ordinary-impl-Cell-P-for-OrdinaryCell-admit-returns generics known =
+    let P = generics.P-Origin in
+    let l0 = known.args.l in
+    let contrib = known.args.contribution.now in
+    let valid0 : Valid P.law (P.model l0) = known.requires in
+    let reg0 : Ready P.law P.view.reader (P.identity l0) (P.model l0) = P.registered l0 valid0 in
+    let load_base : P.view.reader.load (P.archived known.freeze-base_archive.result) ≡ some (P.model l0) =
+        ap P.view.reader.load known.freeze-base_archive.ensures.value ∙ reg0.restore in
+    let next_arch = known.in-Some.field-0 in
+    let elab = known.elaborate-next_archive.ensures.value.1 (P.model l0) load_base next_arch known.in-Some.is in
+    let k = elab.0 in
+    let pkt = elab.1 in
+    let load_next = elab.2 in
+    let loaded_res = known.restore.ensures.value in
+    elim known.match-restore.branch [
+      | inl way ↦
+          let next_store = way.in-Some-restore.field-0 in
+          let loaded_some : Loaded P.law P.model P.view.reader (P.archived next_arch) (some next_store) =
+              subst (Loaded P.law P.model P.view.reader (P.archived next_arch))
+                  way.in-Some-restore.is loaded_res in
+          let model_eq : P.model next_store ≡ k ∷ P.model l0 =
+              some_inj.0 (sym loaded_some.0 ∙ load_next) in
+          let adm = admit_of_packet P.law P.codec (P.model l0) (P.model next_store) contrib k valid0 pkt model_eq in
+          subst (λ pair. Admit P.law (P.model l0) (P.codec.offer contrib) (P.model pair.0) pair.1)
+              (sym way.value-is) adm
+      | inr way ↦
+          let loaded_none : P.view.reader.load (P.archived next_arch) ≡ none =
+              subst (Loaded P.law P.model P.view.reader (P.archived next_arch))
+                  way.in-None-restore.is loaded_res in
+          absurd (some-ne-none (k ∷ P.model l0) (sym load_next ∙ loaded_none))
+    ]
+
+pub ordinary-impl-Cell-P-for-OrdinaryCell-query-render_page-page-requires {𝓁} :
+    ordinary-impl-Cell-P-for-OrdinaryCell-query-render_page-page-requires-goal {𝓁}
+ordinary-impl-Cell-P-for-OrdinaryCell-query-render_page-page-requires generics known =
+    let P = generics.P-Origin in
+    let Ph = generics.P-Physical in
+    let l0 = known.args.l.now in
+    let req = known.args.requirement.now in
+    let valid0 : Valid P.law (P.model l0) = known.requires in
+    let proj = known.in-Some.field-0 in
+    let pok = known.project_query-proj.ensures.value.1 proj known.in-Some.is in
+    let rep0 = known.assess-known.ensures.value in
+    let rep1 = subst (λ xs. Report xs known.as_slice-2.result.now known.assess-known.result.0 known.assess-known.result.1)
+            known.as_slice.ensures.value rep0 in
+    let rep2 = subst (λ xs. Report proj.rows xs known.assess-known.result.0 known.assess-known.result.1)
+            known.as_slice-2.ensures.value rep1 in
+    let rep3 = subst (λ xs. Report proj.rows proj.requirements xs known.assess-known.result.1)
+            (sym known.as_slice-3.ensures.value) rep2 in
+    let rep = subst (λ xs. Report proj.rows proj.requirements known.as_slice-3.result.now xs)
+            (sym known.as_slice-4.ensures.value) rep3 in
+    (valid0,
+     mk_render_pre P.law P.codec Ph.query_address Ph.query_reqs (P.model l0) req proj.rows proj.requirements
+         proj.full known.as_slice-3.result.now known.as_slice-4.result.now
+         (P.codec.query req) refl pok rep)
+
+pub ordinary-impl-Cell-P-for-OrdinaryCell-query-returns {𝓁} :
+    ordinary-impl-Cell-P-for-OrdinaryCell-query-returns-goal {𝓁}
+ordinary-impl-Cell-P-for-OrdinaryCell-query-returns generics known =
+    let P = generics.P-Origin in
+    let Ph = generics.P-Physical in
+    let l0 = known.args.l.now in
+    let req = known.args.requirement.now in
+    let proj = known.in-Some.field-0 in
+    let pok = known.project_query-proj.ensures.value.1 proj known.in-Some.is in
+    let rep0 = known.assess-known.ensures.value in
+    let rep1 = subst (λ xs. Report xs known.as_slice-2.result.now known.assess-known.result.0 known.assess-known.result.1)
+            known.as_slice.ensures.value rep0 in
+    let rep2 = subst (λ xs. Report proj.rows xs known.assess-known.result.0 known.assess-known.result.1)
+            known.as_slice-2.ensures.value rep1 in
+    let rep3 = subst (λ xs. Report proj.rows proj.requirements xs known.assess-known.result.1)
+            (sym known.as_slice-3.ensures.value) rep2 in
+    let rep = subst (λ xs. Report proj.rows proj.requirements known.as_slice-3.result.now xs)
+            (sym known.as_slice-4.ensures.value) rep3 in
+    mk_query_shown P.law P.codec P.view P.report P.payload P.renders Ph.query_address Ph.query_reqs
+        (P.model l0) req proj.rows proj.requirements proj.full
+        known.as_slice-3.result.now known.as_slice-4.result.now
+        known.render_page-page.result (P.codec.query req) refl pok rep
+        known.render_page-page.ensures.value
+
+pub ordinary-impl-Cell-P-for-OrdinaryCell-bind-mount_pin-requires {𝓁} :
+    ordinary-impl-Cell-P-for-OrdinaryCell-bind-mount_pin-requires-goal {𝓁}
+ordinary-impl-Cell-P-for-OrdinaryCell-bind-mount_pin-requires generics known =
+    let P = generics.P-Origin in
+    let Ph = generics.P-Physical in
+    let l0 = known.args.l.now in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let valid0 : Valid P.law (P.model l0) = known.requires in
+    let proj = known.in-Some.field-0 in
+    let sok = known.project_selection-proj.ensures.value.1 proj known.in-Some.is in
+    let reqs_eq : known.as_slice-2.result.now ≡ proj.needs ∷ [] =
+        known.as_slice-2.ensures.value ∙ known.push.ensures.value ∙
+        ap (λ xs. xs ++ [ proj.needs ]) known.new-reqs.ensures.value in
+    let rep0 = known.assess-_known.ensures.value in
+    let rep1 = subst (λ xs. Report xs known.as_slice-2.result.now known.assess-_known.result.0 known.assess-_known.result.1)
+            known.as_slice.ensures.value rep0 in
+    let rep = subst (λ xs. Report proj.rows xs known.assess-_known.result.0 known.assess-_known.result.1)
+            reqs_eq rep1 in
+    let res = mk_bind_mount P.law P.codec Ph.select_address (P.model l0) sel env
+            proj.rows proj.needs known.assess-_known.result.0 known.assess-_known.result.1
+            valid0 (P.codec.select sel) refl sok rep
+            known.deref.result.now (sym known.deref.ensures.value)
+            known.element-value.value known.element-value.is known.if-deref.is in
+    (valid0, res)
+
+pub ordinary-impl-Cell-P-for-OrdinaryCell-bind-returns {𝓁} :
+    ordinary-impl-Cell-P-for-OrdinaryCell-bind-returns-goal {𝓁}
+ordinary-impl-Cell-P-for-OrdinaryCell-bind-returns generics known =
+    let P = generics.P-Origin in
+    let Ph = generics.P-Physical in
+    let l0 = known.args.l.now in
+    let sel = known.args.selection.now in
+    let env = known.args.environment.now in
+    let proj = known.in-Some.field-0 in
+    let valid0 : Valid P.law (P.model l0) = known.requires in
+    let sok = known.project_selection-proj.ensures.value.1 proj known.in-Some.is in
+    let reqs_eq : known.as_slice-2.result.now ≡ proj.needs ∷ [] =
+        known.as_slice-2.ensures.value ∙ known.push.ensures.value ∙
+        ap (λ xs. xs ++ [ proj.needs ]) known.new-reqs.ensures.value in
+    let rep0 = known.assess-_known.ensures.value in
+    let rep1 = subst (λ xs. Report xs known.as_slice-2.result.now known.assess-_known.result.0 known.assess-_known.result.1)
+            known.as_slice.ensures.value rep0 in
+    let rep = subst (λ xs. Report proj.rows xs known.assess-_known.result.0 known.assess-_known.result.1)
+            reqs_eq rep1 in
+    elim known.after-if-len-eq1.branch [
+      | inl way ↦
+          let m = mk_bind_mount P.law P.codec Ph.select_address (P.model l0) sel env
+                  proj.rows proj.needs known.assess-_known.result.0 known.assess-_known.result.1
+                  valid0 (P.codec.select sel) refl sok rep
+                  way.deref.result.now (sym way.deref.ensures.value)
+                  way.element-value.value way.element-value.is way.if-deref.is in
+          let read_eq : P.read way.mount_pin.result ≡ some m.0.artifact =
+              way.mount_pin.ensures.value m.0 m.1 in
+          let b = bind_some_of_perm P.law P.codec (P.model l0) sel env m.0
+                  (P.read way.mount_pin.result) m.1 m.2 read_eq in
+          let act_eq : active_pin (P.read way.mount_pin.result) ≡ true =
+              ap active_pin read_eq in
+          subst (Granted P.law (P.model l0) (P.codec.select sel) env P.read)
+              (sym way.value-is) (b, act_eq)
+      | inr way ↦
+          let b = mk_bind_unmounted P.law P.codec Ph.select_address (P.model l0) sel env
+                  proj.rows proj.needs known.assess-_known.result.0 known.assess-_known.result.1
+                  none
+                  (P.codec.select sel) refl sok rep
+                  (elim way.not-then-len-eq1.branch [
+                    | inl w2 ↦ inl (λ len1. w2.if-len-eq1.is (known.len.ensures.value ∙ len1))
+                    | inr w2 ↦ inr (w2.deref.result.now, sym w2.deref.ensures.value,
+                        w2.element-value.value, w2.element-value.is, w2.if-deref.is)
+                  ]) refl in
+          subst (Granted P.law (P.model l0) (P.codec.select sel) env P.read)
+              (sym way.value-is) b
+    ]

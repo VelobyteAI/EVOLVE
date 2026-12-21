@@ -3,88 +3,129 @@ mod Reply ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.cell.crate.needs use
-    reply-collect_member_requirements-loop-start-init-goal,
-    reply-collect_member_requirements-loop-start-preserved-goal,
-    reply-collect_member_requirements-returns-clause-aligned-goal,
-    reply-collect_member_requirements-returns-clause-nodup-goal,
-    reply-collect_member_requirements-returns-clause-prefix-goal,
-    reply-encode_fact-returns-goal,
+    reply-collect_member_projection-loop-start-init-goal,
+    reply-collect_member_projection-loop-start-preserved-goal,
+    reply-collect_member_projection-returns-clause-aligned-goal,
+    reply-collect_member_projection-returns-clause-equiv_cov-goal,
+    reply-collect_member_projection-returns-clause-exact-goal,
+    reply-collect_member_projection-returns-clause-member_cov-goal,
+    reply-collect_member_projection-returns-clause-nodup-goal,
+    reply-collect_member_projection-returns-clause-prefix-goal,
+    reply-collect_member_projection-returns-clause-rows_ext-goal,
+    reply-collect_member_projection-returns-clause-rows_valid-goal,
+    reply-encode_exec_claim-returns-goal,
+    reply-encode_fact_claim-returns-goal,
     reply-flag_from_closure-returns-goal,
     reply-load_given_facts-loop-i-init-goal,
     reply-load_given_facts-loop-i-preserved-goal,
+    reply-load_given_facts-returns-clause-exact-goal,
     reply-load_given_facts-returns-clause-given_present-goal,
     reply-load_given_facts-returns-clause-nodup-goal,
+    reply-load_given_facts-returns-clause-only_tag0-goal,
     reply-load_given_facts-returns-clause-rows_from_facts-goal,
-    reply-query_store-drop-env-facts-allowed-2-goal,
-    reply-query_store-drop-env-facts-allowed-goal,
-    reply-query_store-drop-env-seals-allowed-2-goal,
-    reply-query_store-drop-env-seals-allowed-goal,
-    reply-query_store-in_bounds-value-3-goal,
-    reply-query_store-in_bounds-value-4-goal,
-    reply-query_store-loop-bi-init-goal,
-    reply-query_store-loop-bi-preserved-goal,
-    reply-query_store-loop-i-init-goal,
-    reply-query_store-loop-i-preserved-goal,
-    reply-query_store-loop-start-init-goal,
-    reply-query_store-loop-start-preserved-goal,
-    reply-query_store-returns-clause-rendered-goal,
-    reply-query_store-returns-clause-shown-goal,
-    reply-query_store-returns-else-decode_member-2-clause-rendered-goal,
-    reply-query_store-returns-else-decode_member-2-clause-shown-goal,
-    reply-query_store-returns-else-decode_member-clause-rendered-goal,
-    reply-query_store-returns-else-decode_member-clause-shown-goal,
+    reply-project_query_store-drop-env-facts-allowed-2-goal,
+    reply-project_query_store-drop-env-facts-allowed-goal,
+    reply-project_query_store-drop-env-seals-allowed-2-goal,
+    reply-project_query_store-drop-env-seals-allowed-goal,
+    reply-project_query_store-loop-bi-init-goal,
+    reply-project_query_store-loop-bi-preserved-goal,
+    reply-project_query_store-returns-clause-ok-goal,
+    reply-project_query_store-returns-else-decode_member-clause-ok-goal,
+    reply-project_query_store-returns-else-decode_query-clause-ok-goal,
+    reply-render_page_store-drop-env-facts-allowed-2-goal,
+    reply-render_page_store-drop-env-facts-allowed-goal,
+    reply-render_page_store-drop-env-seals-allowed-2-goal,
+    reply-render_page_store-drop-env-seals-allowed-goal,
+    reply-render_page_store-in_bounds-flags-goal,
+    reply-render_page_store-in_bounds-value-2-goal,
+    reply-render_page_store-loop-i-init-goal,
+    reply-render_page_store-loop-i-preserved-goal,
+    reply-render_page_store-loop-start-init-goal,
+    reply-render_page_store-loop-start-preserved-goal,
+    reply-render_page_store-returns-clause-post-goal,
+    reply-render_page_store-returns-else-decode_member-clause-post-goal,
+    reply-render_page_store-returns-else-decode_query-clause-post-goal,
     reply-varint_bytes-returns-goal
-from Rattle.cell.specs.Access use Shown
 from Rattle.cell.specs.Anchors use bool-eq-of-iff, use_of_member-eq-make_use
 from Rattle.cell.specs.ClosureBody use
     KeysAligned,
     NoDupKeys,
     RequirementsAligned,
     get_elem?-prefix,
+    intern_key,
+    intern_key-present,
+    intern_keys,
+    intern_keys-append,
+    intern_keys-present,
+    keys_aligned-extend,
+    nodup_keys-unique,
     prefix-trans,
     reqs_aligned-append,
     reqs_aligned-extend,
     reqs_aligned-snoc
 from Rattle.cell.specs.CodecBridge use encode_varint-eq
+from Rattle.cell.specs.Index use Decisions, Projection, Report, Scope, returned
 from Rattle.cell.specs.Model use Fact, Has, Key, Library
 from Rattle.cell.specs.Model.Claim use fact
+from Rattle.cell.specs.OrdinaryBody use
+    QueryNone, QueryProjectOk, QueryProjectOkAt,
+    RenderPagePost, RenderPagePostAt, RenderPagePre, RenderPagePreAt,
+    query_none_intro
 from Rattle.cell.specs.Postings use Rows
-from Rattle.cell.specs.PostingsBody use has-snoc, has-snoc-left, has-snoc-right, take-suc-snoc
+from Rattle.cell.specs.PostingsBody use elem-has, has-snoc, has-snoc-left, has-snoc-right, take-suc-snoc
 from Rattle.cell.specs.Provider use
     MemberData, QueryData,
-    build_flags_up_to, build_page, build_page_entries, build_page_shown,
+    build_flags_up_to, build_page, build_page_entries,
     dec_env, dec_member, dec_member-info, dec_query, dec_query-env,
     enc_bytes, enc_fact, enc_page, enc_page_entries, enc_site, enc_use, enc_varint,
     flag_for_use as spec_flag_for_use,
     given_fn,
     greedy_codec, greedy_law, greedy_report_bytes, greedy_view,
-    has_fact, has_fact-iff, has_key, has_key-iff,
+    has-append, has_fact, has_fact-iff, has_key, has_key-iff,
     inc_bool-iff,
     make_use, observed_query, rendered_page, req_fact_of, req_fact_of_member,
     site_of_member, to_query, valid-has-dec_member, within_region_bool
 from Rattle.cell.specs.ReplyBody use
+    EquivKeysCovered,
+    MemberSlotCovered,
+    ValidQueryRow,
     build_page_entries-len,
     build_page_entries-step,
     decisions-uncons,
     drop-member_premise_keys,
+    enc_claim_equiv,
+    enc_claim_exec,
+    enc_claim_fact,
     enc_page-split,
-    enc_parsed_fact,
+    enc_parsed_fact_claim,
     greedy_active_closed_iff,
+    greedy_address,
     greedy_match_of,
     greedy_premise_known_iff,
-    greedy_projection,
+    greedy_query_address,
+    greedy_query_projection,
+    greedy_query_reqs,
+    greedy_query_scope,
+    has-map-inv-fact,
+    map-has,
+    member_claim_keys,
     member_premise_keys,
     member_premise_keys-len,
     premise_keys_for,
+    query_claim_keys,
+    query_claim_keys-append,
     query_premise_keys,
     query_premise_keys-append,
+    render_page_post_of_body,
     reqs_aligned-uncons,
+    spec_query_table,
     to_member_data,
     to_parsed_fact
 from Rattle.cell.specs.Rules use Closed, Derives, Valid
 from Rattle.cell.specs.Rules.Derives use given
+from Rattle.cell.specs.Search use Response
 from Rattle.cell.specs.Unsigned use U64_LIMIT, encode_varint, u64_limit_pow
-from Rattle.cell.types use fact-ParsedFact
+from Rattle.cell.types use fact-ParsedFact, page-GreedyPage
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from RattleLanguage.Target use PointerSize, bits32, bits64
@@ -115,6 +156,62 @@ elem_to_has _ [] _ h = absurd (grind only h)
 elem_to_has x (_ ∷ _) zero h = inl (sym (grind only h))
 elem_to_has x (_ ∷ ys) (suc i) h = inr (elem_to_has x ys i h)
 
+has-to-elem : {A : Type 0} (x : A) (xs : List A) → Has x xs → (i : ℕ) × (get_elem? xs i ≡ some x)
+has-to-elem _ [] h = absurd h
+has-to-elem x (_ ∷ _) (inl eq) = (0, ap some (sym eq))
+has-to-elem x (_ ∷ ys) (inr h) =
+    let r = has-to-elem x ys h in
+    (suc r.0, r.1)
+
+map-append : {A B : Type 0} (g : A → B) (xs ys : List A) → map g (xs ++ ys) ≡ map g xs ++ map g ys
+map-append _ [] _ = refl
+map-append g (x ∷ xs) ys = ap (λ zs. g x ∷ zs) (map-append g xs ys)
+
+map-enc_parsed_fact_claim : (fs : List Fact) →
+    map enc_parsed_fact_claim (map to_parsed_fact fs) ≡ map enc_claim_fact fs
+map-enc_parsed_fact_claim [] = refl
+map-enc_parsed_fact_claim (f ∷ fs) = ap (λ xs. enc_claim_fact f ∷ xs) (map-enc_parsed_fact_claim fs)
+
+has-append-left : {A : Type 0} (x : A) (xs ys : List A) → Has x xs → Has x (xs ++ ys)
+has-append-left x xs ys h = (has-append x xs ys).1 (inl h)
+
+has-append-right : {A : Type 0} (x : A) (xs ys : List A) → Has x ys → Has x (xs ++ ys)
+has-append-right x xs ys h = (has-append x xs ys).1 (inr h)
+
+lift-member-slot : (eb tag : Key) (m : MemberData) (st : ℕ) (t1 t2 : List Key) (r1 r2 add : Rows) →
+    take (length t1) t2 ≡ t1 → r2 ≡ r1 ++ add →
+    MemberSlotCovered eb tag m st t1 r1 →
+    MemberSlotCovered eb tag m st t2 r2
+lift-member-slot eb tag m st t1 t2 r1 r2 add pref req (c0, c1, c2) =
+    ((c0.0,
+      get_elem?-prefix t1 t2 c0.0 (enc_claim_equiv tag (enc_varint st)) pref c0.1,
+      subst (Has [ c0.0 ]) (sym req) (has-append-left [ c0.0 ] r1 add c0.2),
+      subst (Has (c0.0 ∷ c0.0 ∷ [])) (sym req) (has-append-left (c0.0 ∷ c0.0 ∷ []) r1 add c0.3),
+      subst (Has (c0.0 ∷ c0.0 ∷ c0.0 ∷ [])) (sym req) (has-append-left (c0.0 ∷ c0.0 ∷ c0.0 ∷ []) r1 add c0.4)),
+     (c1.0, c1.1,
+      get_elem?-prefix t1 t2 c1.0 (enc_claim_exec eb tag (enc_varint st)) pref c1.2,
+      keys_aligned-extend t1 t2 c1.1 (premise_keys_for tag m st) pref c1.3,
+      subst (Has (c1.0 ∷ c1.1)) (sym req) (has-append-left (c1.0 ∷ c1.1) r1 add c1.4)),
+     λ k2.
+         let p = c2 k2 in
+         (p.0,
+          get_elem?-prefix t1 t2 p.0
+              (enc_claim_fact (req_fact_of_member m (make_use tag (enc_varint st)))) pref p.1))
+
+lift-valid-row : (l : Library) (qd : QueryData) (t1 t2 : List Key) (r : Key) →
+    take (length t1) t2 ≡ t1 →
+    ValidQueryRow l qd t1 r →
+    ValidQueryRow l qd t2 r
+lift-valid-row l qd t1 t2 r pref (inl v) =
+    inl (v.0, v.1, v.2, v.3, get_elem?-prefix t1 t2 v.0 (enc_claim_fact v.1) pref v.4)
+lift-valid-row l qd t1 t2 r pref (inr (inl v)) =
+    inr (inl (v.0, v.1, v.2, v.3, v.4, v.5, v.6,
+        get_elem?-prefix t1 t2 v.0 (enc_claim_equiv v.1 (enc_varint v.3)) pref v.7, v.8))
+lift-valid-row l qd t1 t2 r pref (inr (inr v)) =
+    inr (inr (v.0, v.1, v.2, v.3, v.4, v.5, v.6, v.7, v.8,
+        get_elem?-prefix t1 t2 v.0 (enc_claim_exec qd.env_bytes v.2 (enc_varint v.4)) pref v.9,
+        keys_aligned-extend t1 t2 v.1 (premise_keys_for v.2 v.3 v.4) pref v.10))
+
 pub reply-varint_bytes-returns {𝓁} : reply-varint_bytes-returns-goal {𝓁}
 reply-varint_bytes-returns known =
     let n_u64 : known.args.n < U64_LIMIT =
@@ -123,32 +220,34 @@ reply-varint_bytes-returns known =
     ∙ ap (λ x. x ++ encode_varint known.args.n) known.new-out.ensures.value
     ∙ encode_varint-eq known.args.n n_u64
 
-pub reply-encode_fact-returns {𝓁} : reply-encode_fact-returns-goal {𝓁}
-reply-encode_fact-returns known =
+pub reply-encode_fact_claim-returns {𝓁} : reply-encode_fact_claim-returns-goal {𝓁}
+reply-encode_fact_claim-returns known =
     let f = known.args.f.now in
-    let e1 : known.borrow-encode_bytes.new ≡ enc_bytes f.producer_member =
+    let p0 : known.borrow-push.new ≡ [ 0 ] =
+        known.push.ensures.value ∙ ap (λ z. z ++ [ 0 ]) known.new-out.ensures.value in
+    let e1 : known.borrow-encode_bytes.new ≡ 0 ∷ enc_bytes f.producer_member =
         known.encode_bytes.ensures.provider
-        ∙ ap (λ z. z ++ enc_bytes known.as_slice.result.now) known.new-out.ensures.value
-        ∙ ap enc_bytes known.as_slice.ensures.value in
-    let e2 : known.borrow-encode_bytes-2.new ≡ enc_bytes f.producer_member ++ enc_bytes f.producer_param =
+        ∙ ap (λ z. z ++ enc_bytes known.as_slice.result.now) p0
+        ∙ ap (λ bs. 0 ∷ enc_bytes bs) known.as_slice.ensures.value in
+    let e2 : known.borrow-encode_bytes-2.new ≡ (0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param =
         known.encode_bytes-2.ensures.provider
         ∙ (λ i. e1 i ++ enc_bytes (known.as_slice-2.ensures.value i)) in
-    let e3 : known.borrow-encode_bytes-3.new ≡ (enc_bytes f.producer_member ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port =
+    let e3 : known.borrow-encode_bytes-3.new ≡ ((0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port =
         known.encode_bytes-3.ensures.provider
         ∙ (λ i. e2 i ++ enc_bytes (known.as_slice-3.ensures.value i)) in
-    let e4 : known.borrow-encode_bytes-4.new ≡ ((enc_bytes f.producer_member ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member =
+    let e4 : known.borrow-encode_bytes-4.new ≡ (((0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member =
         known.encode_bytes-4.ensures.provider
         ∙ (λ i. e3 i ++ enc_bytes (known.as_slice-4.ensures.value i)) in
-    let e5 : known.borrow-encode_bytes-5.new ≡ (((enc_bytes f.producer_member ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param =
+    let e5 : known.borrow-encode_bytes-5.new ≡ ((((0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param =
         known.encode_bytes-5.ensures.provider
         ∙ (λ i. e4 i ++ enc_bytes (known.as_slice-5.ensures.value i)) in
-    let e6 : known.borrow-encode_bytes-6.new ≡ ((((enc_bytes f.producer_member ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param) ++ enc_bytes f.input_port =
+    let e6 : known.borrow-encode_bytes-6.new ≡ (((((0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param) ++ enc_bytes f.input_port =
         known.encode_bytes-6.ensures.provider
         ∙ (λ i. e5 i ++ enc_bytes (known.as_slice-6.ensures.value i)) in
-    let e7 : known.borrow-encode_bytes-7.new ≡ (((((enc_bytes f.producer_member ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param) ++ enc_bytes f.input_port) ++ enc_bytes f.statement =
+    let e7 : known.borrow-encode_bytes-7.new ≡ ((((((0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param) ++ enc_bytes f.input_port) ++ enc_bytes f.statement =
         known.encode_bytes-7.ensures.provider
         ∙ (λ i. e6 i ++ enc_bytes (known.as_slice-7.ensures.value i)) in
-    let e8 : known.borrow-encode_bytes-8.new ≡ ((((((enc_bytes f.producer_member ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param) ++ enc_bytes f.input_port) ++ enc_bytes f.statement) ++ enc_bytes f.generation =
+    let e8 : known.borrow-encode_bytes-8.new ≡ (((((((0 ∷ enc_bytes f.producer_member) ++ enc_bytes f.producer_param) ++ enc_bytes f.output_port) ++ enc_bytes f.consumer_member) ++ enc_bytes f.consumer_param) ++ enc_bytes f.input_port) ++ enc_bytes f.statement) ++ enc_bytes f.generation =
         known.encode_bytes-8.ensures.provider
         ∙ (λ i. e7 i ++ enc_bytes (known.as_slice-8.ensures.value i)) in
     let a = enc_bytes f.producer_member in
@@ -160,17 +259,32 @@ reply-encode_fact-returns known =
     let h = enc_bytes f.statement in
     let k = enc_bytes f.generation in
     e8
-    ∙ append_assoc (((((a ++ b) ++ c) ++ d) ++ e) ++ g) h k
-    ∙ append_assoc ((((a ++ b) ++ c) ++ d) ++ e) g (h ++ k)
-    ∙ append_assoc (((a ++ b) ++ c) ++ d) e (g ++ (h ++ k))
-    ∙ append_assoc ((a ++ b) ++ c) d (e ++ (g ++ (h ++ k)))
-    ∙ append_assoc (a ++ b) c (d ++ (e ++ (g ++ (h ++ k))))
-    ∙ append_assoc a b (c ++ (d ++ (e ++ (g ++ (h ++ k)))))
+    ∙ ap (λ xs. 0 ∷ xs) (
+        append_assoc (((((a ++ b) ++ c) ++ d) ++ e) ++ g) h k
+        ∙ append_assoc ((((a ++ b) ++ c) ++ d) ++ e) g (h ++ k)
+        ∙ append_assoc (((a ++ b) ++ c) ++ d) e (g ++ (h ++ k))
+        ∙ append_assoc ((a ++ b) ++ c) d (e ++ (g ++ (h ++ k)))
+        ∙ append_assoc (a ++ b) c (d ++ (e ++ (g ++ (h ++ k))))
+        ∙ append_assoc a b (c ++ (d ++ (e ++ (g ++ (h ++ k))))))
+
+pub reply-encode_exec_claim-returns {𝓁} : reply-encode_exec_claim-returns-goal {𝓁}
+reply-encode_exec_claim-returns known =
+    let p0 : known.borrow-push.new ≡ [ 2 ] =
+        known.push.ensures.value ∙ ap (λ z. z ++ [ 2 ]) known.new-out.ensures.value in
+    let e1 : known.borrow-encode_bytes.new ≡ 2 ∷ enc_bytes known.args.env_bytes.now =
+        known.encode_bytes.ensures.provider ∙ ap (λ z. z ++ enc_bytes known.args.env_bytes.now) p0 in
+    let e2 : known.borrow-encode_bytes-2.new ≡ (2 ∷ enc_bytes known.args.env_bytes.now) ++ enc_bytes known.args.tag.now =
+        known.encode_bytes-2.ensures.provider ∙ ap (λ z. z ++ enc_bytes known.args.tag.now) e1 in
+    let e3 : known.borrow-encode_bytes-3.new ≡ ((2 ∷ enc_bytes known.args.env_bytes.now) ++ enc_bytes known.args.tag.now) ++ enc_bytes known.args.param.now =
+        known.encode_bytes-3.ensures.provider ∙ ap (λ z. z ++ enc_bytes known.args.param.now) e2 in
+    e3 ∙ ap (λ xs. 2 ∷ xs) (append_assoc (enc_bytes known.args.env_bytes.now) (enc_bytes known.args.tag.now) (enc_bytes known.args.param.now))
 
 pub reply-load_given_facts-loop-i-init {𝓁} : reply-load_given_facts-loop-i-init-goal {𝓁}
 reply-load_given_facts-loop-i-init known =
     (omega,
      subst NoDupKeys (sym known.requires.empty.0) tt,
+     known.requires.empty.0,
+     λ j k at_j. absurd (some-ne-none k (sym (subst (λ t. get_elem? t j ≡ some k) known.requires.empty.0 at_j))),
      λ _ hf. absurd hf,
      λ r hr. absurd (subst (Has r) known.requires.empty.1 hr))
 
@@ -186,50 +300,77 @@ reply-load_given_facts-loop-i-preserved known =
     let r1 = known.borrow-add_given-2.new in
     let id = known.add_given.result in
     let pref : take (length known.loop-i.table) t1 ≡ known.loop-i.table = known.add_given.ensures.prefix in
-    let key_eq : known.as_slice.result.now ≡ enc_parsed_fact f_cur =
-        known.as_slice.ensures.value ∙ known.encode_fact-key.ensures.value in
-    let at_id : get_elem? t1 id ≡ some (enc_parsed_fact f_cur) =
+    let key_eq : known.as_slice.result.now ≡ enc_parsed_fact_claim f_cur =
+        known.as_slice.ensures.value ∙ known.encode_fact_claim-key.ensures.value in
+    let at_id : get_elem? t1 id ≡ some (enc_parsed_fact_claim f_cur) =
         known.add_given.ensures.at ∙ ap some key_eq in
     let rows_eq : r1 ≡ known.loop-i.rows ++ [ [ id ] ] = known.add_given.ensures.rows_snoc in
     let take_eq : take known.i.result known.args.facts.now
             ≡ take known.loop-i.i known.args.facts.now ++ [ f_cur ] =
         ap (λ n. take n known.args.facts.now) (sym i_step)
         ∙ take-suc-snoc known.args.facts.now known.loop-i.i f_cur at_cur in
+    let exact_next : t1 ≡ intern_keys [] (map enc_parsed_fact_claim (take known.i.result known.args.facts.now)) =
+        known.add_given.ensures.exact
+        ∙ (λ j. intern_key (inv.2 j) (key_eq j))
+        ∙ sym (intern_keys-append [] (map enc_parsed_fact_claim (take known.loop-i.i known.args.facts.now)) [ enc_parsed_fact_claim f_cur ])
+        ∙ ap (intern_keys []) (sym (map-append enc_parsed_fact_claim (take known.loop-i.i known.args.facts.now) [ f_cur ])
+            ∙ ap (map enc_parsed_fact_claim) (sym take_eq)) in
+    let only0 : (j : ℕ) (k : Key) → get_elem? t1 j ≡ some k → (rest : Key) × (k ≡ 0 ∷ rest) = λ j k at_j.
+        let hk = elem_to_has k t1 j at_j in
+        elim ((known.add_given.ensures.member k).0 hk) [
+          | inl ho ↦
+              let g = has-to-elem k known.loop-i.table ho in
+              inv.3 g.0 k g.1
+          | inr eq ↦
+              (Rattle.cell.specs.ReplyBody.enc_parsed_fact f_cur, eq ∙ key_eq)
+        ] in
     let gp : (f : fact-ParsedFact) → Has f (take known.i.result known.args.facts.now) →
-            (id' : ℕ) × (get_elem? t1 id' ≡ some (enc_parsed_fact f)) × Has [ id' ] r1 = λ f hf.
+            (id' : ℕ) × (get_elem? t1 id' ≡ some (enc_parsed_fact_claim f)) × Has [ id' ] r1 = λ f hf.
         let hf2 = subst (Has f) take_eq hf in
         elim (has-snoc f_cur f (take known.loop-i.i known.args.facts.now) hf2) [
           | inl prev ↦
-              let p = inv.2 f prev in
+              let p = inv.4 f prev in
               (p.0,
-               get_elem?-prefix known.loop-i.table t1 p.0 (enc_parsed_fact f) pref p.1,
+               get_elem?-prefix known.loop-i.table t1 p.0 (enc_parsed_fact_claim f) pref p.1,
                subst (Has [ p.0 ]) (sym rows_eq) (has-snoc-left [ id ] [ p.0 ] known.loop-i.rows p.2))
           | inr eq ↦
               (id,
-               at_id ∙ ap (λ z. some (enc_parsed_fact z)) (sym eq),
+               at_id ∙ ap (λ z. some (enc_parsed_fact_claim z)) (sym eq),
                subst (Has [ id ]) (sym rows_eq) (has-snoc-right [ id ] known.loop-i.rows))
         ] in
     let rf : (r : Key) → Has r r1 →
             (id' : ℕ) × (f : fact-ParsedFact) × (r ≡ [ id' ]) ×
             Has f (take known.i.result known.args.facts.now) ×
-            (get_elem? t1 id' ≡ some (enc_parsed_fact f)) = λ r hr.
+            (get_elem? t1 id' ≡ some (enc_parsed_fact_claim f)) = λ r hr.
         let hr2 = subst (Has r) rows_eq hr in
         elim (has-snoc [ id ] r known.loop-i.rows hr2) [
           | inl prev ↦
-              let p = inv.3 r prev in
+              let p = inv.5 r prev in
               (p.0, p.1, p.2,
                subst (Has p.1) (sym take_eq) (has-snoc-left f_cur p.1 (take known.loop-i.i known.args.facts.now) p.3),
-               get_elem?-prefix known.loop-i.table t1 p.0 (enc_parsed_fact p.1) pref p.4)
+               get_elem?-prefix known.loop-i.table t1 p.0 (enc_parsed_fact_claim p.1) pref p.4)
           | inr eq ↦
               (id, f_cur, eq,
                subst (Has f_cur) (sym take_eq) (has-snoc-right f_cur (take known.loop-i.i known.args.facts.now)),
                at_id)
         ] in
-    (i_le, known.add_given.ensures.nodup, gp, rf)
+    (i_le, known.add_given.ensures.nodup, exact_next, only0, gp, rf)
 
 pub reply-load_given_facts-returns-clause-nodup {𝓁} : reply-load_given_facts-returns-clause-nodup-goal {𝓁}
 reply-load_given_facts-returns-clause-nodup known =
     subst NoDupKeys (sym known.end-table) known.loop-i.invariant.1
+
+pub reply-load_given_facts-returns-clause-exact {𝓁} : reply-load_given_facts-returns-clause-exact-goal {𝓁}
+reply-load_given_facts-returns-clause-exact known =
+    let i_eq : known.loop-i.i ≡ length known.args.facts.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+    let take_full : take known.loop-i.i known.args.facts.now ≡ known.args.facts.now =
+        ap (λ n. take n known.args.facts.now) i_eq ∙ take-length known.args.facts.now in
+    known.end-table ∙ known.loop-i.invariant.2 ∙ ap (λ fs. intern_keys [] (map enc_parsed_fact_claim fs)) take_full
+
+pub reply-load_given_facts-returns-clause-only_tag0 {𝓁} : reply-load_given_facts-returns-clause-only_tag0-goal {𝓁}
+reply-load_given_facts-returns-clause-only_tag0 known j k at_j =
+    known.loop-i.invariant.3 j k (subst (λ t. get_elem? t j ≡ some k) known.end-table at_j)
 
 pub reply-load_given_facts-returns-clause-given_present {𝓁} :
     reply-load_given_facts-returns-clause-given_present-goal {𝓁}
@@ -238,9 +379,9 @@ reply-load_given_facts-returns-clause-given_present known f hf =
         omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
     let take_full : take known.loop-i.i known.args.facts.now ≡ known.args.facts.now =
         ap (λ n. take n known.args.facts.now) i_eq ∙ take-length known.args.facts.now in
-    let p = known.loop-i.invariant.2 f (subst (Has f) (sym take_full) hf) in
+    let p = known.loop-i.invariant.4 f (subst (Has f) (sym take_full) hf) in
     (p.0,
-     subst (λ t. get_elem? t p.0 ≡ some (enc_parsed_fact f)) (sym known.end-table) p.1,
+     subst (λ t. get_elem? t p.0 ≡ some (enc_parsed_fact_claim f)) (sym known.end-table) p.1,
      subst (Has [ p.0 ]) (sym known.end-rows) p.2)
 
 pub reply-load_given_facts-returns-clause-rows_from_facts {𝓁} :
@@ -250,133 +391,395 @@ reply-load_given_facts-returns-clause-rows_from_facts known r hr =
         omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
     let take_full : take known.loop-i.i known.args.facts.now ≡ known.args.facts.now =
         ap (λ n. take n known.args.facts.now) i_eq ∙ take-length known.args.facts.now in
-    let p = known.loop-i.invariant.3 r (subst (Has r) known.end-rows hr) in
+    let p = known.loop-i.invariant.5 r (subst (Has r) known.end-rows hr) in
     (p.0, p.1, p.2,
      subst (Has p.1) take_full p.3,
-     subst (λ t. get_elem? t p.0 ≡ some (enc_parsed_fact p.1)) (sym known.end-table) p.4)
+     subst (λ t. get_elem? t p.0 ≡ some (enc_parsed_fact_claim p.1)) (sym known.end-table) p.4)
 
-pub reply-collect_member_requirements-loop-start-init {𝓁} :
-    reply-collect_member_requirements-loop-start-init-goal {𝓁}
-reply-collect_member_requirements-loop-start-init known =
+pub reply-collect_member_projection-loop-start-init {𝓁} :
+    reply-collect_member_projection-loop-start-init-goal {𝓁}
+reply-collect_member_projection-loop-start-init known =
     (omega,
      known.requires.nodup,
      take-length known.args.table.old,
-     ([], sym (append-nil known.args.requirements.old), tt))
+     refl,
+     ([], sym (append-nil known.args.requirements.old), tt),
+     ([], sym (append-nil known.args.rows.old)),
+     λ _ hr. inl hr,
+     λ _ lt. absurd (omega only lt),
+     λ _ _ at_i. inl at_i)
 
-pub reply-collect_member_requirements-loop-start-preserved {𝓁} :
-    reply-collect_member_requirements-loop-start-preserved-goal {𝓁}
-reply-collect_member_requirements-loop-start-preserved known =
+pub reply-collect_member_projection-loop-start-preserved {𝓁} :
+    reply-collect_member_projection-loop-start-preserved-goal {𝓁}
+reply-collect_member_projection-loop-start-preserved known =
     let inv = known.loop-start.invariant in
+    let eb = known.args.env_bytes.now in
+    let tag = known.args.tag.now in
+    let md = to_member_data known.args.m.now in
     let st = known.loop-start.start in
     let st_le : known.start.result ≤ known.args.row_count =
         omega only (known.loop-start-test.is, known.start.is) in
     let st_step : suc st ≡ known.start.result = omega only known.start.is in
-    let md = to_member_data known.args.m.now in
-    let old_added = inv.3.0 in
-    elim known.if-kind-eq1.branch [
-      | inl w ↦
-          let t1 = w.borrow-add_requirement.new in
-          let r1 = w.borrow-add_requirement-then-kind-eq1.new in
-          let pref_step = w.add_requirement.ensures.prefix in
-          let pref_all = prefix-trans known.args.table.old known.loop-start.table t1 inv.2 pref_step in
-          let rs = w.add_requirement.ensures.req_snoc in
-          let sl_nil : w.as_slice.result.now ≡ [] = w.as_slice.ensures.value ∙ w.new-empty_prem.ensures.value in
-          let pk_nil : premise_keys_for known.args.tag.now md st ≡ [] = grind only w.if-kind-eq1.is in
-          let al_one : KeysAligned t1 rs.0 (premise_keys_for known.args.tag.now md st) =
-              subst (KeysAligned t1 rs.0) (sym pk_nil) (subst (KeysAligned t1 rs.0) sl_nil rs.2) in
-          let al_prev : RequirementsAligned t1 old_added (member_premise_keys known.args.tag.now md st) =
-              reqs_aligned-extend known.loop-start.table t1 old_added
-                  (member_premise_keys known.args.tag.now md st) pref_step inv.3.2 in
-          let al_snoc : RequirementsAligned t1 (old_added ++ [ rs.0 ])
-                  (member_premise_keys known.args.tag.now md (suc st)) =
-              reqs_aligned-snoc t1 old_added (member_premise_keys known.args.tag.now md st)
-                  rs.0 (premise_keys_for known.args.tag.now md st) al_prev al_one in
-          let req_eq : r1 ≡ known.args.requirements.old ++ (old_added ++ [ rs.0 ]) =
-              rs.1 ∙ ap (λ zs. zs ++ [ rs.0 ]) inv.3.1
-              ∙ append_assoc known.args.requirements.old old_added [ rs.0 ] in
-          (st_le,
-           subst NoDupKeys (sym w.table-is) w.add_requirement.ensures.nodup,
-           subst (λ t. take (length known.args.table.old) t ≡ known.args.table.old) (sym w.table-is) pref_all,
-           (old_added ++ [ rs.0 ],
-            subst (λ r. r ≡ known.args.requirements.old ++ (old_added ++ [ rs.0 ])) (sym w.requirements-is) req_eq,
-            subst (λ t. RequirementsAligned t (old_added ++ [ rs.0 ]) (member_premise_keys known.args.tag.now md known.start.result))
-                (sym w.table-is)
-                (subst (λ n. RequirementsAligned t1 (old_added ++ [ rs.0 ]) (member_premise_keys known.args.tag.now md n))
-                    st_step al_snoc)))
-      | inr w ↦
-          let t1 = w.borrow-add_requirement-else-kind-eq1.new in
-          let r1 = w.borrow-add_requirement-else-kind-eq1-2.new in
-          let pref_step = w.add_requirement-else-kind-eq1.ensures.prefix in
-          let pref_all = prefix-trans known.args.table.old known.loop-start.table t1 inv.2 pref_step in
-          let rs = w.add_requirement-else-kind-eq1.ensures.req_snoc in
-          let rf = req_fact_of_member md (make_use known.args.tag.now (enc_varint st)) in
-          let req_pf : w.make_required_fact-req.result ≡ to_parsed_fact rf =
-              w.make_required_fact-req.ensures.value
-              ∙ ap (λ p. record {
-                  producer_member = md.producer_member;
-                  producer_param = md.producer_param;
-                  output_port = md.output_port;
-                  consumer_member = known.args.tag.now;
-                  consumer_param = p;
-                  input_port = md.input_port;
-                  statement = md.statement;
-                  generation = md.generation;
-                }) (w.as_slice-else-kind-eq1.ensures.value ∙ w.varint_bytes-param.ensures.value) in
-          let key_eq : w.encode_fact-key.result ≡ enc_fact rf =
-              w.encode_fact-key.ensures.value ∙ ap enc_parsed_fact req_pf in
-          let sl_eq : w.as_slice-else-kind-eq1-2.result.now ≡ [ enc_fact rf ] =
-              w.as_slice-else-kind-eq1-2.ensures.value
-              ∙ w.push.ensures.value
-              ∙ ap (λ xs. xs ++ [ w.encode_fact-key.result ]) w.new-prem.ensures.value
-              ∙ ap (λ k. [ k ]) key_eq in
-          let pk_one : premise_keys_for known.args.tag.now md st ≡ [ enc_fact rf ] =
-              grind only w.if-kind-eq1.is in
-          let al_one : KeysAligned t1 rs.0 (premise_keys_for known.args.tag.now md st) =
-              subst (KeysAligned t1 rs.0) (sym pk_one) (subst (KeysAligned t1 rs.0) sl_eq rs.2) in
-          let al_prev : RequirementsAligned t1 old_added (member_premise_keys known.args.tag.now md st) =
-              reqs_aligned-extend known.loop-start.table t1 old_added
-                  (member_premise_keys known.args.tag.now md st) pref_step inv.3.2 in
-          let al_snoc : RequirementsAligned t1 (old_added ++ [ rs.0 ])
-                  (member_premise_keys known.args.tag.now md (suc st)) =
-              reqs_aligned-snoc t1 old_added (member_premise_keys known.args.tag.now md st)
-                  rs.0 (premise_keys_for known.args.tag.now md st) al_prev al_one in
-          let req_eq : r1 ≡ known.args.requirements.old ++ (old_added ++ [ rs.0 ]) =
-              rs.1 ∙ ap (λ zs. zs ++ [ rs.0 ]) inv.3.1
-              ∙ append_assoc known.args.requirements.old old_added [ rs.0 ] in
-          (st_le,
-           subst NoDupKeys (sym w.table-is) w.add_requirement-else-kind-eq1.ensures.nodup,
-           subst (λ t. take (length known.args.table.old) t ≡ known.args.table.old) (sym w.table-is) pref_all,
-           (old_added ++ [ rs.0 ],
-            subst (λ r. r ≡ known.args.requirements.old ++ (old_added ++ [ rs.0 ])) (sym w.requirements-is) req_eq,
-            subst (λ t. RequirementsAligned t (old_added ++ [ rs.0 ]) (member_premise_keys known.args.tag.now md known.start.result))
-                (sym w.table-is)
-                (subst (λ n. RequirementsAligned t1 (old_added ++ [ rs.0 ]) (member_premise_keys known.args.tag.now md n))
-                    st_step al_snoc)))
-    ]
+    let param_eq : known.varint_bytes-param.result ≡ enc_varint st =
+        known.varint_bytes-param.ensures.value in
+    let prem_eq : known.as_slice-2.result.now ≡ premise_keys_for tag md st =
+        known.as_slice-2.ensures.value ∙ elim known.if-kind-ne1.branch [
+          | inl w ↦
+              let rf = req_fact_of_member md (make_use tag (enc_varint st)) in
+              let req_pf : w.make_required_fact-req.result ≡ to_parsed_fact rf =
+                  w.make_required_fact-req.ensures.value
+                  ∙ ap (λ p. record {
+                      producer_member = md.producer_member;
+                      producer_param = md.producer_param;
+                      output_port = md.output_port;
+                      consumer_member = tag;
+                      consumer_param = p;
+                      input_port = md.input_port;
+                      statement = md.statement;
+                      generation = md.generation;
+                    }) (w.as_slice.ensures.value ∙ param_eq) in
+              let key_eq : w.encode_fact_claim-key.result ≡ enc_claim_fact rf =
+                  w.encode_fact_claim-key.ensures.value ∙ ap enc_parsed_fact_claim req_pf in
+              w.prem-is ∙ w.push.ensures.value
+              ∙ ap (λ xs. xs ++ [ w.encode_fact_claim-key.result ]) known.new-prem.ensures.value
+              ∙ ap (λ k. [ k ]) key_eq
+              ∙ sym (grind only w.if-kind-ne1.is)
+          | inr w ↦
+              w.prem-is ∙ known.new-prem.ensures.value ∙ sym (grind only w.if-kind-ne1.is)
+        ] in
+    let t0 = known.loop-start.table in
+    let t1 = known.borrow-add_requirement.new in
+    let t2 = known.borrow-add_given.new in
+    let t3 = known.borrow-add_rule.new in
+    let t4 = known.borrow-add_rule-3.new in
+    let t5 = known.borrow-add_rule-5.new in
+    let r0 = known.loop-start.rows in
+    let r2 = known.borrow-add_given-2.new in
+    let r3 = known.borrow-add_rule-2.new in
+    let r4 = known.borrow-add_rule-4.new in
+    let r5 = known.borrow-add_rule-6.new in
+    let p01 = known.add_requirement.ensures.prefix in
+    let p12 = known.add_given.ensures.prefix in
+    let p23 = known.add_rule.ensures.prefix in
+    let p34 = known.add_rule-2.ensures.prefix in
+    let p45 = known.add_rule-3.ensures.prefix in
+    let p02 = prefix-trans t0 t1 t2 p01 p12 in
+    let p24 = prefix-trans t2 t3 t4 p23 p34 in
+    let p25 = prefix-trans t2 t4 t5 p24 p45 in
+    let p15 = prefix-trans t1 t2 t5 p12 p25 in
+    let p05 = prefix-trans t0 t1 t5 p01 p15 in
+    let pref_all = prefix-trans known.args.table.old t0 t5 inv.2 p05 in
+    let eq_k = enc_claim_equiv tag (enc_varint st) in
+    let ex_k = enc_claim_exec eb tag (enc_varint st) in
+    let eq_key_eq : known.encode_equiv_claim-eq_key.result ≡ eq_k =
+        known.encode_equiv_claim-eq_key.ensures.value
+        ∙ ap (enc_claim_equiv tag) (known.as_slice-3.ensures.value ∙ param_eq) in
+    let ex_key_eq : known.encode_exec_claim-exec_key.result ≡ ex_k =
+        known.encode_exec_claim-exec_key.ensures.value
+        ∙ ap (enc_claim_exec eb tag) (known.as_slice-11.ensures.value ∙ param_eq) in
+    let id_eq = known.add_given.result in
+    let at_eq_t2 : get_elem? t2 id_eq ≡ some eq_k =
+        known.add_given.ensures.at ∙ ap some (known.as_slice-4.ensures.value ∙ eq_key_eq) in
+    let at_eq_t5 : get_elem? t5 id_eq ≡ some eq_k =
+        get_elem?-prefix t2 t5 id_eq eq_k p25 at_eq_t2 in
+    let has_eq_t2 : Has eq_k t2 = elem-has eq_k t2 id_eq at_eq_t2 in
+    let eq_sl6 : known.as_slice-6.result.now ≡ eq_k = known.as_slice-6.ensures.value ∙ eq_key_eq in
+    let eq_sl7 : known.as_slice-7.result.now ≡ [ eq_k ] =
+        known.as_slice-7.ensures.value ∙ known.push-2.ensures.value
+        ∙ ap (λ xs. xs ++ [ known.copy_bytes.result ]) known.new-eq_prem.ensures.value
+        ∙ ap (λ k. [ k ]) (known.copy_bytes.ensures.value ∙ known.as_slice-5.ensures.value ∙ eq_key_eq) in
+    let eq_sl9 : known.as_slice-9.result.now ≡ eq_k = known.as_slice-9.ensures.value ∙ eq_key_eq in
+    let eq_sl10 : known.as_slice-10.result.now ≡ eq_k ∷ eq_k ∷ [] =
+        known.as_slice-10.ensures.value ∙ known.push-3.ensures.value
+        ∙ (λ i. ((sym known.as_slice-7.ensures.value ∙ eq_sl7) i) ++ [ (known.copy_bytes-2.ensures.value ∙ known.as_slice-8.ensures.value ∙ eq_key_eq) i ]) in
+    let t3_eq_t2 : t3 ≡ t2 =
+        known.add_rule.ensures.exact
+        ∙ ap (λ h. intern_keys (intern_key t2 h) known.as_slice-7.result.now) eq_sl6
+        ∙ ap (λ p. intern_keys (intern_key t2 eq_k) p) eq_sl7
+        ∙ ap (λ t. intern_keys t [ eq_k ]) (intern_key-present t2 eq_k has_eq_t2)
+        ∙ intern_key-present t2 eq_k has_eq_t2 in
+    let t4_eq_t2 : t4 ≡ t2 =
+        known.add_rule-2.ensures.exact
+        ∙ ap (λ t. intern_keys (intern_key t known.as_slice-9.result.now) known.as_slice-10.result.now) t3_eq_t2
+        ∙ ap (λ h. intern_keys (intern_key t2 h) known.as_slice-10.result.now) eq_sl9
+        ∙ ap (λ p. intern_keys (intern_key t2 eq_k) p) eq_sl10
+        ∙ ap (λ t. intern_keys t (eq_k ∷ eq_k ∷ [])) (intern_key-present t2 eq_k has_eq_t2)
+        ∙ intern_keys-present t2 (eq_k ∷ eq_k ∷ []) (λ k hk. elim hk [ | inl e ↦ subst (λ z. Has z t2) (sym e) has_eq_t2 | inr (inl e) ↦ subst (λ z. Has z t2) (sym e) has_eq_t2 | inr (inr b) ↦ absurd b ]) in
+    let prem_in_t2 : (k : Key) → Has k known.as_slice-13.result.now → Has k t2 = λ k hk.
+        let hk2 = subst (Has k) (known.as_slice-13.ensures.value ∙ sym known.as_slice-2.ensures.value) hk in
+        (known.add_given.ensures.member k).1 (inl ((known.add_requirement.ensures.member k).1 (inr hk2))) in
+    let ex_sl12 : known.as_slice-12.result.now ≡ ex_k = known.as_slice-12.ensures.value ∙ ex_key_eq in
+    let t5_eq : t5 ≡ intern_key t2 ex_k =
+        known.add_rule-3.ensures.exact
+        ∙ ap (λ t. intern_keys (intern_key t known.as_slice-12.result.now) known.as_slice-13.result.now) t4_eq_t2
+        ∙ ap (λ h. intern_keys (intern_key t2 h) known.as_slice-13.result.now) ex_sl12
+        ∙ intern_keys-present (intern_key t2 ex_k) known.as_slice-13.result.now
+            (λ k hk.
+                let ht2 = prem_in_t2 k hk in
+                let g = has-to-elem k t2 ht2 in
+                elem_to_has k (intern_key t2 ex_k) g.0
+                    (get_elem?-prefix t2 (intern_key t2 ex_k) g.0 k
+                        (elim (Rattle.cell.specs.ClosureBody.has_nat_list t2 ex_k) as (λ b. take (length t2) (cond b t2 (t2 ++ [ ex_k ])) ≡ t2) [
+                          | true ↦ take-length t2
+                          | false ↦ Rattle.cell.specs.ClosureBody.take-len-snoc t2 ex_k
+                        ]) g.1)) in
+    let t1_eq : t1 ≡ intern_keys t0 (premise_keys_for tag md st) =
+        known.add_requirement.ensures.exact ∙ ap (intern_keys t0) prem_eq in
+    let t2_eq : t2 ≡ intern_key t1 eq_k =
+        known.add_given.ensures.exact ∙ ap (intern_key t1) (known.as_slice-4.ensures.value ∙ eq_key_eq) in
+    let exact_next : t5 ≡ intern_keys known.args.table.old (member_claim_keys eb tag md known.start.result) =
+        t5_eq ∙ ap (λ t. intern_key t ex_k) (t2_eq ∙ ap (λ t. intern_key t eq_k) (t1_eq ∙ ap (λ t. intern_keys t (premise_keys_for tag md st)) inv.3))
+        ∙ sym (intern_keys-append (intern_keys known.args.table.old (member_claim_keys eb tag md st)) (premise_keys_for tag md st) (eq_k ∷ ex_k ∷ []))
+        ∙ sym (intern_keys-append known.args.table.old (member_claim_keys eb tag md st) (premise_keys_for tag md st ++ (eq_k ∷ ex_k ∷ [])))
+        ∙ ap (λ n. intern_keys known.args.table.old (member_claim_keys eb tag md n)) st_step in
+    let rs = known.add_requirement.ensures.req_snoc in
+    let old_added = inv.4.0 in
+    let al_one : KeysAligned t5 rs.0 (premise_keys_for tag md st) =
+        keys_aligned-extend t1 t5 rs.0 (premise_keys_for tag md st) p15
+            (subst (KeysAligned t1 rs.0) prem_eq rs.2) in
+    let al_prev : RequirementsAligned t5 old_added (member_premise_keys tag md st) =
+        reqs_aligned-extend t0 t5 old_added (member_premise_keys tag md st) p05 inv.4.2 in
+    let al_snoc : RequirementsAligned t5 (old_added ++ [ rs.0 ]) (member_premise_keys tag md known.start.result) =
+        subst (λ n. RequirementsAligned t5 (old_added ++ [ rs.0 ]) (member_premise_keys tag md n)) st_step
+            (reqs_aligned-snoc t5 old_added (member_premise_keys tag md st) rs.0 (premise_keys_for tag md st) al_prev al_one) in
+    let req_eq : known.borrow-add_requirement-2.new ≡ known.args.requirements.old ++ (old_added ++ [ rs.0 ]) =
+        rs.1 ∙ ap (λ zs. zs ++ [ rs.0 ]) inv.4.1 ∙ append_assoc known.args.requirements.old old_added [ rs.0 ] in
+    let rl1 = known.add_rule.ensures.rows_snoc in
+    let rl2 = known.add_rule-2.ensures.rows_snoc in
+    let rl3 = known.add_rule-3.ensures.rows_snoc in
+    let h1_eq : rl1.0 ≡ id_eq =
+        nodup_keys-unique t3 rl1.0 id_eq eq_k known.add_rule.ensures.nodup
+            (rl1.3 ∙ ap some eq_sl6) (get_elem?-prefix t2 t3 id_eq eq_k p23 at_eq_t2) in
+    let n1_eq : rl1.1 ≡ [ id_eq ] =
+        let al1 : KeysAligned t3 rl1.1 [ eq_k ] = subst (KeysAligned t3 rl1.1) eq_sl7 rl1.4 in
+        elim rl1.1 as (λ zs. KeysAligned t3 zs [ eq_k ] → zs ≡ [ id_eq ]) [
+          | [] ↦ λ b. absurd b
+          | x ∷ [] ↦ λ (at_x, _).
+              ap (λ v. [ v ]) (nodup_keys-unique t3 x id_eq eq_k known.add_rule.ensures.nodup
+                  at_x (get_elem?-prefix t2 t3 id_eq eq_k p23 at_eq_t2))
+          | _ ∷ _ ∷ _ ↦ λ (_, b). absurd b
+        ] al1 in
+    let h2_eq : rl2.0 ≡ id_eq =
+        nodup_keys-unique t4 rl2.0 id_eq eq_k known.add_rule-2.ensures.nodup
+            (rl2.3 ∙ ap some eq_sl9) (get_elem?-prefix t2 t4 id_eq eq_k p24 at_eq_t2) in
+    let n2_eq : rl2.1 ≡ id_eq ∷ id_eq ∷ [] =
+        let al2 : KeysAligned t4 rl2.1 (eq_k ∷ eq_k ∷ []) = subst (KeysAligned t4 rl2.1) eq_sl10 rl2.4 in
+        elim rl2.1 as (λ zs. KeysAligned t4 zs (eq_k ∷ eq_k ∷ []) → zs ≡ id_eq ∷ id_eq ∷ []) [
+          | [] ↦ λ b. absurd b
+          | _ ∷ [] ↦ λ (_, b). absurd b
+          | x ∷ y ∷ [] ↦ λ (at_x, (at_y, _)).
+              let ex = nodup_keys-unique t4 x id_eq eq_k known.add_rule-2.ensures.nodup
+                  at_x (get_elem?-prefix t2 t4 id_eq eq_k p24 at_eq_t2) in
+              let ey = nodup_keys-unique t4 y id_eq eq_k known.add_rule-2.ensures.nodup
+                  at_y (get_elem?-prefix t2 t4 id_eq eq_k p24 at_eq_t2) in
+              λ i. ex i ∷ ey i ∷ []
+          | _ ∷ _ ∷ _ ∷ _ ↦ λ (_, (_, b)). absurd b
+        ] al2 in
+    let row_eq1 : rl1.0 ∷ rl1.1 ≡ id_eq ∷ id_eq ∷ [] = λ i. h1_eq i ∷ n1_eq i in
+    let row_eq2 : rl2.0 ∷ rl2.1 ≡ id_eq ∷ id_eq ∷ id_eq ∷ [] = λ i. h2_eq i ∷ n2_eq i in
+    let new4 : Rows = [ id_eq ] ∷ (id_eq ∷ id_eq ∷ []) ∷ (id_eq ∷ id_eq ∷ id_eq ∷ []) ∷ (rl3.0 ∷ rl3.1) ∷ [] in
+    let r5_step : r5 ≡ r0 ++ new4 =
+        rl3.2
+        ∙ ap (λ zs. zs ++ [ rl3.0 ∷ rl3.1 ]) (
+            rl2.2
+            ∙ ap (λ zs. zs ++ [ rl2.0 ∷ rl2.1 ]) (
+                rl1.2
+                ∙ ap (λ zs. zs ++ [ rl1.0 ∷ rl1.1 ]) known.add_given.ensures.rows_snoc
+                ∙ ap (λ row. (r0 ++ [ [ id_eq ] ]) ++ [ row ]) row_eq1
+                ∙ append_assoc r0 [ [ id_eq ] ] [ id_eq ∷ id_eq ∷ [] ])
+            ∙ ap (λ row. (r0 ++ ([ id_eq ] ∷ (id_eq ∷ id_eq ∷ []) ∷ [])) ++ [ row ]) row_eq2
+            ∙ append_assoc r0 ([ id_eq ] ∷ (id_eq ∷ id_eq ∷ []) ∷ []) [ id_eq ∷ id_eq ∷ id_eq ∷ [] ])
+        ∙ append_assoc r0 ([ id_eq ] ∷ (id_eq ∷ id_eq ∷ []) ∷ (id_eq ∷ id_eq ∷ id_eq ∷ []) ∷ []) [ rl3.0 ∷ rl3.1 ] in
+    let rows_ext_next : (added_rows : Rows) × (r5 ≡ known.args.rows.old ++ added_rows) =
+        (inv.5.0 ++ new4,
+         r5_step ∙ ap (λ zs. zs ++ new4) inv.5.1 ∙ append_assoc known.args.rows.old inv.5.0 new4) in
+    let at_ex_t5 : get_elem? t5 rl3.0 ≡ some ex_k = rl3.3 ∙ ap some ex_sl12 in
+    let al_ex_t5 : KeysAligned t5 rl3.1 (premise_keys_for tag md st) =
+        subst (KeysAligned t5 rl3.1) (known.as_slice-13.ensures.value ∙ sym known.as_slice-2.ensures.value ∙ prem_eq) rl3.4 in
+    let rows_valid_next : (r : Key) → Has r r5 →
+            Has r known.args.rows.old
+            ⊎ ((id : ℕ) × (st0 : ℕ) × (st0 < known.start.result) ×
+                (get_elem? t5 id ≡ some (enc_claim_equiv tag (enc_varint st0))) ×
+                ((r ≡ [ id ]) ⊎ (r ≡ id ∷ id ∷ []) ⊎ (r ≡ id ∷ id ∷ id ∷ [])))
+            ⊎ ((id : ℕ) × (ns : Key) × (st0 : ℕ) × (r ≡ id ∷ ns) × (st0 < known.start.result) ×
+                (get_elem? t5 id ≡ some (enc_claim_exec eb tag (enc_varint st0))) ×
+                KeysAligned t5 ns (premise_keys_for tag md st0)) = λ r hr.
+        elim ((has-append r r0 new4).0 (subst (Has r) r5_step hr)) [
+          | inl hr0 ↦
+              elim (inv.6 r hr0) [
+                | inl old ↦ inl old
+                | inr (inl v) ↦
+                    inr (inl (v.0, v.1, omega only (v.2, known.start.is),
+                        get_elem?-prefix t0 t5 v.0 (enc_claim_equiv tag (enc_varint v.1)) p05 v.3, v.4))
+                | inr (inr v) ↦
+                    inr (inr (v.0, v.1, v.2, v.3, omega only (v.4, known.start.is),
+                        get_elem?-prefix t0 t5 v.0 (enc_claim_exec eb tag (enc_varint v.2)) p05 v.5,
+                        keys_aligned-extend t0 t5 v.1 (premise_keys_for tag md v.2) p05 v.6))
+              ]
+          | inr hn ↦
+              elim hn [
+                | inl e0 ↦ inr (inl (id_eq, st, omega only known.start.is, at_eq_t5, inl e0))
+                | inr (inl e1) ↦ inr (inl (id_eq, st, omega only known.start.is, at_eq_t5, inr (inl e1)))
+                | inr (inr (inl e2)) ↦ inr (inl (id_eq, st, omega only known.start.is, at_eq_t5, inr (inr e2)))
+                | inr (inr (inr (inl e3))) ↦ inr (inr (rl3.0, rl3.1, st, e3, omega only known.start.is, at_ex_t5, al_ex_t5))
+                | inr (inr (inr (inr bad))) ↦ absurd bad
+              ]
+        ] in
+    let has_e0 : Has [ id_eq ] r5 = subst (Has [ id_eq ]) (sym r5_step) (has-append-right [ id_eq ] r0 new4 (inl refl)) in
+    let has_e1 : Has (id_eq ∷ id_eq ∷ []) r5 = subst (Has (id_eq ∷ id_eq ∷ [])) (sym r5_step) (has-append-right (id_eq ∷ id_eq ∷ []) r0 new4 (inr (inl refl))) in
+    let has_e2 : Has (id_eq ∷ id_eq ∷ id_eq ∷ []) r5 = subst (Has (id_eq ∷ id_eq ∷ id_eq ∷ [])) (sym r5_step) (has-append-right (id_eq ∷ id_eq ∷ id_eq ∷ []) r0 new4 (inr (inr (inl refl)))) in
+    let has_e3 : Has (rl3.0 ∷ rl3.1) r5 = subst (Has (rl3.0 ∷ rl3.1)) (sym r5_step) (has-append-right (rl3.0 ∷ rl3.1) r0 new4 (inr (inr (inr (inl refl))))) in
+    let cur_slot : MemberSlotCovered eb tag md st t5 r5 =
+        ((id_eq, at_eq_t5, has_e0, has_e1, has_e2),
+         (rl3.0, rl3.1, at_ex_t5, al_ex_t5, has_e3),
+         λ k2.
+             let rf = req_fact_of_member md (make_use tag (enc_varint st)) in
+             let pk_one : premise_keys_for tag md st ≡ [ enc_claim_fact rf ] = grind only k2 in
+             let al_rf : KeysAligned t5 rs.0 [ enc_claim_fact rf ] = subst (KeysAligned t5 rs.0) pk_one al_one in
+             elim rs.0 as (λ zs. KeysAligned t5 zs [ enc_claim_fact rf ] → (id_p : ℕ) × (get_elem? t5 id_p ≡ some (enc_claim_fact rf))) [
+               | [] ↦ λ b. absurd b
+               | p ∷ [] ↦ λ (at_p, _). (p, at_p)
+               | _ ∷ _ ∷ _ ↦ λ (_, b). absurd b
+             ] al_rf) in
+    let member_cov_next : (st' : ℕ) → st' < known.start.result → MemberSlotCovered eb tag md st' t5 r5 = λ st' lt'.
+        let cases : (st' < st) ⊎ (st' ≡ st) = omega only (lt', known.start.is) in
+        elim cases [
+          | inl early ↦ lift-member-slot eb tag md st' t0 t5 r0 r5 new4 p05 r5_step (inv.7 st' early)
+          | inr eq ↦ subst (λ v. MemberSlotCovered eb tag md v t5 r5) (sym eq) cur_slot
+        ] in
+    let equiv_cov_next : (i : ℕ) (rest : Key) → get_elem? t5 i ≡ some (1 ∷ rest) →
+            (get_elem? known.args.table.old i ≡ some (1 ∷ rest))
+            ⊎ (Has [ i ] r5 × Has (i ∷ i ∷ []) r5 × Has (i ∷ i ∷ i ∷ []) r5) = λ i rest at_i.
+        let h_t5 : Has (1 ∷ rest) t5 = elem-has (1 ∷ rest) t5 i at_i in
+        let h_t4 : Has (1 ∷ rest) t4 =
+            elim ((known.add_rule-3.ensures.member (1 ∷ rest)).0 h_t5) [
+              | inl ht ↦ ht
+              | inr (inl eh) ↦ absurd (omega only (ap (λ xs. elim xs [ | [] ↦ 0 | x ∷ _ ↦ x ]) (eh ∙ ex_sl12)))
+              | inr (inr hp) ↦ subst (Has (1 ∷ rest)) (sym t4_eq_t2) (prem_in_t2 (1 ∷ rest) hp)
+            ] in
+        let h_t2 : Has (1 ∷ rest) t2 = subst (Has (1 ∷ rest)) t4_eq_t2 h_t4 in
+        elim ((known.add_given.ensures.member (1 ∷ rest)).0 h_t2) [
+          | inr eeq ↦
+              let k_eq : 1 ∷ rest ≡ eq_k = eeq ∙ known.as_slice-4.ensures.value ∙ eq_key_eq in
+              let id_i : id_eq ≡ i = nodup_keys-unique t5 id_eq i eq_k known.add_rule-3.ensures.nodup
+                  at_eq_t5 (at_i ∙ ap some k_eq) in
+              inr (subst (λ z. Has [ z ] r5) id_i has_e0,
+                   subst (λ z. Has (z ∷ z ∷ []) r5) id_i has_e1,
+                   subst (λ z. Has (z ∷ z ∷ z ∷ []) r5) id_i has_e2)
+          | inl h_t1 ↦
+              elim ((known.add_requirement.ensures.member (1 ∷ rest)).0 h_t1) [
+                | inr hp ↦
+                    let hp2 : Has (1 ∷ rest) (premise_keys_for tag md st) = subst (Has (1 ∷ rest)) prem_eq hp in
+                    let cases : (md.kind ≡ 1) ⊎ (md.kind ≢ 1) = omega in
+                    elim cases [
+                      | inl k1 ↦
+                          let pk_nil : premise_keys_for tag md st ≡ [] = grind only k1 in
+                          absurd (subst (Has (1 ∷ rest)) pk_nil hp2)
+                      | inr nk1 ↦
+                          let pk_one : premise_keys_for tag md st ≡ [ enc_claim_fact (req_fact_of_member md (make_use tag (enc_varint st))) ] = grind only nk1 in
+                          let hp3 : (1 ∷ rest ≡ enc_claim_fact (req_fact_of_member md (make_use tag (enc_varint st)))) ⊎ ⊥ =
+                              subst (Has (1 ∷ rest)) pk_one hp2 in
+                          elim hp3 [
+                            | inr b ↦ absurd b
+                            | inl e0 ↦ absurd (omega only (ap (λ xs. elim xs [ | [] ↦ 0 | x ∷ _ ↦ x ]) e0))
+                          ]
+                    ]
+                | inl h_t0 ↦
+                    let g = has-to-elem (1 ∷ rest) t0 h_t0 in
+                    let gi : g.0 ≡ i = nodup_keys-unique t5 g.0 i (1 ∷ rest) known.add_rule-3.ensures.nodup
+                        (get_elem?-prefix t0 t5 g.0 (1 ∷ rest) p05 g.1) at_i in
+                    let at_t0 : get_elem? t0 i ≡ some (1 ∷ rest) = subst (λ z. get_elem? t0 z ≡ some (1 ∷ rest)) gi g.1 in
+                    elim (inv.8 i rest at_t0) [
+                      | inl old ↦ inl old
+                      | inr cov0 ↦
+                          inr (subst (Has [ i ]) (sym r5_step) (has-append-left [ i ] r0 new4 cov0.0),
+                               subst (Has (i ∷ i ∷ [])) (sym r5_step) (has-append-left (i ∷ i ∷ []) r0 new4 cov0.1),
+                               subst (Has (i ∷ i ∷ i ∷ [])) (sym r5_step) (has-append-left (i ∷ i ∷ i ∷ []) r0 new4 cov0.2))
+                    ]
+              ]
+        ] in
+    (st_le, known.add_rule-3.ensures.nodup, pref_all, exact_next,
+     (old_added ++ [ rs.0 ], req_eq, al_snoc),
+     rows_ext_next, rows_valid_next, member_cov_next, equiv_cov_next)
 
-pub reply-collect_member_requirements-returns-clause-nodup {𝓁} :
-    reply-collect_member_requirements-returns-clause-nodup-goal {𝓁}
-reply-collect_member_requirements-returns-clause-nodup known =
+pub reply-collect_member_projection-returns-clause-nodup {𝓁} :
+    reply-collect_member_projection-returns-clause-nodup-goal {𝓁}
+reply-collect_member_projection-returns-clause-nodup known =
     subst NoDupKeys (sym known.end-table) known.loop-start.invariant.1
 
-pub reply-collect_member_requirements-returns-clause-prefix {𝓁} :
-    reply-collect_member_requirements-returns-clause-prefix-goal {𝓁}
-reply-collect_member_requirements-returns-clause-prefix known =
+pub reply-collect_member_projection-returns-clause-prefix {𝓁} :
+    reply-collect_member_projection-returns-clause-prefix-goal {𝓁}
+reply-collect_member_projection-returns-clause-prefix known =
     subst (λ t. take (length known.args.table.old) t ≡ known.args.table.old)
         (sym known.end-table) known.loop-start.invariant.2
 
-pub reply-collect_member_requirements-returns-clause-aligned {𝓁} :
-    reply-collect_member_requirements-returns-clause-aligned-goal {𝓁}
-reply-collect_member_requirements-returns-clause-aligned known =
+pub reply-collect_member_projection-returns-clause-exact {𝓁} :
+    reply-collect_member_projection-returns-clause-exact-goal {𝓁}
+reply-collect_member_projection-returns-clause-exact known =
     let st_eq : known.loop-start.start ≡ known.args.row_count =
         omega only (known.loop-start.invariant.0, known.loop-start-test.is) in
-    let added = known.loop-start.invariant.3.0 in
+    known.end-table ∙ known.loop-start.invariant.3
+    ∙ ap (λ n. intern_keys known.args.table.old (member_claim_keys known.args.env_bytes.now known.args.tag.now (to_member_data known.args.m.now) n)) st_eq
+
+pub reply-collect_member_projection-returns-clause-aligned {𝓁} :
+    reply-collect_member_projection-returns-clause-aligned-goal {𝓁}
+reply-collect_member_projection-returns-clause-aligned known =
+    let st_eq : known.loop-start.start ≡ known.args.row_count =
+        omega only (known.loop-start.invariant.0, known.loop-start-test.is) in
+    let added = known.loop-start.invariant.4.0 in
     (added,
-     known.end-requirements ∙ known.loop-start.invariant.3.1,
+     known.end-requirements ∙ known.loop-start.invariant.4.1,
      subst (λ t. RequirementsAligned t added (member_premise_keys known.args.tag.now (to_member_data known.args.m.now) known.args.row_count))
          (sym known.end-table)
          (subst (λ n. RequirementsAligned known.loop-start.table added (member_premise_keys known.args.tag.now (to_member_data known.args.m.now) n))
-             st_eq known.loop-start.invariant.3.2))
+             st_eq known.loop-start.invariant.4.2))
+
+pub reply-collect_member_projection-returns-clause-rows_ext {𝓁} :
+    reply-collect_member_projection-returns-clause-rows_ext-goal {𝓁}
+reply-collect_member_projection-returns-clause-rows_ext known =
+    (known.loop-start.invariant.5.0, known.end-rows ∙ known.loop-start.invariant.5.1)
+
+pub reply-collect_member_projection-returns-clause-rows_valid {𝓁} :
+    reply-collect_member_projection-returns-clause-rows_valid-goal {𝓁}
+reply-collect_member_projection-returns-clause-rows_valid known r hr =
+    let st_eq : known.loop-start.start ≡ known.args.row_count =
+        omega only (known.loop-start.invariant.0, known.loop-start-test.is) in
+    subst (λ t. Has r known.args.rows.old
+        ⊎ ((id : ℕ) × (st : ℕ) × (st < known.args.row_count) ×
+            (get_elem? t id ≡ some (enc_claim_equiv known.args.tag.now (enc_varint st))) ×
+            ((r ≡ [ id ]) ⊎ (r ≡ id ∷ id ∷ []) ⊎ (r ≡ id ∷ id ∷ id ∷ [])))
+        ⊎ ((id : ℕ) × (ns : Key) × (st : ℕ) × (r ≡ id ∷ ns) × (st < known.args.row_count) ×
+            (get_elem? t id ≡ some (enc_claim_exec known.args.env_bytes.now known.args.tag.now (enc_varint st))) ×
+            KeysAligned t ns (premise_keys_for known.args.tag.now (to_member_data known.args.m.now) st)))
+        (sym known.end-table)
+        (subst (λ n. Has r known.args.rows.old
+            ⊎ ((id : ℕ) × (st : ℕ) × (st < n) ×
+                (get_elem? known.loop-start.table id ≡ some (enc_claim_equiv known.args.tag.now (enc_varint st))) ×
+                ((r ≡ [ id ]) ⊎ (r ≡ id ∷ id ∷ []) ⊎ (r ≡ id ∷ id ∷ id ∷ [])))
+            ⊎ ((id : ℕ) × (ns : Key) × (st : ℕ) × (r ≡ id ∷ ns) × (st < n) ×
+                (get_elem? known.loop-start.table id ≡ some (enc_claim_exec known.args.env_bytes.now known.args.tag.now (enc_varint st))) ×
+                KeysAligned known.loop-start.table ns (premise_keys_for known.args.tag.now (to_member_data known.args.m.now) st)))
+            st_eq
+            (known.loop-start.invariant.6 r (subst (Has r) known.end-rows hr)))
+
+pub reply-collect_member_projection-returns-clause-member_cov {𝓁} :
+    reply-collect_member_projection-returns-clause-member_cov-goal {𝓁}
+reply-collect_member_projection-returns-clause-member_cov known st lt =
+    let st_eq : known.loop-start.start ≡ known.args.row_count =
+        omega only (known.loop-start.invariant.0, known.loop-start-test.is) in
+    subst (λ t. MemberSlotCovered known.args.env_bytes.now known.args.tag.now (to_member_data known.args.m.now) st t known.args.rows.new)
+        (sym known.end-table)
+        (subst (λ rs. MemberSlotCovered known.args.env_bytes.now known.args.tag.now (to_member_data known.args.m.now) st known.loop-start.table rs)
+            (sym known.end-rows)
+            (known.loop-start.invariant.7 st (subst (λ n. st < n) (sym st_eq) lt)))
+
+pub reply-collect_member_projection-returns-clause-equiv_cov {𝓁} :
+    reply-collect_member_projection-returns-clause-equiv_cov-goal {𝓁}
+reply-collect_member_projection-returns-clause-equiv_cov known i rest at_i =
+    subst (λ rs. (get_elem? known.args.table.old i ≡ some (1 ∷ rest))
+            ⊎ (Has [ i ] rs × Has (i ∷ i ∷ []) rs × Has (i ∷ i ∷ i ∷ []) rs))
+        (sym known.end-rows)
+        (known.loop-start.invariant.8 i rest (subst (λ t. get_elem? t i ≡ some (1 ∷ rest)) known.end-table at_i))
 
 pub reply-flag_from_closure-returns {𝓁} : reply-flag_from_closure-returns-goal {𝓁}
 unfolding spec_flag_for_use
@@ -436,11 +839,11 @@ reply-flag_from_closure-returns known raw qd table rows reqs flags_all at
               elim info.1 [
                 | inl eq1 ↦ eq1
                 | inr c2 ↦
-                    let pk_eq : premise_keys_for tag md known.args.start ≡ [ enc_fact (req_fact_of_member md u) ] =
+                    let pk_eq : premise_keys_for tag md known.args.start ≡ [ enc_claim_fact (req_fact_of_member md u) ] =
                         grind only c2.0 in
-                    let al2 : KeysAligned table known.args.req_ids.now [ enc_fact (req_fact_of_member md u) ] =
+                    let al2 : KeysAligned table known.args.req_ids.now [ enc_claim_fact (req_fact_of_member md u) ] =
                         subst (KeysAligned table known.args.req_ids.now) pk_eq al in
-                    elim known.args.req_ids.now as (λ rs. length rs ≡ 0 → KeysAligned table rs [ enc_fact (req_fact_of_member md u) ] → md.kind ≡ 1) [
+                    elim known.args.req_ids.now as (λ rs. length rs ≡ 0 → KeysAligned table rs [ enc_claim_fact (req_fact_of_member md u) ] → md.kind ≡ 1) [
                       | [] ↦ λ _ bad. absurd bad
                       | _ ∷ _ ↦ λ l0 _. absurd (omega only l0)
                     ] (sym known.len.ensures.value ∙ w.if-len-eq0.is) al2
@@ -480,12 +883,12 @@ reply-flag_from_closure-returns known raw qd table rows reqs flags_all at
                     ] (λ h. w.if-len-eq0.is (known.len.ensures.value ∙ h)) al2
               ] in
           let rf = req_fact_of_member md u in
-          let pk_eq : premise_keys_for tag md known.args.start ≡ [ enc_fact rf ] = grind only k2 in
-          let al2 : KeysAligned table known.args.req_ids.now [ enc_fact rf ] =
+          let pk_eq : premise_keys_for tag md known.args.start ≡ [ enc_claim_fact rf ] = grind only k2 in
+          let al2 : KeysAligned table known.args.req_ids.now [ enc_claim_fact rf ] =
               subst (KeysAligned table known.args.req_ids.now) pk_eq al in
           let pid = w.element-req_ids.value in
-          let at_pid : get_elem? table pid ≡ some (enc_fact rf) =
-              elim known.args.req_ids.now as (λ rs. get_elem? rs 0 ≡ some pid → KeysAligned table rs [ enc_fact rf ] → get_elem? table pid ≡ some (enc_fact rf)) [
+          let at_pid : get_elem? table pid ≡ some (enc_claim_fact rf) =
+              elim known.args.req_ids.now as (λ rs. get_elem? rs 0 ≡ some pid → KeysAligned table rs [ enc_claim_fact rf ] → get_elem? table pid ≡ some (enc_claim_fact rf)) [
                 | [] ↦ λ h _. absurd (some-ne-none _ (sym h))
                 | x ∷ [] ↦ λ h (at_x, _).
                     ap (get_elem? table) (sym (some_inj.0 h)) ∙ at_x
@@ -560,15 +963,43 @@ absurd_decode_member_none members i tag_vec tag_slice v at sl dm_none =
     let dm_some : dec_member tag_slice ≡ some hm.0 = ap dec_member sl ∙ hm.1 in
     some-ne-none _ (sym dm_some ∙ dm_none)
 
-pub reply-query_store-loop-bi-init {𝓁} : reply-query_store-loop-bi-init-goal {𝓁}
-reply-query_store-loop-bi-init known =
+pub reply-project_query_store-returns-else-decode_query-clause-ok {𝓁} :
+    reply-project_query_store-returns-else-decode_query-clause-ok-goal {𝓁}
+reply-project_query_store-returns-else-decode_query-clause-ok known =
+    let dq_none : dec_query known.args.requirement.now ≡ none =
+        known.decode_query-q.ensures.decode_none.0 known.in-None.is in
+    let cq_none : greedy_codec.query known.args.requirement.now ≡ none =
+        observed_query known.args.requirement.now ∙ grind only dq_none in
+    ((λ _. query_none_intro (greedy_codec.query known.args.requirement.now) cq_none),
+     λ proj eq. absurd (some-ne-none proj (sym eq)))
+
+pub reply-project_query_store-loop-bi-init {𝓁} : reply-project_query_store-loop-bi-init-goal {𝓁}
+reply-project_query_store-loop-bi-init known =
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd0 = sp.0 in
+    let dq0 = sp.1 in
+    let facts_eq0 : known.as_slice.result.now ≡ map to_parsed_fact qd0.env.facts =
+        known.as_slice.ensures.value ∙ sp.6 in
     (omega,
      known.load_given_facts.ensures.nodup,
      take-length known.borrow-load_given_facts.new,
-     subst (λ r. RequirementsAligned known.borrow-load_given_facts.new r []) (sym known.new-requirements.ensures.value) tt)
+     refl,
+     subst (λ r. RequirementsAligned known.borrow-load_given_facts.new r []) (sym known.new-requirements.ensures.value) tt,
+     ([], sym (append-nil known.borrow-load_given_facts-2.new)),
+     (λ qd dq r hr.
+         let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
+         let p = known.load_given_facts.ensures.rows_from_facts r hr in
+         let inv = has-map-inv-fact qd.env.facts p.1
+             (subst (Has p.1) (facts_eq0 ∙ ap (λ z. map to_parsed_fact z.env.facts) hqd) p.3) in
+         inl (p.0, inv.0, p.2, inv.1,
+              p.4 ∙ ap (λ z. some (enc_parsed_fact_claim z)) (sym inv.2))),
+     (λ _ _ _ _ _ hk _ _. absurd hk),
+     (λ i rest at_i.
+         let t0 = known.load_given_facts.ensures.only_tag0 i (1 ∷ rest) at_i in
+         absurd (omega only (ap (λ xs. elim xs [ | [] ↦ 0 | x ∷ _ ↦ x ]) t0.1))))
 
-pub reply-query_store-drop-env-facts-allowed {𝓁} : reply-query_store-drop-env-facts-allowed-goal {𝓁}
-reply-query_store-drop-env-facts-allowed known =
+pub reply-project_query_store-drop-env-facts-allowed {𝓁} : reply-project_query_store-drop-env-facts-allowed-goal {𝓁}
+reply-project_query_store-drop-env-facts-allowed known =
     let elem_in : get_elem? known.args.l.now.members known.loop-bi.bi ≡ some known.element-value.value =
         grind (with_elements, known.deref.ensures.value, known.element-value.is) in
     let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
@@ -577,8 +1008,8 @@ reply-query_store-drop-env-facts-allowed known =
         known.element-value.value known.as_slice-tag.result.now
         known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
 
-pub reply-query_store-drop-env-seals-allowed {𝓁} : reply-query_store-drop-env-seals-allowed-goal {𝓁}
-reply-query_store-drop-env-seals-allowed known =
+pub reply-project_query_store-drop-env-seals-allowed {𝓁} : reply-project_query_store-drop-env-seals-allowed-goal {𝓁}
+reply-project_query_store-drop-env-seals-allowed known =
     let elem_in : get_elem? known.args.l.now.members known.loop-bi.bi ≡ some known.element-value.value =
         grind (with_elements, known.deref.ensures.value, known.element-value.is) in
     let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
@@ -587,9 +1018,9 @@ reply-query_store-drop-env-seals-allowed known =
         known.element-value.value known.as_slice-tag.result.now
         known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
 
-pub reply-query_store-returns-else-decode_member-clause-shown {𝓁} :
-    reply-query_store-returns-else-decode_member-clause-shown-goal {𝓁}
-reply-query_store-returns-else-decode_member-clause-shown known =
+pub reply-project_query_store-returns-else-decode_member-clause-ok {𝓁} :
+    reply-project_query_store-returns-else-decode_member-clause-ok-goal {𝓁}
+reply-project_query_store-returns-else-decode_member-clause-ok known =
     let elem_in : get_elem? known.args.l.now.members known.loop-bi.bi ≡ some known.element-value.value =
         grind (with_elements, known.deref.ensures.value, known.element-value.is) in
     let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
@@ -598,20 +1029,18 @@ reply-query_store-returns-else-decode_member-clause-shown known =
         known.element-value.value known.as_slice-tag.result.now
         known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
 
-pub reply-query_store-returns-else-decode_member-clause-rendered {𝓁} :
-    reply-query_store-returns-else-decode_member-clause-rendered-goal {𝓁}
-reply-query_store-returns-else-decode_member-clause-rendered known =
-    let elem_in : get_elem? known.args.l.now.members known.loop-bi.bi ≡ some known.element-value.value =
-        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
-    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
-        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
-    absurd (absurd_decode_member_none known.args.l.now.members known.loop-bi.bi
-        known.element-value.value known.as_slice-tag.result.now
-        known.requires.valid elem_in known.as_slice-tag.ensures.value dm_none)
+pub reply-project_query_store-drop-env-facts-allowed-2 {𝓁} : reply-project_query_store-drop-env-facts-allowed-2-goal {𝓁}
+reply-project_query_store-drop-env-facts-allowed-2 known = grind only
 
-pub reply-query_store-loop-bi-preserved {𝓁} : reply-query_store-loop-bi-preserved-goal {𝓁}
-reply-query_store-loop-bi-preserved known =
+pub reply-project_query_store-drop-env-seals-allowed-2 {𝓁} : reply-project_query_store-drop-env-seals-allowed-2-goal {𝓁}
+reply-project_query_store-drop-env-seals-allowed-2 known = grind only
+
+pub reply-project_query_store-loop-bi-preserved {𝓁} : reply-project_query_store-loop-bi-preserved-goal {𝓁}
+reply-project_query_store-loop-bi-preserved known =
     let l = known.args.l.now.members in
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd0 = sp.0 in
+    let dq0 = sp.1 in
     let inv = known.loop-bi.invariant in
     let bi_le : known.bi.result ≤ length l =
         omega only (known.loop-bi-test.is, known.len.ensures.value, known.bi.is) in
@@ -627,20 +1056,43 @@ reply-query_store-loop-bi-preserved known =
         known.as_slice-tag.ensures.value in
     let dm_tag : dec_member known.element-value.value ≡ some md =
         ap dec_member (sym tag_eq) ∙ dm in
-    let t1 = known.borrow-collect_member_requirements.new in
-    let r1 = known.borrow-collect_member_requirements-2.new in
-    let pref_step = known.collect_member_requirements.ensures.prefix in
-    let pref_all = prefix-trans known.borrow-load_given_facts.new known.loop-bi.table t1 inv.2 pref_step in
-    let al_res = known.collect_member_requirements.ensures.aligned in
-    let al_prev = reqs_aligned-extend known.loop-bi.table t1 known.loop-bi.requirements
-        (query_premise_keys (take known.loop-bi.bi l) known.row_count.result) pref_step inv.3 in
+    let hk_cur : Has known.element-value.value l =
+        elem_to_has known.element-value.value l known.loop-bi.bi elem_in in
+    let t0 = known.loop-bi.table in
+    let t1 = known.borrow-collect_member_projection.new in
+    let rows0 = known.loop-bi.rows in
+    let rows1 = known.borrow-collect_member_projection-2.new in
+    let pref_step = known.collect_member_projection.ensures.prefix in
+    let pref_all = prefix-trans known.borrow-load_given_facts.new t0 t1 inv.2 pref_step in
+    let eb_sl_eq : known.as_slice-2.result.now ≡ known.in-Some.field-0.env_bytes =
+        known.as_slice-2.ensures.value in
+    let take_eq : take known.bi.result l ≡ take known.loop-bi.bi l ++ [ known.element-value.value ] =
+        ap (λ n. take n l) (sym bi_step) ∙ take-suc-snoc l known.loop-bi.bi known.element-value.value elem_in in
+    let qck_one : query_claim_keys known.in-Some.field-0.env_bytes [ known.element-value.value ] known.row_count.result
+            ≡ member_claim_keys known.in-Some.field-0.env_bytes known.element-value.value md known.row_count.result =
+        grind only dm_tag ∙ append-nil (member_claim_keys known.in-Some.field-0.env_bytes known.element-value.value md known.row_count.result) in
+    let qck_eq : query_claim_keys known.in-Some.field-0.env_bytes (take known.bi.result l) known.row_count.result
+            ≡ query_claim_keys known.in-Some.field-0.env_bytes (take known.loop-bi.bi l) known.row_count.result
+              ++ member_claim_keys known.in-Some.field-0.env_bytes known.element-value.value md known.row_count.result =
+        ap (λ xs. query_claim_keys known.in-Some.field-0.env_bytes xs known.row_count.result) take_eq
+        ∙ query_claim_keys-append known.in-Some.field-0.env_bytes (take known.loop-bi.bi l) [ known.element-value.value ] known.row_count.result
+        ∙ ap (λ zs. query_claim_keys known.in-Some.field-0.env_bytes (take known.loop-bi.bi l) known.row_count.result ++ zs) qck_one in
+    let exact_next : t1 ≡ intern_keys known.borrow-load_given_facts.new
+            (query_claim_keys known.in-Some.field-0.env_bytes (take known.bi.result l) known.row_count.result) =
+        known.collect_member_projection.ensures.exact
+        ∙ (λ i. intern_keys (inv.3 i) (member_claim_keys (eb_sl_eq i) (tag_eq i) md known.row_count.result))
+        ∙ sym (intern_keys-append known.borrow-load_given_facts.new
+            (query_claim_keys known.in-Some.field-0.env_bytes (take known.loop-bi.bi l) known.row_count.result)
+            (member_claim_keys known.in-Some.field-0.env_bytes known.element-value.value md known.row_count.result))
+        ∙ ap (intern_keys known.borrow-load_given_facts.new) (sym qck_eq) in
+    let al_res = known.collect_member_projection.ensures.aligned in
+    let al_prev = reqs_aligned-extend t0 t1 known.loop-bi.requirements
+        (query_premise_keys (take known.loop-bi.bi l) known.row_count.result) pref_step inv.4 in
     let al_added : RequirementsAligned t1 al_res.0 (member_premise_keys known.element-value.value md known.row_count.result) =
         subst (λ tg. RequirementsAligned t1 al_res.0 (member_premise_keys tg md known.row_count.result)) tag_eq al_res.2 in
     let qpk_one : query_premise_keys [ known.element-value.value ] known.row_count.result
             ≡ member_premise_keys known.element-value.value md known.row_count.result =
         grind only dm_tag ∙ append-nil (member_premise_keys known.element-value.value md known.row_count.result) in
-    let take_eq : take known.bi.result l ≡ take known.loop-bi.bi l ++ [ known.element-value.value ] =
-        ap (λ n. take n l) (sym bi_step) ∙ take-suc-snoc l known.loop-bi.bi known.element-value.value elem_in in
     let qpk_eq : query_premise_keys (take known.bi.result l) known.row_count.result
             ≡ query_premise_keys (take known.loop-bi.bi l) known.row_count.result
               ++ member_premise_keys known.element-value.value md known.row_count.result =
@@ -651,34 +1103,176 @@ reply-query_store-loop-bi-preserved known =
         (query_premise_keys (take known.loop-bi.bi l) known.row_count.result)
         (member_premise_keys known.element-value.value md known.row_count.result)
         al_prev al_added in
+    let rext = known.collect_member_projection.ensures.rows_ext in
+    let rows_ext_next : (added_rows : Rows) × (rows1 ≡ known.borrow-load_given_facts-2.new ++ added_rows) =
+        (inv.5.0 ++ rext.0,
+         rext.1 ∙ ap (λ zs. zs ++ rext.0) inv.5.1 ∙ append_assoc known.borrow-load_given_facts-2.new inv.5.0 rext.0) in
+    let rv_next : (qd : QueryData) → dec_query known.args.requirement.now ≡ some qd →
+            (r : Key) → Has r rows1 → ValidQueryRow l qd t1 r = λ qd dq r hr.
+        let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
+        let eb_eq : known.as_slice-2.result.now ≡ qd.env_bytes =
+            eb_sl_eq ∙ sp.2 ∙ ap (λ z. z.env_bytes) hqd in
+        elim (known.collect_member_projection.ensures.rows_valid r hr) [
+          | inl hr0 ↦ lift-valid-row l qd t0 t1 r pref_step (inv.6 qd dq r hr0)
+          | inr (inl v) ↦
+              let st_le : v.1 ≤ qd.env.max_start =
+                  omega only (v.2, known.row_count.is, sp.5, ap (λ z. z.env.max_start) hqd) in
+              inr (inl (v.0, known.element-value.value, md, v.1, hk_cur, dm_tag, st_le,
+                  v.3 ∙ ap (λ tg. some (enc_claim_equiv tg (enc_varint v.1))) tag_eq, v.4))
+          | inr (inr v) ↦
+              let st_le : v.2 ≤ qd.env.max_start =
+                  omega only (v.4, known.row_count.is, sp.5, ap (λ z. z.env.max_start) hqd) in
+              inr (inr (v.0, v.1, known.element-value.value, md, v.2, v.3, hk_cur, dm_tag, st_le,
+                  v.5 ∙ (λ i. some (enc_claim_exec (eb_eq i) (tag_eq i) (enc_varint v.2))),
+                  subst (λ tg. KeysAligned t1 v.1 (premise_keys_for tg md v.2)) tag_eq v.6))
+        ] in
+    let mc_next : (qd : QueryData) → dec_query known.args.requirement.now ≡ some qd →
+            (tg : Key) (m' : MemberData) (st : ℕ) →
+            Has tg (take known.bi.result l) → dec_member tg ≡ some m' → st ≤ qd.env.max_start →
+            MemberSlotCovered qd.env_bytes tg m' st t1 rows1 = λ qd dq tg m' st hk_t dm' st_le.
+        let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
+        let eb_eq : known.as_slice-2.result.now ≡ qd.env_bytes =
+            eb_sl_eq ∙ sp.2 ∙ ap (λ z. z.env_bytes) hqd in
+        let hk2 = subst (Has tg) take_eq hk_t in
+        elim (has-snoc known.element-value.value tg (take known.loop-bi.bi l) hk2) [
+          | inl prev ↦
+              lift-member-slot qd.env_bytes tg m' st t0 t1 rows0 rows1 rext.0 pref_step rext.1
+                  (inv.7 qd dq tg m' st prev dm' st_le)
+          | inr eq_tg ↦
+              let eq_m : md ≡ m' = some_inj.0 (sym dm_tag ∙ ap dec_member (sym eq_tg) ∙ dm') in
+              let st_lt : st < known.row_count.result =
+                  omega only (st_le, known.row_count.is, sp.5, ap (λ z. z.env.max_start) hqd) in
+              let cov = known.collect_member_projection.ensures.member_cov st st_lt in
+              subst (λ e. MemberSlotCovered e tg m' st t1 rows1) eb_eq
+                  (subst (λ t. MemberSlotCovered known.as_slice-2.result.now t m' st t1 rows1) (tag_eq ∙ sym eq_tg)
+                      (subst (λ mm. MemberSlotCovered known.as_slice-2.result.now known.as_slice-tag.result.now mm st t1 rows1) eq_m cov))
+        ] in
+    let ec_next : EquivKeysCovered t1 rows1 = λ i rest at_i.
+        elim (known.collect_member_projection.ensures.equiv_cov i rest at_i) [
+          | inr cov1 ↦ cov1
+          | inl at_t0 ↦
+              let cov0 = inv.8 i rest at_t0 in
+              (subst (Has [ i ]) (sym rext.1) (has-append-left [ i ] rows0 rext.0 cov0.0),
+               subst (Has (i ∷ i ∷ [])) (sym rext.1) (has-append-left (i ∷ i ∷ []) rows0 rext.0 cov0.1),
+               subst (Has (i ∷ i ∷ i ∷ [])) (sym rext.1) (has-append-left (i ∷ i ∷ i ∷ []) rows0 rext.0 cov0.2))
+        ] in
     (bi_le,
-     known.collect_member_requirements.ensures.nodup,
+     known.collect_member_projection.ensures.nodup,
      pref_all,
+     exact_next,
      subst (λ r. RequirementsAligned t1 r (query_premise_keys (take known.bi.result l) known.row_count.result))
          (sym al_res.1)
-         (subst (λ ks. RequirementsAligned t1 (known.loop-bi.requirements ++ al_res.0) ks) (sym qpk_eq) al_next))
+         (subst (λ ks. RequirementsAligned t1 (known.loop-bi.requirements ++ al_res.0) ks) (sym qpk_eq) al_next),
+     rows_ext_next,
+     rv_next,
+     mc_next,
+     ec_next)
 
-pub reply-query_store-loop-i-init {𝓁} : reply-query_store-loop-i-init-goal {𝓁}
-reply-query_store-loop-i-init known =
+pub reply-project_query_store-returns-clause-ok {𝓁} :
+    reply-project_query_store-returns-clause-ok-goal {𝓁}
+reply-project_query_store-returns-clause-ok known =
     let l = known.args.l.now.members in
+    let req = known.args.requirement.now in
     let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
-    let qd0 = sp.0 in
-    let dq0 = sp.1 in
+    let qd = sp.0 in
+    let dq = sp.1 in
     let bi_eq : known.loop-bi.bi ≡ length l =
         omega only (known.loop-bi.invariant.0, known.loop-bi-test.is, known.len.ensures.value) in
     let take_full : take known.loop-bi.bi l ≡ l =
         ap (λ n. take n l) bi_eq ∙ take-length l in
-    let req_al : RequirementsAligned known.loop-bi.table known.loop-bi.requirements
+    let rc_eq : known.row_count.result ≡ suc qd.env.max_start =
+        omega only (known.row_count.is, sp.5) in
+    let facts_eq : known.as_slice.result.now ≡ map to_parsed_fact qd.env.facts =
+        known.as_slice.ensures.value ∙ sp.6 in
+    let t_init_eq : known.borrow-load_given_facts.new ≡ intern_keys [] (map enc_claim_fact qd.env.facts) =
+        known.load_given_facts.ensures.exact
+        ∙ ap (λ fs. intern_keys [] (map enc_parsed_fact_claim fs)) facts_eq
+        ∙ ap (intern_keys []) (map-enc_parsed_fact_claim qd.env.facts) in
+    let tbl = known.loop-bi.table in
+    let tbl_eq : tbl ≡ spec_query_table l req =
+        known.loop-bi.invariant.3
+        ∙ (λ i. intern_keys (t_init_eq i) (query_claim_keys (sp.2 i) (take_full i) (rc_eq i)))
+        ∙ sym (unfold spec_query_table in grind only dq) in
+    let gp_all : (f : Fact) → Has f qd.env.facts →
+            (id : ℕ) × (get_elem? tbl id ≡ some (enc_claim_fact f)) × Has [ id ] known.loop-bi.rows = λ f hf.
+        let p = known.load_given_facts.ensures.given_present (to_parsed_fact f)
+            (subst (Has (to_parsed_fact f)) (sym facts_eq) (map-has to_parsed_fact qd.env.facts f hf)) in
+        (p.0,
+         get_elem?-prefix known.borrow-load_given_facts.new tbl p.0 (enc_claim_fact f)
+             known.loop-bi.invariant.2 p.1,
+         subst (Has [ p.0 ]) (sym known.loop-bi.invariant.5.1)
+             (has-append-left [ p.0 ] known.borrow-load_given_facts-2.new known.loop-bi.invariant.5.0 p.2)) in
+    let mc_all : (tag : Key) (m : MemberData) (st : ℕ) →
+            Has tag l → dec_member tag ≡ some m → st ≤ qd.env.max_start →
+            MemberSlotCovered qd.env_bytes tag m st tbl known.loop-bi.rows = λ tag m st hk dm st_le.
+        known.loop-bi.invariant.7 qd dq tag m st (subst (Has tag) (sym take_full) hk) dm st_le in
+    let prj0 : Projection greedy_law l qd.env_bytes known.loop-bi.rows (greedy_address tbl) =
+        greedy_query_projection l req qd known.requires.valid dq tbl known.loop-bi.rows
+            known.loop-bi.invariant.1 gp_all (known.loop-bi.invariant.6 qd dq) mc_all known.loop-bi.invariant.8 in
+    let sc0 : Scope greedy_law l (to_query qd) (greedy_address tbl) =
+        greedy_query_scope l req qd known.requires.valid dq tbl known.loop-bi.rows gp_all mc_all in
+    let reqs_al : RequirementsAligned (spec_query_table l req) known.loop-bi.requirements
+            (query_premise_keys l (suc qd.env.max_start)) =
+        subst (λ t. RequirementsAligned t known.loop-bi.requirements (query_premise_keys l (suc qd.env.max_start))) tbl_eq
+            (subst (λ xs. RequirementsAligned tbl known.loop-bi.requirements (query_premise_keys xs (suc qd.env.max_start))) take_full
+                (subst (λ n. RequirementsAligned tbl known.loop-bi.requirements (query_premise_keys (take known.loop-bi.bi l) n)) rc_eq
+                    known.loop-bi.invariant.4)) in
+    let reqs_ok : greedy_query_reqs l req known.loop-bi.requirements =
+        unfold greedy_query_reqs in subst (λ o. elim o [ | none ↦ ⊥ | some qd' ↦ RequirementsAligned (spec_query_table l req) known.loop-bi.requirements (query_premise_keys l (suc qd'.env.max_start)) ]) (sym dq) reqs_al in
+    let cq_eq : greedy_codec.query req ≡ some (to_query qd) =
+        observed_query req ∙ grind only dq in
+    let pok_some : QueryProjectOkAt greedy_law greedy_codec greedy_query_address greedy_query_reqs
+            l req known.loop-bi.rows known.loop-bi.requirements known.in-Some.field-0.full (some (to_query qd)) =
+        (sp.3,
+         subst (λ t. Projection greedy_law l qd.env_bytes known.loop-bi.rows (greedy_address t)) tbl_eq prj0,
+         subst (λ t. Scope greedy_law l (to_query qd) (greedy_address t)) tbl_eq sc0,
+         reqs_ok) in
+    let pok : QueryProjectOk greedy_law greedy_codec greedy_query_address greedy_query_reqs
+            l req known.loop-bi.rows known.loop-bi.requirements known.in-Some.field-0.full =
+        subst (QueryProjectOkAt greedy_law greedy_codec greedy_query_address greedy_query_reqs
+            l req known.loop-bi.rows known.loop-bi.requirements known.in-Some.field-0.full) (sym cq_eq) pok_some in
+    ((λ eq. absurd (some-ne-none _ eq)),
+     λ proj eq.
+         let peq = some_inj.0 eq in
+         subst (λ p. QueryProjectOk greedy_law greedy_codec greedy_query_address greedy_query_reqs
+             l req p.rows p.requirements p.full) peq pok)
+
+pub reply-render_page_store-returns-else-decode_query-clause-post {𝓁} :
+    reply-render_page_store-returns-else-decode_query-clause-post-goal {𝓁}
+reply-render_page_store-returns-else-decode_query-clause-post known =
+    let dq_none : dec_query known.args.requirement.now ≡ none =
+        known.decode_query-q.ensures.decode_none.0 known.in-None.is in
+    let cq_none : greedy_codec.query known.args.requirement.now ≡ none =
+        observed_query known.args.requirement.now ∙ grind only dq_none in
+    absurd (subst (RenderPagePreAt greedy_law greedy_codec greedy_query_address greedy_query_reqs
+        known.args.l.now.members known.args.requirement.now
+        known.args.proj.now.rows known.args.proj.now.requirements known.args.proj.now.full
+        known.args.known.now known.args.flags.now) cq_none known.requires.pre.1)
+
+pub reply-render_page_store-loop-i-init {𝓁} : reply-render_page_store-loop-i-init-goal {𝓁}
+reply-render_page_store-loop-i-init known =
+    let l = known.args.l.now.members in
+    let req = known.args.requirement.now in
+    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let qd0 = sp.0 in
+    let dq0 = sp.1 in
+    let cq_eq : greedy_codec.query req ≡ some (to_query qd0) =
+        observed_query req ∙ grind only dq0 in
+    let pre = subst (RenderPagePreAt greedy_law greedy_codec greedy_query_address greedy_query_reqs
+        l req known.args.proj.now.rows known.args.proj.now.requirements known.args.proj.now.full
+        known.args.known.now known.args.flags.now) cq_eq known.requires.pre.1 in
+    let rc_eq : known.row_count.result ≡ suc qd0.env.max_start =
+        omega only (known.row_count.is, sp.5) in
+    let req_al : RequirementsAligned (spec_query_table l req) known.args.proj.now.requirements
             (query_premise_keys l known.row_count.result) =
-        subst (λ xs. RequirementsAligned known.loop-bi.table known.loop-bi.requirements
-            (query_premise_keys xs known.row_count.result)) take_full known.loop-bi.invariant.3 in
-    let rep = known.evaluate-known_ids.ensures.report in
-    let dec0 : Rattle.cell.specs.Index.Decisions known.loop-bi.requirements
-            known.evaluate-known_ids.result.0 known.evaluate-known_ids.result.1 =
-        subst (λ rs. Rattle.cell.specs.Index.Decisions rs known.evaluate-known_ids.result.0 known.evaluate-known_ids.result.1)
-            known.as_slice-3.ensures.value rep.1 in
+        subst (λ n. RequirementsAligned (spec_query_table l req) known.args.proj.now.requirements (query_premise_keys l n))
+            (sym rc_eq)
+            (subst (λ o. elim o [ | none ↦ ⊥ | some qd' ↦ RequirementsAligned (spec_query_table l req) known.args.proj.now.requirements (query_premise_keys l (suc qd'.env.max_start)) ])
+                dq0 pre.3) in
+    let dec0 : Decisions known.args.proj.now.requirements known.args.known.now known.args.flags.now =
+        pre.4.1 in
     let len_u64 : length l < U64_LIMIT =
-        omega only (known.len-2.ensures.value, known.len-2.range, known.target-width, u64_limit-ge-addr) in
+        omega only (known.len.ensures.value, known.len.range, known.target-width, u64_limit-ge-addr) in
     let ev_eq : known.borrow-encode_varint.new
         ≡ (0x50 ∷ (cond qd0.full 2 1) ∷ (enc_bytes qd0.env_bytes ++ enc_varint (length l))) =
         let p2 : known.borrow-push-2.new ≡ [ 0x50 ] =
@@ -692,11 +1286,11 @@ reply-query_store-loop-i-init known =
               ] in
         let eb : known.borrow-encode_bytes.new ≡ 0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes =
             known.encode_bytes.ensures.provider
-            ∙ ap (λ z. z ++ enc_bytes known.as_slice-4.result.now) p3
-            ∙ ap (λ b. 0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes b) (known.as_slice-4.ensures.value ∙ sp.2) in
+            ∙ ap (λ z. z ++ enc_bytes known.as_slice.result.now) p3
+            ∙ ap (λ b. 0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes b) (known.as_slice.ensures.value ∙ sp.2) in
         known.encode_varint.ensures.exact
-        ∙ ap (λ z. z ++ encode_varint known.len-2.result) eb
-        ∙ ap (λ n. (0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes) ++ encode_varint n) known.len-2.ensures.value
+        ∙ ap (λ z. z ++ encode_varint known.len.result) eb
+        ∙ ap (λ n. (0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes) ++ encode_varint n) known.len.ensures.value
         ∙ ap (λ v. (0x50 ∷ (cond qd0.full 2 1) ∷ enc_bytes qd0.env_bytes) ++ v) (encode_varint-eq (length l) len_u64)
         ∙ append_assoc (0x50 ∷ [ cond qd0.full 2 1 ]) (enc_bytes qd0.env_bytes) (enc_varint (length l)) in
     (omega,
@@ -706,66 +1300,61 @@ reply-query_store-loop-i-init known =
      λ qd dq.
          let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
          let len_es : length l ≡ length (build_page_entries l qd l) =
-             sym (build_page_entries-len l qd l known.requires.valid) in
+             sym (build_page_entries-len l qd l known.requires.pre.0) in
          ap (λ z. z ++ enc_page_entries (build_page_entries l qd l))
              (ev_eq ∙ ap (λ z. 0x50 ∷ (cond z.full 2 1) ∷ (enc_bytes z.env_bytes ++ enc_varint (length l))) hqd
               ∙ ap (λ n. 0x50 ∷ (cond qd.full 2 1) ∷ (enc_bytes qd.env_bytes ++ enc_varint n)) len_es)
          ∙ enc_page-split qd.full qd.env_bytes (build_page_entries l qd l))
 
-pub reply-query_store-drop-env-facts-allowed-2 {𝓁} : reply-query_store-drop-env-facts-allowed-2-goal {𝓁}
-reply-query_store-drop-env-facts-allowed-2 known =
+pub reply-render_page_store-drop-env-facts-allowed {𝓁} : reply-render_page_store-drop-env-facts-allowed-goal {𝓁}
+reply-render_page_store-drop-env-facts-allowed known =
     let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
-    let dm_none : dec_member known.as_slice-tag-2.result.now ≡ none =
-        known.decode_member-m-2.ensures.decode_none.0 known.in-None-decode_member-2.is in
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
     absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
-        known.element-value.value known.as_slice-tag-2.result.now
-        known.requires.valid elem_in known.as_slice-tag-2.ensures.value dm_none)
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.pre.0 elem_in known.as_slice-tag.ensures.value dm_none)
 
-pub reply-query_store-drop-env-seals-allowed-2 {𝓁} : reply-query_store-drop-env-seals-allowed-2-goal {𝓁}
-reply-query_store-drop-env-seals-allowed-2 known =
+pub reply-render_page_store-drop-env-seals-allowed {𝓁} : reply-render_page_store-drop-env-seals-allowed-goal {𝓁}
+reply-render_page_store-drop-env-seals-allowed known =
     let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
-    let dm_none : dec_member known.as_slice-tag-2.result.now ≡ none =
-        known.decode_member-m-2.ensures.decode_none.0 known.in-None-decode_member-2.is in
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
     absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
-        known.element-value.value known.as_slice-tag-2.result.now
-        known.requires.valid elem_in known.as_slice-tag-2.ensures.value dm_none)
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.pre.0 elem_in known.as_slice-tag.ensures.value dm_none)
 
-pub reply-query_store-returns-else-decode_member-2-clause-shown {𝓁} :
-    reply-query_store-returns-else-decode_member-2-clause-shown-goal {𝓁}
-reply-query_store-returns-else-decode_member-2-clause-shown known =
+pub reply-render_page_store-returns-else-decode_member-clause-post {𝓁} :
+    reply-render_page_store-returns-else-decode_member-clause-post-goal {𝓁}
+reply-render_page_store-returns-else-decode_member-clause-post known =
     let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
-    let dm_none : dec_member known.as_slice-tag-2.result.now ≡ none =
-        known.decode_member-m-2.ensures.decode_none.0 known.in-None-decode_member-2.is in
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let dm_none : dec_member known.as_slice-tag.result.now ≡ none =
+        known.decode_member-m.ensures.decode_none.0 known.in-None-decode_member.is in
     absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
-        known.element-value.value known.as_slice-tag-2.result.now
-        known.requires.valid elem_in known.as_slice-tag-2.ensures.value dm_none)
+        known.element-value.value known.as_slice-tag.result.now
+        known.requires.pre.0 elem_in known.as_slice-tag.ensures.value dm_none)
 
-pub reply-query_store-returns-else-decode_member-2-clause-rendered {𝓁} :
-    reply-query_store-returns-else-decode_member-2-clause-rendered-goal {𝓁}
-reply-query_store-returns-else-decode_member-2-clause-rendered known =
-    let elem_in : get_elem? known.args.l.now.members known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
-    let dm_none : dec_member known.as_slice-tag-2.result.now ≡ none =
-        known.decode_member-m-2.ensures.decode_none.0 known.in-None-decode_member-2.is in
-    absurd (absurd_decode_member_none known.args.l.now.members known.loop-i.i
-        known.element-value.value known.as_slice-tag-2.result.now
-        known.requires.valid elem_in known.as_slice-tag-2.ensures.value dm_none)
+pub reply-render_page_store-drop-env-facts-allowed-2 {𝓁} : reply-render_page_store-drop-env-facts-allowed-2-goal {𝓁}
+reply-render_page_store-drop-env-facts-allowed-2 known = grind only
 
-pub reply-query_store-loop-start-init {𝓁} : reply-query_store-loop-start-init-goal {𝓁}
-reply-query_store-loop-start-init known =
+pub reply-render_page_store-drop-env-seals-allowed-2 {𝓁} : reply-render_page_store-drop-env-seals-allowed-2-goal {𝓁}
+reply-render_page_store-drop-env-seals-allowed-2 known = grind only
+
+pub reply-render_page_store-loop-start-init {𝓁} : reply-render_page_store-loop-start-init-goal {𝓁}
+reply-render_page_store-loop-start-init known =
     let l = known.args.l.now.members in
-    let pm = known.in-Some-decode_member-2.field-0 in
+    let pm = known.in-Some-decode_member.field-0 in
     let md = to_member_data pm in
-    let dm : dec_member known.as_slice-tag-2.result.now ≡ some md =
-        (known.decode_member-m-2.ensures.decode_some md).0
-            (pm, known.in-Some-decode_member-2.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let dm : dec_member known.as_slice-tag.result.now ≡ some md =
+        (known.decode_member-m.ensures.decode_some md).0
+            (pm, known.in-Some-decode_member.is, refl, refl, refl, refl, refl, refl, refl, refl) in
     let elem_in : get_elem? l known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
-    let tag_eq : known.as_slice-tag-2.result.now ≡ known.element-value.value =
-        known.as_slice-tag-2.ensures.value in
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
+    let tag_eq : known.as_slice-tag.result.now ≡ known.element-value.value =
+        known.as_slice-tag.ensures.value in
     let dm_tag : dec_member known.element-value.value ≡ some md =
         ap dec_member (sym tag_eq) ∙ dm in
     let next_i_eq : known.loop-i.i + 1 ≡ suc known.loop-i.i = omega in
@@ -773,7 +1362,7 @@ reply-query_store-loop-start-init known =
         drop_next l known.loop-i.i elem_in
         ∙ ap (λ idx. known.element-value.value ∷ drop idx l) next_i_eq in
     let qpk_step : query_premise_keys (drop known.loop-i.i l) known.row_count.result
-            ≡ member_premise_keys known.as_slice-tag-2.result.now md known.row_count.result
+            ≡ member_premise_keys known.as_slice-tag.result.now md known.row_count.result
               ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result =
         ap (λ xs. query_premise_keys xs known.row_count.result) dl
         ∙ grind only dm_tag
@@ -781,146 +1370,126 @@ reply-query_store-loop-start-init known =
               ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result) (sym tag_eq) in
     (omega,
      known.loop-i.invariant.1,
-     subst (RequirementsAligned known.loop-bi.table (drop known.loop-i.occ known.loop-bi.requirements))
+     subst (RequirementsAligned (spec_query_table l known.args.requirement.now) (drop known.loop-i.occ known.args.proj.now.requirements))
          qpk_step known.loop-i.invariant.2,
      known.loop-i.invariant.3,
      λ _ _ _. known.new-flags_buf.ensures.value)
 
-pub reply-query_store-in_bounds-value-3 {𝓁} : reply-query_store-in_bounds-value-3-goal {𝓁}
-reply-query_store-in_bounds-value-3 known =
+pub reply-render_page_store-in_bounds-value-2 {𝓁} : reply-render_page_store-in_bounds-value-2-goal {𝓁}
+reply-render_page_store-in_bounds-value-2 known =
     let l = known.args.l.now.members in
-    let md = to_member_data known.in-Some-decode_member-2.field-0 in
-    let tag_sl = known.as_slice-tag-2.result.now in
+    let tbl = spec_query_table l known.args.requirement.now in
+    let md = to_member_data known.in-Some-decode_member.field-0 in
+    let tag_sl = known.as_slice-tag.result.now in
     let st = known.loop-start.start in
     let dmp = drop-member_premise_keys tag_sl md known.row_count.result st known.loop-start-test.is in
-    let al_cons = subst (λ ks. RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
+    let al_cons = subst (λ ks. RequirementsAligned tbl (drop known.loop-start.occ known.args.proj.now.requirements)
             (ks ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result))
             dmp known.loop-start.invariant.2 in
-    let unc = reqs_aligned-uncons known.loop-bi.table known.loop-bi.requirements known.loop-start.occ
+    let unc = reqs_aligned-uncons tbl known.args.proj.now.requirements known.loop-start.occ
         (premise_keys_for tag_sl md st)
         (drop (suc st) (member_premise_keys tag_sl md known.row_count.result)
          ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result)
         al_cons in
-    grind (with_elements, known.deref-3.ensures.value, unc.0)
+    grind (with_elements, known.deref-2.ensures.value, unc.0)
 
-pub reply-query_store-in_bounds-value-4 {𝓁} : reply-query_store-in_bounds-value-4-goal {𝓁}
-reply-query_store-in_bounds-value-4 known =
+pub reply-render_page_store-in_bounds-flags {𝓁} : reply-render_page_store-in_bounds-flags-goal {𝓁}
+reply-render_page_store-in_bounds-flags known =
     let l = known.args.l.now.members in
-    let md = to_member_data known.in-Some-decode_member-2.field-0 in
-    let tag_sl = known.as_slice-tag-2.result.now in
+    let tbl = spec_query_table l known.args.requirement.now in
+    let md = to_member_data known.in-Some-decode_member.field-0 in
+    let tag_sl = known.as_slice-tag.result.now in
     let st = known.loop-start.start in
     let dmp = drop-member_premise_keys tag_sl md known.row_count.result st known.loop-start-test.is in
-    let al_cons = subst (λ ks. RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
+    let al_cons = subst (λ ks. RequirementsAligned tbl (drop known.loop-start.occ known.args.proj.now.requirements)
             (ks ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result))
             dmp known.loop-start.invariant.2 in
-    let unc = reqs_aligned-uncons known.loop-bi.table known.loop-bi.requirements known.loop-start.occ
+    let unc = reqs_aligned-uncons tbl known.args.proj.now.requirements known.loop-start.occ
         (premise_keys_for tag_sl md st)
         (drop (suc st) (member_premise_keys tag_sl md known.row_count.result)
          ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result)
         al_cons in
-    let dec_unc = decisions-uncons known.loop-bi.requirements
-        known.evaluate-known_ids.result.0 known.evaluate-known_ids.result.1
+    let dec_unc = decisions-uncons known.args.proj.now.requirements
+        known.args.known.now known.args.flags.now
         known.loop-start.occ unc.1 known.loop-start.invariant.3 unc.2 in
-    grind (with_elements, known.deref-eligible.ensures.value, dec_unc.0)
+    dec_unc.0
 
-pub reply-query_store-loop-start-preserved {𝓁} : reply-query_store-loop-start-preserved-goal {𝓁}
-reply-query_store-loop-start-preserved known =
+pub reply-render_page_store-loop-start-preserved {𝓁} : reply-render_page_store-loop-start-preserved-goal {𝓁}
+reply-render_page_store-loop-start-preserved known =
     let l = known.args.l.now.members in
+    let req = known.args.requirement.now in
+    let tbl = spec_query_table l req in
     let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
     let qd0 = sp.0 in
     let dq0 = sp.1 in
-    let pm = known.in-Some-decode_member-2.field-0 in
+    let pm = known.in-Some-decode_member.field-0 in
     let md = to_member_data pm in
-    let tag_sl = known.as_slice-tag-2.result.now in
-    let tag_eq : tag_sl ≡ known.element-value.value = known.as_slice-tag-2.ensures.value in
+    let tag_sl = known.as_slice-tag.result.now in
+    let tag_eq : tag_sl ≡ known.element-value.value = known.as_slice-tag.ensures.value in
     let elem_in : get_elem? l known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
     let hk_tag : Has tag_sl l =
         subst (λ t. Has t l) (sym tag_eq) (elem_to_has known.element-value.value l known.loop-i.i elem_in) in
-    let dm : dec_member tag_sl ≡ some md =
-        (known.decode_member-m-2.ensures.decode_some md).0
-            (pm, known.in-Some-decode_member-2.is, refl, refl, refl, refl, refl, refl, refl, refl) in
     let st = known.loop-start.start in
     let st_lt : st < known.row_count.result = known.loop-start-test.is in
-    let dmp : drop st (member_premise_keys tag_sl md known.row_count.result)
-            ≡ premise_keys_for tag_sl md st ∷ drop (suc st) (member_premise_keys tag_sl md known.row_count.result) =
-        drop-member_premise_keys tag_sl md known.row_count.result st st_lt in
-    let al_cons : RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
-            (premise_keys_for tag_sl md st ∷
-             (drop (suc st) (member_premise_keys tag_sl md known.row_count.result)
-              ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result)) =
-        subst (λ ks. RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
+    let dmp = drop-member_premise_keys tag_sl md known.row_count.result st st_lt in
+    let al_cons = subst (λ ks. RequirementsAligned tbl (drop known.loop-start.occ known.args.proj.now.requirements)
             (ks ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result))
             dmp known.loop-start.invariant.2 in
-    let unc = reqs_aligned-uncons known.loop-bi.table known.loop-bi.requirements known.loop-start.occ
+    let unc = reqs_aligned-uncons tbl known.args.proj.now.requirements known.loop-start.occ
         (premise_keys_for tag_sl md st)
         (drop (suc st) (member_premise_keys tag_sl md known.row_count.result)
          ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result)
         al_cons in
-    let dec_unc = decisions-uncons known.loop-bi.requirements
-        known.evaluate-known_ids.result.0 known.evaluate-known_ids.result.1
+    let dec_unc = decisions-uncons known.args.proj.now.requirements
+        known.args.known.now known.args.flags.now
         known.loop-start.occ unc.1 known.loop-start.invariant.3 unc.2 in
     let occ_step : suc known.loop-start.occ ≡ known.occ.result = omega only known.occ.is in
     let st_step : suc st ≡ known.start.result = omega only known.start.is in
-    let al_next : RequirementsAligned known.loop-bi.table (drop known.occ.result known.loop-bi.requirements)
+    let al_next : RequirementsAligned tbl (drop known.occ.result known.args.proj.now.requirements)
             (drop known.start.result (member_premise_keys tag_sl md known.row_count.result)
              ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result) =
-        subst (λ o. RequirementsAligned known.loop-bi.table (drop o known.loop-bi.requirements)
+        subst (λ o. RequirementsAligned tbl (drop o known.args.proj.now.requirements)
             (drop known.start.result (member_premise_keys tag_sl md known.row_count.result)
              ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result)) occ_step
-            (subst (λ s. RequirementsAligned known.loop-bi.table (drop (suc known.loop-start.occ) known.loop-bi.requirements)
+            (subst (λ s. RequirementsAligned tbl (drop (suc known.loop-start.occ) known.args.proj.now.requirements)
                 (drop s (member_premise_keys tag_sl md known.row_count.result)
                  ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result)) st_step unc.4) in
     let dec_next =
-        subst (λ o. Rattle.cell.specs.Index.Decisions (drop o known.loop-bi.requirements)
-            known.evaluate-known_ids.result.0 (drop o known.evaluate-known_ids.result.1)) occ_step dec_unc.3 in
+        subst (λ o. Decisions (drop o known.args.proj.now.requirements)
+            known.args.known.now (drop o known.args.flags.now)) occ_step dec_unc.3 in
     (omega only (known.loop-start-test.is, known.start.is),
      omega only (unc.0, known.occ.is),
      al_next,
      dec_next,
      λ qd dq dm2.
          let hqd : qd0 ≡ qd = some_inj.0 (sym dq0 ∙ dq) in
-         let de : dec_env qd.env_bytes ≡ some qd.env = dec_query-env known.args.requirement.now qd dq in
+         let de : dec_env qd.env_bytes ≡ some qd.env = dec_query-env req qd dq in
          let st_le : st ≤ qd.env.max_start =
              omega only (st_lt, known.row_count.is, sp.5, ap (λ z. z.env.max_start) hqd) in
-         let facts_eq : known.as_slice.result.now ≡ map to_parsed_fact qd.env.facts =
-             known.as_slice.ensures.value ∙ sp.6 ∙ ap (λ z. map to_parsed_fact z.env.facts) hqd in
-         let proj = greedy_projection l qd de
-             known.borrow-load_given_facts.new known.loop-bi.table known.borrow-load_given_facts-2.new
-             known.loop-bi.invariant.1 known.loop-bi.invariant.2
-             (λ pf hpf. known.load_given_facts.ensures.given_present pf (subst (Has pf) (sym facts_eq) hpf))
-             (λ r hr.
-                 let p = known.load_given_facts.ensures.rows_from_facts r hr in
-                 (p.0, p.1, p.2, subst (Has p.1) facts_eq p.3, p.4)) in
-         let rep0 = known.evaluate-known_ids.ensures.report in
-         let rep : Rattle.cell.specs.Index.Report known.borrow-load_given_facts-2.new known.loop-bi.requirements
-                 known.as_slice-6.result.now known.evaluate-known_ids.result.1 =
-             subst (λ rs. Rattle.cell.specs.Index.Report rs known.loop-bi.requirements known.as_slice-6.result.now known.evaluate-known_ids.result.1)
-                 known.as_slice-2.ensures.value
-                 (subst (λ rq. Rattle.cell.specs.Index.Report known.as_slice-2.result.now rq known.as_slice-6.result.now known.evaluate-known_ids.result.1)
-                     known.as_slice-3.ensures.value
-                     (subst (λ ans. Rattle.cell.specs.Index.Report known.as_slice-2.result.now known.as_slice-3.result.now ans known.evaluate-known_ids.result.1)
-                         (sym known.as_slice-6.ensures.value) rep0)) in
-         let req_elem : get_elem? known.loop-bi.requirements known.loop-start.occ ≡ some known.element-value-2.value =
-             grind (with_elements, known.deref-3.ensures.value, known.element-value-2.is) in
+         let cq_eq : greedy_codec.query req ≡ some (to_query qd) =
+             observed_query req ∙ grind only dq in
+         let pre = subst (RenderPagePreAt greedy_law greedy_codec greedy_query_address greedy_query_reqs
+             l req known.args.proj.now.rows known.args.proj.now.requirements known.args.proj.now.full
+             known.args.known.now known.args.flags.now) cq_eq known.requires.pre.1 in
+         let req_elem : get_elem? known.args.proj.now.requirements known.loop-start.occ ≡ some known.element-value-2.value =
+             grind (with_elements, known.deref-2.ensures.value, known.element-value-2.is) in
          let req_val_eq : unc.1 ≡ known.as_slice-req_ids.result.now =
              some_inj.0 (sym unc.2 ∙ req_elem) ∙ sym known.as_slice-req_ids.ensures.value in
-         let at_req : get_elem? known.loop-bi.requirements known.loop-start.occ ≡ some known.as_slice-req_ids.result.now =
+         let at_req : get_elem? known.args.proj.now.requirements known.loop-start.occ ≡ some known.as_slice-req_ids.result.now =
              unc.2 ∙ ap some req_val_eq in
-         let al_req : KeysAligned known.loop-bi.table known.as_slice-req_ids.result.now (premise_keys_for tag_sl md st) =
-             subst (λ ns. KeysAligned known.loop-bi.table ns (premise_keys_for tag_sl md st)) req_val_eq unc.3 in
-         let flag_elem : get_elem? known.evaluate-known_ids.result.1 known.loop-start.occ ≡ some known.element-value-3.value =
-             grind (with_elements, known.deref-eligible.ensures.value, known.element-value-3.is) in
-         let flag_val_eq : dec_unc.1 ≡ known.element-value-3.value =
-             some_inj.0 (sym dec_unc.2 ∙ flag_elem) in
-         let at_flag : get_elem? known.evaluate-known_ids.result.1 known.loop-start.occ ≡ some known.element-value-3.value =
+         let al_req : KeysAligned tbl known.as_slice-req_ids.result.now (premise_keys_for tag_sl md st) =
+             subst (λ ns. KeysAligned tbl ns (premise_keys_for tag_sl md st)) req_val_eq unc.3 in
+         let flag_val_eq : dec_unc.1 ≡ known.element-flags.value =
+             some_inj.0 (sym dec_unc.2 ∙ known.element-flags.is) in
+         let at_flag : get_elem? known.args.flags.now known.loop-start.occ ≡ some known.element-flags.value =
              dec_unc.2 ∙ ap some flag_val_eq in
          let flag_eq : known.flag_from_closure.result ≡ spec_flag_for_use l qd tag_sl md st =
-             known.flag_from_closure.ensures.value known.args.requirement.now qd
-                 known.loop-bi.table known.borrow-load_given_facts-2.new known.loop-bi.requirements
-                 known.evaluate-known_ids.result.1 known.loop-start.occ
-                 (subst (Valid greedy_law) (sym known.as_slice-5.ensures.value) known.requires.valid)
-                 (subst (Has tag_sl) (sym known.as_slice-5.ensures.value) hk_tag)
+             known.flag_from_closure.ensures.value req qd
+                 tbl known.args.proj.now.rows known.args.proj.now.requirements
+                 known.args.flags.now known.loop-start.occ
+                 (subst (Valid greedy_law) (sym known.as_slice-2.ensures.value) known.requires.pre.0)
+                 (subst (Has tag_sl) (sym known.as_slice-2.ensures.value) hk_tag)
                  dq dm2 de st_le
                  (sp.3 ∙ ap (λ z. z.full) hqd)
                  (sp.4 ∙ ap (λ z. z.universal) hqd)
@@ -929,50 +1498,51 @@ reply-query_store-loop-start-preserved known =
                  (sp.9 ∙ ap (λ z. map enc_use z.scope.occurrences) hqd)
                  (sp.10 ∙ ap (λ z. map enc_site z.window.sites) hqd)
                  (sp.11 ∙ ap (λ z. map enc_use z.window.occurrences) hqd)
-                 (subst (λ ms. Rattle.cell.specs.Index.Projection greedy_law ms qd.env_bytes known.borrow-load_given_facts-2.new (Rattle.cell.specs.ReplyBody.greedy_address known.loop-bi.table))
-                     (sym known.as_slice-5.ensures.value) proj)
-                 rep at_req at_flag al_req
-             ∙ ap (λ ms. spec_flag_for_use ms qd tag_sl md st) known.as_slice-5.ensures.value in
+                 (subst (λ ms. Projection greedy_law ms qd.env_bytes known.args.proj.now.rows (greedy_address tbl))
+                     (sym known.as_slice-2.ensures.value) pre.1)
+                 pre.4 at_req at_flag al_req
+             ∙ ap (λ ms. spec_flag_for_use ms qd tag_sl md st) known.as_slice-2.ensures.value in
          let prev_eq = known.loop-start.invariant.4 qd dq dm2 in
          let step : known.borrow-push-4.new ≡ build_flags_up_to l qd tag_sl md (suc st) =
              known.push-4.ensures.value ∙ (λ i. prev_eq i ++ (flag_eq i ∷ [])) in
          step ∙ ap (build_flags_up_to l qd tag_sl md) st_step)
 
-pub reply-query_store-loop-i-preserved {𝓁} : reply-query_store-loop-i-preserved-goal {𝓁}
-reply-query_store-loop-i-preserved known =
+pub reply-render_page_store-loop-i-preserved {𝓁} : reply-render_page_store-loop-i-preserved-goal {𝓁}
+reply-render_page_store-loop-i-preserved known =
     let l = known.args.l.now.members in
+    let tbl = spec_query_table l known.args.requirement.now in
     let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
     let qd0 = sp.0 in
     let dq0 = sp.1 in
-    let pm = known.in-Some-decode_member-2.field-0 in
+    let pm = known.in-Some-decode_member.field-0 in
     let md = to_member_data pm in
-    let dm : dec_member known.as_slice-tag-2.result.now ≡ some md =
-        (known.decode_member-m-2.ensures.decode_some md).0
-            (pm, known.in-Some-decode_member-2.is, refl, refl, refl, refl, refl, refl, refl, refl) in
+    let dm : dec_member known.as_slice-tag.result.now ≡ some md =
+        (known.decode_member-m.ensures.decode_some md).0
+            (pm, known.in-Some-decode_member.is, refl, refl, refl, refl, refl, refl, refl, refl) in
     let elem_in : get_elem? l known.loop-i.i ≡ some known.element-value.value =
-        grind (with_elements, known.deref-2.ensures.value, known.element-value.is) in
+        grind (with_elements, known.deref.ensures.value, known.element-value.is) in
     let next_i_eq : known.loop-i.i + 1 ≡ suc known.loop-i.i = omega in
     let dl : drop known.loop-i.i l ≡ known.element-value.value ∷ drop (suc known.loop-i.i) l =
         drop_next l known.loop-i.i elem_in
         ∙ ap (λ idx. known.element-value.value ∷ drop idx l) next_i_eq in
-    let tag_eq : known.as_slice-tag-2.result.now ≡ known.element-value.value =
-        known.as_slice-tag-2.ensures.value in
+    let tag_eq : known.as_slice-tag.result.now ≡ known.element-value.value =
+        known.as_slice-tag.ensures.value in
     let dm_tag : dec_member known.element-value.value ≡ some md =
         ap dec_member (sym tag_eq) ∙ dm in
     let next_i_is : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
     let st_done : known.loop-start.start ≡ known.row_count.result =
         omega only (known.loop-start.invariant.0, known.loop-start-test.is) in
-    let drop_done : drop known.loop-start.start (member_premise_keys known.as_slice-tag-2.result.now md known.row_count.result) ≡ [] =
-        drop_of_length-le (member_premise_keys known.as_slice-tag-2.result.now md known.row_count.result)
-            (omega only (st_done, member_premise_keys-len known.as_slice-tag-2.result.now md known.row_count.result)) in
-    let al_done : RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
+    let drop_done : drop known.loop-start.start (member_premise_keys known.as_slice-tag.result.now md known.row_count.result) ≡ [] =
+        drop_of_length-le (member_premise_keys known.as_slice-tag.result.now md known.row_count.result)
+            (omega only (st_done, member_premise_keys-len known.as_slice-tag.result.now md known.row_count.result)) in
+    let al_done : RequirementsAligned tbl (drop known.loop-start.occ known.args.proj.now.requirements)
             (query_premise_keys (drop known.i.result l) known.row_count.result) =
-        subst (λ idx. RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
+        subst (λ idx. RequirementsAligned tbl (drop known.loop-start.occ known.args.proj.now.requirements)
             (query_premise_keys (drop idx l) known.row_count.result)) next_i_is
-            (subst (λ ks. RequirementsAligned known.loop-bi.table (drop known.loop-start.occ known.loop-bi.requirements)
+            (subst (λ ks. RequirementsAligned tbl (drop known.loop-start.occ known.args.proj.now.requirements)
                 (ks ++ query_premise_keys (drop (suc known.loop-i.i) l) known.row_count.result))
                 drop_done known.loop-start.invariant.2) in
-    (omega only (known.i.is, known.loop-i-test.is, known.len-3.ensures.value),
+    (omega only (known.i.is, known.loop-i-test.is, known.len-2.ensures.value),
      known.loop-start.invariant.1,
      al_done,
      known.loop-start.invariant.3,
@@ -987,10 +1557,10 @@ reply-query_store-loop-i-preserved known =
          let out_eq : known.borrow-encode_bytes-3.new
              ≡ known.loop-i.out ++ (enc_bytes known.element-value.value ++ enc_bytes (build_flags_up_to l qd known.element-value.value md (suc qd.env.max_start))) =
              known.encode_bytes-3.ensures.provider
-             ∙ ap (λ z. z ++ enc_bytes known.as_slice-7.result.now)
+             ∙ ap (λ z. z ++ enc_bytes known.as_slice-3.result.now)
                  (known.encode_bytes-2.ensures.provider ∙ ap (λ t. known.loop-i.out ++ enc_bytes t) tag_eq)
-             ∙ append_assoc known.loop-i.out (enc_bytes known.element-value.value) (enc_bytes known.as_slice-7.result.now)
-             ∙ ap (λ f. known.loop-i.out ++ (enc_bytes known.element-value.value ++ enc_bytes f)) (known.as_slice-7.ensures.value ∙ fb_eq) in
+             ∙ append_assoc known.loop-i.out (enc_bytes known.element-value.value) (enc_bytes known.as_slice-3.result.now)
+             ∙ ap (λ f. known.loop-i.out ++ (enc_bytes known.element-value.value ++ enc_bytes f)) (known.as_slice-3.ensures.value ∙ fb_eq) in
          let rest_eq : drop known.i.result l ≡ drop (suc known.loop-i.i) l =
              ap (λ idx. drop idx l) (sym next_i_is) in
          let step_entries : enc_page_entries (build_page_entries l qd (drop known.loop-i.i l))
@@ -1009,44 +1579,37 @@ reply-query_store-loop-i-preserved known =
               ∙ sym step_entries)
          ∙ known.loop-i.invariant.4 qd dq)
 
-query_store_body_eq : (l : Library) (qd : QueryData) (i : ℕ) (out : Key) →
+render_page_body_eq : (l : Library) (qd : QueryData) (i : ℕ) (out : Key) →
     length l ≤ i →
     out ++ enc_page_entries (build_page_entries l qd (drop i l)) ≡ build_page l qd →
     out ≡ build_page l qd
-query_store_body_eq l qd i out le inv =
+render_page_body_eq l qd i out le inv =
     let d_nil : drop i l ≡ [] = drop_of_length-le l {i = i} le in
     sym (append-nil out)
     ∙ ap (λ xs. out ++ enc_page_entries (build_page_entries l qd xs)) (sym d_nil)
     ∙ inv
 
-pub reply-query_store-returns-clause-shown {𝓁} : reply-query_store-returns-clause-shown-goal {𝓁}
-reply-query_store-returns-clause-shown known =
+pub reply-render_page_store-returns-clause-post {𝓁} :
+    reply-render_page_store-returns-clause-post-goal {𝓁}
+reply-render_page_store-returns-clause-post known =
     let l = known.args.l.now.members in
+    let req = known.args.requirement.now in
     let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
     let qd = sp.0 in
     let dq = sp.1 in
+    let cq_eq : greedy_codec.query req ≡ some (to_query qd) =
+        observed_query req ∙ grind only dq in
+    let pre = subst (RenderPagePreAt greedy_law greedy_codec greedy_query_address greedy_query_reqs
+        l req known.args.proj.now.rows known.args.proj.now.requirements known.args.proj.now.full
+        known.args.known.now known.args.flags.now) cq_eq known.requires.pre.1 in
     let body_eq : known.loop-i.out ≡ build_page l qd =
-        query_store_body_eq l qd known.loop-i.i known.loop-i.out
-            (omega only (known.loop-i-test.is, known.len-3.ensures.value))
+        render_page_body_eq l qd known.loop-i.i known.loop-i.out
+            (omega only (known.loop-i-test.is, known.len-2.ensures.value))
             (known.loop-i.invariant.4 qd dq) in
-    let cq_eq : greedy_codec.query known.args.requirement.now ≡ some (to_query qd) =
-        observed_query known.args.requirement.now ∙ grind only dq in
-    let sh0 = build_page_shown l known.args.requirement.now qd known.requires.valid dq in
-    subst (λ b. Shown greedy_law greedy_codec greedy_view l known.args.requirement.now (greedy_codec.query known.args.requirement.now) (greedy_report_bytes b) b known.in-Some.field-0.full)
-        (sym body_eq)
-        (subst (λ f. Shown greedy_law greedy_codec greedy_view l known.args.requirement.now (greedy_codec.query known.args.requirement.now) (greedy_report_bytes (build_page l qd)) (build_page l qd) f)
-            (sym sp.3)
-            (subst (λ oq. Shown greedy_law greedy_codec greedy_view l known.args.requirement.now oq (greedy_report_bytes (build_page l qd)) (build_page l qd) qd.full)
-                (sym cq_eq) sh0))
-
-pub reply-query_store-returns-clause-rendered {𝓁} : reply-query_store-returns-clause-rendered-goal {𝓁}
-reply-query_store-returns-clause-rendered known =
-    let l = known.args.l.now.members in
-    let sp = known.decode_query-q.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
-    let qd = sp.0 in
-    let dq = sp.1 in
-    let body_eq : known.loop-i.out ≡ build_page l qd =
-        query_store_body_eq l qd known.loop-i.i known.loop-i.out
-            (omega only (known.loop-i-test.is, known.len-3.ensures.value))
-            (known.loop-i.invariant.4 qd dq) in
-    body_eq ∙ sym (grind only dq)
+    let post_some = render_page_post_of_body l req qd known.requires.pre.0 dq
+        known.args.known.now pre.5 (record { bytes = known.loop-i.out }) body_eq in
+    subst (RenderPagePostAt {Pg = page-GreedyPage} greedy_law greedy_codec greedy_view
+        (λ p. greedy_report_bytes p.bytes) (λ p. p.bytes)
+        (λ lib r bs. bs ≡ rendered_page lib r)
+        greedy_query_address l req known.args.known.now (record { bytes = known.loop-i.out }))
+        (sym cq_eq) post_some

@@ -3,61 +3,57 @@ mod Pinning ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.cell.crate.needs use
-    bootstrap-bind_store-drop-env-facts-allowed-goal,
-    bootstrap-bind_store-drop-env-facts-allowed-2-goal,
-    bootstrap-bind_store-drop-env-facts-allowed-3-goal,
-    bootstrap-bind_store-drop-env-facts-allowed-4-goal,
-    bootstrap-bind_store-drop-env-facts-allowed-6-goal,
-    bootstrap-bind_store-drop-env-facts-allowed-7-goal,
-    bootstrap-bind_store-drop-env-facts-allowed-8-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-2-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-3-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-4-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-6-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-7-goal,
-    bootstrap-bind_store-drop-env-seals-allowed-8-goal,
-    bootstrap-bind_store-drop-req-allowed-goal,
-    bootstrap-bind_store-drop-req-allowed-2-goal,
-    bootstrap-bind_store-returns-goal,
-    bootstrap-bind_store-returns-2-goal
+    bootstrap-mount_pin_store-returns-else-decode_selection-clause-post-goal,
+    bootstrap-mount_pin_store-returns-clause-post-goal,
+    reply-project_selection_store-returns-then-not-has_seal-clause-ok-goal,
+    reply-project_selection_store-returns-else-decode_varint_exact-clause-ok-goal,
+    reply-project_selection_store-returns-then-start-max_start-clause-ok-goal,
+    reply-project_selection_store-returns-then-not-has_member-2-clause-ok-goal,
+    reply-project_selection_store-returns-clause-ok-goal
+from Rattle.cell.specs.Binding use Selection, Permission
+from Rattle.cell.specs.ClosureBody use
+    NoDupKeys, intern_key, intern_keys, names_of_elem
 from Rattle.cell.specs.CodecBridge use decode_varint_exact-to-dec_varint_exact
+from Rattle.cell.specs.Index use Ordered, Projection
 from Rattle.cell.specs.Interface use Bind
-from Rattle.cell.specs.Invocation use active_pin
-from Rattle.cell.specs.Model use Has, Key, Library, Octets, Fact, Seal
+from Rattle.cell.specs.InvocationBody use read_pin_fields
+from Rattle.cell.specs.Model use Fact, Has, Key, Library, Octets, Seal
+from Rattle.cell.specs.Model.Claim use executable, fact
+from Rattle.cell.specs.OrdinaryBody use SelectionProjectOk
 from Rattle.cell.specs.Pinning use
     bind_of_bind_eval,
     has_raw_seal-spec-iff,
-    dec_env-facts-uses,
-    bind_eval_bad_cond1,
-    bind_eval_env_none,
     bind_eval_bad_cond2,
     bind_eval_bad_param,
     bind_eval_param_gt,
-    bind_eval_member_none,
-    bind_eval_dep_missing,
-    bind_eval_fact_missing,
-    bind_eval_ok_direct,
-    bind_eval_ok_cond
+    bind_eval_dep_missing
+from Rattle.cell.specs.PostingsBody use elem-has
 from Rattle.cell.specs.Provider use
     EnvData, MemberData, RawSeal, SelectionData,
-    bind_eval, dec_env, dec_member, dec_varint_exact, dec_selection,
-    eq_key, eq_key-iff, eq_key_list, eq_key_list-iff,
-    greedy_codec, greedy_law, has_fact, has_fact-iff, has_key, has_key-iff,
-    has_raw_seal, has-map, has-map-inv, make_seal, make_use, req_fact_of_member
+    applies_fn, authorized_env, available_fn,
+    bind_eval, dec_env, dec_member, dec_member-info, dec_varint_exact, dec_varint_exact-canonical,
+    dec_varint_exact-enc_varint, dec_selection,
+    enc_varint,
+    greedy_codec, greedy_law,
+    has_key, has_key-iff, has_raw_seal, has_raw_seal-iff,
+    has-map, has-map-inv, make_seal, make_use,
+    observed_select, req_fact_of, req_fact_of_member, to_selection, valid-subset-deps
+from Rattle.cell.specs.ReplyBody use
+    enc_claim_fact, enc_parsed_fact_claim,
+    greedy_address, greedy_decode-fact-rt, greedy_decode_claim, greedy_default_claim,
+    greedy_select_address, greedy_selection_projection,
+    req_fact-roundtrip, spec_select_table, to_parsed_fact
+from Rattle.cell.specs.Rules use Match
 from Rattle.cell.specs.Unsigned use decode_varint_exact as unsigned_decode_varint_exact
 from Rattle.cell.types use
-    bootstrap-GreedyPin,
-    environment-ParsedEnv,
     fact-ParsedFact,
     member-ParsedMember,
-    membership-ParsedSeal,
-    selection-ParsedSelection
+    membership-ParsedSeal
 from RattleChecker.Goals.EachItem {0} use EachItem
-from native.List use get_elem?
+from native.List use get_elem?, length, take, take-length
 from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌
-from std.List use List, [], map, ◌∷◌
-from std.Logic use inl, inr, ◌↔◌, ◌≢◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
 from std.Option use Option, none, some, some-ne-none, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -76,17 +72,10 @@ octets-of-each_item xs each x has =
 abbrev proj_seal : RawSeal → membership-ParsedSeal
 proj_seal rs = record { member = rs.member; param = rs.param }
 
-abbrev proj_fact : Fact → fact-ParsedFact
-proj_fact f = record {
-    producer_member = f.producer.member;
-    producer_param = f.producer.values;
-    output_port = f.output;
-    consumer_member = f.consumer.member;
-    consumer_param = f.consumer.values;
-    input_port = f.input;
-    statement = f.statement;
-    generation = f.generation;
-}
+map-enc_parsed_fact_claim : (fs : List Fact) →
+    map enc_parsed_fact_claim (map to_parsed_fact fs) ≡ map enc_claim_fact fs
+map-enc_parsed_fact_claim [] = refl
+map-enc_parsed_fact_claim (f ∷ fs) = ap (λ xs. enc_claim_fact f ∷ xs) (map-enc_parsed_fact_claim fs)
 
 has_raw_seal-false-of-not-has : (ss : List RawSeal) (m p : Key) →
     (Has (record { member = m; param = p }) (map proj_seal ss) → ⊥) →
@@ -110,102 +99,12 @@ has_raw_seal-true-of-has ss m p h =
     (has_raw_seal-spec-iff ss m p).1
         (inv.0, inv.1, ap (λ z. z.member) inv.2, ap (λ z. z.param) inv.2)
 
-eq_key-false-of-ne : (a b : Key) → (a ≡ b → ⊥) → eq_key a b ≡ false
-eq_key-false-of-ne a b ne =
-    elim (eq_key a b) as (λ r. eq_key a b ≡ r → r ≡ false) [
-        | false ↦ λ _. refl
-        | true ↦ λ ht. absurd (ne ((eq_key-iff a b).0 ht))
-    ] refl
-
-eq_key_list-false-of-ne : (a b : List Key) → (a ≡ b → ⊥) → eq_key_list a b ≡ false
-eq_key_list-false-of-ne a b ne =
-    elim (eq_key_list a b) as (λ r. eq_key_list a b ≡ r → r ≡ false) [
-        | false ↦ λ _. refl
-        | true ↦ λ ht. absurd (ne ((eq_key_list-iff a b).0 ht))
-    ] refl
-
 has_key-false-of-not-has : (xs : List Key) (k : Key) → (Has k xs → ⊥) → has_key xs k ≡ false
 has_key-false-of-not-has xs k nh =
     elim (has_key xs k) as (λ r. has_key xs k ≡ r → r ≡ false) [
         | false ↦ λ _. refl
         | true ↦ λ ht. absurd (nh ((has_key-iff xs k).0 ht))
     ] refl
-
-has_fact-false-of-not-has : (env_b : Key) (e : EnvData) → dec_env env_b ≡ some e →
-    (m : MemberData) (rm rp : Key) →
-    (Has (record {
-        producer_member = m.producer_member;
-        producer_param = m.producer_param;
-        output_port = m.output_port;
-        consumer_member = rm;
-        consumer_param = rp;
-        input_port = m.input_port;
-        statement = m.statement;
-        generation = m.generation;
-    }) (map proj_fact e.facts) → ⊥) →
-    has_fact e.facts (req_fact_of_member m (make_use rm rp)) ≡ false
-has_fact-false-of-not-has env_b e de m rm rp nh =
-    let rf = req_fact_of_member m (make_use rm rp) in
-    elim (has_fact e.facts rf) as (λ b. has_fact e.facts rf ≡ b → b ≡ false) [
-        | false ↦ λ _. refl
-        | true ↦ λ ht.
-            let h_in : Has rf e.facts = (has_fact-iff e.facts rf).0 ht in
-            let hm : Has (proj_fact rf) (map proj_fact e.facts) = has-map proj_fact e.facts rf h_in in
-            absurd (nh hm)
-    ] refl
-
-has_fact-true-of-has : (env_b : Key) (e : EnvData) → dec_env env_b ≡ some e →
-    (m : MemberData) (rm rp : Key) →
-    Has (record {
-        producer_member = m.producer_member;
-        producer_param = m.producer_param;
-        output_port = m.output_port;
-        consumer_member = rm;
-        consumer_param = rp;
-        input_port = m.input_port;
-        statement = m.statement;
-        generation = m.generation;
-    }) (map proj_fact e.facts) →
-    has_fact e.facts (req_fact_of_member m (make_use rm rp)) ≡ true
-has_fact-true-of-has env_b e de m rm rp h =
-    let pf_req : fact-ParsedFact = record {
-        producer_member = m.producer_member;
-        producer_param = m.producer_param;
-        output_port = m.output_port;
-        consumer_member = rm;
-        consumer_param = rp;
-        input_port = m.input_port;
-        statement = m.statement;
-        generation = m.generation;
-    } in
-    let inv = has-map-inv proj_fact e.facts pf_req h in
-    let f = inv.0 in
-    let hf = inv.1 in
-    let peq = inv.2 in
-    let uses = dec_env-facts-uses env_b e de f hf in
-    let e_pm : f.producer.member ≡ m.producer_member = ap (λ z. z.producer_member) peq in
-    let e_pp : f.producer.values ≡ m.producer_param = ap (λ z. z.producer_param) peq in
-    let e_op : f.output ≡ m.output_port = ap (λ z. z.output_port) peq in
-    let e_cm : f.consumer.member ≡ rm = ap (λ z. z.consumer_member) peq in
-    let e_cp : f.consumer.values ≡ rp = ap (λ z. z.consumer_param) peq in
-    let e_ip : f.input ≡ m.input_port = ap (λ z. z.input_port) peq in
-    let e_st : f.statement ≡ m.statement = ap (λ z. z.statement) peq in
-    let e_gn : f.generation ≡ m.generation = ap (λ z. z.generation) peq in
-    let prod_eq : f.producer ≡ make_use m.producer_member m.producer_param =
-        uses.0 ∙ (λ i. make_use (e_pm i) (e_pp i)) in
-    let cons_eq : f.consumer ≡ make_use rm rp =
-        uses.1 ∙ (λ i. make_use (e_cm i) (e_cp i)) in
-    let f_eq : f ≡ req_fact_of_member m (make_use rm rp) =
-        λ i. record {
-            producer = prod_eq i;
-            output = e_op i;
-            consumer = cons_eq i;
-            input = e_ip i;
-            statement = e_st i;
-            generation = e_gn i;
-        } in
-    (has_fact-iff e.facts (req_fact_of_member m (make_use rm rp))).1
-        (subst (λ z. Has z e.facts) f_eq hf)
 
 decode_member_of_some : (k slice : Key) (res : Option member-ParsedMember) (pm : member-ParsedMember) →
     slice ≡ k →
@@ -247,109 +146,59 @@ decode_member_of_some k slice res pm sl_eq res_eq d_none d_some =
              sym (ap (λ z. z.generation) pm_eq) ∙ w.9)
     ] refl
 
-read_pin_inactive : (active : Bool) (caller member param : Key) →
-    active ≡ false →
-    cond active
-        (elim (dec_member member) [
-            | none ↦ none
-            | some _ ↦ elim (dec_varint_exact param) [
-                | none ↦ none
-                | some _ ↦ some (make_seal caller member param)
-            ]
-        ])
-        none ≡ none
-read_pin_inactive _ caller member param af =
-    ap (λ b. cond b
-        (elim (dec_member member) [
-            | none ↦ none
-            | some _ ↦ elim (dec_varint_exact param) [
-                | none ↦ none
-                | some _ ↦ some (make_seal caller member param)
-            ]
-        ])
-        none) af
+deny_of_bind_none : (l : Library) (sel env : Key) →
+    Bind greedy_law l (greedy_codec.select sel) env none →
+    (s : Selection) → greedy_codec.select sel ≡ some s → Permission greedy_law l s env → ⊥
+deny_of_bind_none l sel env hb s hs =
+    subst (λ o. Bind greedy_law l o env none) hs hb
 
-read_pin_active : (caller member param : Key) (m : MemberData) (st : ℕ) →
-    dec_member member ≡ some m →
-    dec_varint_exact param ≡ some st →
-    cond true
-        (elim (dec_member member) [
-            | none ↦ none
-            | some _ ↦ elim (dec_varint_exact param) [
-                | none ↦ none
-                | some _ ↦ some (make_seal caller member param)
-            ]
-        ])
-        none ≡ some (make_seal caller member param)
-read_pin_active _ _ _ _ _ dm dv = grind only (dm, dv)
+pub bootstrap-mount_pin_store-returns-else-decode_selection-clause-post {𝓁} :
+    bootstrap-mount_pin_store-returns-else-decode_selection-clause-post-goal {𝓁}
+bootstrap-mount_pin_store-returns-else-decode_selection-clause-post known s hs =
+    let ds_none : dec_selection known.args.selection.now ≡ none =
+        known.decode_selection-sel.ensures.decode_none.0 known.in-None.is in
+    let sel_none : greedy_codec.select known.args.selection.now ≡ none =
+        observed_select known.args.selection.now ∙ grind only ds_none in
+    absurd (some-ne-none s (sym hs ∙ sel_none))
 
-pub bootstrap-bind_store-drop-env-facts-allowed {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed known = grind only
+pub bootstrap-mount_pin_store-returns-clause-post {𝓁} :
+    bootstrap-mount_pin_store-returns-clause-post-goal {𝓁}
+bootstrap-mount_pin_store-returns-clause-post known s hs =
+    let sel_b = known.args.selection.now in
+    let env_b = known.args.environment.now in
+    let sd_p = known.decode_selection-sel.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let sd = sd_p.0 in
+    let ds = sd_p.1 in
+    let am_eq = sd_p.5 in
+    let ap_eq = sd_p.6 in
+    let s0 = known.requires.pre.1.0 in
+    let hs0 : greedy_codec.select sel_b ≡ some s0 = known.requires.pre.1.1 in
+    let perm0 : Permission greedy_law known.args.l.now.members s0 env_b = known.requires.pre.1.2 in
+    let s_eq_s0 : s0 ≡ s = some_inj.0 (sym hs0 ∙ hs) in
+    let sel_to : greedy_codec.select sel_b ≡ some (to_selection sd) =
+        observed_select sel_b ∙ grind only ds in
+    let s0_eq : to_selection sd ≡ s0 = some_inj.0 (sym sel_to ∙ hs0) in
+    let s_eq : to_selection sd ≡ s = s0_eq ∙ s_eq_s0 in
+    let app0 = perm0.available.0.1.0 in
+    let mem_eq : sd.artifact_member ≡ s0.root.member =
+        ap (λ z. z.artifact.choice.member) s0_eq ∙ ap (λ z. z.member) perm0.exact in
+    let val_eq : sd.artifact_param ≡ s0.root.values =
+        ap (λ z. z.artifact.choice.values) s0_eq ∙ ap (λ z. z.values) perm0.exact in
+    let dm_art : dec_member known.in-Some.field-0.artifact_member ≡ some app0.0.1.0 =
+        ap dec_member (am_eq ∙ mem_eq) ∙ app0.0.1.1 in
+    let dv_art : dec_varint_exact known.in-Some.field-0.artifact_param ≡ some app0.2.2 =
+        ap dec_varint_exact (ap_eq ∙ val_eq ∙ app0.2.3) ∙ dec_varint_exact-enc_varint app0.2.2 in
+    let pin_eq : make_seal env_b s0.root.member s0.root.values ≡ s0.artifact = cc only perm0.pinned in
+    let caller_eq : sd.query_data.env_bytes ≡ env_b =
+        ap (λ z. z.artifact.caller) s0_eq ∙ ap (λ z. z.caller) (sym pin_eq) in
+    let art_eq : make_seal known.copy_bytes.result known.in-Some.field-0.artifact_member known.in-Some.field-0.artifact_param ≡ s.artifact =
+        (λ i. make_seal ((known.copy_bytes.ensures.value ∙ sym caller_eq) i) (am_eq i) (ap_eq i))
+        ∙ ap (λ z. z.artifact) s_eq in
+    unfold read_pin_fields in grind only (dm_art, dv_art) ∙ ap some art_eq
 
-pub bootstrap-bind_store-drop-env-facts-allowed-2 {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-2-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed-2 known = grind only
-
-pub bootstrap-bind_store-drop-env-facts-allowed-3 {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-3-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed-3 known = grind only
-
-pub bootstrap-bind_store-drop-env-facts-allowed-4 {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-4-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed-4 known = grind only
-
-pub bootstrap-bind_store-drop-env-facts-allowed-6 {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-6-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed-6 known = grind only
-
-pub bootstrap-bind_store-drop-env-facts-allowed-7 {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-7-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed-7 known = grind only
-
-pub bootstrap-bind_store-drop-env-facts-allowed-8 {𝓁} :
-    bootstrap-bind_store-drop-env-facts-allowed-8-goal {𝓁}
-bootstrap-bind_store-drop-env-facts-allowed-8 known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed-2 {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-2-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed-2 known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed-3 {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-3-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed-3 known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed-4 {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-4-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed-4 known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed-6 {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-6-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed-6 known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed-7 {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-7-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed-7 known = grind only
-
-pub bootstrap-bind_store-drop-env-seals-allowed-8 {𝓁} :
-    bootstrap-bind_store-drop-env-seals-allowed-8-goal {𝓁}
-bootstrap-bind_store-drop-env-seals-allowed-8 known = grind only
-
-pub bootstrap-bind_store-drop-req-allowed {𝓁} :
-    bootstrap-bind_store-drop-req-allowed-goal {𝓁}
-bootstrap-bind_store-drop-req-allowed known = grind only
-
-pub bootstrap-bind_store-drop-req-allowed-2 {𝓁} :
-    bootstrap-bind_store-drop-req-allowed-2-goal {𝓁}
-bootstrap-bind_store-drop-req-allowed-2 known = grind only
-
-pub bootstrap-bind_store-returns {𝓁} :
-    bootstrap-bind_store-returns-goal {𝓁}
-bootstrap-bind_store-returns known =
+pub reply-project_selection_store-returns-then-not-has_seal-clause-ok {𝓁} :
+    reply-project_selection_store-returns-then-not-has_seal-clause-ok-goal {𝓁}
+reply-project_selection_store-returns-then-not-has_seal-clause-ok known =
     let l = known.args.l.now.members in
     let sel_b = known.args.selection.now in
     let env_b = known.args.environment.now in
@@ -357,218 +206,121 @@ bootstrap-bind_store-returns known =
     let sd_p = known.decode_selection-sel.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
     let sd = sd_p.0 in
     let ds = sd_p.1 in
-    let snap_eq = sd_p.2 in
-    let rm_eq = sd_p.3 in
-    let rp_eq = sd_p.4 in
     let am_eq = sd_p.5 in
     let ap_eq = sd_p.6 in
-    let qeb_eq = sd_p.8 in
-    let close_none : bind_eval l sel_b env_b ≡ none →
-        Bind greedy_law l (greedy_codec.select sel_b) env_b none =
-        λ be. bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env be in
-    elim known.after-match-decode_selection-2.branch [
-      | inl w ↦
-          let ne_eb : sd.query_data.env_bytes ≡ env_b → ⊥ = λ eq.
-              let eq_sl : known.as_slice.result.now ≡ env_b =
-                  known.as_slice.ensures.value ∙ qeb_eq ∙ eq in
-              true≢false (sym (known.eq_bytes.ensures.value.1 eq_sl) ∙ w.if-not-eq_bytes.is) in
-          let c1_f : (eq_key sd.query_data.env_bytes env_b
-              && eq_key_list sd.snapshot l
-              && eq_key sd.artifact_member sd.root_member
-              && eq_key sd.artifact_param sd.root_param) ≡ false =
-              grind only (eq_key-false-of-ne sd.query_data.env_bytes env_b ne_eb) in
-          close_none (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
-      | inr (inl w) ↦
-          let ne_sn : sd.snapshot ≡ l → ⊥ = λ eq.
-              let eq_sl : w.as_slice-2.result.now ≡ w.as_slice-3.result.now =
-                  w.as_slice-2.ensures.value ∙ snap_eq ∙ eq ∙ sym w.as_slice-3.ensures.value in
-              true≢false (sym (w.eq_key_list.ensures.value.1 eq_sl) ∙ w.if-not-eq_key_list.is) in
-          let c1_f : (eq_key sd.query_data.env_bytes env_b
-              && eq_key_list sd.snapshot l
-              && eq_key sd.artifact_member sd.root_member
-              && eq_key sd.artifact_param sd.root_param) ≡ false =
-              grind only (eq_key_list-false-of-ne sd.snapshot l ne_sn) in
-          close_none (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
-      | inr (inr (inl w)) ↦
-          let c1_f : (eq_key sd.query_data.env_bytes env_b
-              && eq_key_list sd.snapshot l
-              && eq_key sd.artifact_member sd.root_member
-              && eq_key sd.artifact_param sd.root_param) ≡ false =
-              elim w.after-if-not-eq_bytes-2.branch [
-                | inl w1 ↦
-                    let ne_am : sd.artifact_member ≡ sd.root_member → ⊥ = λ eq.
-                        let eq_sl : w.as_slice-4.result.now ≡ w.as_slice-5.result.now =
-                            w.as_slice-4.ensures.value ∙ am_eq ∙ eq ∙ sym rm_eq ∙ sym w.as_slice-5.ensures.value in
-                        true≢false (sym (w.eq_bytes-2.ensures.value.1 eq_sl) ∙ w1.if-not-eq_bytes-2.is) in
-                    grind only (eq_key-false-of-ne sd.artifact_member sd.root_member ne_am)
-                | inr w1 ↦
-                    let ne_ap : sd.artifact_param ≡ sd.root_param → ⊥ = λ eq.
-                        let eq_sl : w1.as_slice-else-not-eq_bytes.result.now ≡ w1.as_slice-else-not-eq_bytes-2.result.now =
-                            w1.as_slice-else-not-eq_bytes.ensures.value ∙ ap_eq ∙ eq ∙ sym rp_eq ∙ sym w1.as_slice-else-not-eq_bytes-2.ensures.value in
-                        true≢false (sym (w1.eq_bytes-else-not-eq_bytes.ensures.value.1 eq_sl) ∙ w1.if-not-eq_bytes-else-not-eq_bytes.is) in
-                    grind only (eq_key-false-of-ne sd.artifact_param sd.root_param ne_ap)
-              ] in
-          close_none (bind_eval_bad_cond1 l sel_b env_b sd ds c1_f)
-      | inr (inr (inr (inl w))) ↦
-          let de_none : dec_env env_b ≡ none =
-              w.decode_env-env.ensures.decode_none.0 w.in-None-decode_env.is in
-          close_none (bind_eval_env_none l sel_b env_b sd ds de_none)
-      | inr (inr (inr (inr (inl w)))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let seals_eq = ed_p.4 in
-          let nh_seal : Has (record { member = sd.artifact_member; param = sd.artifact_param }) (map proj_seal e.seals) → ⊥ = λ hs.
-              let hs_sl : Has (record { member = w.as_slice-7.result.now; param = w.as_slice-8.result.now }) w.as_slice-6.result.now =
-                  subst (λ xs. Has (record { member = w.as_slice-7.result.now; param = w.as_slice-8.result.now }) xs)
-                      (sym seals_eq ∙ sym w.as_slice-6.ensures.value)
-                      (subst (λ s. Has s (map proj_seal e.seals))
-                          (λ i. record { member = (sym am_eq ∙ sym w.as_slice-7.ensures.value) i; param = (sym ap_eq ∙ sym w.as_slice-8.ensures.value) i })
-                          hs) in
-              true≢false (sym (w.has_seal.ensures.value.1 hs_sl) ∙ w.if-not-has_seal.is) in
-          let c2_f : (has_raw_seal e.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ false =
-              grind only (has_raw_seal-false-of-not-has e.seals sd.artifact_member sd.artifact_param nh_seal) in
-          close_none (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f)
-      | inr (inr (inr (inr (inr (inl w))))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let nh_mem : Has sd.root_member l → ⊥ = λ hm.
-              let hm_sl : Has w.as_slice-10.result.now w.as_slice-9.result.now =
-                  subst (Has w.as_slice-10.result.now) (sym w.as_slice-9.ensures.value)
-                      (subst (λ k. Has k l) (sym rm_eq ∙ sym w.as_slice-10.ensures.value) hm) in
-              true≢false (sym (w.has_member.ensures.value.1 hm_sl) ∙ w.if-not-has_member.is) in
-          let c2_f : (has_raw_seal e.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ false =
-              grind only (has_key-false-of-not-has l sd.root_member nh_mem) in
-          close_none (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f)
-      | inr (inr (inr (inr (inr (inr (inl w)))))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let uv_none : unsigned_decode_varint_exact sd.root_param ≡ none =
-              subst (λ k. unsigned_decode_varint_exact k ≡ none) (w.as_slice-11.ensures.value ∙ rp_eq)
-                  (w.decode_varint_exact-start.ensures.exact_none.0 w.in-None-decode_varint_exact.is) in
-          close_none (bind_eval_bad_param l sel_b env_b sd e ds de uv_none)
-      | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let ms_eq = ed_p.2 in
-          let st = w.in-Some-decode_varint_exact.field-0 in
-          let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
-              subst (λ k. unsigned_decode_varint_exact k ≡ some st) (w.as_slice-11.ensures.value ∙ rp_eq)
-                  ((w.decode_varint_exact-start.ensures.exact_some st).0 w.in-Some-decode_varint_exact.is) in
-          let dv : dec_varint_exact sd.root_param ≡ some st =
-              decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
-          let gt : e.max_start < st =
-              subst (λ m. m < st) ms_eq w.if-start-max_start.is in
-          close_none (bind_eval_param_gt l sel_b env_b sd e st ds de dv gt)
-      | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let ms_eq = ed_p.2 in
-          let st = w.in-Some-decode_varint_exact.field-0 in
-          let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
-              subst (λ k. unsigned_decode_varint_exact k ≡ some st) (w.as_slice-11.ensures.value ∙ rp_eq)
-                  ((w.decode_varint_exact-start.ensures.exact_some st).0 w.in-Some-decode_varint_exact.is) in
-          let dv : dec_varint_exact sd.root_param ≡ some st =
-              decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
-          let le : st ≤ e.max_start =
-              subst (λ m. st ≤ m) ms_eq w.if-start-max_start.is in
-          let dm_none : dec_member sd.root_member ≡ none =
-              subst (λ k. dec_member k ≡ none) (w.as_slice-12.ensures.value ∙ rm_eq)
-                  (w.decode_member-m.ensures.decode_none.0 w.in-None-decode_member.is) in
-          close_none (bind_eval_member_none l sel_b env_b sd e st ds de dv le dm_none)
-      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let ms_eq = ed_p.2 in
-          let st = w.in-Some-decode_varint_exact.field-0 in
-          let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
-              subst (λ k. unsigned_decode_varint_exact k ≡ some st) (w.as_slice-11.ensures.value ∙ rp_eq)
-                  ((w.decode_varint_exact-start.ensures.exact_some st).0 w.in-Some-decode_varint_exact.is) in
-          let dv : dec_varint_exact sd.root_param ≡ some st =
-              decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
-          let le : st ≤ e.max_start =
-              subst (λ m. st ≤ m) ms_eq w.if-start-max_start.is in
-          let m_p = decode_member_of_some sd.root_member w.as_slice-12.result.now w.decode_member-m.result w.in-Some-decode_member.field-0
-              (w.as_slice-12.ensures.value ∙ rm_eq) w.in-Some-decode_member.is
-              w.decode_member-m.ensures.decode_none w.decode_member-m.ensures.decode_some in
-          let m = m_p.0 in
-          let dm = m_p.1 in
-          let mk : m.kind ≡ 2 = sym m_p.2 ∙ w.if-kind-eq2.is in
-          let nh_dep : Has m.producer_member l → ⊥ = λ hd.
-              let hd_sl : Has w.as_slice-then-kind-eq2-2.result.now w.as_slice-then-kind-eq2.result.now =
-                  subst (Has w.as_slice-then-kind-eq2-2.result.now) (sym w.as_slice-then-kind-eq2.ensures.value)
-                      (subst (λ k. Has k l) (sym m_p.4 ∙ sym w.as_slice-then-kind-eq2-2.ensures.value) hd) in
-              true≢false (sym (w.has_member-then-kind-eq2.ensures.value.1 hd_sl) ∙ w.if-not-has_member-then-kind-eq2.is) in
-          let hd_f : has_key l m.producer_member ≡ false = has_key-false-of-not-has l m.producer_member nh_dep in
-          close_none (bind_eval_dep_missing l sel_b env_b sd e st m ds de dv le dm mk hd_f)
-      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr w))))))))) ↦
-          let ed_p = w.decode_env-env.ensures.decode_spans w.in-Some-decode_env.field-0 w.in-Some-decode_env.is in
-          let e = ed_p.0 in
-          let de = ed_p.1 in
-          let ms_eq = ed_p.2 in
-          let facts_eq = ed_p.3 in
-          let st = w.in-Some-decode_varint_exact.field-0 in
-          let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
-              subst (λ k. unsigned_decode_varint_exact k ≡ some st) (w.as_slice-11.ensures.value ∙ rp_eq)
-                  ((w.decode_varint_exact-start.ensures.exact_some st).0 w.in-Some-decode_varint_exact.is) in
-          let dv : dec_varint_exact sd.root_param ≡ some st =
-              decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
-          let le : st ≤ e.max_start =
-              subst (λ m. st ≤ m) ms_eq w.if-start-max_start.is in
-          let m_p = decode_member_of_some sd.root_member w.as_slice-12.result.now w.decode_member-m.result w.in-Some-decode_member.field-0
-              (w.as_slice-12.ensures.value ∙ rm_eq) w.in-Some-decode_member.is
-              w.decode_member-m.ensures.decode_none w.decode_member-m.ensures.decode_some in
-          let m = m_p.0 in
-          let dm = m_p.1 in
-          let mk : m.kind ≡ 2 = sym m_p.2 ∙ w.if-kind-eq2.is in
-          let req_eq : w.make_required_fact-req.result ≡ record {
-              producer_member = m.producer_member;
-              producer_param = m.producer_param;
-              output_port = m.output_port;
-              consumer_member = sd.root_member;
-              consumer_param = sd.root_param;
-              input_port = m.input_port;
-              statement = m.statement;
-              generation = m.generation;
-          } =
-              w.make_required_fact-req.ensures.value
-              ∙ (λ i. record {
-                  producer_member = m_p.4 i;
-                  producer_param = m_p.5 i;
-                  output_port = m_p.6 i;
-                  consumer_member = (w.as_slice-then-kind-eq2-3.ensures.value ∙ rm_eq) i;
-                  consumer_param = (w.as_slice-then-kind-eq2-4.ensures.value ∙ rp_eq) i;
-                  input_port = m_p.7 i;
-                  statement = m_p.8 i;
-                  generation = m_p.9 i;
-              }) in
-          let nh_fact : Has (record {
-              producer_member = m.producer_member;
-              producer_param = m.producer_param;
-              output_port = m.output_port;
-              consumer_member = sd.root_member;
-              consumer_param = sd.root_param;
-              input_port = m.input_port;
-              statement = m.statement;
-              generation = m.generation;
-          }) (map proj_fact e.facts) → ⊥ = λ hf.
-              let hf_sl : Has w.make_required_fact-req.result w.as_slice-then-kind-eq2-5.result.now =
-                  subst (Has w.make_required_fact-req.result) (sym facts_eq ∙ sym w.as_slice-then-kind-eq2-5.ensures.value)
-                      (subst (λ r. Has r (map proj_fact e.facts)) (sym req_eq) hf) in
-              true≢false (sym (w.has_fact.ensures.value.1 hf_sl) ∙ w.if-not-has_fact.is) in
-          let hf_f : has_fact e.facts (req_fact_of_member m (make_use sd.root_member sd.root_param)) ≡ false =
-              has_fact-false-of-not-has env_b e de m sd.root_member sd.root_param nh_fact in
-          close_none (bind_eval_fact_missing l sel_b env_b sd e st m ds de dv le dm mk hf_f)
-    ]
+    let ed_p = known.decode_env-env.ensures.decode_spans known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
+    let e = ed_p.0 in
+    let de = ed_p.1 in
+    let seals_eq = ed_p.4 in
+    let nh_seal : Has (record { member = sd.artifact_member; param = sd.artifact_param }) (map proj_seal e.seals) → ⊥ = λ hs.
+        let hs_sl : Has (record { member = known.as_slice-7.result.now; param = known.as_slice-8.result.now }) known.as_slice-6.result.now =
+            subst (λ xs. Has (record { member = known.as_slice-7.result.now; param = known.as_slice-8.result.now }) xs)
+                (sym seals_eq ∙ sym known.as_slice-6.ensures.value)
+                (subst (λ s. Has s (map proj_seal e.seals))
+                    (λ i. record { member = (sym am_eq ∙ sym known.as_slice-7.ensures.value) i; param = (sym ap_eq ∙ sym known.as_slice-8.ensures.value) i })
+                    hs) in
+        true≢false (sym (known.has_seal.ensures.value.1 hs_sl) ∙ known.if-not-has_seal.is) in
+    let c2_f : (has_raw_seal e.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ false =
+        grind only (has_raw_seal-false-of-not-has e.seals sd.artifact_member sd.artifact_param nh_seal) in
+    let hb = bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env
+        (bind_eval_bad_cond2 l sel_b env_b sd e ds de c2_f) in
+    ((λ _. deny_of_bind_none l sel_b env_b hb),
+     λ proj eq. absurd (some-ne-none proj (sym eq)))
 
-pub bootstrap-bind_store-returns-2 {𝓁} :
-    bootstrap-bind_store-returns-2-goal {𝓁}
-bootstrap-bind_store-returns-2 known =
+pub reply-project_selection_store-returns-else-decode_varint_exact-clause-ok {𝓁} :
+    reply-project_selection_store-returns-else-decode_varint_exact-clause-ok-goal {𝓁}
+reply-project_selection_store-returns-else-decode_varint_exact-clause-ok known =
+    let l = known.args.l.now.members in
+    let sel_b = known.args.selection.now in
+    let env_b = known.args.environment.now in
+    let ok_env = octets-of-each_item env_b known.ranges.environment-items in
+    let sd_p = known.decode_selection-sel.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let sd = sd_p.0 in
+    let ds = sd_p.1 in
+    let rp_eq = sd_p.4 in
+    let ed_p = known.decode_env-env.ensures.decode_spans known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
+    let e = ed_p.0 in
+    let de = ed_p.1 in
+    let uv_none : unsigned_decode_varint_exact sd.root_param ≡ none =
+        subst (λ k. unsigned_decode_varint_exact k ≡ none) (known.as_slice-11.ensures.value ∙ rp_eq)
+            (known.decode_varint_exact-start.ensures.exact_none.0 known.in-None-decode_varint_exact.is) in
+    let hb = bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env
+        (bind_eval_bad_param l sel_b env_b sd e ds de uv_none) in
+    ((λ _. deny_of_bind_none l sel_b env_b hb),
+     λ proj eq. absurd (some-ne-none proj (sym eq)))
+
+pub reply-project_selection_store-returns-then-start-max_start-clause-ok {𝓁} :
+    reply-project_selection_store-returns-then-start-max_start-clause-ok-goal {𝓁}
+reply-project_selection_store-returns-then-start-max_start-clause-ok known =
+    let l = known.args.l.now.members in
+    let sel_b = known.args.selection.now in
+    let env_b = known.args.environment.now in
+    let ok_env = octets-of-each_item env_b known.ranges.environment-items in
+    let sd_p = known.decode_selection-sel.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let sd = sd_p.0 in
+    let ds = sd_p.1 in
+    let rp_eq = sd_p.4 in
+    let ed_p = known.decode_env-env.ensures.decode_spans known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
+    let e = ed_p.0 in
+    let de = ed_p.1 in
+    let ms_eq = ed_p.2 in
+    let st = known.in-Some-decode_varint_exact.field-0 in
+    let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
+        subst (λ k. unsigned_decode_varint_exact k ≡ some st) (known.as_slice-11.ensures.value ∙ rp_eq)
+            ((known.decode_varint_exact-start.ensures.exact_some st).0 known.in-Some-decode_varint_exact.is) in
+    let dv : dec_varint_exact sd.root_param ≡ some st =
+        decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
+    let gt : e.max_start < st =
+        subst (λ m. m < st) ms_eq known.if-start-max_start.is in
+    let hb = bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env
+        (bind_eval_param_gt l sel_b env_b sd e st ds de dv gt) in
+    ((λ _. deny_of_bind_none l sel_b env_b hb),
+     λ proj eq. absurd (some-ne-none proj (sym eq)))
+
+pub reply-project_selection_store-returns-then-not-has_member-2-clause-ok {𝓁} :
+    reply-project_selection_store-returns-then-not-has_member-2-clause-ok-goal {𝓁}
+reply-project_selection_store-returns-then-not-has_member-2-clause-ok known =
+    let l = known.args.l.now.members in
+    let sel_b = known.args.selection.now in
+    let env_b = known.args.environment.now in
+    let ok_env = octets-of-each_item env_b known.ranges.environment-items in
+    let sd_p = known.decode_selection-sel.ensures.decode_spans known.in-Some.field-0 known.in-Some.is in
+    let sd = sd_p.0 in
+    let ds = sd_p.1 in
+    let rm_eq = sd_p.3 in
+    let rp_eq = sd_p.4 in
+    let ed_p = known.decode_env-env.ensures.decode_spans known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
+    let e = ed_p.0 in
+    let de = ed_p.1 in
+    let ms_eq = ed_p.2 in
+    let st = known.in-Some-decode_varint_exact.field-0 in
+    let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
+        subst (λ k. unsigned_decode_varint_exact k ≡ some st) (known.as_slice-11.ensures.value ∙ rp_eq)
+            ((known.decode_varint_exact-start.ensures.exact_some st).0 known.in-Some-decode_varint_exact.is) in
+    let dv : dec_varint_exact sd.root_param ≡ some st =
+        decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
+    let le : st ≤ e.max_start =
+        subst (λ m. st ≤ m) ms_eq known.if-start-max_start.is in
+    let m_p = decode_member_of_some sd.root_member known.as_slice-12.result.now known.decode_member-m.result known.in-Some-decode_member.field-0
+        (known.as_slice-12.ensures.value ∙ rm_eq) known.in-Some-decode_member.is
+        known.decode_member-m.ensures.decode_none known.decode_member-m.ensures.decode_some in
+    let m = m_p.0 in
+    let dm = m_p.1 in
+    let mk : m.kind ≡ 2 = sym m_p.2 ∙ known.if-kind-eq2.is in
+    let nh_dep : Has m.producer_member l → ⊥ = λ hd.
+        let hd_sl : Has known.as_slice-then-kind-eq2-2.result.now known.as_slice-then-kind-eq2.result.now =
+            subst (Has known.as_slice-then-kind-eq2-2.result.now) (sym known.as_slice-then-kind-eq2.ensures.value)
+                (subst (λ k. Has k l) (sym m_p.4 ∙ sym known.as_slice-then-kind-eq2-2.ensures.value) hd) in
+        true≢false (sym (known.has_member-then-kind-eq2.ensures.value.1 hd_sl) ∙ known.if-not-has_member-then-kind-eq2.is) in
+    let hd_f : has_key l m.producer_member ≡ false = has_key-false-of-not-has l m.producer_member nh_dep in
+    let hb = bind_of_bind_eval l known.requires.valid sel_b env_b none ok_env
+        (bind_eval_dep_missing l sel_b env_b sd e st m ds de dv le dm mk hd_f) in
+    ((λ _. deny_of_bind_none l sel_b env_b hb),
+     λ proj eq. absurd (some-ne-none proj (sym eq)))
+
+pub reply-project_selection_store-returns-clause-ok {𝓁} :
+    reply-project_selection_store-returns-clause-ok-goal {𝓁}
+reply-project_selection_store-returns-clause-ok known =
     let l = known.args.l.now.members in
     let sel_b = known.args.selection.now in
     let env_b = known.args.environment.now in
@@ -596,15 +348,6 @@ bootstrap-bind_store-returns-2 known =
         sym ap_eq ∙ sym known.as_slice-else-not-eq_bytes.ensures.value
         ∙ known.eq_bytes-else-not-eq_bytes.ensures.value.0 known.if-not-eq_bytes-else-not-eq_bytes.is
         ∙ known.as_slice-else-not-eq_bytes-2.ensures.value ∙ rp_eq in
-    let c1_t : (eq_key sd.query_data.env_bytes env_b
-        && eq_key_list sd.snapshot l
-        && eq_key sd.artifact_member sd.root_member
-        && eq_key sd.artifact_param sd.root_param) ≡ true =
-        grind only (
-            (eq_key-iff sd.query_data.env_bytes env_b).1 eb_eq,
-            (eq_key_list-iff sd.snapshot l).1 sn_eq,
-            (eq_key-iff sd.artifact_member sd.root_member).1 am_rm_eq,
-            (eq_key-iff sd.artifact_param sd.root_param).1 ap_rp_eq) in
     let ed_p = known.decode_env-env.ensures.decode_spans known.in-Some-decode_env.field-0 known.in-Some-decode_env.is in
     let e = ed_p.0 in
     let de = ed_p.1 in
@@ -620,19 +363,21 @@ bootstrap-bind_store-returns-2 known =
                 has_seal_sl) in
     let hs_t : has_raw_seal e.seals sd.artifact_member sd.artifact_param ≡ true =
         has_raw_seal-true-of-has e.seals sd.artifact_member sd.artifact_param has_seal_map in
+    let avail_art : Has (make_seal sd.query_data.env_bytes sd.artifact_member sd.artifact_param) (available_fn env_b) =
+        subst (λ eb. Has (make_seal eb sd.artifact_member sd.artifact_param) (available_fn env_b)) (sym eb_eq)
+            (subst (Has (make_seal env_b sd.artifact_member sd.artifact_param)) (sym (grind only de))
+                ((has_raw_seal-iff env_b e.seals sd.artifact_member sd.artifact_param).0 hs_t)) in
     let has_mem_sl = known.has_member.ensures.value.0 known.if-not-has_member.is in
-    let hm_in : Has sd.root_member l =
+    let hk_root : Has sd.root_member l =
         subst (Has sd.root_member) known.as_slice-9.ensures.value
             (subst (λ k. Has k known.as_slice-9.result.now) (known.as_slice-10.ensures.value ∙ rm_eq) has_mem_sl) in
-    let hm_t : has_key l sd.root_member ≡ true = (has_key-iff l sd.root_member).1 hm_in in
-    let c2_t : (has_raw_seal e.seals sd.artifact_member sd.artifact_param && has_key l sd.root_member) ≡ true =
-        grind only (hs_t, hm_t) in
     let st = known.in-Some-decode_varint_exact.field-0 in
     let uv_some : unsigned_decode_varint_exact sd.root_param ≡ some st =
         subst (λ k. unsigned_decode_varint_exact k ≡ some st) (known.as_slice-11.ensures.value ∙ rp_eq)
             ((known.decode_varint_exact-start.ensures.exact_some st).0 known.in-Some-decode_varint_exact.is) in
     let dv : dec_varint_exact sd.root_param ≡ some st =
         decode_varint_exact-to-dec_varint_exact sd.root_param st uv_some in
+    let rp_can : sd.root_param ≡ enc_varint st = dec_varint_exact-canonical sd.root_param st dv in
     let le : st ≤ e.max_start =
         subst (λ m. st ≤ m) ms_eq known.if-start-max_start.is in
     let m_p = decode_member_of_some sd.root_member known.as_slice-12.result.now known.decode_member-m.result known.in-Some-decode_member.field-0
@@ -640,32 +385,59 @@ bootstrap-bind_store-returns-2 known =
         known.decode_member-m.ensures.decode_none known.decode_member-m.ensures.decode_some in
     let m = m_p.0 in
     let dm = m_p.1 in
-    let dm_art : dec_member known.in-Some.field-0.artifact_member ≡ some m =
-        subst (λ k. dec_member k ≡ some m) (sym am_rm_eq ∙ sym am_eq) dm in
-    let dv_art : dec_varint_exact known.in-Some.field-0.artifact_param ≡ some st =
-        subst (λ k. dec_varint_exact k ≡ some st) (sym ap_rp_eq ∙ sym ap_eq) dv in
-    let be_ok : bind_eval l sel_b env_b ≡ some (make_seal env_b sd.artifact_member sd.artifact_param) =
-        elim known.if-kind-eq2.branch [
-          | inr w ↦
-              let mk_ne : m.kind ≢ 2 = λ eq. w.if-kind-eq2.is (m_p.2 ∙ eq) in
-              bind_eval_ok_direct l sel_b env_b sd e st m ds c1_t de c2_t dv le dm mk_ne
+    let info = dec_member-info sd.root_member m dm in
+    let u = make_use sd.root_member sd.root_param in
+    let app_u : applies_fn env_b u =
+        ((info.0, (m, dm)), refl, (e, de, st, rp_can, le)) in
+    let auth_e : authorized_env env_b = (ok_env, (e, de)) in
+    let match_u : Match greedy_law l env_b u =
+        (hk_root, (app_u, auth_e), λ f hf. elim info.1 [
+          | inl k1 ↦
+              let eq_nil : req_fact_of u ≡ [] = grind only (dm, k1) in
+              absurd (subst (Has (fact f)) eq_nil hf)
+          | inr c2 ↦
+              let rf = req_fact_of_member m u in
+              let peq : req_fact_of u ≡ fact rf ∷ [] = grind only (dm, c2.0) in
+              let hf2 : (fact f ≡ fact rf) ⊎ ⊥ = subst (Has (fact f)) peq hf in
+              elim hf2 [
+                | inr bad ↦ absurd bad
+                | inl eqc ↦
+                    let eqf : f ≡ rf = cc only eqc in
+                    (ap (λ z. z.consumer) eqf,
+                     inr (subst (λ z. Has z.producer.member l) (sym eqf)
+                         (valid-subset-deps l known.requires.valid sd.root_member m hk_root dm c2.0)))
+              ]
+        ]) in
+    let concl_eq : executable (make_seal env_b sd.root_member sd.root_param)
+            ≡ executable (make_seal sd.query_data.env_bytes sd.artifact_member sd.artifact_param) =
+        λ i. executable (make_seal (sym eb_eq i) (sym am_rm_eq i) (sym ap_rp_eq i)) in
+    let table0 = known.borrow-load_given_facts.new in
+    let rows0 = known.borrow-load_given_facts-2.new in
+    let facts_sl_eq : known.as_slice-13.result.now ≡ map to_parsed_fact e.facts =
+        known.as_slice-13.ensures.value ∙ facts_eq in
+    let table0_exact : table0 ≡ intern_keys [] (map enc_claim_fact e.facts) =
+        known.load_given_facts.ensures.exact
+        ∙ ap (λ fs. intern_keys [] (map enc_parsed_fact_claim fs)) facts_sl_eq
+        ∙ ap (intern_keys []) (map-enc_parsed_fact_claim e.facts) in
+    let gp0 : (pf : fact-ParsedFact) → Has pf (map to_parsed_fact e.facts) →
+            (id : ℕ) × (get_elem? table0 id ≡ some (enc_parsed_fact_claim pf)) × Has [ id ] rows0 =
+        λ pf hpf. known.load_given_facts.ensures.given_present pf (subst (Has pf) (sym facts_sl_eq) hpf) in
+    let rf0 : (r : Key) → Has r rows0 →
+            (id : ℕ) × (pf : fact-ParsedFact) × (r ≡ [ id ]) ×
+            Has pf (map to_parsed_fact e.facts) ×
+            (get_elem? table0 id ≡ some (enc_parsed_fact_claim pf)) =
+        λ r hr.
+            let p = known.load_given_facts.ensures.rows_from_facts r hr in
+            (p.0, p.1, p.2, subst (Has p.1) facts_sl_eq p.3, p.4) in
+    let sel_eq : greedy_codec.select sel_b ≡ some (to_selection sd) =
+        observed_select sel_b ∙ grind only ds in
+    let proj_and_ord : Projection greedy_law l env_b rows0 (greedy_select_address l sel_b env_b) ×
+            Ordered (greedy_select_address l sel_b env_b) known.if-kind-eq2-2.needs (req_fact_of u) =
+        elim known.if-kind-eq2-2.branch [
           | inl w ↦
-              let mk : m.kind ≡ 2 = sym m_p.2 ∙ w.if-kind-eq2.is in
-              let hd_sl = w.has_member-then-kind-eq2.ensures.value.0 w.if-not-has_member-then-kind-eq2.is in
-              let hd_in : Has m.producer_member l =
-                  subst (Has m.producer_member) w.as_slice-then-kind-eq2.ensures.value
-                      (subst (λ k. Has k w.as_slice-then-kind-eq2.result.now) (w.as_slice-then-kind-eq2-2.ensures.value ∙ m_p.4) hd_sl) in
-              let hd_t : has_key l m.producer_member ≡ true = (has_key-iff l m.producer_member).1 hd_in in
-              let req_eq : w.make_required_fact-req.result ≡ record {
-                  producer_member = m.producer_member;
-                  producer_param = m.producer_param;
-                  output_port = m.output_port;
-                  consumer_member = sd.root_member;
-                  consumer_param = sd.root_param;
-                  input_port = m.input_port;
-                  statement = m.statement;
-                  generation = m.generation;
-              } =
+              let mk : m.kind ≡ 2 = sym m_p.2 ∙ w.if-kind-eq2-2.is in
+              let rf = req_fact_of_member m u in
+              let req_pf : w.make_required_fact-req.result ≡ to_parsed_fact rf =
                   w.make_required_fact-req.ensures.value
                   ∙ (λ i. record {
                       producer_member = m_p.4 i;
@@ -676,44 +448,77 @@ bootstrap-bind_store-returns-2 known =
                       input_port = m_p.7 i;
                       statement = m_p.8 i;
                       generation = m_p.9 i;
-                  }) in
-              let hf_sl = w.has_fact.ensures.value.0 w.if-not-has_fact.is in
-              let hf_map : Has (record {
-                  producer_member = m.producer_member;
-                  producer_param = m.producer_param;
-                  output_port = m.output_port;
-                  consumer_member = sd.root_member;
-                  consumer_param = sd.root_param;
-                  input_port = m.input_port;
-                  statement = m.statement;
-                  generation = m.generation;
-              }) (map proj_fact e.facts) =
-                  subst (λ xs. Has (record {
-                      producer_member = m.producer_member;
-                      producer_param = m.producer_param;
-                      output_port = m.output_port;
-                      consumer_member = sd.root_member;
-                      consumer_param = sd.root_param;
-                      input_port = m.input_port;
-                      statement = m.statement;
-                      generation = m.generation;
-                  }) xs) (w.as_slice-then-kind-eq2-5.ensures.value ∙ facts_eq)
-                      (subst (λ r. Has r w.as_slice-then-kind-eq2-5.result.now) req_eq hf_sl) in
-              let hf_t : has_fact e.facts (req_fact_of_member m (make_use sd.root_member sd.root_param)) ≡ true =
-                  has_fact-true-of-has env_b e de m sd.root_member sd.root_param hf_map in
-              bind_eval_ok_cond l sel_b env_b sd e st m ds c1_t de c2_t dv le dm mk hd_t hf_t
+                    }) in
+              let key_eq : w.as_slice-then-kind-eq2-5.result.now ≡ enc_claim_fact rf =
+                  w.as_slice-then-kind-eq2-5.ensures.value
+                  ∙ w.encode_fact_claim-key.ensures.value
+                  ∙ ap enc_parsed_fact_claim req_pf in
+              let t1 = w.borrow-intern_claim.new in
+              let t1_eq : t1 ≡ spec_select_table l sel_b env_b =
+                  w.intern_claim-id.ensures.exact
+                  ∙ (λ i. intern_key (table0_exact i) (key_eq i))
+                  ∙ sym (unfold spec_select_table in grind only (ds, de, dm, mk)) in
+              let only0 : (i : ℕ) (k : Key) → get_elem? t1 i ≡ some k → (rest : Key) × (k ≡ 0 ∷ rest) =
+                  λ i k at_i.
+                      let hk : Has k t1 = elem-has k t1 i at_i in
+                      elim ((w.intern_claim-id.ensures.member k).0 hk) [
+                        | inl h0 ↦
+                            let g = has-to-get_elem? k table0 h0 in
+                            known.load_given_facts.ensures.only_tag0 g.0 k g.1
+                        | inr ek ↦
+                            (Rattle.cell.specs.Provider.enc_fact rf, ek ∙ key_eq)
+                      ] in
+              let prj = greedy_selection_projection l env_b e de table0 t1 rows0
+                  w.intern_claim-id.ensures.nodup w.intern_claim-id.ensures.prefix only0 gp0 rf0 in
+              let needs_eq : known.if-kind-eq2-2.needs ≡ [ w.intern_claim-id.result ] =
+                  w.needs-is ∙ w.push.ensures.value ∙ ap (λ xs. xs ++ [ w.intern_claim-id.result ]) known.new-needs.ensures.value in
+              let at_id : get_elem? t1 w.intern_claim-id.result ≡ some (enc_claim_fact rf) =
+                  w.intern_claim-id.ensures.at ∙ ap some key_eq in
+              let rt_st = req_fact-roundtrip sd.root_member m st dm mk in
+              let rf_st_eq : req_fact_of_member m (make_use sd.root_member (enc_varint st)) ≡ rf =
+                  ap (λ p. req_fact_of_member m (make_use sd.root_member p)) (sym rp_can) in
+              let rt = subst (λ z. Rattle.cell.specs.Provider.dec_fact_step (Rattle.cell.specs.Provider.enc_fact z) ≡ some (z, [])) rf_st_eq rt_st in
+              let dec_ok = greedy_decode-fact-rt rf rt in
+              let peq : req_fact_of u ≡ [ fact rf ] = grind only (dm, mk) in
+              let ord1 : Ordered (greedy_address t1) [ w.intern_claim-id.result ] (req_fact_of u) =
+                  subst (Ordered (greedy_address t1) [ w.intern_claim-id.result ]) (sym peq)
+                      (names_of_elem t1 greedy_decode_claim greedy_default_claim w.intern_claim-id.result
+                          (enc_claim_fact rf) (fact rf) at_id dec_ok, tt) in
+              (subst (λ t. Projection greedy_law l env_b rows0 (greedy_address t)) t1_eq prj,
+               subst (λ ns. Ordered (greedy_select_address l sel_b env_b) ns (req_fact_of u)) (sym needs_eq)
+                   (subst (λ t. Ordered (greedy_address t) [ w.intern_claim-id.result ] (req_fact_of u)) t1_eq ord1))
+          | inr w ↦
+              let k1 : m.kind ≡ 1 =
+                  elim info.1 [
+                    | inl eq1 ↦ eq1
+                    | inr c2 ↦ absurd (w.if-kind-eq2-2.is (m_p.2 ∙ c2.0))
+                  ] in
+              let t0_eq : table0 ≡ spec_select_table l sel_b env_b =
+                  table0_exact ∙ sym (unfold spec_select_table in grind only (ds, de, dm, k1)) in
+              let prj = greedy_selection_projection l env_b e de table0 table0 rows0
+                  known.load_given_facts.ensures.nodup (take-length table0)
+                  known.load_given_facts.ensures.only_tag0 gp0 rf0 in
+              let needs_eq : known.if-kind-eq2-2.needs ≡ [] = w.needs-is ∙ known.new-needs.ensures.value in
+              let peq : req_fact_of u ≡ [] = grind only (dm, k1) in
+              (subst (λ t. Projection greedy_law l env_b rows0 (greedy_address t)) t0_eq prj,
+               subst (λ ns. Ordered (greedy_select_address l sel_b env_b) ns (req_fact_of u)) (sym needs_eq)
+                   (subst (Ordered (greedy_select_address l sel_b env_b) []) (sym peq) tt))
         ] in
-    let read_eq : cond true
-        (elim (dec_member known.in-Some.field-0.artifact_member) [
-            | none ↦ none
-            | some _ ↦ elim (dec_varint_exact known.in-Some.field-0.artifact_param) [
-                | none ↦ none
-                | some _ ↦ some (make_seal known.copy_bytes.result known.in-Some.field-0.artifact_member known.in-Some.field-0.artifact_param)
-            ]
-        ])
-        none ≡ some (make_seal env_b sd.artifact_member sd.artifact_param) =
-        read_pin_active known.copy_bytes.result known.in-Some.field-0.artifact_member known.in-Some.field-0.artifact_param m st dm_art dv_art
-        ∙ (λ i. some (make_seal (known.copy_bytes.ensures.value i) (am_eq i) (ap_eq i))) in
-    (subst (Bind greedy_law l (greedy_codec.select sel_b) env_b) (sym read_eq)
-        (bind_of_bind_eval l known.requires.valid sel_b env_b (some (make_seal env_b sd.artifact_member sd.artifact_param)) ok_env be_ok),
-     ap active_pin read_eq)
+    let sok : SelectionProjectOk greedy_law greedy_codec greedy_select_address l sel_b env_b rows0 known.if-kind-eq2-2.needs =
+        unfold SelectionProjectOk in
+        subst (λ o. elim o [
+            | none ↦ ⊥
+            | some s ↦
+                (s.snapshot ≡ l) ×
+                Match greedy_law l env_b s.root ×
+                Has s.artifact (greedy_law.caller.available env_b) ×
+                (greedy_law.conclusion env_b s.root ≡ executable s.artifact) ×
+                Projection greedy_law l env_b rows0 (greedy_select_address l sel_b env_b) ×
+                Ordered (greedy_select_address l sel_b env_b) known.if-kind-eq2-2.needs (greedy_law.premises env_b s.root)
+          ]) (sym sel_eq)
+          (sn_eq, match_u, avail_art, concl_eq, proj_and_ord.0, proj_and_ord.1) in
+    ((λ eq. absurd (some-ne-none _ eq)),
+     λ proj eq.
+         let peq = some_inj.0 eq in
+         subst (λ p. SelectionProjectOk greedy_law greedy_codec greedy_select_address l sel_b env_b p.rows p.needs)
+             peq sok)

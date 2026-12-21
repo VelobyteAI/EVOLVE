@@ -1,28 +1,36 @@
 use std::vec::Vec;
 use crate::anchors::within_member;
-use crate::closure::{add_given, add_requirement, claim_known, evaluate};
-use crate::environment::ParsedEnv;
+use crate::closure::{add_given, add_requirement, add_rule, claim_known, intern_claim};
+use crate::environment::{ParsedEnv, decode_env};
 use crate::extend::copy_bytes as clone_bytes;
-use crate::fact::ParsedFact;
+use crate::fact::{ParsedFact, eq_bytes};
 use crate::freeze::{GreedyStore, encode_bytes};
 use crate::lookup::encode_varint;
-use crate::member::{ParsedMember, TAG_DIRECT, decode_member};
-use crate::membership::has_member;
+use crate::member::{ParsedMember, TAG_CONDITIONAL, TAG_DIRECT, decode_member};
+use crate::membership::{eq_key_list, has_member, has_seal};
+use crate::ordinary::{QueryProjection, SelectionProjection};
 use crate::page::GreedyPage;
 use crate::region::ParsedRegion;
 use crate::request::{ParsedQuery, decode_query};
+use crate::selection::{ParsedSelection, decode_selection};
+use crate::unsigned::decode_varint_exact;
 
-ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
 ghost { from native.List use get_elem?, length, take };
 ghost { from std.Bool use Bool };
-ghost { from std.List use List, [], map, ◌++◌ };
+ghost { from std.List use List, [], map, ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Option use some };
 ghost { from std.Path use ◌≡◌ };
 ghost { from RattleDescriptions.Mode use IsWithin, allocations };
-ghost { from Rattle.cell.specs.Access use Shown };
-ghost { from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys, RequirementsAligned };
+ghost { from Rattle.cell.specs.Binding use Permission, Selection };
+ghost { from Rattle.cell.specs.ClosureBody use KeysAligned, NoDupKeys, RequirementsAligned, intern_keys };
 ghost { from Rattle.cell.specs.Index use Projection, Report };
 ghost { from Rattle.cell.specs.Model use Has, Key };
+ghost {
+    from Rattle.cell.specs.OrdinaryBody use
+        InvalidPageOk, QueryNone, QueryProjectOk, RenderPagePost, RenderPagePre, SelectionProjectOk
+};
 ghost { from Rattle.cell.specs.Postings use Rows };
 ghost { from Rattle.cell.specs.Rules use Valid };
 ghost {
@@ -34,8 +42,15 @@ ghost {
 };
 ghost {
     from Rattle.cell.specs.ReplyBody use
-        enc_parsed_fact,
+        MemberSlotCovered,
+        enc_claim_equiv,
+        enc_claim_exec,
+        enc_parsed_fact_claim,
         greedy_address,
+        greedy_query_address,
+        greedy_query_reqs,
+        greedy_select_address,
+        member_claim_keys,
         member_premise_keys,
         premise_keys_for,
         to_member_data,
@@ -52,6 +67,10 @@ pub const FLAG_SELECTABLE: u8 = 0x02;
 pub const FLAG_HAS_PREMISE: u8 = 0x04;
 pub const FLAG_PREMISE_KNOWN: u8 = 0x08;
 pub const FLAG_PREMISE_MISSING: u8 = 0x10;
+
+pub const TAG_CLAIM_FACT: u8 = 0;
+pub const TAG_CLAIM_EQUIV: u8 = 1;
+pub const TAG_CLAIM_EXEC: u8 = 2;
 
 pub fn varint_bytes(n: usize) -> Vec<u8>
     ensures value { result ≡ enc_varint n }
@@ -93,11 +112,12 @@ pub fn make_required_fact(
     }
 }
 
-pub fn encode_fact(f: &ParsedFact) -> Vec<u8>
-    ensures value { result ≡ enc_parsed_fact f.now }
+pub fn encode_fact_claim(f: &ParsedFact) -> Vec<u8>
+    ensures value { result ≡ enc_parsed_fact_claim f.now }
     spec { λ run. total (λ _ _. IsWithin allocations) requires run ensures }
 {
     let mut out = Vec::new();
+    out.push(TAG_CLAIM_FACT);
     encode_bytes(f.producer_member.as_slice(), &mut out);
     encode_bytes(f.producer_param.as_slice(), &mut out);
     encode_bytes(f.output_port.as_slice(), &mut out);
@@ -109,6 +129,29 @@ pub fn encode_fact(f: &ParsedFact) -> Vec<u8>
     out
 }
 
+fn encode_equiv_claim(tag: &[u8], param: &[u8]) -> Vec<u8>
+    ensures value { result ≡ enc_claim_equiv tag.now param.now }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    out.push(TAG_CLAIM_EQUIV);
+    encode_bytes(tag, &mut out);
+    encode_bytes(param, &mut out);
+    out
+}
+
+fn encode_exec_claim(env_bytes: &[u8], tag: &[u8], param: &[u8]) -> Vec<u8>
+    ensures value { result ≡ enc_claim_exec env_bytes.now tag.now param.now }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut out = Vec::new();
+    out.push(TAG_CLAIM_EXEC);
+    encode_bytes(env_bytes, &mut out);
+    encode_bytes(tag, &mut out);
+    encode_bytes(param, &mut out);
+    out
+}
+
 fn load_given_facts(
     table: &mut Vec<Vec<u8>>,
     rows: &mut Vec<Vec<usize>>,
@@ -116,28 +159,34 @@ fn load_given_facts(
 )
     requires empty { (table.old ≡ []) × (rows.old ≡ []) }
     ensures nodup { NoDupKeys table.new }
+    ensures exact { table.new ≡ intern_keys [] (map enc_parsed_fact_claim facts.now) }
+    ensures only_tag0 {
+        (i : ℕ) (k : Key) → get_elem? table.new i ≡ Some k → (rest : Key) × (k ≡ 0 ∷ rest)
+    }
     ensures given_present {
         (f : types.fact-ParsedFact) → Has f facts.now →
-            (id : ℕ) × (get_elem? table.new id ≡ Some (enc_parsed_fact f)) × Has [ id ] rows.new
+            (id : ℕ) × (get_elem? table.new id ≡ Some (enc_parsed_fact_claim f)) × Has [ id ] rows.new
     }
     ensures rows_from_facts {
         (r : Key) → Has r rows.new →
             (id : ℕ) × (f : types.fact-ParsedFact) × (r ≡ [ id ]) ×
-            Has f facts.now × (get_elem? table.new id ≡ Some (enc_parsed_fact f))
+            Has f facts.now × (get_elem? table.new id ≡ Some (enc_parsed_fact_claim f))
     }
     spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let mut i = 0;
     while i < facts.len() {
-        let key = encode_fact(&facts[i]);
+        let key = encode_fact_claim(&facts[i]);
         let _ = add_given(table, rows, key.as_slice());
         i += 1;
     }
 }
 
-fn collect_member_requirements(
+fn collect_member_projection(
     table: &mut Vec<Vec<u8>>,
+    rows: &mut Vec<Vec<usize>>,
     requirements: &mut Vec<Vec<usize>>,
+    env_bytes: &[u8],
     tag: &[u8],
     m: &ParsedMember,
     row_count: usize,
@@ -145,22 +194,43 @@ fn collect_member_requirements(
     requires nodup { NoDupKeys table.old }
     ensures nodup { NoDupKeys table.new }
     ensures prefix { take (length table.old) table.new ≡ table.old }
+    ensures exact {
+        table.new ≡ intern_keys table.old (member_claim_keys env_bytes.now tag.now (to_member_data m.now) row_count)
+    }
     ensures aligned {
         (added : Rows) ×
         (requirements.new ≡ requirements.old ++ added) ×
         RequirementsAligned table.new added (member_premise_keys tag.now (to_member_data m.now) row_count)
     }
-    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
+    ensures rows_ext { (added_rows : Rows) × (rows.new ≡ rows.old ++ added_rows) }
+    ensures rows_valid {
+        (r : Key) → Has r rows.new →
+            Has r rows.old
+            ⊎ ((id : ℕ) × (st : ℕ) × (st < row_count) ×
+                (get_elem? table.new id ≡ Some (enc_claim_equiv tag.now (enc_varint st))) ×
+                ((r ≡ [ id ]) ⊎ (r ≡ id ∷ id ∷ []) ⊎ (r ≡ id ∷ id ∷ id ∷ [])))
+            ⊎ ((id : ℕ) × (ns : Key) × (st : ℕ) × (r ≡ id ∷ ns) × (st < row_count) ×
+                (get_elem? table.new id ≡ Some (enc_claim_exec env_bytes.now tag.now (enc_varint st))) ×
+                KeysAligned table.new ns (premise_keys_for tag.now (to_member_data m.now) st))
+    }
+    ensures member_cov {
+        (st : ℕ) → st < row_count →
+            MemberSlotCovered env_bytes.now tag.now (to_member_data m.now) st table.new rows.new
+    }
+    ensures equiv_cov {
+        (i : ℕ) (rest : Key) → get_elem? table.new i ≡ Some (1 ∷ rest) →
+            (get_elem? table.old i ≡ Some (1 ∷ rest))
+            ⊎ (Has [ i ] rows.new × Has (i ∷ i ∷ []) rows.new × Has (i ∷ i ∷ i ∷ []) rows.new)
+    }
+    spec { λ run. total (λ _ _ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
 {
     let mut start = 0;
     while start < row_count {
-        if m.kind == TAG_DIRECT {
-            let empty_prem: Vec<Vec<u8>> = Vec::new();
-            add_requirement(table, requirements, empty_prem.as_slice());
-        } else {
-            let param = varint_bytes(start);
+        let param = varint_bytes(start);
+        let mut prem: Vec<Vec<u8>> = Vec::new();
+        if m.kind != TAG_DIRECT {
             let req = make_required_fact(tag, m, param.as_slice());
-            let key = encode_fact(&req);
+            let key = encode_fact_claim(&req);
             let ParsedFact {
                 producer_member: _,
                 producer_param: _,
@@ -171,10 +241,18 @@ fn collect_member_requirements(
                 statement: _,
                 generation: _,
             } = req;
-            let mut prem = Vec::new();
             prem.push(key);
-            add_requirement(table, requirements, prem.as_slice());
         }
+        add_requirement(table, requirements, prem.as_slice());
+        let eq_key = encode_equiv_claim(tag, param.as_slice());
+        let _ = add_given(table, rows, eq_key.as_slice());
+        let mut eq_prem = Vec::new();
+        eq_prem.push(clone_bytes(eq_key.as_slice()));
+        add_rule(table, rows, eq_key.as_slice(), eq_prem.as_slice());
+        eq_prem.push(clone_bytes(eq_key.as_slice()));
+        add_rule(table, rows, eq_key.as_slice(), eq_prem.as_slice());
+        let exec_key = encode_exec_claim(env_bytes, tag, param.as_slice());
+        add_rule(table, rows, exec_key.as_slice(), prem.as_slice());
         start += 1;
     }
 }
@@ -248,23 +326,39 @@ fn flag_from_closure(
     flags
 }
 
-pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
-    requires valid { Valid greedy_law l.now.members }
-    ensures shown {
-        Shown greedy_law greedy_codec greedy_view
-            l.now.members requirement.now (greedy_codec.query requirement.now)
-            (greedy_report_bytes result.0.bytes) result.0.bytes result.1
+pub fn invalid_page_store(l: &GreedyStore, requirement: &[u8]) -> GreedyPage
+    requires pre {
+        Valid greedy_law l.now.members ×
+        QueryNone (greedy_codec.query requirement.now)
     }
-    ensures rendered {
-        result.0.bytes ≡ rendered_page l.now.members requirement.now
+    ensures post {
+        InvalidPageOk greedy_law greedy_codec greedy_view
+            (λ p. greedy_report_bytes p.bytes) (λ p. p.bytes)
+            (λ lib req bs. bs ≡ rendered_page lib req)
+            l.now.members requirement.now result
+    }
+    spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let mut bad = Vec::new();
+    bad.push(MAGIC_PAGE);
+    bad.push(PAGE_INVALID);
+    GreedyPage { bytes: bad }
+}
+
+pub fn project_query_store(l: &GreedyStore, requirement: &[u8]) -> Option<QueryProjection>
+    requires valid { Valid greedy_law l.now.members }
+    ensures ok {
+        (result ≡ None → QueryNone (greedy_codec.query requirement.now))
+        ×
+        ((proj : types.ordinary-QueryProjection) →
+            result ≡ Some proj →
+            QueryProjectOk greedy_law greedy_codec greedy_query_address greedy_query_reqs
+                l.now.members requirement.now proj.rows proj.requirements proj.full)
     }
     spec { λ run. total (λ _ _ _. IsWithin allocations) requires run ensures }
 {
     let Some(q) = decode_query(requirement) else {
-        let mut bad = Vec::new();
-        bad.push(MAGIC_PAGE);
-        bad.push(PAGE_INVALID);
-        return (GreedyPage { bytes: bad }, false);
+        return None;
     };
     let row_count = q.env.max_start + 1;
     let mut table: Vec<Vec<u8>> = Vec::new();
@@ -286,12 +380,17 @@ pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
             let ParsedRegion { sites: _, uses: _ } = scope;
             let ParsedRegion { sites: _, uses: _ } = window;
             let ParsedEnv { max_start: _, facts: _, seals: _ } = env;
-            let mut bad = Vec::new();
-            bad.push(MAGIC_PAGE);
-            bad.push(PAGE_INVALID);
-            return (GreedyPage { bytes: bad }, false);
+            return None;
         };
-        collect_member_requirements(&mut table, &mut requirements, tag, &m, row_count);
+        collect_member_projection(
+            &mut table,
+            &mut rows,
+            &mut requirements,
+            q.env_bytes.as_slice(),
+            tag,
+            &m,
+            row_count,
+        );
         let ParsedMember {
             kind: _,
             target: _,
@@ -304,7 +403,53 @@ pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
         } = m;
         bi += 1;
     }
-    let (known_ids, eligible_flags) = evaluate(rows.as_slice(), requirements.as_slice());
+    let full = q.full;
+    let ParsedQuery {
+        env_bytes: _,
+        env,
+        full: _,
+        universal: _,
+        scope,
+        window,
+    } = q;
+    let ParsedRegion { sites: _, uses: _ } = scope;
+    let ParsedRegion { sites: _, uses: _ } = window;
+    let ParsedEnv { max_start: _, facts: _, seals: _ } = env;
+    Some(QueryProjection {
+        rows,
+        requirements,
+        full,
+    })
+}
+
+pub fn render_page_store(
+    l: &GreedyStore,
+    requirement: &[u8],
+    proj: &QueryProjection,
+    known: &[usize],
+    flags: &[bool],
+) -> GreedyPage
+    requires pre {
+        Valid greedy_law l.now.members ×
+        RenderPagePre greedy_law greedy_codec greedy_query_address greedy_query_reqs
+            l.now.members requirement.now
+            proj.now.rows proj.now.requirements proj.now.full known.now flags.now
+    }
+    ensures post {
+        RenderPagePost greedy_law greedy_codec greedy_view
+            (λ p. greedy_report_bytes p.bytes) (λ p. p.bytes)
+            (λ lib req bs. bs ≡ rendered_page lib req)
+            greedy_query_address l.now.members requirement.now known.now result
+    }
+    spec { λ run. total (λ _ _ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(q) = decode_query(requirement) else {
+        let mut bad = Vec::new();
+        bad.push(MAGIC_PAGE);
+        bad.push(PAGE_INVALID);
+        return GreedyPage { bytes: bad };
+    };
+    let row_count = q.env.max_start + 1;
     let mut out = Vec::new();
     out.push(MAGIC_PAGE);
     out.push(if q.full { PAGE_FULL } else { PAGE_PARTIAL });
@@ -330,13 +475,13 @@ pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
             let mut bad = Vec::new();
             bad.push(MAGIC_PAGE);
             bad.push(PAGE_INVALID);
-            return (GreedyPage { bytes: bad }, false);
+            return GreedyPage { bytes: bad };
         };
         let mut flags_buf = Vec::new();
         let mut start = 0;
         while start < row_count {
-            let req_ids = requirements[occ].as_slice();
-            let eligible = eligible_flags[occ];
+            let req_ids = proj.requirements[occ].as_slice();
+            let eligible = flags[occ];
             flags_buf.push(flag_from_closure(
                 l.members.as_slice(),
                 &q,
@@ -344,7 +489,7 @@ pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
                 &m,
                 start,
                 req_ids,
-                known_ids.as_slice(),
+                known,
                 eligible,
             ));
             occ += 1;
@@ -363,7 +508,6 @@ pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
         encode_bytes(flags_buf.as_slice(), &mut out);
         i += 1;
     }
-    let q_full = q.full;
     let ParsedQuery {
         env_bytes: _,
         env,
@@ -375,5 +519,111 @@ pub fn query_store(l: &GreedyStore, requirement: &[u8]) -> (GreedyPage, bool)
     let ParsedRegion { sites: _, uses: _ } = scope;
     let ParsedRegion { sites: _, uses: _ } = window;
     let ParsedEnv { max_start: _, facts: _, seals: _ } = env;
-    (GreedyPage { bytes: out }, q_full)
+    GreedyPage { bytes: out }
+}
+
+pub fn project_selection_store(
+    l: &GreedyStore,
+    selection: &[u8],
+    environment: &[u8],
+) -> Option<SelectionProjection>
+    requires valid { Valid greedy_law l.now.members }
+    ensures ok {
+        (result ≡ None →
+            ((s : Selection) →
+             greedy_codec.select selection.now ≡ some s →
+             Permission greedy_law l.now.members s environment.now → ⊥))
+        ×
+        ((proj : types.ordinary-SelectionProjection) →
+            result ≡ Some proj →
+            SelectionProjectOk greedy_law greedy_codec greedy_select_address
+                l.now.members selection.now environment.now proj.rows proj.needs)
+    }
+    spec { λ run. total (λ _ _ _ _. IsWithin allocations) requires run ensures }
+{
+    let Some(sel) = decode_selection(selection) else {
+        return None;
+    };
+    if !eq_bytes(sel.query_env_bytes.as_slice(), environment) {
+        return None;
+    }
+    if !eq_key_list(sel.snapshot.as_slice(), l.members.as_slice()) {
+        return None;
+    }
+    if !eq_bytes(sel.artifact_member.as_slice(), sel.root_member.as_slice())
+        || !eq_bytes(sel.artifact_param.as_slice(), sel.root_param.as_slice())
+    {
+        return None;
+    }
+    let Some(env) = decode_env(environment) else {
+        return None;
+    };
+    if !has_seal(
+        env.seals.as_slice(),
+        sel.artifact_member.as_slice(),
+        sel.artifact_param.as_slice(),
+    ) {
+        return None;
+    }
+    if !has_member(l.members.as_slice(), sel.root_member.as_slice()) {
+        return None;
+    }
+    let Some(start) = decode_varint_exact(sel.root_param.as_slice()) else {
+        return None;
+    };
+    if start > env.max_start {
+        return None;
+    }
+    let Some(m) = decode_member(sel.root_member.as_slice()) else {
+        return None;
+    };
+    if m.kind == TAG_CONDITIONAL && !has_member(l.members.as_slice(), m.producer_member.as_slice())
+    {
+        return None;
+    }
+    let mut table: Vec<Vec<u8>> = Vec::new();
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    load_given_facts(&mut table, &mut rows, env.facts.as_slice());
+    let mut needs: Vec<usize> = Vec::new();
+    if m.kind == TAG_CONDITIONAL {
+        let req = make_required_fact(sel.root_member.as_slice(), &m, sel.root_param.as_slice());
+        let key = encode_fact_claim(&req);
+        let ParsedFact {
+            producer_member: _,
+            producer_param: _,
+            output_port: _,
+            consumer_member: _,
+            consumer_param: _,
+            input_port: _,
+            statement: _,
+            generation: _,
+        } = req;
+        let id = intern_claim(&mut table, key.as_slice());
+        needs.push(id);
+    }
+    let ParsedMember {
+        kind: _,
+        target: _,
+        producer_member: _,
+        producer_param: _,
+        output_port: _,
+        input_port: _,
+        statement: _,
+        generation: _,
+    } = m;
+    let ParsedEnv {
+        max_start: _,
+        facts: _,
+        seals: _,
+    } = env;
+    let ParsedSelection {
+        snapshot: _,
+        root_member: _,
+        root_param: _,
+        artifact_member: _,
+        artifact_param: _,
+        request: _,
+        query_env_bytes: _,
+    } = sel;
+    Some(SelectionProjection { rows, needs })
 }
