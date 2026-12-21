@@ -4,6 +4,7 @@ from typing import Iterator, NamedTuple, Sequence
 
 KEY_LEN, ENTRY_LEN, EVIDENCE_LEN = 32, 160, 96
 MAX_DEADLINE_S, MAX_IMAGE_BYTES, MAX_STDIN_BYTES, MAX_OUTPUT_BYTES = 600.0, 32 * 1024 * 1024, 16 * 1024 * 1024, 4 * 1024 * 1024
+MAX_RUN_OUTPUT_BYTES = MAX_STDIN_BYTES
 
 class LauncherError(Exception):
     pass

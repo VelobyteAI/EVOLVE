@@ -2,7 +2,7 @@ from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field
 import hmac, os, weakref
 from typing import Callable
-from .packet import AdmitResult, Approval, DeadlineError, Entry, Evidence, InvokeResult, LauncherError, MAX_OUTPUT_BYTES, MAX_STDIN_BYTES, PinnedImage, QueryItem, Snapshot, as_key, decode_admit, decode_bind, decode_query, encode_admit, encode_bind, encode_query, snapshot_identity
+from .packet import AdmitResult, Approval, DeadlineError, Entry, Evidence, InvokeResult, LauncherError, MAX_OUTPUT_BYTES, MAX_RUN_OUTPUT_BYTES, MAX_STDIN_BYTES, PinnedImage, QueryItem, Snapshot, as_key, decode_admit, decode_bind, decode_query, encode_admit, encode_bind, encode_query, snapshot_identity
 from .sealing import Deadline, SealedBinary, ensure_linux_x86_64, run_sealed, seal_binary, validate_timeout, verify_sealed
 
 def _check_ctx_fields(ctx: "LaunchContext") -> None:
@@ -143,12 +143,13 @@ def query(ctx: LaunchContext, deadline: float | None = None) -> tuple[QueryItem,
 def bind(ctx: LaunchContext, requested: Entry, deadline: float | None = None) -> bytes | None:
     return _bind(ctx, requested, deadline)
 
-def invoke(ctx: LaunchContext, requested: Entry, candidate_stdin: bytes = b"", deadline: float | None = None) -> InvokeResult:
+def invoke(ctx: LaunchContext, requested: Entry, candidate_stdin: bytes = b"", deadline: float | None = None, max_output_bytes: int | None = None) -> InvokeResult:
     if not isinstance(candidate_stdin, (bytes, bytearray, memoryview)) or len(candidate_stdin) > MAX_STDIN_BYTES: raise LauncherError("invalid candidate stdin")
+    if max_output_bytes is not None and (isinstance(max_output_bytes, bool) or not isinstance(max_output_bytes, int) or not (1 <= max_output_bytes <= MAX_RUN_OUTPUT_BYTES)): raise LauncherError("invalid output limit")
     dl = _start_deadline(ctx, deadline)
     with ExitStack() as stack:
         artifact, selected, measured, _ = _bind_ctx(ctx, requested, stack, dl)
         if artifact is None or selected is None or measured is None: return InvokeResult(False, None, None, None, b"", b"")
-        cand = run_sealed(selected, bytes(candidate_stdin), "candidate", dl, ctx.max_output_bytes)
+        cand = run_sealed(selected, bytes(candidate_stdin), "candidate", dl, ctx.max_output_bytes if max_output_bytes is None else max_output_bytes)
         dl.remaining()
         return InvokeResult(True, artifact, measured, cand.returncode, cand.stdout, cand.stderr)

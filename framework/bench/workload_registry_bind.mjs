@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-const MAX_INPUT_BYTES = 20_000_000;
+const MAX_INPUT_BYTES = 16 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OP_BIND = 0x03;
 const TAG_ENTRY = 0x01;
 const TAG_EVIDENCE = 0x02;
@@ -109,7 +110,7 @@ function buildWorkload(opts) {
 
   const header = Buffer.concat([Buffer.from([OP_BIND]), targetLaw, encodeEntry(selected)]);
   const totalBytes = header.length + opts.entries * 161 + opts.evidence * 97;
-  if (totalBytes >= MAX_INPUT_BYTES) {
+  if (totalBytes > MAX_INPUT_BYTES) {
     throw new Error(`generated stream ${totalBytes} exceeds limit ${MAX_INPUT_BYTES}`);
   }
 
@@ -129,8 +130,14 @@ function buildWorkload(opts) {
   }
 
   const stream = Buffer.concat(chunks);
+  if (stream.length > MAX_INPUT_BYTES) {
+    throw new Error(`generated stream ${stream.length} exceeds limit ${MAX_INPUT_BYTES}`);
+  }
   const sha256 = createHash('sha256').update(stream).digest('hex');
   const expectedOut = Buffer.concat([Buffer.from([0x01]), selected.artifact]);
+  if (expectedOut.length === 0 || expectedOut.length > MAX_OUTPUT_BYTES) {
+    throw new Error(`expected output ${expectedOut.length} exceeds limit ${MAX_OUTPUT_BYTES}`);
+  }
   const expectedOutSha = createHash('sha256').update(expectedOut).digest('hex');
 
   return {

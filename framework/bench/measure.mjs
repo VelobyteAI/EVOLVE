@@ -21,8 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const MAX_TIMEOUT_S = 10;
-const MAX_INPUT_BYTES = 20_000_000;
-const MAX_OUTPUT_BYTES = 20_000_000;
+const MAX_INPUT_BYTES = 16 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_PAIR_COUNT = 100;
 const CHUNK_BYTES = 1_048_576;
 
@@ -215,8 +215,8 @@ function stageReadonlyInput(src, scratch, maxBytes) {
       const n = readSync(inFd, buf, 0, buf.length, null);
       if (n === 0) break;
       total += n;
-      if (total >= maxBytes) {
-        fail(`input reaches or exceeds limit (${maxBytes} bytes)`);
+      if (total > maxBytes) {
+        fail(`input exceeds limit (${maxBytes} bytes)`);
       }
       h.update(buf.subarray(0, n));
       let off = 0;
@@ -257,6 +257,12 @@ function readWorkloadMeta(metaPath, inputInfo) {
   }
   if (meta.input_bytes !== undefined && meta.input_bytes !== inputInfo.bytes) {
     fail('input byte length mismatch against workload metadata');
+  }
+  if (meta.expected_output_bytes !== undefined &&
+      (!Number.isSafeInteger(meta.expected_output_bytes) ||
+       meta.expected_output_bytes <= 0 ||
+       meta.expected_output_bytes > MAX_OUTPUT_BYTES)) {
+    fail('invalid expected_output_bytes in workload metadata');
   }
   return meta;
 }
@@ -316,6 +322,9 @@ function runChecked(binInfo, label, roInput, scratch, timeoutS, deadlineNs, refS
   const elapsedNs = Number(t1 - t0);
   if (!Number.isSafeInteger(elapsedNs) || elapsedNs <= 0) {
     fail(`${label} produced invalid elapsed time`);
+  }
+  if (res.stdout.length > MAX_OUTPUT_BYTES) {
+    fail(`${label} output exceeded limit (${MAX_OUTPUT_BYTES} bytes)`);
   }
   if (refStdout !== null && !res.stdout.equals(refStdout)) {
     fail(`${label} output mismatch (${res.stdout.length} vs ${refStdout.length} bytes)`);

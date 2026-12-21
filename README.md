@@ -42,6 +42,12 @@ the archive lookup example, the performance rule and the authority checker.
 Each program has its own source, proof and executable identities. The
 [connector guide](framework/connector/README.md) shows how to supply a
 different caller.
+
+The Linux launcher accepts up to 16 MiB of input and 16 MiB of output for
+a direct `./evolve run`. A measured workload must fit both limits. Internal
+registry operations have a separate 4 MiB response limit. Admission checks
+that the updated store and a complete query for the affected law still fit.
+
 When the tree contains implementation packages, use a clean, full Git
 checkout and a new destination outside the repository. The installer uses the
 current protected framework to qualify the packages in the order they entered

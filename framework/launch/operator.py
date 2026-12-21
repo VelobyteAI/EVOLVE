@@ -2,7 +2,7 @@ from contextlib import contextmanager
 import fcntl, hashlib, hmac, json, os, re, select, shutil, signal, stat, subprocess, sys, tempfile, time
 from . import Approval, DeadlineError, Entry, Evidence, LaunchContext, LauncherError, MAX_DEADLINE_S, PinnedImage, Snapshot, admit, invoke, query, snapshot_identity
 from .launcher import _bind, _query
-from .packet import MAX_IMAGE_BYTES, MAX_STDIN_BYTES, as_key, snapshot_chain
+from .packet import MAX_IMAGE_BYTES, MAX_RUN_OUTPUT_BYTES, MAX_STDIN_BYTES, as_key, snapshot_chain
 
 _FAMILIES = ("lookup", "registry", "authority", "objective")
 _STRIP_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT", "PYTHONOPTIMIZE")
@@ -364,7 +364,7 @@ def cmd_store_op(op: str, store_arg: str, law_hex: str, member_hex: str | None =
         if op == "bind":
             if (art := _bind(ctx, req, deadline=dl_mono, reader=reader_sel)) is None: raise LauncherError("registry refused bind")
             print(json.dumps({"bound": True, "law": law.hex(), "member": member.hex(), "artifact": art.hex()}, indent=2), flush=True); return 0
-        if not (res := invoke(ctx, req, stdin_bytes, deadline=dl_mono)).bound: raise LauncherError("registry refused run")
+        if not (res := invoke(ctx, req, stdin_bytes, deadline=dl_mono, max_output_bytes=MAX_RUN_OUTPUT_BYTES)).bound: raise LauncherError("registry refused run")
         sys.stdout.buffer.write(res.stdout); sys.stdout.buffer.flush(); sys.stderr.buffer.write(res.stderr); sys.stderr.buffer.flush()
         return 0 if res.returncode is None else res.returncode
     finally: _close(lfd)

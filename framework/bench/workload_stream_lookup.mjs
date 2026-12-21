@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-const MAX_INPUT_BYTES = 20_000_000;
+const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 const MAX_START = 65_535;
 
 function varint(n) {
@@ -176,7 +176,7 @@ function buildWorkload(opts) {
     encBytes(largeArchive),
   ]);
   const totalBytes = prefix.length + bindCmd.length * opts.requests;
-  if (totalBytes >= MAX_INPUT_BYTES) {
+  if (totalBytes > MAX_INPUT_BYTES) {
     throw new Error(`generated stream ${totalBytes} exceeds limit ${MAX_INPUT_BYTES}`);
   }
   const chunks = [prefix];

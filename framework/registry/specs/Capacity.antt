@@ -1,9 +1,12 @@
 from Rattle.registry.specs use
     Entry, Evidence, Store, Key, List, [], ◌∷◌, Option, Bool, true, false, eq_key, eq_key-iff,
     ◌≡◌, sym, subst, ap, refl, ◌∙◌, map, length, ℕ, ◌+◌, ◌≤◌, QueryItem, QuerySpec,
-    query_entries, query_entries-spec, filter_law, Admit, Has, status_for
+    query_entries, query_entries-spec, filter_law, Admit, Has, status_for, Bind, some, none, ◌++◌, cond
 from Rattle.registry.specs.Wire use
-    encode_query_items, encode_query_item, encode_entry, length-append, avail_byte
+    encode_query_items, encode_query_item, encode_entry, length-append, avail_byte,
+    Record, rec_entry, rec_evidence, records_store, records_evidence, encode_entries,
+    encode_record, encode_records, encode_request, Request, req_query, req_bind, req_admit,
+    ValidRequest, ValidEntry, Response, Processed, processed_ok, processed_err, encode_bind_result
 from Rattle.registry.specs.Realization use immediate
 
 abbrev width : Store → ℕ
@@ -46,3 +49,62 @@ accessible cap s e n approval facts page prior step query fits =
               ] in
           check (eq_key e.law law) refl in
     (all, immediate s e approval n facts page step query)
+
+record-width : (rs : List Record) (law : Key) →
+    length (encode_entries (records_store rs)) ≤ length (encode_records rs) ×
+    width (filter_law (records_store rs) law) ≤ length (encode_records rs)
+record-width [] _ = (omega, omega)
+record-width (rec_evidence h ∷ rs) law =
+    let prev = record-width rs law in
+    let add = length-append (encode_record (rec_evidence h)) (encode_records rs) in
+    (omega only (prev.0, add), omega only (prev.1, add))
+record-width (rec_entry e ∷ rs) law =
+    let prev = record-width rs law in
+    let add = length-append (encode_record (rec_entry e)) (encode_records rs) in
+    let kept = length-append (encode_entry e) (encode_entries (records_store rs)) in
+    let tail = filter_law (records_store rs) law in
+    let fit : (b : Bool) → width (cond b (e ∷ tail) tail) ≤ length (encode_records (rec_entry e ∷ rs)) =
+        λ b. elim b as (λ c. width (cond c (e ∷ tail) tail) ≤ length (encode_records (rec_entry e ∷ rs))) [
+            | true ↦ omega only (prev.1, add)
+            | false ↦ omega only (prev.1, add)
+        ] in
+    (omega only (prev.0, add, kept), fit (eq_key e.law law))
+
+next-size : (s : Store) (off : Entry) (app : Option Entry) (n : Store) (yes : Bool) →
+    Admit s off app n yes →
+    length (encode_entries n) ≤ length (encode_entry off) + length (encode_entries s)
+next-size s off _ _ true step = rw (step.1 refl)
+    (omega only (length-append (encode_entry off) (encode_entries s)))
+next-size s _ _ _ false step = rw (step.2 refl) omega
+
+binding-size : (s : Store) (law : Key) (e : Entry) (ev : List Evidence) (res : Option Key) →
+    ValidEntry e → Bind s law e ev res → length (encode_bind_result res) ≤ 33
+binding-size _ _ _ _ none _ _ = omega
+binding-size _ _ e _ (some art) ok bind = omega only (ap length bind.3, ok.3)
+
+reply-size : (req : Request) (out : Key) → ValidRequest req → Response req out →
+    length out ≤ length (encode_request req)
+reply-size (req_query law rs) _ _ resp =
+    let page = fixed-width (records_store rs) law (records_evidence rs) resp.0 resp.1 in
+    let prev = (record-width rs law).1 in
+    omega only (ap length resp.2, page, prev, length-append law (encode_records rs))
+reply-size (req_bind law e rs) _ valid resp =
+    let size = binding-size (records_store rs) law e (records_evidence rs) resp.0 valid.1.0 resp.1 in
+    omega only (ap length resp.2, size, valid.0, length-append law (encode_entry e ++ encode_records rs))
+reply-size (req_admit e none rs) _ _ resp =
+    let prev = (record-width rs e.law).0 in
+    let next = next-size (records_store rs) e none resp.0 resp.1 resp.2 in
+    let add = length-append (encode_entry e) (0 ∷ encode_records rs) in
+    omega only (ap length resp.3, prev, next, add)
+reply-size (req_admit e (some a) rs) _ _ resp =
+    let prev = (record-width rs e.law).0 in
+    let next = next-size (records_store rs) e (some a) resp.0 resp.1 resp.2 in
+    let header = length-append (encode_entry e) (1 ∷ (encode_entry a ++ encode_records rs)) in
+    let app = length-append (encode_entry a) (encode_records rs) in
+    omega only (ap length resp.3, prev, next, header, app)
+
+pub nonexpanding : (input output : Key) (code : ℕ) → Processed input output code →
+    length output ≤ length input
+nonexpanding _ _ _ (processed_err _ _ _ _) = omega
+nonexpanding _ _ _ (processed_ok _ req out valid request response) =
+    subst (λ bytes. length out ≤ length bytes) (sym request) (reply-size req out valid response)

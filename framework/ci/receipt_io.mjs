@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
+const MAX_TRANSPORT_INPUT_BYTES = 16 * 1024 * 1024;
+const MAX_TRANSPORT_OUTPUT_BYTES = 16 * 1024 * 1024;
+
 function fail(msg) {
   process.stderr.write(`${msg}\n`);
   process.exit(1);
@@ -687,6 +690,74 @@ function cmdVerifyBuildLog(opts) {
   }));
 }
 
+function validateMeasurementParameters(params) {
+  assertExactKeys(
+    params,
+    ['warmup_pairs', 'paired_trials', 'pairing', 'timeout_seconds', 'deadline_seconds', 'max_input_bytes'],
+    'measurement.parameters',
+  );
+  if (!Number.isSafeInteger(params.warmup_pairs) || params.warmup_pairs < 1) {
+    fail('measurement must have positive warmup_pairs');
+  }
+  if (params.paired_trials !== 3) {
+    fail('measurement must have exactly 3 paired_trials');
+  }
+  if (params.pairing !== 'alternating') {
+    fail('measurement pairing must be alternating');
+  }
+  if (typeof params.timeout_seconds !== 'number' || !Number.isFinite(params.timeout_seconds) ||
+      params.timeout_seconds <= 0 || params.timeout_seconds > 10) {
+    fail('invalid measurement timeout_seconds');
+  }
+  if (typeof params.deadline_seconds !== 'number' || !Number.isFinite(params.deadline_seconds) ||
+      params.deadline_seconds <= 0) {
+    fail('invalid measurement deadline_seconds');
+  }
+  if (!Number.isSafeInteger(params.max_input_bytes) || params.max_input_bytes <= 0 ||
+      params.max_input_bytes > MAX_TRANSPORT_INPUT_BYTES) {
+    fail('invalid measurement max_input_bytes');
+  }
+}
+
+function validateMeasurementDiagnostics(diag, resultSha, resultBytes) {
+  assertExactKeys(
+    diag,
+    ['exit_codes_ok', 'outputs_identical', 'result_sha256', 'result_bytes', 'baseline_stderr_bytes', 'candidate_stderr_bytes'],
+    'measurement.diagnostics',
+  );
+  if (diag.exit_codes_ok !== true || diag.outputs_identical !== true) {
+    fail('measurement diagnostics failed');
+  }
+  if (!Number.isSafeInteger(diag.result_bytes) || diag.result_bytes <= 0 ||
+      diag.result_bytes > MAX_TRANSPORT_OUTPUT_BYTES) {
+    fail('invalid measurement diagnostics result_bytes');
+  }
+  if (diag.result_sha256 !== resultSha || diag.result_bytes !== resultBytes) {
+    fail('measurement result mismatch against recalculated output');
+  }
+  if (!Number.isSafeInteger(diag.baseline_stderr_bytes) || diag.baseline_stderr_bytes < 0 ||
+      !Number.isSafeInteger(diag.candidate_stderr_bytes) || diag.candidate_stderr_bytes < 0) {
+    fail('invalid measurement stderr byte counts');
+  }
+}
+
+function validateMeasurementTrials(trials) {
+  if (!Array.isArray(trials) || trials.length !== 3) {
+    fail('measurement trials must contain exactly 3 pairs');
+  }
+  for (let i = 0; i < 3; i += 1) {
+    const t = trials[i];
+    assertExactKeys(t, ['pair', 'baseline_ns', 'candidate_ns', 'baseline_exit', 'candidate_exit'], `measurement.trials[${i}]`);
+    if (t.pair !== i + 1 || t.baseline_exit !== 0 || t.candidate_exit !== 0) {
+      fail(`invalid trial pair or exit code at index ${i}`);
+    }
+    if (!Number.isSafeInteger(t.baseline_ns) || t.baseline_ns <= 0 ||
+        !Number.isSafeInteger(t.candidate_ns) || t.candidate_ns <= 0) {
+      fail(`invalid trial timings at index ${i}`);
+    }
+  }
+}
+
 function cmdVerifyMeasurement(opts) {
   const measPath = opts.measurement;
   const metaPath = opts['workload-meta'];
@@ -698,7 +769,7 @@ function cmdVerifyMeasurement(opts) {
   const expectedWorkloadId = opts['workload-id'];
   const declaredTarget = opts['declared-target'] ?? 'x86_64-linux';
   if (!measPath || !metaPath || !isHex64(beforeSha) || !isHex64(afterSha) || !isHex64(resultSha) ||
-      !Number.isSafeInteger(resultBytes) || resultBytes <= 0 || !wireOut) {
+      !Number.isSafeInteger(resultBytes) || resultBytes <= 0 || resultBytes > MAX_TRANSPORT_OUTPUT_BYTES || !wireOut) {
     fail('invalid verify-measurement args');
   }
   if (beforeSha === afterSha) {
@@ -728,72 +799,33 @@ function cmdVerifyMeasurement(opts) {
     fail('measurement artifact sha256 mismatch');
   }
 
-  assertExactKeys(
-    m.parameters,
-    ['warmup_pairs', 'paired_trials', 'pairing', 'timeout_seconds', 'deadline_seconds', 'max_input_bytes'],
-    'measurement.parameters',
-  );
-  if (!Number.isSafeInteger(m.parameters.warmup_pairs) || m.parameters.warmup_pairs < 1) {
-    fail('measurement must have positive warmup_pairs');
-  }
-  if (m.parameters.paired_trials !== 3) {
-    fail('measurement must have exactly 3 paired_trials');
-  }
-  if (m.parameters.pairing !== 'alternating') {
-    fail('measurement pairing must be alternating');
-  }
-  if (typeof m.parameters.timeout_seconds !== 'number' || !Number.isFinite(m.parameters.timeout_seconds) ||
-      m.parameters.timeout_seconds <= 0 || m.parameters.timeout_seconds > 10) {
-    fail('invalid measurement timeout_seconds');
-  }
-  if (typeof m.parameters.deadline_seconds !== 'number' || !Number.isFinite(m.parameters.deadline_seconds) ||
-      m.parameters.deadline_seconds <= 0) {
-    fail('invalid measurement deadline_seconds');
-  }
-  if (!Number.isSafeInteger(m.parameters.max_input_bytes) || m.parameters.max_input_bytes <= 0 ||
-      m.parameters.max_input_bytes > 20000000) {
-    fail('invalid measurement max_input_bytes');
-  }
+  validateMeasurementParameters(m.parameters);
 
   assertExactKeys(m.workload, ['id', 'input_sha256', 'input_bytes', 'metadata'], 'measurement.workload');
   if (m.workload.id !== wmeta.id || m.workload.input_sha256 !== wmeta.input_sha256 ||
       m.workload.input_bytes !== wmeta.input_bytes) {
     fail('measurement workload mismatch against protected workload');
   }
+  if (!Number.isSafeInteger(m.workload.input_bytes) || m.workload.input_bytes <= 0 ||
+      m.workload.input_bytes > MAX_TRANSPORT_INPUT_BYTES ||
+      m.workload.input_bytes > m.parameters.max_input_bytes) {
+    fail('invalid measurement workload input_bytes');
+  }
+  if (wmeta.expected_output_bytes !== undefined &&
+      (!Number.isSafeInteger(wmeta.expected_output_bytes) || wmeta.expected_output_bytes <= 0 ||
+       wmeta.expected_output_bytes > MAX_TRANSPORT_OUTPUT_BYTES || wmeta.expected_output_bytes !== resultBytes)) {
+    fail('invalid workload expected_output_bytes');
+  }
   if (!deepEqual(m.workload.metadata, wmeta)) {
     fail('measurement workload.metadata mismatch against protected workload');
   }
 
-  assertExactKeys(
-    m.diagnostics,
-    ['exit_codes_ok', 'outputs_identical', 'result_sha256', 'result_bytes', 'baseline_stderr_bytes', 'candidate_stderr_bytes'],
-    'measurement.diagnostics',
-  );
-  if (m.diagnostics.exit_codes_ok !== true || m.diagnostics.outputs_identical !== true) {
-    fail('measurement diagnostics failed');
-  }
-  if (m.diagnostics.result_sha256 !== resultSha || m.diagnostics.result_bytes !== resultBytes) {
-    fail('measurement result mismatch against recalculated output');
-  }
-  if (!Number.isSafeInteger(m.diagnostics.baseline_stderr_bytes) || m.diagnostics.baseline_stderr_bytes < 0 ||
-      !Number.isSafeInteger(m.diagnostics.candidate_stderr_bytes) || m.diagnostics.candidate_stderr_bytes < 0) {
-    fail('invalid measurement stderr byte counts');
-  }
+  validateMeasurementDiagnostics(m.diagnostics, resultSha, resultBytes);
+  validateMeasurementTrials(m.trials);
 
-  if (!Array.isArray(m.trials) || m.trials.length !== 3) {
-    fail('measurement trials must contain exactly 3 pairs');
-  }
   const wireBuf = Buffer.alloc(48);
   for (let i = 0; i < 3; i += 1) {
     const t = m.trials[i];
-    assertExactKeys(t, ['pair', 'baseline_ns', 'candidate_ns', 'baseline_exit', 'candidate_exit'], `measurement.trials[${i}]`);
-    if (t.pair !== i + 1 || t.baseline_exit !== 0 || t.candidate_exit !== 0) {
-      fail(`invalid trial pair or exit code at index ${i}`);
-    }
-    if (!Number.isSafeInteger(t.baseline_ns) || t.baseline_ns <= 0 ||
-        !Number.isSafeInteger(t.candidate_ns) || t.candidate_ns <= 0) {
-      fail(`invalid trial timings at index ${i}`);
-    }
     wireBuf.writeBigUInt64LE(BigInt(t.baseline_ns), i * 16);
     wireBuf.writeBigUInt64LE(BigInt(t.candidate_ns), i * 16 + 8);
   }
@@ -1186,6 +1218,7 @@ function cmdWriteReceipt(opts) {
     fail('invalid measurement header in receipt input');
   }
   validatePlatformForTarget(d.measurement.platform, d.target.declared_target, 'measurement.platform');
+  validateMeasurementParameters(d.measurement.parameters);
   assertExactKeys(
     d.measurement.workload,
     ['id', 'input_sha256', 'input_bytes', 'result_sha256', 'result_bytes'],
@@ -1196,9 +1229,18 @@ function cmdWriteReceipt(opts) {
   }
   if (!isHex64(d.measurement.workload.input_sha256) || !isHex64(d.measurement.workload.result_sha256) ||
       !Number.isSafeInteger(d.measurement.workload.input_bytes) || d.measurement.workload.input_bytes <= 0 ||
-      !Number.isSafeInteger(d.measurement.workload.result_bytes) || d.measurement.workload.result_bytes <= 0) {
+      d.measurement.workload.input_bytes > MAX_TRANSPORT_INPUT_BYTES ||
+      d.measurement.workload.input_bytes > d.measurement.parameters.max_input_bytes ||
+      !Number.isSafeInteger(d.measurement.workload.result_bytes) || d.measurement.workload.result_bytes <= 0 ||
+      d.measurement.workload.result_bytes > MAX_TRANSPORT_OUTPUT_BYTES) {
     fail('invalid measurement workload details');
   }
+  validateMeasurementDiagnostics(
+    d.measurement.diagnostics,
+    d.measurement.workload.result_sha256,
+    d.measurement.workload.result_bytes,
+  );
+  validateMeasurementTrials(d.measurement.trials);
 
   const sortedSurface = [...d.target.contract_surface].sort(cmpAscii);
   const sortedLawPaths = [...d.law_paths].sort(cmpAscii);
