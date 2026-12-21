@@ -1,0 +1,64 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.entry.specs.Cut use every
+from Rattle.entry.specs.Model use Law, Nums, Value, World
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, map
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+pub record View : Type 1 where
+  pub defined : ℕ → Bool
+  pub meaning : World
+
+abbrev pub Predicate : Type 1
+Predicate = Nums → List Law → List Value → Type 0
+
+abbrev pub apply : (Nums → Nums) → Predicate → View → Law
+apply references property view args values =
+    (every view.defined (references args) ≡ true)
+    × property args (map view.meaning (references args)) values
+
+pub record Definitions : Type 1 where
+  pub rank : ℕ → ℕ
+  pub known : ℕ → Bool
+  pub body : ℕ → View → Law
+
+abbrev pub vacant : View
+vacant = record { defined = λ _. false; meaning = λ _ _ _. ⊥ }
+
+abbrev pub layer : Definitions → ℕ → View
+layer d zero = vacant
+layer d (suc n) =
+    let prior = layer d n in
+    let atLevel : ℕ → Bool = λ key. cond (d.known key) (eqb (d.rank key) n) false in
+    record {
+      defined = λ key. prior.defined key || atLevel key;
+      meaning = λ key.
+          cond (prior.defined key) (prior.meaning key)
+            (cond (atLevel key) (d.body key prior) λ _ _. ⊥);
+    }
+
+pub stillKnown : (d : Definitions) (n m k : ℕ)
+    → n ≤ m
+    → (layer d n).defined k ≡ true
+    → (layer d m).defined k ≡ true
+stillKnown d n zero k le h = let is : n ≡ 0 = omega in rw is at h
+stillKnown d n (suc m) k le h =
+    let cases : (n ≡ suc m) ⊎ (n ≤ m) = omega in
+    elim cases [ inl eq ↦ rw eq at h | inr small ↦ grind_qf (stillKnown d n m k small h) ]
+
+pub preserves : (d : Definitions) (n m k : ℕ)
+    → n ≤ m
+    → (layer d n).defined k ≡ true
+    → (layer d m).meaning k ≡ (layer d n).meaning k
+preserves d n zero k le h = let is : n ≡ 0 = omega in rw is refl
+preserves d n (suc m) k le h =
+    let cases : (n ≡ suc m) ⊎ (n ≤ m) = omega in
+    elim cases [
+      | inl eq ↦ rw eq refl
+      | inr small ↦
+          let km = stillKnown d n m k small h in
+          let step : (layer d (suc m)).meaning k ≡ (layer d m).meaning k = rw km refl in
+          step ∙ preserves d n m k small h
+    ]

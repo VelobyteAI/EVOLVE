@@ -34,8 +34,8 @@ const option = ([choice, produces, needs, missing, guard, connected, granted, sa
     ({...step(choice), produces, needs, missing, guard, connected, granted, saturated, selectable, runnable});
 const reason = ([choice, missing, guard, granted]) => ({...use(choice), missing, guard, granted});
 const goal = ([row, established, reasons]) => ({row, established, reasons: reasons.map(reason)});
-const plan = ([steps, nodes, runnable, pending, rights]) =>
-    ({steps: steps.map(step), nodes, runnable, pending, rights});
+const plan = ([steps, nodes, runnable, pending, rights, unmet]) =>
+    ({steps: steps.map(step), nodes, runnable, pending, rights, unmet});
 
 export function describe(work) {
     const [valid, finite, alternatives] = read(work, "Session", "page");

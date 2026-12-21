@@ -48,6 +48,26 @@ test("an independent theorem unlocks existing calls, with forward and backward e
     assert.equal(bounded.alternatives[0].saturated,false);
     assert.equal(bounded.alternatives[0].options.some(x=>x.rule==="Pack" && x.selectable),false);
     assert.throws(()=>open({extra:base}).plan(combined),/No runnable/);
+    const unsafe={nodes:[["Compact",[1],[1,0]]]};
+    const direct=shop.query(unsafe).alternatives[0];
+    assert.equal(direct.runnable,false);
+    assert.deepEqual(direct.unmet,[["Marked",[],[0]]]);
+    assert.throws(()=>shop.plan(unsafe),/No runnable/);
+});
+
+test("a class implication travels to previously unknown operations",()=>{
+    const theory=["examples/classes/theory","examples/classes/operations"];
+    const input=JSON.parse(text("examples/classes/program.json"));
+    const root={...input,steps:[]};
+    const before=open({extra:theory}).query(root).alternatives[0];
+    assert.deepEqual(before.options.map(o=>o.selectable),[false,false]);
+    const after=open({extra:[...theory,"examples/classes/lemmas"]});
+    const next=after.query(root).alternatives[0];
+    assert.deepEqual(next.options.map(o=>o.selectable),[true,true]);
+    const program=after.build(input);
+    assert.deepEqual(program.receipt.key.plan.schedule.slice(1),
+        [["EqualSize",[],[2,0,1]],["BothEmpty",[],[3,2,1]]]);
+    assert.deepEqual(run(after.authorize(program),"a"),Buffer.from([0]));
 });
 
 test("joint selection, branching, locks, undo, restriction and Rattle execution",()=>{

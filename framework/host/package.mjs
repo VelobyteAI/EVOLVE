@@ -39,7 +39,7 @@ export function collect(roots) {
             const files = {};
             for (const leaf of readdirSync(dir).sort()) {
                 const path = join(dir, leaf);
-                requireThat(/^(operation\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt|gain\.antt)$/.test(leaf),
+                requireThat(/^(operation\.antt|property\.antt|rule\.antt|proof\.antt|body\.rt|proofs\.antt|invariants\.antt|gain\.antt|requires\.antt)$/.test(leaf),
                     "Unknown package file " + path);
                 regular(path);
                 const src = text(path);
@@ -47,10 +47,11 @@ export function collect(roots) {
                     "Invalid source " + path);
                 files[leaf.split(".")[0]] = src;
             }
-            requireThat(files.operation || files.rule, name + " needs an operation or a rule");
+            requireThat(files.operation || files.property || files.rule, name + " needs an operation, property or rule");
+            requireThat(!files.operation || !files.property, name + " has two meanings");
             requireThat(!!files.rule === !!files.proof, name + " needs both rule and proof");
             requireThat(!files.body || files.operation, name + " has no law");
-            requireThat(files.body || !(files.proofs || files.invariants), name + " has no body");
+            requireThat(files.body || !(files.proofs || files.invariants || files.requires), name + " has no body");
             if (contributions.has(name)) {
                 requireThat(JSON.stringify(contributions.get(name)) === JSON.stringify(files), "Conflicting package " + name);
             }
@@ -60,7 +61,7 @@ export function collect(roots) {
     const names = [...contributions.keys()].sort();
     return {
         names, files: Object.fromEntries(contributions),
-        operations: names.filter(n => contributions.get(n).operation),
+        operations: names.filter(n => contributions.get(n).operation || contributions.get(n).property),
         rules: names.filter(n => contributions.get(n).rule),
         executable: names.filter(n => contributions.get(n).body),
     };
@@ -85,25 +86,44 @@ export function workspace(parent, library) {
     }
     module("Keys", "from Prim.Native.Nat use ℕ\n" + names.map(name =>
         `abbrev pub ${name} : ℕ\n${name} = ${id(name)}\n`).join("\n"));
-    for (const n of operations) module("Op" + n, files[n].operation);
+    for (const n of operations) module("Op" + n, files[n].operation || files[n].property);
+    const guarded = operations.filter(n => files[n].requires);
+    for (const n of guarded) module("Pre" + n, files[n].requires);
     for (const n of rules) module("Rule" + n, files[n].rule);
-    const value = operations.reduceRight((rest, n) =>
-        `cond (eqb key ${id(n)}) Op${n}.law (\n        ${rest})`, "λ _ _. ⊥");
+    const dispatch = (field, fallback) => operations.reduceRight((rest,n) =>
+        `cond (eqb key ${id(n)}) (${field(n)}) (\n        ${rest})`, fallback);
+    const rank = n => files[n].property ? "suc Op"+n+".level" : "0";
+    const meaning = n => files[n].property ? `apply Op${n}.references Op${n}.law` : `λ _. Op${n}.law`;
     const entries = rules.map(n => `record { id = ${id(n)}; rule = Rule${n}.rule }`);
     const ops = operations.map(n => `record {
         key = ${id(n)}; arity = Op${n}.arity; accepts = Op${n}.accepts;
+        requires = ${files[n].requires ? "Pre"+n+".needs" : "λ _. []"};
         executable = ${!!files[n].body}; rights = Op${n}.rights
     }`);
     const modules = ns => ns.map(n => `use Rattle.entry.specs.${n} as ${n}`).join("\n");
-    module("Catalog", `from Rattle.entry.specs.Model use World, Library
+    module("Catalog", `from Rattle.entry.specs.Model use World, Library, member
+from Rattle.entry.specs.Hierarchy use Definitions, layer, apply
+from Rattle.entry.specs.Network use high
+from Prim.Native.Nat use ℕ, suc
 from native.Bool use eqb
 from std.Bool use cond, true, false
 from std.List use [], ◌∷◌
 ${modules(operations.map(n => "Op"+n))}
+${modules(guarded.map(n => "Pre"+n))}
 ${modules(rules.map(n => "Rule"+n))}
 
+abbrev pub definitions : Definitions
+definitions = record {
+    rank = λ key. ${dispatch(rank,"0")};
+    known = λ key. member key ${list(operations.map(id))};
+    body = λ key. ${dispatch(meaning,"λ _ _ _. ⊥")}
+}
+
+abbrev pub height : ℕ
+height = suc (high ${list(operations.map(rank))})
+
 abbrev pub world : World
-world key = ${value}
+world = (layer definitions height).meaning
 
 abbrev pub library : Library
 library = record { operations = ${list(ops)}; rules = ${list(entries)} }`);

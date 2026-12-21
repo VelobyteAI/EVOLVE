@@ -1,0 +1,66 @@
+from Prim.Native.Nat use suc, ℕ
+from Rattle.entry.specs.Closure use Evidence, Scope, close, missing
+from Rattle.entry.specs.Cut use every, wires
+from Rattle.entry.specs.Logic use Bindings, covers, pull, pull-all, rename, weaken
+from Rattle.entry.specs.Model use All, Atom, Graph, Library, Nums, State, Value, Verified, World
+from Rattle.entry.specs.Network use inputs, order, runnable, symbol
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+from Rattle.entry.specs.Index use
+
+abbrev pub arguments : ℕ → Nums → Bindings
+arguments i [] = []
+arguments i (x ∷ xs) = (i, x) ∷ arguments (suc i) xs
+
+abbrev pub conditions : Library → Atom → Graph
+conditions lib a = elim (symbol lib a.key) [ none ↦ [] | some op ↦ op.requires a.args ]
+
+abbrev pub validInputs : Library → Atom → Bool
+validInputs lib a = every (λ i. ltb i (length (inputs a))) (wires (conditions lib a))
+
+abbrev pub expected : Library → Atom → Graph
+expected lib a = map (rename (arguments 0 (inputs a))) (conditions lib a)
+
+abbrev pub local : List Value → State
+local inputs i = get_or inputs i []
+
+abbrev pub known :
+    (w : World) (lib : Library) → Verified w lib.rules → Scope → (g : Graph) → Evidence w g
+known w lib ok scope g = (close w g scope lib.rules ok).evidence
+
+abbrev pub unmet : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Atom → Graph
+unmet w lib ok scope g a =
+    let required = expected lib a in
+    elim required [ [] ↦ [] | x ∷ xs ↦ missing (known w lib ok scope g).known (x ∷ xs) ]
+
+abbrev pub lacks :
+    (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph → Graph
+lacks w lib ok scope prefix [] = []
+lacks w lib ok scope prefix (a ∷ g) =
+    unmet w lib ok scope prefix a ++ lacks w lib ok scope (a ∷ prefix) g
+
+abbrev pub schedule : Graph → Graph
+schedule g = elim (order (length g) [ 0 ] g) [ none ↦ [] | some sorted ↦ sorted ]
+
+abbrev pub blocked : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Graph
+blocked w lib ok scope g = lacks w lib ok scope [] (schedule g)
+
+abbrev pub ready : (w : World) (lib : Library) → Verified w lib.rules → Scope → Graph → Bool
+ready w lib ok scope g =
+    every (runnable lib scope) g
+    && every (validInputs lib) g
+    && eqb (length (blocked w lib ok scope g)) 0
+
+pub justify :
+    (w : World) (lib : Library) (ok : Verified w lib.rules) (scope : Scope) (g : Graph) (a : Atom)
+    → covers (known w lib ok scope g).known (expected lib a) ≡ true
+    → (s : State) → All w s g
+    → All w (pull (arguments 0 (inputs a)) s) (conditions lib a)
+justify w lib ok scope g a found s h =
+    let facts = known w lib ok scope g in
+    pull-all w (arguments 0 (inputs a)) s (conditions lib a)
+      (weaken w facts.known (expected lib a) found s (facts.proof s h))

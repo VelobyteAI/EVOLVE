@@ -1,26 +1,15 @@
-from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.Bool use eqb, leb, ltb
-from native.List use length, get_or, get_elem?
-from std.Bool use Bool, true, false, not, cond, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌∷◌, ◌++◌
-from std.Option use Option, none, some
-from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌, subst
-from std.Logic use inl, inr, ◌⊎◌
+from Prim.Native.Nat use suc, ℕ
+from Rattle.entry.specs.Cut use every
+from Rattle.entry.specs.Logic use same
+from Rattle.entry.specs.Match use concatMap
 from Rattle.entry.specs.Model use
-    Nums, Value, State, Law, World, Atom, atom, Graph, Holds, All, member, at, Arg, lit, var,
-    eval, Pattern, pat, instantiate, Domain, choices, openFrom, inferred, Rule, always, implies,
-    replace, patch, Result, Sound, Refines, Operation, Entry, Library, Verified
-
-from Rattle.entry.specs.Logic use
-    Bindings, read, resolve, rename, rows, same, equal, has, covers, Consequence, project, weaken, join,
-    transitive, identity, pull, pull-all, push-all
-from Rattle.entry.specs.Cut use every, wires, inverse, unchanged, Legal, cut, Enabled, infer
-from Rattle.entry.specs.Match use
-    concatMap, keep, unique, first, singleton, Match, empty, fit, matches, fits, candidates, product,
-    finite, allocate, Instance, ground, offers, instances, bind
-from Rattle.entry.specs.Network use
-    output, inputs, outputs, distinct, contains, remove, order, symbol, word, wellFormed,
-    valid, runnable, required, high, splice, endpoints, largest
+    Arg, Domain, Library, Nums, Pattern, Rule, at, choices, lit, member, var
+from Rattle.entry.specs.Network use contains, distinct, symbol
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use none, some
 
 abbrev pub typedArg : ℕ → Arg → Bool
 typedArg n (lit _) = true
@@ -28,12 +17,12 @@ typedArg n (var i) = ltb i n
 
 abbrev pub signature : Library → Pattern → Bool
 signature lib a = elim a.head [
-    var _ ↦ true
+  | var _ ↦ true
   | lit k ↦ elim (symbol lib k) [
-      none ↦ false
+    | none ↦ false
     | some op ↦ eqb (length a.ports) (suc op.arity) || (not op.executable && same a.ports [])
-    ]
   ]
+]
 
 abbrev pub goodDomain : Domain → Bool
 goodDomain (choices ns) = not (same ns []) && distinct ns
@@ -52,26 +41,30 @@ abbrev pub structural : Rule → Bool
 structural r =
     let a = targets r.before in
     let b = targets r.after in
-    every (λ p. not (same p.ports [])) (r.before ++ r.after) &&
-    distinct a && distinct b && distinct r.fresh && distinct r.hide &&
-    contains a r.hide && contains b r.fresh && disjoint r.fresh (ports r.before) &&
-    disjoint r.hide (ports (r.after ++ r.needs)) &&
-    contains (a ++ r.fresh) b && contains (b ++ r.hide) a &&
-    contains (ports (r.before ++ r.needs) ++ r.fresh) (ports r.after)
+    every (λ p. not (same p.ports [])) (r.before ++ r.after)
+    && distinct a
+    && distinct b
+    && distinct r.fresh
+    && distinct r.hide
+    && contains a r.hide
+    && contains b r.fresh
+    && disjoint r.fresh (ports r.before)
+    && disjoint r.hide (ports (r.after ++ r.needs))
+    && contains (a ++ r.fresh) b
+    && contains (b ++ r.hide) a
+    && contains (ports (r.before ++ r.needs) ++ r.fresh) (ports r.after)
 
 abbrev pub declared : Library → Rule → Bool
 declared lib r =
     let ps = r.before ++ r.after ++ r.needs in
-    not (eqb (length r.before) 0) &&
-    every goodDomain r.params &&
-    every (signature lib) ps &&
-    every (λ p. every (typedArg (length r.params)) (p.head ∷ p.args)) ps &&
-    cond (eqb (length r.after) 0)
-        (same r.fresh [] && same r.hide [])
-        (structural r)
+    not (eqb (length r.before) 0)
+    && every goodDomain r.params
+    && every (signature lib) ps
+    && every (λ p. every (typedArg (length r.params)) (p.head ∷ p.args)) ps
+    && cond (eqb (length r.after) 0) (same r.fresh [] && same r.hide []) (structural r)
 
 abbrev pub aligned : Library → Bool
 aligned lib =
-    distinct (map (λ op. op.key) lib.operations) &&
-    distinct (map (λ e. e.id) lib.rules) &&
-    every (λ e. declared lib e.rule) lib.rules
+    distinct (map (λ op. op.key) lib.operations)
+    && distinct (map (λ e. e.id) lib.rules)
+    && every (λ e. declared lib e.rule) lib.rules

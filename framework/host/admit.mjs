@@ -9,7 +9,7 @@ export function obligations(work, names) {
         const files = library.files[n];
         requireThat(files.gain, "Missing gain.antt for " + n);
         module("Gain"+n, files.gain);
-        if (files.operation) checks.push(`fresh${n} : NewMeaning world library ${id(n)}
+        if (files.operation || files.property) checks.push(`fresh${n} : NewMeaning world library ${id(n)}
 fresh${n} = Gain${n}.fresh`);
         if (files.rule) checks.push(`useful${n} : Useful world library checked ${id(n)}
 useful${n} = Gain${n}.useful`);

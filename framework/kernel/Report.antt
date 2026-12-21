@@ -1,6 +1,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.entry.specs.Closure use Reason, close, explain
 from Rattle.entry.specs.Cut use every
+from Rattle.entry.specs.Input use blocked
 from Rattle.entry.specs.Logic use has
 from Rattle.entry.specs.Match use Instance, concatMap, finite, keep, unique
 from Rattle.entry.specs.Model use
@@ -9,11 +10,10 @@ from Rattle.entry.specs.Model use
 from Rattle.entry.specs.Network use order, required, runnable, valid
 from Rattle.entry.specs.Release use Intent, family, present, selected
 from Rattle.entry.specs.Select use Opportunity, Plan, Search, Step, complete, discover
-from native.List use length
-from std.Bool use Bool, not
 from native.Bool use eqb
-from std.List use List, [], map, ◌∷◌, ◌++◌
-from std.Bool use cond
+from native.List use length
+from std.Bool use Bool, cond, not
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use none, some
 
 pub data Data : Type 0 where
@@ -75,8 +75,10 @@ rights lib u = concatMap (λ e. cond (eqb u.id e.id) e.rule.rights []) lib.rules
 abbrev pub plan : (w : World) (q : Search w) → Plan w q → Data
 plan w q p = array [ array (map step p.steps), graph p.graph, b (complete w q p),
     graph (keep (λ a. not (runnable q.lib q.scope a)) p.graph),
-    nums (unique (concatMap (required q.lib) p.graph ++
-        concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)) ]
+    nums (unique (
+        concatMap (required q.lib) p.graph
+        ++ concatMap (λ s. concatMap (rights q.lib) (s.choice ∷ s.support)) p.steps)),
+    graph (blocked w q.lib q.checked q.scope p.graph) ]
 
 abbrev pub option : (w : World) (q : Search w) → Opportunity w q → Data
 option w q o = array [ step o.step, graph o.produced, graph o.need, graph o.absent, b o.guard,

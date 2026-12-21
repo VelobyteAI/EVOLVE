@@ -1,0 +1,225 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.entry.specs.Index use Filter
+from Rattle.entry.specs.Logic use Bindings, read
+from Rattle.entry.specs.Match use
+    Instance, Match, candidates, concatMap, exact, fit, indexed, keep, matches, product, singleton
+from Rattle.entry.specs.Model use Atom, Domain, Entry, Graph, Nums, Pattern, Sound, Verified, World
+from Rattle.entry.specs.Network use valid
+from Rattle.entry.specs.Release use Intent, builds, family, head, present, selected
+from Rattle.entry.specs.Select use
+    Opportunity, Plan, Request, Search, advance, any, combinations, complete, discover, initial,
+    inspect, propose, realize, replay, scan
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub In : {A : Type 0} → A → List A → Type 0
+In x [] = ⊥
+In x (y ∷ ys) = (x ≡ y) ⊎ In x ys
+
+mod _ {A : Type 0} where
+  pub left : (x : A) (xs bs : List A) → In x xs → In x (xs ++ bs)
+  left x [] bs h = absurd h
+  left x (y ∷ ys) bs h = elim h [ inl here ↦ inl here | inr later ↦ inr (left x ys bs later) ]
+
+  pub right : (x : A) (xs bs : List A) → In x bs → In x (xs ++ bs)
+  right x [] bs h = h
+  right x (y ∷ ys) bs h = inr (right x ys bs h)
+
+  pub split : (x : A) (xs bs : List A) → In x (xs ++ bs) → In x xs ⊎ In x bs
+  split x [] bs h = inr h
+  split x (y ∷ ys) bs h = elim h [
+    | inl here ↦ inl (inl here)
+    | inr later ↦ elim (split x ys bs later) [ inl l ↦ inl (inr l) | inr r ↦ inr r ]
+  ]
+
+mod _ {A : Type 0} where
+  pub image : {B : Type 0} (f : A → B) (xs : List A) (a : A) → In a xs → In (f a) (map f xs)
+  image f [] a h = absurd h
+  image f (x ∷ xs) a h = elim h [ inl p ↦ inl (ap f p) | inr later ↦ inr (image f xs a later) ]
+
+  pub enter : {B : Type 0} (f : A → List B) (xs : List A) (a : A) (b : B)
+      → In a xs
+      → In b (f a)
+      → In b (concatMap f xs)
+  enter f [] a b h k = absurd h
+  enter f (x ∷ xs) a b h k = elim h [
+    | inl here ↦ left b (f x) (concatMap f xs) (subst (λ v. In b (f v)) here k)
+    | inr later ↦ right b (f x) (concatMap f xs) (enter f xs a b later k)
+  ]
+
+  pub exit : {B : Type 0} (f : A → List B) (xs : List A) (b : B)
+      → In b (concatMap f xs)
+      → (a : A) × In a xs × In b (f a)
+  exit f [] b h = absurd h
+  exit f (x ∷ xs) b h = elim (split b (f x) (concatMap f xs) h) [
+    | inl here ↦ (x, inl refl, here)
+    | inr later ↦ let rest = exit f xs b later in (rest.0, inr rest.1, rest.2)
+  ]
+
+  pub kept : (test : A → Bool) (xs : List A) (a : A) → In a xs → test a ≡ true → In a (keep test xs)
+  kept test [] a h ok = absurd h
+  kept test (x ∷ xs) a h ok = elim h [
+    | inl here ↦
+        let hx = sym (ap test here) ∙ ok in
+        left a (cond (test x) [ x ] []) (keep test xs) (rw hx (inl here))
+    | inr later ↦ right a (cond (test x) [ x ] []) (keep test xs) (kept test xs a later ok)
+  ]
+
+  pub found : (xs : List A) (a : A) → In a xs → present (head xs) ≡ true
+  found [] a h = absurd h
+  found (x ∷ xs) a h = refl
+
+abbrev pub FitsAll : Graph → List Pattern → Match → Match → Type 0
+FitsAll g [] m result = result ≡ m
+FitsAll g (p ∷ ps) m result =
+    (a : Atom) × (next : Match) × In a g × (fit p a m ≡ some next) × FitsAll g ps next result
+
+abbrev tail : Filter → Graph → List Pattern → Option Match → List Match
+tail index g ps none = []
+tail index g ps (some m) = matches index g ps m
+
+pub completeMatch : (index : Filter) (g : Graph) (ps : List Pattern) (m result : Match)
+    → FitsAll g ps m result
+    → In result (matches index g ps m)
+completeMatch index g [] m result h = inl h
+completeMatch index g (p ∷ ps) m result h =
+    let f = λ (a : Atom). tail index g ps (indexed index p a m) in
+    let eq = exact index p h.0 m ∙ h.3 in
+    enter f g h.0 result h.2 (rw eq (completeMatch index g ps h.1 result h.4))
+
+pub correctMatch : (index : Filter) (g : Graph) (ps : List Pattern) (m result : Match)
+    → In result (matches index g ps m)
+    → FitsAll g ps m result
+correctMatch index g [] m result h = elim h [ inl hit ↦ hit | inr miss ↦ absurd miss ]
+correctMatch index g (p ∷ ps) m result h =
+    let f = λ (a : Atom). tail index g ps (indexed index p a m) in
+    let hit = exit f g result h in
+    let next = unpack (indexed index p hit.0 m) hit.2 in
+    (hit.0, next.0, hit.1, sym (exact index p hit.0 m) ∙ next.1,
+      correctMatch index g ps next.0 result next.2)
+  where
+    unpack : (o : Option Match)
+        → In result (tail index g ps o)
+        → (next : Match) × (o ≡ some next) × In result (matches index g ps next)
+    unpack none impossible = absurd impossible
+    unpack (some next) ok = (next, refl, ok)
+
+abbrev pub Allowed : List Domain → Bindings → Nums → Nums → ℕ → Nums → Type 0
+Allowed [] bs hints active i [] = Unit {0}
+Allowed [] bs hints active i (_ ∷ _) = ⊥
+Allowed (_ ∷ _) bs hints active i [] = ⊥
+Allowed (d ∷ ds) bs hints active i (v ∷ vs) =
+    In v (candidates d hints active (read bs i)) × Allowed ds bs hints active (suc i) vs
+
+pub completeParams : (ds : List Domain) (bs : Bindings) (hints active : Nums) (i : ℕ) (vs : Nums)
+    → Allowed ds bs hints active i vs
+    → In vs (product ds bs hints active i)
+completeParams [] bs hints active i [] h = inl refl
+completeParams [] bs hints active i (v ∷ vs) h = absurd h
+completeParams (d ∷ ds) bs hints active i [] h = absurd h
+completeParams (d ∷ ds) bs hints active i (v ∷ vs) h =
+    let rest = product ds bs hints active (suc i) in
+    let f = λ (x : ℕ). map (λ t. x ∷ t) rest in
+    enter f (candidates d hints active (read bs i)) v (v ∷ vs) h.0
+      (image (λ t. v ∷ t) rest vs (completeParams ds bs hints active (suc i) vs h.1))
+
+pub included :
+    (w : World) (q : Search w) (src : Plan w q) (req : Request) (es : List Entry)
+    (checked : Verified w es) (e : Entry) (u : Instance)
+    → In e es
+    → In u (propose q.scope src.graph src.next req e)
+    → (proof : Sound w e.rule) × In (inspect w q src e proof u) (scan w q src req es checked)
+included w q src req [] checked e u h selected = absurd h
+included w q src req (x ∷ xs) checked e u h selected = elim h [
+  | inl here ↦
+      let found =
+        image (inspect w q src x checked.0) (propose q.scope src.graph src.next req x) u
+          (subst (λ t. In u (propose q.scope src.graph src.next req t)) here selected) in
+      let offered = map (inspect w q src x checked.0) (propose q.scope src.graph src.next req x) in
+      let later = scan w q src req xs checked.1 in
+      subst (λ t. (proof : Sound w t.rule) × In (inspect w q src t proof u) (offered ++ later))
+        (sym here) (checked.0, left (inspect w q src x checked.0 u) offered later found)
+  | inr more ↦
+      let next = included w q src req xs checked.1 e u more selected in
+      (next.0,
+        right (inspect w q src e next.0 u)
+          (map (inspect w q src x checked.0) (propose q.scope src.graph src.next req x))
+          (scan w q src req xs checked.1) next.1)
+]
+
+pub registered :
+    (w : World) (q : Search w) (src : Plan w q) (req : Request) (e : Entry) (u : Instance)
+    → In e q.lib.rules
+    → In u (propose q.scope src.graph src.next req e)
+    → (proof : Sound w e.rule) × In (inspect w q src e proof u) (discover w q src req)
+registered w q src req = included w q src req q.lib.rules q.checked
+
+pub selectable :
+    (w : World) (q : Search w) (src : Plan w q) (req : Request) (o : Opportunity w q)
+    (dst : Plan w q)
+    → In o (discover w q src req)
+    → o.selected ≡ some dst
+    → In dst (advance w q src req)
+selectable w q src req o dst h selected =
+    enter (λ x. singleton x.selected) (discover w q src req) o dst h (rw selected (inl refl))
+
+abbrev pub Path : (w : World) (q : Search w) → List Request → Plan w q → Plan w q → Type 0
+Path w q [] src dst = src ≡ dst
+Path w q (req ∷ reqs) src dst =
+    (o : Opportunity w q) × (step : Plan w q) × In o (discover w q src req)
+    × (o.selected ≡ some step)
+    × Path w q reqs step dst
+
+pub replayed : (w : World) (q : Search w) (rs : List Request) (src dst : Plan w q)
+    → Path w q rs src dst
+    → In dst (replay w q rs src)
+replayed w q [] src dst path = inl (sym path)
+replayed w q (req ∷ reqs) src dst path =
+    enter (replay w q reqs) (advance w q src req) path.1 dst
+      (selectable w q src req path.0 path.1 path.2 path.3) (replayed w q reqs path.1 dst path.4)
+
+abbrev pub Reaches : (w : World) (q : Search w) → ℕ → Plan w q → Type 0
+Reaches w q zero src = complete w q src ≡ true
+Reaches w q (suc n) src =
+    (complete w q src ≡ true)
+    ⊎ ((o : Opportunity w q) × (step : Plan w q) × In o (discover w q src any)
+        × (o.selected ≡ some step)
+        × Reaches w q n step)
+
+pub lowered : (w : World) (q : Search w) (n : ℕ) (src : Plan w q)
+    → Reaches w q n src
+    → (dst : Plan w q) × In dst (realize w q n src)
+lowered w q zero src ok = (src, rw ok (inl refl))
+lowered w q (suc n) src ok =
+    let split : (complete w q src ≡ true) ⊎ (complete w q src ≡ false) = grind_qf in
+    elim split [
+      | inl done ↦ (src, rw done (inl refl))
+      | inr need ↦ elim ok [
+        | inl done ↦ absurd grind_qf
+        | inr path ↦
+            let result = lowered w q n path.1 path.4 in
+            (result.0,
+              rw need (
+                enter (realize w q n) (advance w q src any) path.1 result.0
+                  (selectable w q src any path.0 path.1 path.2 path.3) result.1))
+      ]
+    ]
+
+pub defaultExists : (w : World) (q : Search w) (i : Intent) (p : Plan w q)
+    → valid q.lib q.visible q.root ≡ true
+    → Path w q i.actions (initial w q) p
+    → i.accepts (map (λ s. s.choice.p) p.steps) ≡ true
+    → Reaches w q i.depth p
+    → present (selected w q i) ≡ true
+defaultExists w q i p validGraph path allowed reaches =
+    let member : In p (combinations w q i.actions) =
+      rw validGraph (replayed w q i.actions (initial w q) p path) in
+    let choice =
+      kept (λ t. i.accepts (map (λ s. s.choice.p) t.steps)) (combinations w q i.actions) p member
+        allowed in
+    let result = lowered w q i.depth p reaches in
+    found (builds w q i) result.0
+      (enter (realize w q i.depth) (family w q i) p result.0 choice result.1)
