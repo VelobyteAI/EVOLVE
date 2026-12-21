@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import { collect, workspace, text, requireThat } from "./package.mjs";
 import { artifact, checkRecord, digest, hashFile, identity, temporary, tree } from "./artifacts.mjs";
 import { catalog, choose, describe, implications, read } from "./report.mjs";
-import { question, session } from "./session.mjs";
+import { question, session, space } from "./session.mjs";
+import { saveTheory } from "./theory.mjs";
 
 const snapshots = new WeakMap();
 
@@ -30,7 +31,10 @@ export function pin(input, plan) {
     const steps = plan.steps.map(({rule,at,params,links})=>({
         rule,at,lock:Object.fromEntries(params.entries()),bind:Object.fromEntries(links)
     }));
-    return {...structuredClone(input), steps, depth:0};
+    const result = {...structuredClone(input),steps,depth:0};
+    delete result.parameters;
+    if ((input.steps?.length ?? 0) < steps.length) result.restrictSteps = input.restrictSteps ?? input.steps?.length ?? 0;
+    return result;
 }
 
 function snapshot(library) {
@@ -114,7 +118,15 @@ export function open({extra=[], index=[], authority, boundary}={}) {
 
     const api = Object.freeze({
         state, catalog:engine.catalog, build, authorize,
-        derive:input => evaluate(input,"",implications,(work,data,grants)=>question(work,data,grants,engine.table)),
+        derive:(input,dest) => evaluate(input,"",work=>{
+            const result=implications(work);
+            if (dest) result.theory=saveTheory(work,dest,state,input,"Question");
+            return result;
+        },(work,data,grants)=>question(work,data,grants,engine.table)),
+        space:(input,dest,where="")=>evaluate(input,where,work=>{
+            space(work);
+            return saveTheory(work,dest,state,input,"Space");
+        }),
         query:(input,where="") => evaluate(input,where,work => describe(work)),
         plan:(input,where="") => evaluate(input,where,work => choose(work)),
         index:engine.record

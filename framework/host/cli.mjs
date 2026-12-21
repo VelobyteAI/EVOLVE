@@ -17,19 +17,20 @@ function main() {
     if (values.help || !command) {
         console.log("Usage: evolve check | list | verify PACKAGE_DIR | query|plan|pin|build|run GRAPH.json | pack GRAPH.json --to DIR | restore DIR --digest SHA256");
         console.log("       evolve link GRAPH.json --client CRATE --to DIR");
-        console.log("       evolve derive QUESTION.json");
+        console.log("       evolve derive QUESTION.json [--to DIR] | space GRAPH.json --to DIR");
         console.log("Options: --library DIR (repeatable), --index STEPS.json, --grants FILE, --boundary FILE.antt, --where FILE.antt");
         return;
     }
-    requireThat(["check","list","verify","derive","query","plan","pin","pack","restore","build","run","link"].includes(command), "Unknown command");
+    const graphCommands=["space","query","plan","pin","pack","build","run","link"];
+    requireThat(["check","list","verify","derive","restore",...graphCommands].includes(command), "Unknown command");
     requireThat(positionals.length === (["list","check"].includes(command) ? 1 : 2), "Wrong number of arguments");
     const uses = {
-        library: ["check","list","verify","derive","query","plan","pin","pack","build","run","link"],
-        grants: ["derive","query","plan","pin","pack","restore","build","run","link"],
-        boundary: ["query","plan","pin","pack","build","run","link"],
-        where: ["query","plan","pin","pack","build","run","link"],
-        index: ["check","list","derive","query","plan","pin","pack","build","run","link"],
-        client: ["link"], to: ["pack","link"], digest: ["restore"]
+        library: ["check","list","verify","derive",...graphCommands],
+        grants: ["derive","restore",...graphCommands],
+        boundary: graphCommands,
+        where: graphCommands,
+        index: ["check","list","derive",...graphCommands],
+        client: ["link"], to: ["pack","link","derive","space"], digest: ["restore"]
     };
     for (const [name,value] of Object.entries(values)) {
         requireThat(uses[name]?.includes(command), "Unsupported --" + name + " for " + command);
@@ -37,7 +38,9 @@ function main() {
     }
     const proposal = command === "verify" && resolve(file);
     const archive = command === "restore" && resolve(file);
-    const dest = ["pack","link"].includes(command) && resolve(values.to);
+    requireThat(!["space","pack","link"].includes(command) || values.to, "Provide --to DIR");
+    requireThat(command !== "link" || values.client, "Provide --client CRATE");
+    const dest = values.to && resolve(values.to);
     const client = command === "link" && resolve(values.client);
     const input = !proposal && !archive && file && JSON.parse(text(file));
     const where = values.where && text(values.where);
@@ -53,7 +56,8 @@ function main() {
     const engine = open({extra,index,authority,boundary});
     if (command === "check") return print({state:engine.state,index:engine.index.path});
     if (command === "list") return print(engine.catalog);
-    if (command === "derive") return print(engine.derive(input));
+    if (command === "derive") return print(engine.derive(input,dest));
+    if (command === "space") return print(engine.space(input,dest,where));
     if (command === "pin") return print(pin(input,engine.plan(input,where)));
     if (command === "query" || command === "plan") return print(engine[command](input, where));
     const record = engine.build(input,where);

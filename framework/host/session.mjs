@@ -66,9 +66,14 @@ answer = deductions world searchFor assumptions intent.goals
 }
 
 export function session(work, input, grants, where = "", table, boundary="") {
-    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires"]);
+    fields(input, ["nodes","output","observe","steps","ask","goals","hints","rounds","depth","requires","parameters","restrictSteps"]);
     const {rules} = work.library;
     const {nodes,output=1,observe=[],steps=[],ask={},goals=[],hints=[],rounds=16,depth=4} = input;
+    const restrictSteps=input.restrictSteps ?? steps.length;
+    requireThat(Number.isSafeInteger(restrictSteps) && restrictSteps >= 0 && restrictSteps <= steps.length,
+        "Invalid restriction prefix");
+    const assigned = input.parameters === undefined ? null :
+        list(input.parameters.map(row=>nums(parameters(work,row))));
     const domain=(input.requires ?? []).map(row=>{
         requireThat(Array.isArray(row) && row.length === 2, "An input requirement needs a name and arguments");
         return [row[0],parameters(work,row[1]),[0]];
@@ -98,6 +103,7 @@ ${table ? "from std.Path use refl" : ""}
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
 from Rattle.evolve.specs.Select use Search
+from Rattle.evolve.specs.Assignments use specialize, prefix
 from Rattle.evolve.specs.Release use Intent
 from Rattle.evolve.specs.Report use Data, catalog, query, choose
 from std.List use [], ◌∷◌
@@ -121,13 +127,16 @@ searchFor = record {
     scope = record { index = ${index}; rounds = ${nat(rounds)}; hints = ${nums(parameters(work,hints))}; grants = ${nums(grants)} }
 }
 
-abbrev pub intent : Intent
-intent = record {
+abbrev pub request : Intent
+request = record {
     actions = ${list(steps.map(request))};
-    accepts = ${where ? "allowed" : "λ _. true"};
+    accepts = ${where ? "λ ps. allowed (prefix " + restrictSteps + " ps)" : "λ _. true"};
     ask = ${request(ask)}; goals = ${graph(relations(work,goals))};
     outputWire = ${nat(output)}; depth = ${nat(depth)}
 }
+
+abbrev pub intent : Intent
+intent = ${assigned===null?"request":"specialize request "+assigned}
 
 abbrev pub inventory : Data
 inventory = catalog library
@@ -138,4 +147,36 @@ page = query world searchFor intent
 abbrev pub program : Data
 program = choose world searchFor intent`);
     if (boundary || where) invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
+}
+
+export function space(work) {
+    work.module("Space",`from Rattle.evolve.specs.Assignments use Assignment, specialize, legal, runnable, respects
+from Rattle.evolve.specs.Catalog use world
+from Rattle.evolve.specs.Coverage use In
+from Rattle.evolve.specs.Release use family
+from Rattle.evolve.specs.Report use Data, query, choose
+from Rattle.evolve.specs.Select use Plan
+from Rattle.evolve.specs.Session use searchFor, intent
+from std.Bool use Bool, true
+from std.List use map
+from std.Path use ◌≡◌
+
+abbrev pub allowed : Assignment → Bool
+allowed = legal world searchFor intent
+
+abbrev pub executable : Assignment → Bool
+executable = runnable world searchFor intent
+
+abbrev pub inspect : Assignment → Data
+inspect values = query world searchFor (specialize intent values)
+
+abbrev pub resolve : Assignment → Data
+resolve values = choose world searchFor (specialize intent values)
+
+pub exact : (values : Assignment) (p : Plan world searchFor) →
+    In p (family world searchFor (specialize intent values)) →
+    (intent.accepts values ≡ true) × (map (λ s. s.choice.p) p.steps ≡ values)
+exact = respects world searchFor intent
+`);
+    invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
 }

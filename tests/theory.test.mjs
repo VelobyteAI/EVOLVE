@@ -3,11 +3,16 @@ import { test } from "node:test";
 import { open } from "../framework/host/engine.mjs";
 import { verify } from "../framework/host/admit.mjs";
 import { text } from "../framework/host/package.mjs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync } from "node:fs";
 
 test("derive joint consequences without conferring an input assumption",()=>{
     const theory=open({extra:["examples/knowledge/library"]});
     const input=JSON.parse(text("examples/knowledge/hypotheses.json"));
-    const result=theory.derive(input);
+    const dir=join(mkdtempSync(join(tmpdir(),"derive-")),"export");
+    const result=theory.derive(input,dir);
+    assert.ok(existsSync(join(dir,"src/evolve/specs/Question.antt")));
     assert.deepEqual(result.given,input.given);
     assert.deepEqual(result.goals.map(goal=>goal.established),[true,false]);
     assert.equal(result.goals[0].reasons.filter(r=>!r.missing.length).length,2);

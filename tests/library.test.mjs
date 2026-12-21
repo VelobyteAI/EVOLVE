@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyFileSync, cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { open } from "../framework/host/engine.mjs";
+import { open,pin } from "../framework/host/engine.mjs";
 import { pack,restore } from "../framework/host/bundle.mjs";
 import { verify } from "../framework/host/admit.mjs";
-import { text } from "../framework/host/package.mjs";
+import { text,invoke } from "../framework/host/package.mjs";
 
 const fixture = name => JSON.parse(text("examples/letters/"+name+".json"));
 const base = ["examples/letters/base","examples/letters/library"];
@@ -87,6 +87,22 @@ test("joint selection, branching, locks, undo, restriction and Rattle execution"
     assert.deepEqual(pairs(narrow),[]);
     assert.deepEqual(pairs(combined),expected);
     assert.equal(shop.query(combined).alternatives.length,9);
+});
+
+test("external joint parameters specialize the original constraints before enumeration",()=>{
+    const space=shop.space(combined,join(scratch,"theory"),limit);
+    copyFileSync("examples/letters/Client.antt",join(space.path,"src/Client.antt"));
+    appendFileSync(join(space.path,"src/Lib.antt"),"pub mod Client\n");
+    invoke(process.env.ANTT,["check","--no-cache","src"],space.path);
+    const point={...combined,parameters:[[],[16],[2]]};
+    const selected=shop.plan(point,limit);
+    assert.deepEqual(selected.steps.map(s=>s.params),point.parameters);
+    const pinned=pin(point,selected);
+    assert.deepEqual(shop.plan(pinned,limit),selected);
+    assert.throws(()=>shop.plan({...point,parameters:[[],[32],[2]]},limit),/No runnable/);
+    const clash=structuredClone(point);
+    clash.steps[1].lock={0:8};
+    assert.throws(()=>shop.plan(clash,limit),/No runnable/);
 });
 
 test("shared exports, repeated sites, region filters, ordered connections and hidden witnesses",()=>{
