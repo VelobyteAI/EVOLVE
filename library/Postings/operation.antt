@@ -1,10 +1,12 @@
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
+from Rattle.laws.specs.Encoding use Reduction, call
+from Rattle.laws.specs.Index use screening, bit
 from Rattle.laws.specs.Model use Law, Nums, Value
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, cond, ◌||◌
-from std.List use [], ◌∷◌
-from std.Path use ◌≡◌
+from std.Bool use Bool, cond, true, ◌||◌
+from std.List use [], map, ◌∷◌
+from std.Path use refl, ◌≡◌
 
 abbrev pub arity : ℕ
 arity = 1
@@ -26,3 +28,23 @@ index (key ∷ vs) = hits key vs
 abbrev pub law : Law
 law _ (answer ∷ request ∷ []) = answer ≡ index request
 law _ _ = ⊥
+
+abbrev bucket : ℕ → ℕ
+bucket k = cond (eqb k 0) 0 (1 + k % 255)
+
+pub acceptsKey : (k : ℕ) (tags : Nums) (v : ℕ)
+    → (eqb v 0 || eqb v k) ≡ true
+    → bit tags (hits (bucket k) (map bucket tags)) v ≡ true
+acceptsKey k [] v hit = refl
+acceptsKey k (x ∷ tags) v hit = grind_qf (acceptsKey k tags v hit)
+
+pub complete : (q : screening.Input) (bits : Nums) → law [] [ bits, bucket q.0 ∷ map bucket q.1 ]
+    → screening.holds q bits
+complete q bits result = rw result (acceptsKey q.0 q.1 q.0 grind_qf, acceptsKey q.0 q.1 0 refl)
+
+abbrev pub reduction : Reduction screening (call law)
+reduction = record {
+    encode = λ q. bucket q.0 ∷ map bucket q.1;
+    decode = λ _ bits. bits;
+    correct = complete;
+}

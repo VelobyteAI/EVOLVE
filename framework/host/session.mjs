@@ -185,6 +185,49 @@ exact f g = answers searchFor.scope.index f g searched intent.lookFor intent.ini
   invoke(process.env.ANTT, ["check", "-j", "4", "src"], work.root);
 }
 
+export function protocol(name, role) {
+  const task = role === "index" ? "Index use screening" : "Project use selection";
+  return `use Rattle.laws.specs.Op${name} as Provider
+from Rattle.laws.specs.Encoding use Reduction, call
+from Rattle.laws.specs.${task} as problem
+
+abbrev pub method : Reduction problem (call Provider.law)
+method = Provider.reduction`;
+}
+
+export function indexTasks(work, name) {
+  work.module("Tasks", `from Rattle.evolve.specs.Catalog use library
+from Rattle.laws.specs.Report use Data, k, array, nums
+from Rattle.laws.specs.Index use keys
+from std.List use [], ◌∷◌, map
+${protocol(name, "index")}
+
+abbrev pub jobs : Data
+jobs = array (map (λ op. array [ k op.key, nums (method.encode (op.key, keys library)) ]) library.operations)`);
+}
+
+export function screen(work, { name, rows }) {
+  const calls = rows.map(([key, sent, answer]) =>
+    `(${id(key)}, (receive problem Provider.law method (${id(key)}, keys library)
+          ${nums(sent)} ${nums(answer)} refl refl).0)`);
+  work.module("Screen", `from Rattle.evolve.specs.Catalog use library
+from Rattle.laws.specs.Index use keys, checked, Table, Filter
+from Rattle.laws.specs.Encoding use receive
+from Rattle.laws.specs.Report use Data, k, array, nums
+from std.List use [], ◌∷◌, map
+from std.Path use refl
+${protocol(name, "index")}
+
+abbrev pub table : Table
+table = ${list(calls)}
+
+abbrev pub filter : Filter
+filter = checked library table refl refl
+
+abbrev pub recorded : Data
+recorded = array (map (λ p. array [ k p.0, nums p.1 ]) table)`);
+}
+
 export function session(work, input, grants, where = "", table, boundary = "", resolve) {
   fields(input, [
     "nodes",
@@ -266,16 +309,15 @@ export function session(work, input, grants, where = "", table, boundary = "", r
   work.boundary = boundary;
   work.domain = domain;
   work.observe = observe;
-  const index = table
-    ? `Index.checked library ${list(table.map(([name, bits]) => `(${id(name)}, ${nums(bits)})`))} refl`
-    : "Index.all";
+  if (table) screen(work, table);
+  const index = table ? "Screen.filter" : "Index.all";
   const routed = resolve && work.configured;
   const setup = `from Rattle.laws.specs.Model use atom, Nums${input.match || work.configured ? ", lit, var" : ""}${work.configured ? ", instantiate, choices, openFrom" : ""}
 use Rattle.laws.specs.Project as P
-use Rattle.laws.specs.Index as Index
-${table || goals.length || routed ? "from std.Path use refl" : ""}
+${table ? "use Rattle.evolve.specs.Screen as Screen" : "use Rattle.laws.specs.Index as Index"}
+${goals.length || routed ? "from std.Path use refl" : ""}
 ${(goals.length || routed) && !boundary ? "from std.Path use ◌≡◌" : ""}
-${routed ? "from Rattle.laws.specs.Report use nums\nfrom std.Path use subst" : ""}
+${routed ? "from Rattle.laws.specs.Report use nums\nfrom Rattle.laws.specs.Encoding use receive" : ""}
 from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Checked use checked
 from Rattle.laws.specs.Select use Search, automatic
@@ -291,17 +333,15 @@ ${constraints.length ? `from Rattle.laws.specs.Constraint use constant, position
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, leb, ltb` : ""}
 ${where ? "from Rattle.evolve.specs.Restriction use allowed" : ""}
-${
-  boundary
-    ? `use Rattle.evolve.specs.Boundary as Boundary
+${boundary ? `use Rattle.evolve.specs.Boundary as Boundary
 from Rattle.laws.specs.Model use Graph
 from std.Logic use ◌↔◌
-from std.Path use ◌≡◌
+from std.Path use ◌≡◌` : ""}
+${routed ? protocol(resolve.name, "resolver") : ""}
+${boundary ? `
 
 pub reflects : (g : Graph) → (Boundary.permits g ≡ true) ↔ Boundary.obligation g
-reflects = Boundary.exact`
-    : ""
-}
+reflects = Boundary.exact` : ""}
 
 abbrev pub subject : Nums → Search world
 subject values = record {
@@ -338,22 +378,26 @@ project = record {
   if (routed) {
     work.module("Session", setup + `
 abbrev pub candidates : Data
-candidates = nums (P.work world project)
+candidates = nums (method.encode (P.question world project))
 `);
-    work.resolution = resolve(work);
+    work.resolution = resolve.invoke(work);
     const reply = nums(work.resolution.reply);
     const candidates = nums(work.resolution.candidates);
-    active = "P.resolved world project " + reply;
-    proof = `
-pub submitted : ${candidates} ≡ P.work world project
+    active = "P.prefer (P.points project) decision.0";
+    appendFileSync(join(work.specs, "Session.antt"), `
+pub submitted : ${candidates} ≡ method.encode (P.question world project)
 submitted = refl
 
-pub resolved : P.resolver [] [ ${reply}, ${candidates} ]
+pub resolved : Provider.law [] [ ${reply}, ${candidates} ]
 resolved = refl
 
+abbrev pub decision : (choice : problem.Output) × problem.holds (P.question world project) choice
+decision = receive problem Provider.law method (P.question world project)
+    ${candidates} ${reply} submitted resolved
+`);
+    proof = `
 pub sameDefault : active ≡ P.preferred world project
-sameDefault = P.sameDefault world project ${reply}
-    (subst (λ flags. P.resolver [] [ ${reply}, flags ]) submitted resolved)
+sameDefault = P.sameDefault world project decision.0 decision.1
 `;
   }
   const body = `

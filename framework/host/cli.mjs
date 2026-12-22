@@ -43,7 +43,7 @@ function main() {
   evolve pack GRAPH.json [--client CRATE] --to DIR
   evolve restore|resume DIR --digest SHA256 [--grants FILE]
 
-Add --library DIR for each source root. Choose --index STEPS.json and --resolver GRAPH.json independently.
+Add --library DIR for each source root. Choose --index STEPS_OR_GRAPH.json and --resolver GRAPH.json independently.
 Supply --grants FILE for current authority. For a graph you can also specify
 --boundary FILE.antt and --where FILE.antt. See docs/use.md for examples.`);
     return;

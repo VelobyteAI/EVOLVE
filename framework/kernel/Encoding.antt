@@ -4,7 +4,7 @@ from native.Bool use ltb
 from std.Bool use true
 from std.List use [], ◌∷◌
 from std.Option use Option, some
-from std.Path use ap, sym, ◌≡◌, ◌∙◌
+from std.Path use ap, subst, sym, ◌≡◌, ◌∙◌
 
 abbrev pub Bytes : Value → Type 0
 Bytes xs = every (λ v. ltb v 256) xs ≡ true
@@ -44,3 +44,29 @@ compose first middle last r s p q x y z one two =
     let a = realize first middle r p x y one in
     let b = two a.0 a.1 in
     (a.0, b.0, a.1, b.1, a.2, b.2)
+
+pub record Problem : Type 1 where
+  pub Input : Type 0
+  pub Output : Type 0
+  pub holds : Input → Output → Type 0
+
+pub record Reduction (a b : Problem) : Type 0 where
+  pub encode : a.Input → b.Input
+  pub decode : a.Input → b.Output → a.Output
+  pub correct : (x : a.Input) (y : b.Output) → b.holds (encode x) y → a.holds x (decode x y)
+
+abbrev pub chain : {a b c : Problem} → Reduction a b → Reduction b c → Reduction a c
+chain first next = record {
+    encode = λ x. next.encode (first.encode x);
+    decode = λ x y. first.decode x (next.decode (first.encode x) y);
+    correct = λ x y p. first.correct x _ (next.correct (first.encode x) y p);
+}
+
+abbrev pub call : Law → Problem
+call law = record { Input = Value; Output = Value; holds = λ x y. law [] [ y, x ] }
+
+abbrev pub receive : (p : Problem) (law : Law) (r : Reduction p (call law))
+    (x : p.Input) (sent reply : Value) → sent ≡ r.encode x → law [] [ reply, sent ]
+    → (answer : p.Output) × p.holds x answer
+receive p law r x sent reply same ok =
+    (r.decode x reply, r.correct x reply (subst (λ input. law [] [ reply, input ]) same ok))

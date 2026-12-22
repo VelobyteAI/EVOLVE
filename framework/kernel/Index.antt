@@ -1,4 +1,5 @@
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
+from Prim.Native.Nat use ℕ
+from Rattle.laws.specs.Encoding use Problem
 from Rattle.laws.specs.Model use Arg, Library, Nums, lit, var
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -23,19 +24,17 @@ Table = List (ℕ × Nums)
 abbrev pub keys : Library → Nums
 keys lib = 0 ∷ map (λ op. op.key) lib.operations
 
-abbrev pub bucket : ℕ → ℕ
-bucket k = 1 + k % 255
-
-abbrev pub tasks : Library → Table
-tasks lib =
-    let subjects = map (λ op. op.key) lib.operations in
-    let tags = 0 ∷ map bucket subjects in
-    map (λ k. (k, bucket k ∷ tags)) subjects
-
 abbrev pub bit : Nums → Nums → ℕ → Bool
 bit [] bits k = true
 bit (_ ∷ _) [] k = false
 bit (x ∷ xs) (v ∷ vs) k = cond (eqb k x) (eqb v 1) (bit xs vs k)
+
+abbrev pub screening : Problem
+screening = record {
+    Input = ℕ × Nums;
+    Output = Nums;
+    holds = λ q bits. (bit q.1 bits q.0 ≡ true) × (bit q.1 bits 0 ≡ true);
+}
 
 abbrev pub lookup : Nums → Table → ℕ → ℕ → Bool
 lookup keys [] i j = true
@@ -53,8 +52,9 @@ pub openHead : (keys : Nums) (t : Table) → covers keys t ≡ true → (k : ℕ
 openHead keys [] ok k = refl
 openHead keys (r ∷ rest) ok k = grind_qf (openHead keys rest grind_qf k)
 
-abbrev pub checked : (lib : Library) (t : Table) → covers (keys lib) t ≡ true → Filter
-checked lib t ok = record {
+abbrev pub checked : (lib : Library) (t : Table)
+    → 0 ∷ map (λ row. row.0) t ≡ keys lib → covers (keys lib) t ≡ true → Filter
+checked lib t complete ok = record {
   accepts = lookup (keys lib) t;
   includes = diagonal (keys lib) t ok;
   wildcard = openHead (keys lib) t ok;

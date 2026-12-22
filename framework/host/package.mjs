@@ -192,16 +192,6 @@ library = record { operations = ${list(ops)}; rules = ${list(entries)} }`,
   );
   for (const n of rules) module("Proof" + n, files[n].proof);
   module(
-    "Tasks",
-    `from Rattle.laws.specs.Index use tasks
-from Rattle.evolve.specs.Catalog use library
-from Rattle.laws.specs.Report use Data, k, array, nums
-from std.List use [], ◌∷◌, map
-
-abbrev pub jobs : Data
-jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`,
-  );
-  module(
     "Checked",
     `from Rattle.laws.specs.Model use Verified
 from Rattle.evolve.specs.Catalog use world, library

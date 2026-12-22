@@ -34,14 +34,14 @@ test("a contributed resolver constructs the original default, with a replayable 
     assert.deepEqual(reopened.record.receipt.key.resolution, built.receipt.key.resolution);
     assert.deepEqual(reopened.run({ input: "z" }).stdout, Buffer.from([32, 122]));
   });
-  assert.throws(() => open({ extra, resolver: { nodes: [["Postings", [], [1, 0]]] } }), /Resolver/);
+  assert.throws(() => open({ extra, resolver: { nodes: [["Postings", [], [1, 0]]] } }), /Worker|reduction/);
 });
 
 test("neither a changed request nor a false reply can be used to resolve a project", () => {
   const lib = collect(["library", ...extra]);
   function rejected(result) {
     assert.throws(() => temporary((dir) => session(
-      workspace(dir, lib), input, [], "", null, "", () => result,
+      workspace(dir, lib), input, [], "", null, "", { name: "FirstReady", invoke: () => result },
     )), /Session.antt:.*(?:Mismatch|Path|refl)/);
   }
   rejected({ candidates, reply: [0] });

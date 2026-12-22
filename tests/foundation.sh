@@ -10,7 +10,7 @@ theorems=(
   Saturation.provided Release.observe
   Contract.follows Contract.deliversDefault Contract.eventual Coverage.alternatives Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive Project.sameDefault
-  History.lift History.progress Encoding.compose
+  History.lift History.progress Encoding.compose Encoding.chain
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual
   Hierarchy.contrary Hierarchy.interpreted Hierarchy.isolated Hierarchy.extends Gain.noSpecialization Gain.noReindexing
 )
@@ -25,7 +25,7 @@ else
   printf 'pub mod evolve\n' >> "$root/src/Lib.antt"
   printf 'pub mod specs\n' > "$root/src/evolve/Lib.antt"
   generated=(Answer.agrees Checked.checked Run.certify Run.exactSchedule Run.legalOrder Run.original)
-  if [[ -f "$1/evolve/specs/Resolver.antt" ]]; then generated+=(Resolver.correct); fi
+  if [[ -f "$1/evolve/specs/Worker.antt" ]]; then generated+=(Worker.correct); fi
   if [[ -f "$1/evolve/specs/Earlier.antt" ]]; then generated+=(Run.previousCaller Run.previousExports); fi
   if grep -q '^pub sameDefault ' "$1/evolve/specs/Session.antt"; then
     generated+=(Session.submitted Session.resolved Session.sameDefault)

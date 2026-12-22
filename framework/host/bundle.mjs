@@ -35,7 +35,7 @@ export function pack(engine, record, dest) {
       schema: 2,
       input,
       selected: pin(input, plan),
-      index: engine.index.receipt.key.input.steps,
+      index: engine.index.receipt.key.input,
       framework: manifest(installed("framework")),
       library: identity(packages.files),
       program: identity(record.receipt),
