@@ -115,15 +115,20 @@ decide() {
     || stop "$branch moved to another EVOLVE meanwhile"
   shelf="$("$gate/evolve" host library)"
   lane="$("$gate/evolve" lane "$base" "$head")"
-  if [[ "$lane" != machine\ * ]]; then
+  if [[ "$lane" == review\ * ]]; then
     settle review "${lane#review }"
     return 0
+  elif [ "$lane" = config ]; then
+    packages=(evolve.config)
+    cp evolve.config "$scratch/old.config"
+    git checkout -q "$head" -- evolve.config
+  else
+    read -r -a packages <<< "${lane#machine }"
+    for package in "${packages[@]}"; do
+      [[ "$package" =~ ^[a-z][a-z0-9_]*$ ]] || stop "malformed package name"
+      git checkout -q "$head" -- "$shelf/$package"
+    done
   fi
-  read -r -a packages <<< "${lane#machine }"
-  for package in "${packages[@]}"; do
-    [[ "$package" =~ ^[a-z][a-z0-9_]*$ ]] || stop "malformed package name"
-    git checkout -q "$head" -- "$shelf/$package"
-  done
   tree="$(git write-tree)"
   if [ -f "${EVOLVE_KEPT:-}" ]; then
     cp "$EVOLVE_KEPT" "$scratch/proofs"
@@ -134,7 +139,11 @@ decide() {
     settle refused "$reply"
     return 0
   fi
-  reply="$(sandbox "$gate/evolve" admit --eligible "${packages[@]}" 2>&1)" || status=$?
+  if [ "$lane" = config ]; then
+    reply="$(sandbox "$gate/evolve" race "$scratch/old.config" "$PWD/evolve.config" 2>&1)" || status=$?
+  else
+    reply="$(sandbox "$gate/evolve" admit --eligible "${packages[@]}" 2>&1)" || status=$?
+  fi
   if [ "$status" -eq 3 ]; then
     settle review "$reply"
     return 0
@@ -144,8 +153,9 @@ decide() {
     return 0
   fi
   for package in "${packages[@]}"; do
-    if ! grep -qx "(verified $package)" <<< "$reply"; then
-      settle refused "the verification did not confirm $package"
+    if [ "$lane" = config ]; then package=better; else package="verified $package"; fi
+    if ! grep -qx "($package)" <<< "$reply"; then
+      settle refused "the verification did not say: $package"
       return 0
     fi
   done
@@ -232,7 +242,7 @@ publish() {
     aimed || { report "refused, since the pull request no longer targets $branch"; return 1; }
     if merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$now" \
       -f merge_method=squash -f commit_title="Admit $(field packages) (#$pull)" \
-      -f commit_message="Verified against $base by the admission workflow." --jq .sha)"; then
+      -f commit_message="$(printf 'Verified against %s by the admission workflow.\n\n%s\n' "$base" "$(sed -n 's/^| \((heat .*\)$/\1/p' "$decision")")" --jq .sha)"; then
       break
     fi
     merged=""

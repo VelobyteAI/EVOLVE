@@ -7,3 +7,4 @@ cp -R "$root/evolve" "$root/framework" "$root/.github" "$1/"
 while IFS= read -r package; do
   cp -R "$root/library/$package" "$1/library/"
 done < "$root/framework/scenarios/packages"
+printf '(log)\n' > "$1/evolve.config"

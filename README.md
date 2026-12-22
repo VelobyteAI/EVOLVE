@@ -65,19 +65,18 @@ any other, `evolve.find`, and its implementation is an entry of the library.
 [`library/finder_in_place`](library/finder_in_place) is another implementation of the same
 contract. It is proved to give the same matches, and it is about 22 times faster than
 the default on [the objective](framework/objectives/find) that finders are measured on
-(58 ms and 1.28 s, medians on the runner that decides pull requests). EVOLVE can be
-built around it:
+(58 ms and 1.28 s, medians on the runner that decides pull requests).
+
+[`evolve.config`](evolve.config) says which entries EVOLVE itself runs on. A pull request
+may change just that file. Nothing in it has to be proved again, because everything it
+can name is in the library already. A machine builds the engine before and after, gives
+both the same work, drawn at random, and merges the change if it costs at least a tenth
+less. That is how EVOLVE gets better over time: people and agents add what is proved, and
+[a race](docs/admission.md) decides what it runs on. You can hold one yourself:
 
 ```sh
-S=framework/scenarios/self
-./evolve realize -p $S/problem -l $S/in_place.log chosen FOUND
-./evolve adopt FOUND
+./evolve race evolve.config framework/scenarios/self/in_place.log
 ```
-
-Nobody had to review whether the faster finder is right. The next one can come from
-anybody: open a pull request, and if it is proved and a tenth faster than every finder
-in the library, it is merged. Admission itself always runs the default engine, so a
-contribution never judges itself.
 
 ## See it on a program of your own
 

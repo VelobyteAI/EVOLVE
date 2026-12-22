@@ -94,6 +94,29 @@ sandbox has no access to the cache at all. A kept proof counts only for exactly 
 sources. To prove everything from nothing, delete the entries `evolve-proofs-*` under
 Actions, Caches, or run `./evolve check` in a home of your own.
 
+## The configuration that EVOLVE runs on
+
+`evolve.config` is the log that selects EVOLVE's own engine. `(log)` is the default. A
+pull request that changes nothing but this file proposes another selection from what the
+library already holds, so there is nothing new to prove about its parts. The machine
+builds the engine of both and runs them against each other:
+
+1. After the pull request is made it draws work at random: one question from each group of
+   scenarios, and three libraries of random size.
+2. Both engines answer the same draw five times, in turns, within 60 s and 8 GiB for each
+   question. They have to give the same answers.
+3. The cost is what a runner is paid for: the larger of the processor time and twice the
+   time on the clock.
+4. The slowest round of the new one has to cost a tenth less than the fastest round of
+   the old one, on this draw and again on a second.
+
+If so, it is merged and is what EVOLVE runs on from then on. Since every change has to
+lower the cost by a tenth, two configurations cannot replace each other in turns. The
+history is `git log -p evolve.config`, and the message of each merge holds the costs.
+`./evolve race OLD NEW` does the same at home.
+
+A change to the race itself or to what it draws from is reviewed by a person.
+
 ## Use it in another repository
 
 A repository that carries EVOLVE as a submodule has a contract and a library of its
