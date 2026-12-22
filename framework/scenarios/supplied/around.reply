@@ -1,0 +1,47 @@
+(plan
+  (let e_1 (counters.delay_open start))
+  (let e_2 (counters.tally_open))
+  (let e_3 (counters.chain_open e_2 mine))
+  (let e_4 (counters.chain_open e_1 e_3))
+  (result e_4)
+  (unfolded 0))
+#![targets("x86_64-linux")]
+
+ghost { use Rattle.machine.specs as of_machine };
+
+#[total]
+pub fn supplied_around<level l, H0: machine::Machine<l> + Drop<l>>(mine: H0, start: u64) -> impl machine::Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { (of_machine.Small (H0-Machine.meaning mine)) × (start < 10) }
+    ensures { (of_machine.Small (result-Machine.meaning result)) }
+{
+    let e_1 = counters_bound::delay_open(start);
+    let e_2 = counters_bound::tally_open();
+    let e_3 = counters_bound::chain_open(e_2, mine);
+    let e_4 = counters_bound::chain_open(e_1, e_3);
+    e_4
+}
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.supplied_around.crate.needs as needs
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from RattleGenerated.Prelude use List, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub supplied_around-delay_open-e_1-requires {(𝓁 ≥ 1)} : needs.supplied_around-delay_open-e_1-requires-goal {𝓁}
+supplied_around-delay_open-e_1-requires g known =
+    (known.requires.1)
+
+pub supplied_around-returns {(𝓁 ≥ 1)} : needs.supplied_around-returns-goal {𝓁}
+supplied_around-returns g known =
+    let whole-e_3 : (part-0 : Rattle.machine.specs.Machine) → (part-1 : Rattle.machine.specs.Machine) → part-0 ≡ Rattle.counters.specs.tally → part-1 ≡ (g.H0-Machine.meaning known.args.mine) → (Rattle.counters.specs.chain part-0 part-1) ≡ (Rattle.counters.specs.chain Rattle.counters.specs.tally (g.H0-Machine.meaning known.args.mine)) =
+        λ part-0 part-1 is-0 is-1. ap (λ hole. (Rattle.counters.specs.chain hole part-1)) is-0 ∙ ap (λ hole. (Rattle.counters.specs.chain Rattle.counters.specs.tally hole)) is-1 in
+    let whole-e_4 : (part-0 : Rattle.machine.specs.Machine) → (part-1 : Rattle.machine.specs.Machine) → part-0 ≡ (Rattle.counters.specs.delay known.args.start) → part-1 ≡ (Rattle.counters.specs.chain Rattle.counters.specs.tally (g.H0-Machine.meaning known.args.mine)) → (Rattle.counters.specs.chain part-0 part-1) ≡ (Rattle.counters.specs.chain (Rattle.counters.specs.delay known.args.start) (Rattle.counters.specs.chain Rattle.counters.specs.tally (g.H0-Machine.meaning known.args.mine))) =
+        λ part-0 part-1 is-0 is-1. ap (λ hole. (Rattle.counters.specs.chain hole part-1)) is-0 ∙ ap (λ hole. (Rattle.counters.specs.chain (Rattle.counters.specs.delay known.args.start) hole)) is-1 in
+    subst (λ hole. (Rattle.machine.specs.Small hole)) (sym (known.chain_open-e_4.ensures.value ∙ whole-e_4 _ _ (known.delay_open-e_1.ensures.value) (known.chain_open-e_3.ensures.value ∙ whole-e_3 _ _ (known.tally_open-e_2.ensures.value) (refl)))) ((Rattle.counters_bound.specs.chain_small-law (Rattle.counters.specs.delay known.args.start) (Rattle.counters.specs.chain Rattle.counters.specs.tally (g.H0-Machine.meaning known.args.mine)) (Rattle.counters_bound.specs.chain_small-law Rattle.counters.specs.tally (g.H0-Machine.meaning known.args.mine) known.requires.0)))
+(realize supplied_around
+  (packages machine counters)
+  (program no))

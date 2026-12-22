@@ -1787,9 +1787,12 @@ fn part_name(index: usize) -> Vec<u8> {
 }
 
 fn held_steps(page: &mut Page, lines: &[Line], variable: &[u8], term: &Term) -> Result<(), Refusal> {
+    if page.inputs.iter().any(|input| input.name.as_slice() == variable) {
+        return Ok(());
+    }
     let (_, choice, parts) = match held_call(page, lines, variable) {
         Some(found) => found,
-        None => return Err(Refusal::Unreadable(b"a held input is not passed on yet".to_vec())),
+        None => return Err(Refusal::Unreadable(b"nothing makes this held value".to_vec())),
     };
     if parts.is_empty() {
         return Ok(());
@@ -1887,6 +1890,8 @@ fn held_equation(page: &mut Page, lines: &[Line], variable: &[u8]) {
             held_equation(page, lines, argument);
             say(page, ")");
         }
+    } else {
+        say(page, "refl");
     }
 }
 
