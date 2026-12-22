@@ -1,0 +1,37 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+
+#[derive(Drop)]
+pub struct Table {
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Lookup {
+    table: Table,
+    most: usize,
+    kept: u64,
+}
+
+impl<level l> Machine<l> for Lookup where l >= 1 {
+    ghost meaning = { λ it. specs.lookup_at it.table it.most it.kept };
+
+    #[total]
+    fn step(&mut self, event: u64) -> u64 {
+        let answer = self.kept % 10;
+        self.kept = event % 10;
+        answer
+    }
+}
+
+#[total]
+pub fn lookup_open<level l>(t: Table, most: u64) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { specs.Good t }
+    ensures { result-Machine.meaning result ≡ specs.lookup t most }
+{
+    Lookup { table: t, most: most as usize, kept: 0 }
+}

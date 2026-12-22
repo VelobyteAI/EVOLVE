@@ -1,0 +1,20 @@
+from Rattle.counters.specs use chain, tally
+from Rattle.machine.specs use Machine
+from Rattle.table.specs use Good, Serves, Table, lookup
+from Rattle.terms.specs use Terms
+from RattleGenerated.Prelude use length, ℕ, ◌<◌, ◌≤◌
+
+abbrev pub Front : Terms → Table → Machine → Type 0
+Front m t c = (s : c.State) → (event : ℕ) → m.legal t.bytes → (0 < length t.bytes) × ((c.step s event).1 ≤ 9)
+
+abbrev pub Back : Terms → Machine → Type 0
+Back m c = (s : c.State) → (event : ℕ) → (c.step s event).1 ≤ 9
+
+pub lookup_fronts : (m : Terms) → (t : Table) → (most : ℕ) → Good t → Front m t (lookup t most)
+lookup_fronts m t most good s event legal = (good, omega)
+
+pub tally_backs : (m : Terms) → Back m tally
+tally_backs m s event = omega
+
+pub split : (m : Terms) → (t : Table) → (front : Machine) → (back : Machine) → Front m t front → Back m back → Serves m t (chain front back)
+split m t front back fronts backs s event legal = backs s.1 (front.step s.0 event).1

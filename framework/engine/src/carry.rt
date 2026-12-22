@@ -2,27 +2,36 @@
 
 use crate::lower::{arity, parts_of};
 use crate::roles::spine;
-use crate::{Binder, Impl, Library, Term, HELD, TYPE};
+use crate::{Binder, Impl, Library, Term, GHOST, HELD, TYPE};
 
 #[derive(Clone, Copy)]
 pub enum Carry {
     Lent,
     Called(u64),
     Held,
+    Ghost,
     Kind,
 }
 
-pub fn is_held(library: &Library, sort: &Term) -> bool {
+fn ends_in(library: &Library, sort: &Term, wanted: u8) -> bool {
     match spine(sort) {
         Term::Sym(name) => library.means.iter().any(|mean| {
             mean.name == name
                 && match parts_of(&mean.sort, &mut Vec::new()) {
-                    Term::Op(code) => code == HELD,
+                    Term::Op(code) => code == wanted,
                     _ => false,
                 }
         }),
         _ => false,
     }
+}
+
+pub fn is_held(library: &Library, sort: &Term) -> bool {
+    ends_in(library, sort, HELD)
+}
+
+pub fn is_ghost(library: &Library, sort: &Term) -> bool {
+    arity(sort) == 0 && ends_in(library, sort, GHOST)
 }
 
 pub fn is_kind(sort: &Term) -> bool {
@@ -40,13 +49,15 @@ pub fn carried(library: &Library, sort: &Term) -> Carry {
         Carry::Kind
     } else if is_held(library, sort) {
         Carry::Held
+    } else if is_ghost(library, sort) {
+        Carry::Ghost
     } else {
         Carry::Lent
     }
 }
 
-pub fn passed(choice: &Impl) -> Vec<Binder> {
+pub fn passed(library: &Library, choice: &Impl) -> Vec<Binder> {
     let mut found = choice.binders.clone();
-    found.retain(|binder| !is_kind(&binder.sort));
+    found.retain(|binder| !is_kind(&binder.sort) && !is_ghost(library, &binder.sort));
     found
 }
