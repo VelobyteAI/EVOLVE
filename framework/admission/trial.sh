@@ -251,13 +251,13 @@ part() {
   mkdir -p packages/quiet/specs packages/quiet/src packages/quiet/proofs
   printf '(package quiet\n  (use halves machine terms)\n  (mean quiet () machine.Machine)\n  (know quiet_backs ((m terms.Terms)) () ((halves.Back m quiet)))\n  (impl quiet_open () () quiet machine.Machine total))\n' > packages/quiet/package.evolve
   {
-    printf 'from Rattle.halves.specs use Back\nfrom Rattle.machine.specs use Machine\nfrom Rattle.terms.specs use Terms\nfrom RattleGenerated.Prelude use ℕ\n\n'
-    printf 'abbrev pub quiet : Machine\nquiet = record { State = ℕ; first = 0; step = λ s event. (s, 0) }\n\n'
+    printf 'from Rattle.halves.specs use Back\nfrom Rattle.machine.specs use Machine, at\nfrom Rattle.terms.specs use Terms\nfrom RattleGenerated.Prelude use ℕ\n\n'
+    printf 'abbrev pub quiet : Machine\nquiet = record { State = ℕ; first = 0; step = λ s event. (s, 0) }\n\nabbrev pub quiet_at : ℕ → Machine\nquiet_at s = at quiet s\n\n'
     printf 'pub quiet_backs : (m : Terms) → Back m quiet\nquiet_backs m s event = omega\n'
   } > packages/quiet/specs/Lib.antt
   {
     printf '#![targets("x86_64-linux")]\n\nuse machine::Machine;\n\n#[derive(Drop)]\nstruct Quiet {\n    kept: u64,\n}\n\n'
-    printf 'impl<level l> Machine<l> for Quiet where l >= 1 {\n    ghost meaning = { λ it. Rattle.machine.specs.at specs.quiet it.kept };\n\n    #[total]\n    fn step(&mut self, _event: u64) -> u64 {\n        0\n    }\n}\n\n'
+    printf 'impl<level l> Machine<l> for Quiet where l >= 1 {\n    ghost meaning = { λ it. specs.quiet_at it.kept };\n\n    #[total]\n    fn step(&mut self, _event: u64) -> u64 {\n        0\n    }\n}\n\n'
     printf '#[total]\npub fn quiet_open<level l>() -> impl Machine<l> + Drop<l>\nwhere\n    l >= 1,\n    logic l\n    ensures { result-Machine.meaning result ≡ specs.quiet }\n{\n    Quiet { kept: 0 }\n}\n'
   } > packages/quiet/src/lib.rt
   cp packages/plans/proofs/Lib.antt packages/quiet/proofs/
