@@ -160,6 +160,18 @@ fn joined(library: &Library, case: &State, left: &Term, right: &Term, depth: u64
     false
 }
 
+pub fn unsettled(library: &Library, rule: &Know, depth: u64) -> bool {
+    let truth = Term::Op(crate::PROP);
+    rule.conclusions.iter().any(|conclusion| {
+        let case = case_of(&rule.binders, &rule.premises, conclusion, &truth);
+        let facts = facts_of(&case.hyps, &library.knows, depth);
+        match judge(depth, &library.knows, &facts, &case.out) {
+            Verdict::Unfinished => true,
+            _ => false,
+        }
+    })
+}
+
 pub fn redundant(library: &Library, rule: &Know, depth: u64, forms: u64) -> bool {
     let truth = Term::Op(crate::PROP);
     for conclusion in &rule.conclusions {

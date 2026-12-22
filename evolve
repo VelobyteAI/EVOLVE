@@ -55,6 +55,7 @@ options:
   --depth N    how many rule applications a derivation may nest (default 6)
   --budget N   how many joint parameter choices to list (default 64)
   --forms N    how many equal forms of a term the novelty check explores (default 64)
+  --drafts     load the packages that are drafts as well
   --eligible   make admit stop with status 3, before any proof, unless every package is eligible
 
 environment:
@@ -107,14 +108,81 @@ caller_dir() {
 }
 
 package_names() {
-  local place name
+  local place
   printf 'evolve\n'
   for place in "${libraries[@]}"; do
     [ ! -d "$place" ] || find -L "$place" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
       | sed 's|.*/||' | LC_ALL=C sort
-  done | while IFS= read -r name; do
-    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+  done | if [ -n "${without:-}" ]; then grep -vxF "$(tr ' ' '\n' <<< "$without" | sed '/^$/d')" || true; else cat; fi \
+    | if [ "$drafts" = all ]; then cat; else grep -vxF "$(printf 'no package\n'; hidden)" || true; fi
+}
+
+draft_names() {
+  local place
+  for place in "${libraries[@]}"; do
+    [ ! -d "$place" ] || find -L "$place" -mindepth 2 -maxdepth 2 -name package.evolve -exec grep -lxF '  (draft)' {} + | sed 's|/package.evolve$||; s|.*/||'
+  done | LC_ALL=C sort
+}
+
+hidden() {
+  local name
+  while IFS= read -r name; do
+    [[ " ${drawn:-} " == *" $name "* ]] || printf '%s\n' "$name"
+  done < <(draft_names)
+}
+
+is_draft() {
+  [ "$(sed -n 2p "$(package_dir "$1")/package.evolve" 2> /dev/null)" = '  (draft)' ]
+}
+
+line_of() {
+  sed -n "s/^  ($2\(.*\))\$/\1/p" "$(package_dir "$1")/package.evolve" | head -n 1
+}
+
+draws() {
+  local name used
+  for name in "$@"; do
+    is_draft "$name" || continue
+    printf '%s ' "$name"
+    for used in $(line_of "$name" use); do
+      draws "$used"
+    done
   done
+}
+
+essence() {
+  local dir
+  dir="$(package_dir "$1")"
+  (cd "$dir" && find package.evolve src specs -type f 2> /dev/null | LC_ALL=C sort | xargs cat) | sed "s/\\b$1\\b/_/g" | sha256sum
+}
+
+builds_well() {
+  local name="$1" built other count=0
+  local dir
+  dir="$(package_dir "$name")"
+  for built in $(line_of "$name" build); do
+    [ -f "$(package_dir "$built")/package.evolve" ] || fail "no package $built"
+    is_draft "$built" || fail "$built is no draft, so $name has to use it instead of building on it"
+    grep -rqE "(^|[^A-Za-z0-9_])($built(_bound)?::|Rattle\.$built\.)" "$dir/src" "$dir/specs" "$dir/proofs" "$dir/lemmas" 2> /dev/null \
+      || fail "$name builds on $built and nothing in it refers to $built"
+  done
+  closure_of "$name"
+  for other in "${closure[@]}"; do
+    [[ "$other" =~ ^call[1-9][0-9]*$ ]] || ! is_draft "$other" || count=$((count + 1))
+  done
+  [ "$count" -le 16 ] || fail "$name rests on more than 16 drafts"
+}
+
+in_order() {
+  local name other
+  local -a placed=()
+  for name in "$@"; do
+    closure_of "$name"
+    for other in "${closure[@]}"; do
+      [[ " $* " != *" $other "* || " ${placed[*]} " == *" $other "* ]] || placed+=("$other")
+    done
+  done
+  printf '%s\n' "${placed[@]}"
 }
 
 host_says() {
@@ -243,11 +311,11 @@ init() {
 
 check_libraries() {
   local twice
-  twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
+  twice="$(drafts=all; package_names | LC_ALL=C sort | uniq -d | head -n 1)"
   [ -z "$twice" ] || fail "the package $twice is in more than one library"
   while IFS= read -r twice; do
     [ "$twice" = evolve ] || ! withheld "$twice" || fail "the package name $twice is reserved"
-  done < <(package_names)
+  done < <(drafts=all; package_names)
 }
 
 open_toolchain() {
@@ -372,7 +440,7 @@ words_of() {
 closure_of() {
   local reply
   if [ -z "${closures[$1]:-}" ]; then
-    reply="$(ask_engine closure "$1")"
+    reply="$(drafts=all; ask_engine closure "$1")"
     ! refused "$reply" || fail "$1: $reply"
     closures[$1]="$(printf '%s\n' "$reply" | words_of closure | tr '\n' ' ')"
   fi
@@ -471,6 +539,7 @@ bound_below() {
 prove_package() {
   local name="$1" bound part
   [ -z "${proved[$name]:-}" ] || return 0
+  local drawn="${drawn:-} $(draws "$name")"
   screen_package "$name"
   package_crate "$name"
   local -a below=()
@@ -494,8 +563,11 @@ prove_package() {
 }
 
 prove_gains() {
-  local name="$1" dir package reply
+  local name="$1" dir package reply without
   local -a packages=()
+  without="$(not_yet)"
+  ! is_draft "$name" || return 0
+  set -- "$name" "${judging[@]}"
   reply="$(ask_engine gains "$@")"
   ! refused "$reply" || fail "$name: $reply"
   mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
@@ -512,6 +584,35 @@ prove_gains() {
   cp "$(package_dir "$name")/gains/Lib.antt" "$dir/specs/Given.antt"
   crate lib "${name}_gain" "$dir" "${packages[@]}"
   attest "${name}_gain" "$dir" "${packages[@]}"
+}
+
+not_yet() {
+  local name
+  for name in "${ordered[@]}"; do
+    [[ " ${judging[*]} " == *" $name "* ]] || printf '%s ' "$name"
+  done
+}
+
+judge_package() {
+  local name="$1" other drawn without
+  drawn="$(draws "$name")"
+  without="$(not_yet)"
+  screen_package "$name"
+  builds_well "$name"
+  if is_draft "$name"; then
+    while IFS= read -r other; do
+      [ "$other" = "$name" ] || [[ " $without " == *" $other "* ]] || [ "$(essence "$other")" != "$(essence "$name")" ] \
+        || fail "$name is a copy of the draft $other"
+    done < <(draft_names)
+  fi
+  reply="$(ask_engine admit "$name" "${judging[@]}")"
+  ! refused "$reply" || fail "$name: $reply"
+}
+
+measure_package() {
+  local without
+  without="$(not_yet)"
+  faster "$1" "${judging[@]}"
 }
 
 verify_package() {
@@ -855,7 +956,11 @@ lane() {
     if git -C "$repository" cat-file -e "$base:$shelf/$package" 2>/dev/null \
       || git -C "$repository" cat-file -e "$fork:$shelf/$package" 2>/dev/null \
       || { [ -n "$host" ] && [ -e "$root/library/$package" ]; }; then
-      printf 'review the package %s already exists\n' "$package"
+      if git -C "$repository" show "$base:$shelf/$package/package.evolve" 2> /dev/null | sed -n 2p | grep -qxF '  (draft)'; then
+        printf 'review the name %s is taken by a draft\n' "$package"
+      else
+        printf 'review the package %s already exists\n' "$package"
+      fi
       return 0
     fi
     mode="$(git -C "$repository" ls-tree "$head" -- "$path" | cut -d' ' -f1)"
@@ -870,7 +975,7 @@ lane() {
     git -C "$repository" cat-file -e "$head:$shelf/$package/package.evolve" 2>/dev/null \
       || { printf 'review the package %s has no package.evolve\n' "$package"; return 0; }
   done
-  [ -n "$host" ] || [ "${#packages[@]}" -eq 1 ] || { printf 'review the change adds more than one package\n'; return 0; }
+  [ "${#packages[@]}" -le 8 ] || { printf 'review the change adds more than eight packages\n'; return 0; }
   printf 'machine %s\n' "${packages[*]}"
 }
 
@@ -885,6 +990,8 @@ depth=6
 budget=64
 forms=64
 eligible=""
+drafts=""
+drawn=""
 args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -895,6 +1002,7 @@ while [ "$#" -gt 0 ]; do
     --budget) budget="$2"; shift 2 ;;
     --forms) forms="$2"; shift 2 ;;
     --eligible) eligible=1; shift ;;
+    --drafts) drafts=all; shift ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -922,6 +1030,10 @@ case "${args[0]}" in
     reply="$(ask_engine "${args[@]:1}")"
     printf '%s\n' "$reply"
     ! refused "$reply" || exit 1
+    if [[ "${args[1]}" =~ ^(offers|candidates)$ ]] && [ "$drafts" != all ]; then
+      count="$(draft_names | wc -l)"
+      [ "$count" -eq 0 ] || printf '(drafts %s)\n' "$count"
+    fi
     ;;
   session)
     [ "${#args[@]}" -eq 1 ] || fail "session takes its forms from standard input"
@@ -939,10 +1051,16 @@ case "${args[0]}" in
     [ "${#args[@]}" -ge 2 ] || fail "admit needs a package"
     build_engine
     replies=""
+    [ -n "$host" ] || [ "${#args[@]}" -le 9 ] || fail "at most eight packages are judged together"
     for name in "${args[@]:1}"; do
-      screen_package "$name"
-      reply="$(ask_engine admit "$name" "${args[@]:1}")"
-      ! refused "$reply" || fail "$name: $reply"
+      [ -f "$(package_dir "$name")/package.evolve" ] || fail "no package $name"
+    done
+    mapfile -t ordered < <(in_order "${args[@]:1}")
+    [ "${#ordered[@]}" -eq "$((${#args[@]} - 1))" ] || fail "a package is named twice, or the packages rest on each other"
+    judging=()
+    for name in "${ordered[@]}"; do
+      judging+=("$name")
+      judge_package "$name"
       replies+="$reply"$'\n'
     done
     if [ -n "$eligible" ]; then
@@ -952,38 +1070,42 @@ case "${args[0]}" in
     if [ -n "$eligible" ] && [ -n "$host" ]; then
       printf '%s' "$replies"
       serves "${args[@]:1}" || exit 3
-    elif [ -n "$eligible" ] && [ "${#args[@]}" -ne 2 ]; then
-      printf '%s(more than one package is left for a person)\n' "$replies"
-      exit 3
-    elif [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
+    elif [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure|draft)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
       printf '%s' "$replies"
       exit 3
     fi
-    for name in "${args[@]:1}"; do
+    judging=()
+    for name in "${ordered[@]}"; do
+      judging+=("$name")
       verify_package "$name"
-      prove_gains "$name" "${args[@]:1}"
+      prove_gains "$name"
     done
     if [ -n "$eligible" ] && [ -n "$host" ]; then
       realize_samples
     else
       printf '%s' "$replies"
     fi
-    if [ -n "$eligible" ] && [ -z "$host" ]; then
-      for name in "${args[@]:1}"; do
-        if [[ "$(ask_engine admit "$name" "${args[@]:1}")" == *"(verdict measure)"* ]]; then
-          faster "$name" "${args[@]:1}"
+    judging=()
+    for name in "${ordered[@]}"; do
+      judging+=("$name")
+      if [ -n "$eligible" ] && [ -z "$host" ]; then
+        judge_package "$name"
+        if [[ "$reply" == *"(verdict measure)"* ]]; then
+          measure_package "$name"
           [ -n "$gained" ] || exit 3
         fi
-      done
-    fi
-    printf '(verified %s)\n' "${args[@]:1}"
+      fi
+    done
+    for name in "${ordered[@]}"; do
+      if is_draft "$name"; then printf '(verified %s draft)\n' "$name"; else printf '(verified %s)\n' "$name"; fi
+    done
     ;;
   check)
     build_engine
     while IFS= read -r name; do
       verify_package "$name"
       printf '(verified %s)\n' "$name"
-    done < <(package_names)
+    done < <(drafts=all; package_names)
     ;;
   realize)
     [ "${#args[@]}" -eq 3 ] && [ -n "$problem_file" ] || fail "realize needs -p PROBLEM NAME OUT"

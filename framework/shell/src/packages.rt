@@ -8,7 +8,7 @@ use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, calls
 use crate::gains::{claims_speed, grounded, gains_page, grounds, put_gain, speaks, bridges};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::{impl_of, sides};
-use evolve::novelty::{consistent, covered, redundant, witnessed};
+use evolve::novelty::{consistent, covered, redundant, unsettled, witnessed};
 use evolve::roles::{of_impl, of_know};
 use evolve::terms::{fill, fit, same_term};
 use evolve::{Binder, Impl, Know, Library, Mean, Role, Term};
@@ -112,7 +112,7 @@ pub fn ordered(packages: &[Package], needed: &[Vec<u8>]) -> Vec<Vec<u8>> {
         grew = false;
         for package in packages {
             if contains(&wanted, &package.name) {
-                for used in &package.uses {
+                for used in package.uses.iter().chain(package.builds.iter()) {
                     if !contains(&wanted, used) {
                         wanted.push(used.clone());
                         grew = true;
@@ -130,6 +130,11 @@ pub fn ordered(packages: &[Package], needed: &[Vec<u8>]) -> Vec<Vec<u8>> {
                 let mut ready = true;
                 for used in &package.uses {
                     if !contains(&placed, used) {
+                        ready = false;
+                    }
+                }
+                for built in &package.builds {
+                    if !contains(&placed, built) && packages.iter().any(|other| &other.name == built) {
                         ready = false;
                     }
                 }
@@ -232,7 +237,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         let known = filled(base.means.clone(), knows, impls);
         match decl {
-            Decl::Mean(mean) => marks.push(if crate::gains::introduced(&grounds, package, mean) { 0 } else { 8 }),
+            Decl::Mean(mean) => marks.push(if package.draft || crate::gains::introduced(&grounds, package, mean) { 0 } else { 8 }),
             Decl::Gain(gain) => match grounds.iter().find(|known| known.name == gain.name) {
                 Some(known) => {
                     if known.trouble.is_empty() {
@@ -285,6 +290,10 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                     marks.push(4);
                 } else if repeats_part(&known, &plain, desk.depth, desk.forms) {
                     marks.push(1);
+                } else if package.draft && unsettled(&known, &plain, desk.depth) {
+                    marks.push(11);
+                } else if package.draft {
+                    marks.push(0);
                 } else if speaks(&grounds, package, know) {
                     marks.push(0);
                 } else if bridges(&grounds, package, know) {
@@ -298,7 +307,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                     marks.push(3);
                 } else if covered(&known, choice, desk.depth, desk.forms) {
                     marks.push(2);
-                } else if grounded(&grounds, choice) {
+                } else if package.draft || grounded(&grounds, choice) {
                     marks.push(0);
                 } else {
                     marks.push(8);
@@ -359,6 +368,9 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     if entries != 1 {
         decided = Vec::new();
     }
+    if package.draft && contains(&desk.accepts, &b"draft".to_vec()) {
+        decided.push(b"draft".to_vec());
+    }
     let mut out = Vec::new();
     put(&mut out, b"(admit ");
     put(&mut out, &package.name);
@@ -416,6 +428,9 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             }
             out.push(b')');
             repeats = true;
+        } else if marks[index] == 11 {
+            put(&mut out, b" unfinished)");
+            repeats = true;
         } else if marks[index] == 8 {
             put(&mut out, b" unclaimed)");
             repeats = true;
@@ -468,7 +483,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     if rivals && !repeats {
         put(&mut out, b"\n  (verdict measure))\n");
     } else if adds && !repeats {
-        put(&mut out, b"\n  (verdict eligible))\n");
+        put(&mut out, if package.draft { b"\n  (verdict draft))\n".as_slice() } else { b"\n  (verdict eligible))\n".as_slice() });
     } else {
         put(&mut out, b"\n  (verdict review))\n");
     }

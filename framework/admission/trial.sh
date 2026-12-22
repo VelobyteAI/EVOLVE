@@ -7,7 +7,7 @@ failed=0
 part="${1:-all}"
 gate=.
 if [ "$part" = all ]; then
-  for part in lanes measured hosted; do
+  for part in lanes measured hosted drafts; do
     bash "${BASH_SOURCE[0]}" "$part" || failed=1
   done
   rm -rf "$trial"
@@ -209,6 +209,42 @@ folds() {
   } > library/fold_copy/src/lib.rt
   printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > library/fold_copy/proofs/Lib.antt
 }
+echoes() {
+  mkdir -p library/echoes/specs
+  printf '(package echoes\n  (use text)\n  (mean echo () (fn Bytes Bytes)))\n' > library/echoes/package.evolve
+  {
+    printf 'from Rattle.text.specs use clean\nfrom RattleGenerated.Prelude use List, ℕ, ◌++◌\n\n'
+    printf 'abbrev pub echo : List ℕ → List ℕ\necho x = clean x ++ clean x\n'
+  } > library/echoes/specs/Lib.antt
+}
+pieces() {
+  mkdir -p library/pieces/specs library/pieces/src library/pieces/proofs
+  printf '(package pieces\n  (draft)\n  (use echoes text)\n  (mean once () (fn Bytes Bytes))\n  (mean again () (fn Bytes Bytes))\n  (know split ((x Bytes)) () ((same (echoes.echo x) (again (once x)))))\n  (impl once_pass ((x Bytes)) () (once x) Bytes total)\n  (impl again_pass ((x Bytes)) () (again x) Bytes total))\n' > library/pieces/package.evolve
+  {
+    printf 'from Rattle.echoes.specs use echo\nfrom Rattle.text.specs use clean, twice\nfrom RattleGenerated.Prelude use List, refl, ℕ, ◌≡◌\n\n'
+    printf 'abbrev pub once : List ℕ → List ℕ\nonce x = clean x\n\nabbrev pub again : List ℕ → List ℕ\nagain x = twice x\n\n'
+    printf 'pub split : (x : List ℕ) → echo x ≡ again (once x)\nsplit x = refl\n'
+  } > library/pieces/specs/Lib.antt
+  {
+    printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn once_pass(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ specs.once x.now }\n{\n    text::clean_loop(x)\n}\n\n'
+    printf '#[total]\npub fn again_pass(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ specs.again x.now }\n{\n    text::twice_copy(x)\n}\n'
+  } > library/pieces/src/lib.rt
+  printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > library/pieces/proofs/Lib.antt
+}
+whole() {
+  mkdir -p library/echo_whole/src library/echo_whole/proofs
+  printf '(package echo_whole\n  (use echoes)\n  (build pieces)\n  (impl echo_run ((x Bytes)) () (echoes.echo x) Bytes total)\n  (gain new first echo_run))\n' > library/echo_whole/package.evolve
+  {
+    printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.echoes.specs as of_echoes };\n\n'
+    printf '#[total]\npub fn echo_run(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ of_echoes.echo x.now }\n{\n    pieces::again_pass(&pieces::once_pass(x))\n}\n'
+  } > library/echo_whole/src/lib.rt
+  printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > library/echo_whole/proofs/Lib.antt
+}
+composes() { pieces; whole; }
+leans() { composes; sed -i -e '/^  (build /d' -e 's/(use echoes)/(use echoes pieces)/' library/echo_whole/package.evolve; }
+idles() { composes; sed -i 's/pieces::again_pass(&pieces::once_pass(x))/text::twice_copy(\&text::clean_loop(x))/; ' library/echo_whole/src/lib.rt; sed -i 's/(use echoes)/(use echoes text)/' library/echo_whole/package.evolve; }
+copies_draft() { pieces; mv library/pieces library/parts; sed -i 's/pieces/parts/' library/parts/package.evolve; }
+drafted_lie() { pieces; sed -i 's/^again x = twice x/again x = x/' library/pieces/specs/Lib.antt; }
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
   mkdir -p library/finder_copy/src library/finder_copy/proofs
@@ -279,6 +315,28 @@ if [ "$part" = hosted ]; then
   printf 'true\n' > "$trial/certified"
   expect served false 0 'admitted as'
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
+  rm -rf "$trial"
+  exit "$failed"
+fi
+if [ "$part" = drafts ]; then
+  git checkout -q main
+  echoes
+  git add -A
+  git commit -q -m echoes
+  git push -q "$trial/origin.git" main
+  propose leaned leans
+  propose idled idles
+  propose false drafted_lie
+  propose composed composes
+  propose copied copies_draft
+  before="$(git -C "$trial/origin.git" rev-parse main)"
+  expect leaned false 1 'only-a-draft-can-use-a-draft'
+  expect idled false 1 'nothing in it refers to pieces'
+  expect false false 1 'refused'
+  [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
+  expect composed false 0 'admitted as'
+  grep -q '(verified pieces draft)' "$trial/composed.log" && grep -q '(verified echo_whole)' "$trial/composed.log" || { printf 'DIFFERS  the draft is not told apart\n'; failed=1; }
+  expect copied false 1 'is a copy of the draft pieces'
   rm -rf "$trial"
   exit "$failed"
 fi

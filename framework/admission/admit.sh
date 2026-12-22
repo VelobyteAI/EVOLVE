@@ -139,7 +139,7 @@ decide() {
     return 0
   fi
   for package in "${packages[@]}"; do
-    if ! grep -qx "(verified $package)" <<< "$reply"; then
+    if ! grep -qxE "\(verified $package( draft)?\)" <<< "$reply"; then
       settle refused "the verification did not confirm $package"
       return 0
     fi

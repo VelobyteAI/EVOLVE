@@ -52,10 +52,14 @@ impl Clone for Recast {
     }
 }
 
+pub const DRAFT_ENTRIES: usize = 64;
+
 #[derive(Clone)]
 pub struct Package {
     pub name: Vec<u8>,
+    pub draft: bool,
     pub uses: Vec<Vec<u8>>,
+    pub builds: Vec<Vec<u8>>,
     pub decls: Vec<Decl>,
 }
 
@@ -503,6 +507,21 @@ fn is_package_name(name: &[u8]) -> bool {
     true
 }
 
+fn packages_named(form: &Sexp, name: &Vec<u8>) -> Result<Vec<Vec<u8>>, Vec<u8>> {
+    let mut found = Vec::new();
+    let listed = list_of(form, b"uses")?;
+    let mut index = 1;
+    while index < listed.len() {
+        let used = atom_of(&listed[index], b"a use names a package")?;
+        if contains(&found, used) || used.as_slice() == name.as_slice() {
+            return Err(fault(b"this package is used twice or uses itself:", used));
+        }
+        found.push(used.clone());
+        index += 1;
+    }
+    Ok(found)
+}
+
 pub fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
     if items.len() < 3 {
         return Err(word(b"a package is (package NAME (use NAMES) DECLARATIONS)"));
@@ -511,23 +530,24 @@ pub fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
     if !is_package_name(name) || crate::callers::arity_named(name).is_some() {
         return Err(fault(b"a package name is lowercase letters, digits and underscores:", name));
     }
-    if !head_is(&items[2], b"use") {
+    let draft = head_is(&items[2], b"draft");
+    let start = if draft { 3 } else { 2 };
+    if items.len() <= start || !head_is(&items[start], b"use") {
         return Err(fault(b"the uses of this package have to follow its name:", name));
     }
-    let mut uses = Vec::new();
-    let listed = list_of(&items[2], b"uses")?;
-    let mut index = 1;
-    while index < listed.len() {
-        let used = atom_of(&listed[index], b"a use names a package")?;
-        if contains(&uses, used) || used.as_slice() == name.as_slice() {
-            return Err(fault(b"this package is used twice or uses itself:", used));
+    let uses = packages_named(&items[start], name)?;
+    let mut builds = Vec::new();
+    let mut begin = start + 1;
+    if items.len() > begin && head_is(&items[begin], b"build") {
+        builds = packages_named(&items[begin], name)?;
+        begin += 1;
+        if draft || builds.is_empty() || builds.iter().any(|other| contains(&uses, other)) {
+            return Err(fault(b"a build names drafts that the package does not use, and a draft uses them instead:", name));
         }
-        uses.push(used.clone());
-        index += 1;
     }
     let mut own: Vec<Vec<u8>> = Vec::new();
     let mut seen: Vec<Vec<u8>> = Vec::new();
-    index = 3;
+    let mut index = begin;
     while index < items.len() {
         let decl = list_of(&items[index], b"a declaration is a list, not")?;
         if decl.len() >= 2 {
@@ -544,13 +564,24 @@ pub fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
         index += 1;
     }
     let mut decls = Vec::new();
-    index = 3;
+    index = begin;
     while index < items.len() {
         let decl = list_of(&items[index], b"a declaration is a list, not")?;
         decls.push(decl_of(decl, name, &own)?);
         index += 1;
     }
-    Ok(Package { name: name.clone(), uses, decls })
+    if draft {
+        if decls.len() > DRAFT_ENTRIES {
+            return Err(fault(b"a draft holds at most 64 entries:", name));
+        }
+        for decl in &decls {
+            match decl {
+                Decl::Recast(_) | Decl::Gain(_) => return Err(fault(b"a draft holds meanings, facts and implementations only:", name)),
+                _ => {}
+            }
+        }
+    }
+    Ok(Package { name: name.clone(), draft, uses, builds, decls })
 }
 
 pub fn field<'a>(items: &'a [Sexp], name: &[u8]) -> Option<&'a Vec<Sexp>> {
@@ -924,9 +955,17 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
         }
     }
     for package in packages {
+        for built in &package.builds {
+            if packages.iter().any(|other| !other.draft && &other.name == built) {
+                return Err(fault(b"this package is no draft, so use it instead of building on it:", built));
+            }
+        }
         for used in &package.uses {
             if !contains(&names, used) {
                 return Err(fault(b"this used package is not in the library:", used));
+            }
+            if !package.draft && packages.iter().any(|other| other.draft && &other.name == used) {
+                return Err(fault(b"only a draft can use a draft:", used));
             }
             if let Some(arity) = crate::callers::arity_named(used) {
                 let wanted = package.decls.iter().any(|decl| match decl {
