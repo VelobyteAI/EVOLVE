@@ -1,0 +1,197 @@
+#![dialect(Rust)]
+
+use crate::desk::{out_step, Desk};
+use crate::print::{put, put_number, put_term};
+use crate::syntax::contains;
+use evolve::course::{apply, result_name, review, setting_of};
+use evolve::solve::{all, judge};
+use evolve::terms::{fill, replace};
+use evolve::unify::{holes, resolve, unify};
+use evolve::wires::flatten;
+use evolve::{Binder, Know, State, Step, Term, Verdict};
+
+const REACH: u64 = 64;
+
+struct Family {
+    rule: Vec<u8>,
+    index: u64,
+    logs: Vec<Vec<Step>>,
+    open: Vec<Vec<u8>>,
+}
+
+fn inner(name: &[u8]) -> Vec<u8> {
+    let mut hidden = b"0".to_vec();
+    hidden.extend_from_slice(name);
+    hidden
+}
+
+fn out_bind(out: &mut Vec<u8>, step: &Step) {
+    if let Step::Bind(name, value) = step {
+        put(out, b" (bind ");
+        put(out, name);
+        out.push(b' ');
+        put_term(out, value, b"");
+        out.push(b')');
+    }
+}
+
+fn speaks(term: &Term, params: &[Binder]) -> bool {
+    match term {
+        Term::Var(name) => params.iter().any(|binder| &binder.name == name),
+        Term::App(f, a) => speaks(f, params) || speaks(a, params),
+        _ => false,
+    }
+}
+
+fn asked(state: &State) -> Vec<Term> {
+    let flat = flatten(&state.wires);
+    let mut result = Vec::new();
+    result.push((result_name(), state.out.clone()));
+    let mut found = Vec::new();
+    for atom in &state.ensure {
+        let whole = replace(&flat, &replace(&result, atom));
+        if speaks(&whole, &state.params) {
+            found.push(whole);
+        }
+    }
+    found
+}
+
+fn meets(desk: &Desk, steps: &[Step]) -> bool {
+    let mut state = desk.now().state.clone();
+    let ensures = asked(&state);
+    let mut values = Vec::new();
+    for step in steps {
+        if let Step::Bind(name, value) = step {
+            values.push((name.clone(), value.clone()));
+        }
+        state = match apply(&desk.library, &state, step, desk.depth) {
+            Ok((next, _)) => next,
+            Err(_) => return false,
+        };
+    }
+    for need in &review(&desk.library, &state, desk.depth) {
+        match need.verdict {
+            Verdict::Proved(_) => {}
+            _ => return false,
+        }
+    }
+    let setting = setting_of(&desk.library, &state, desk.depth);
+    ensures.iter().all(|atom| match judge(desk.depth, &setting.knows, &setting.facts, &replace(&values, atom)) {
+        Verdict::Proved(_) => true,
+        _ => false,
+    })
+}
+
+fn family(desk: &Desk, know: &Know, index: usize, goal: &Term) -> Option<Family> {
+    let state = &desk.now().state;
+    let setting = setting_of(&desk.library, state, desk.depth);
+    let mut hidden = Vec::new();
+    for binder in &know.binders {
+        hidden.push((binder.name.clone(), Term::Hole(inner(&binder.name))));
+    }
+    let mut known = Vec::new();
+    if !unify(&mut known, &fill(&hidden, &know.conclusions[index]), goal) {
+        return None;
+    }
+    let mut goals = Vec::new();
+    for premise in &know.premises {
+        goals.push(resolve(&known, &fill(&hidden, premise), REACH));
+    }
+    let mut solutions = all(desk.depth, &setting.knows, &setting.facts, &goals, Vec::new());
+    if goals.len() == 0 {
+        solutions = vec![Vec::new()];
+    }
+    let mut found = Family { rule: know.name.clone(), index: index as u64, logs: Vec::new(), open: Vec::new() };
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for solution in &solutions {
+        let mut steps = Vec::new();
+        let mut open = Vec::new();
+        for binder in &state.params {
+            let value = resolve(solution, &resolve(&known, &Term::Hole(binder.name.clone()), REACH), REACH);
+            holes(&value, &mut open);
+            steps.push(Step::Bind(binder.name.clone(), value));
+        }
+        if open.len() > 0 {
+            for name in &open {
+                let shown = if name[0] == b'0' { name[1..].to_vec() } else { name.clone() };
+                if !contains(&found.open, &shown) {
+                    found.open.push(shown);
+                }
+            }
+            continue;
+        }
+        let mut text = Vec::new();
+        for step in &steps {
+            out_bind(&mut text, step);
+        }
+        if !contains(&seen, &text) && meets(desk, &steps) {
+            seen.push(text);
+            found.logs.push(steps);
+        }
+    }
+    if solutions.len() == 0 {
+        for goal in &goals {
+            let mut names = Vec::new();
+            holes(goal, &mut names);
+            for name in &names {
+                let shown = if name[0] == b'0' { name[1..].to_vec() } else { name.clone() };
+                if !contains(&found.open, &shown) {
+                    found.open.push(shown);
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+pub fn show_candidates(desk: &Desk) -> Vec<u8> {
+    let state = &desk.now().state;
+    let mut named = Vec::new();
+    for binder in &state.params {
+        named.push((binder.name.clone(), Term::Hole(binder.name.clone())));
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(candidates");
+    if let Some(first) = asked(state).first() {
+        let goal = replace(&named, first);
+        for know in desk.library.knows.iter() {
+            for index in 0..know.conclusions.len() {
+                let found = match family(desk, know, index, &goal) {
+                    Some(found) => found,
+                    None => continue,
+                };
+                put(&mut out, b"\n  (family ");
+                put(&mut out, &found.rule);
+                out.push(b' ');
+                put_number(&mut out, found.index);
+                put(&mut out, b" (count ");
+                put_number(&mut out, found.logs.len() as u64);
+                out.push(b')');
+                if found.open.len() > 0 {
+                    put(&mut out, b" (open");
+                    for name in &found.open {
+                        out.push(b' ');
+                        put(&mut out, name);
+                    }
+                    out.push(b')');
+                }
+                for steps in &found.logs {
+                    put(&mut out, b"\n    (log");
+                    for frame in &desk.frames {
+                        if let Some(step) = &frame.step {
+                            out_step(&mut out, step);
+                        }
+                    }
+                    for step in steps {
+                        out_bind(&mut out, step);
+                    }
+                    out.push(b')');
+                }
+                out.push(b')');
+            }
+        }
+    }
+    put(&mut out, b")\n");
+    out
+}
