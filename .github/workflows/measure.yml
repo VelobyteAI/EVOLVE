@@ -1,0 +1,19 @@
+name: measure copies
+on: { push: { branches: ['trial/measure-copies'] } }
+permissions: { contents: read }
+jobs:
+  copies:
+    runs-on: graphide
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$GITHUB_REPOSITORY"
+      - env:
+          EVOLVE_SDK_DIR: ${{ runner.temp }}/toolchain
+          EVOLVE_HOME: ${{ runner.temp }}/evolve
+        run: |
+          mkdir -p t; cd t; eval "$(sed -n '/^copies() {/,/^}/p;/^copies_again() {/,/^}/p;/^folds() {/,/^}/p' ../framework/admission/trial.sh)"; copies_again; folds; cd ..
+          for i in $(seq 1 12); do for p in finder_again fold_copy; do echo "round $i"; ./evolve -L t/library faster "$p" || true; done; done
