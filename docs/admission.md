@@ -81,6 +81,19 @@ change was verified, also for someone who merges by hand. A package that is prov
 and adds nothing passes, since a person may still want it. GitHub starts no workflow for a merge that a workflow's own token
 made, so a machine admission does not start it.
 
+## Proofs that are kept
+
+Nearly all of the cost of a run is proving what was proved before. A run on the default
+branch therefore keeps its finished proofs in GitHub's cache, and every later run starts
+from them: `verify`, the decision on a pull request, and the lane itself, which proves
+what a merge added in a job of its own.
+
+A pull request cannot change what others start from. GitHub shows what a pull request
+writes to the cache to that pull request alone, and the job that runs its sources in the
+sandbox has no access to the cache at all. A kept proof counts only for exactly the same
+sources. To prove everything from nothing, delete the entries `evolve-proofs-*` under
+Actions, Caches, or run `./evolve check` in a home of your own.
+
 ## Use it in another repository
 
 A repository that carries EVOLVE as a submodule has a contract and a library of its

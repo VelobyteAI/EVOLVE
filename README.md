@@ -163,9 +163,10 @@ nothing about them leaves your machine.
 
 The last check is there because the part of EVOLVE that joins entries is not itself
 proved yet. The goal is to prove it once for every program. A check at build time is
-then something you can ask for and not something you need. A machine that has never built
-an entry also proves it again today, since finished proofs are not shipped with the
-library. [What EVOLVE proves](docs/trust.md) is exact about this, about what is taken on
+then something you can ask for and not something you need. A finished proof can be taken
+along: `evolve keep FILE` saves a home's proofs and `evolve kept FILE` starts another home
+from them. Each counts only for exactly the sources that it was made from.
+[What EVOLVE proves](docs/trust.md) is exact about this, about what is taken on
 trust and about what has never been tried. EVOLVE is an early preview.
 
 ## Find your way
