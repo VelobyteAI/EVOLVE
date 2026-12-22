@@ -233,7 +233,7 @@ pub fn mentions(term: &Term, names: &[Binder]) -> bool {
 fn unknown_name(state: &State, fresh: &[Binder], term: &Term) -> Option<Vec<u8>> {
     match term {
         Term::Var(name) => {
-            if taken(state, name) || has_binder(fresh, name) {
+            if taken_here(state, name) || has_binder(fresh, name) {
                 None
             } else {
                 Some(name.clone())
@@ -404,7 +404,10 @@ pub fn rewrite(
             return Err(Refusal::NotBinder(entry.0.clone()));
         }
         if let Term::Var(name) = &entry.1 {
-            if !taken(state, name) && !has_binder(&fresh, name) {
+            if !taken_here(state, name) && !has_binder(&fresh, name) {
+                if taken(state, name) {
+                    return Err(Refusal::NameTaken(name.clone()));
+                }
                 fresh.push(Binder { name: name.clone(), sort: Term::Hole(entry.0.clone()) });
             }
         }
@@ -508,11 +511,21 @@ pub fn rewrite(
     }
     next.picks = kept;
     next.bodies = Vec::new();
+    let mut idle = Vec::new();
     for body in &state.bodies {
-        if !below(site, &body.site) {
+        if below(site, &body.site) {
+            idle.extend_from_slice(&body.opens);
+        } else {
             next.bodies.push(body.clone());
         }
     }
+    let mut params = Vec::new();
+    for binder in &next.params {
+        if !crate::terms::has_name(&idle, &binder.name) || spoken(&next, binder) {
+            params.push(binder.clone());
+        }
+    }
+    next.params = params;
     Ok(next)
 }
 
@@ -582,13 +595,38 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
     next.bodies = Vec::new();
     for body in &state.bodies {
         let mut changed = body.clone();
-        if has_binder(&body.state.params, name) {
-            changed.state = bind(library, &body.state, name, &value, depth)?;
+        changed.steps = Vec::new();
+        for step in &body.steps {
+            changed.steps.push(with_value(step, &change));
         }
         next.bodies.push(changed);
     }
     settle(library, &next, depth)?;
     Ok(next)
+}
+
+fn with_value(step: &Step, change: &[(Vec<u8>, Term)]) -> Step {
+    match step {
+        Step::Rewrite(site, rule, index, forth, given) => {
+            let mut values = Vec::new();
+            for entry in given {
+                values.push((entry.0.clone(), replace(change, &entry.1)));
+            }
+            Step::Rewrite(site.clone(), rule.clone(), *index, *forth, values)
+        }
+        Step::Restrict(atom) => Step::Restrict(replace(change, atom)),
+        Step::Slice(steps) => {
+            let mut changed = Vec::new();
+            for one in steps {
+                changed.push(with_value(one, change));
+            }
+            Step::Slice(changed)
+        }
+        Step::Within(site, names, inner) => {
+            Step::Within(site.clone(), names.clone(), Box::new(with_value(inner, change)))
+        }
+        _ => step.clone(),
+    }
 }
 
 fn restrict(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<State, Refusal> {
@@ -637,7 +675,13 @@ fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u6
     Ok(next)
 }
 
-pub fn turned(setting: &Setting, atom: &Term, turn: &Turn) -> Result<(Term, Term), Refusal> {
+pub fn turned(
+    library: &Library,
+    state: &State,
+    setting: &Setting,
+    atom: &Term,
+    turn: &Turn,
+) -> Result<(Term, Term), Refusal> {
     let rule = match rule_named(&setting.knows, &turn.rule) {
         Some(found) => found,
         None => return Err(Refusal::NoRule(turn.rule.clone())),
@@ -662,7 +706,17 @@ pub fn turned(setting: &Setting, atom: &Term, turn: &Turn) -> Result<(Term, Term
         if !has_binder(&rule.binders, &entry.0) || lookup(&bindings, &entry.0).is_some() {
             return Err(Refusal::NotBinder(entry.0.clone()));
         }
-        bindings.push((entry.0.clone(), replace(&setting.flat, &entry.1)));
+        if let Some(name) = unknown_name(state, &[], &entry.1) {
+            return Err(Refusal::Unbound(name));
+        }
+        let value = replace(&setting.flat, &entry.1);
+        if mentions(&value, &state.params) {
+            return Err(Refusal::OpenFact);
+        }
+        bindings.push((entry.0.clone(), value));
+    }
+    if let Some(name) = misplaced(library, state, &rule.binders, &bindings) {
+        return Err(Refusal::WrongSort(name));
     }
     let solution = match first(setting.depth, &setting.knows, &setting.facts, &rule.premises, bindings, Vec::new()) {
         Some(found) => found,
@@ -693,21 +747,13 @@ pub fn turned(setting: &Setting, atom: &Term, turn: &Turn) -> Result<(Term, Term
 pub fn known_body(state: &State, site: &Site) -> Option<crate::Body> {
     for body in &state.bodies {
         if same_site(&body.site, site) {
-            let mut found = body.clone();
-            found.state.params = state.params.clone();
-            return Some(found);
+            return Some(body.clone());
         }
     }
     None
 }
 
-fn own_body(library: &Library, state: &State, site: &Site, names: &[Vec<u8>]) -> Result<State, Refusal> {
-    if let Some(body) = known_body(state, site) {
-        if body.names.as_slice() != names {
-            return Err(Refusal::OtherNames);
-        }
-        return Ok(body.state);
-    }
+fn new_body(library: &Library, state: &State, site: &Site, names: &[Vec<u8>]) -> Result<State, Refusal> {
     let term = match holder(state, site.wire) {
         Some(held) => match part(&held, &site.path) {
             Some(found) => found,
@@ -722,8 +768,45 @@ fn own_body(library: &Library, state: &State, site: &Site, names: &[Vec<u8>]) ->
     opened(state, site, &term, &sort, names)
 }
 
-pub fn body_at(library: &Library, state: &State, site: &Site, names: &[Vec<u8>]) -> Result<State, Refusal> {
-    let mut inner = own_body(library, state, site, names)?;
+fn rebuilt(library: &Library, state: State, depth: u64) -> Result<State, Refusal> {
+    if state.bodies.len() == 0 {
+        return Ok(state);
+    }
+    let mut bodies = Vec::new();
+    for body in &state.bodies {
+        let mut inner = new_body(library, &state, &body.site, &body.names)?;
+        inner = rebuilt(library, inner, depth)?;
+        for step in &body.steps {
+            inner = match apply(library, &inner, step, depth) {
+                Ok(next) => next.0,
+                Err(refusal) => return Err(Refusal::InBody(Box::new(refusal))),
+            };
+        }
+        let mut next = body.clone();
+        next.state = inner;
+        bodies.push(next);
+    }
+    let mut next = state;
+    next.bodies = bodies;
+    Ok(next)
+}
+
+pub fn body_at(
+    library: &Library,
+    state: &State,
+    site: &Site,
+    names: &[Vec<u8>],
+    depth: u64,
+) -> Result<State, Refusal> {
+    let mut inner = match known_body(state, site) {
+        Some(body) => {
+            if body.names.as_slice() != names {
+                return Err(Refusal::OtherNames);
+            }
+            body.state
+        }
+        None => rebuilt(library, new_body(library, state, site, names)?, depth)?,
+    };
     inner.duties.append(&mut waiting(state, &state.params, Some(site)));
     Ok(inner)
 }
@@ -731,12 +814,13 @@ pub fn body_at(library: &Library, state: &State, site: &Site, names: &[Vec<u8>])
 pub fn opened(state: &State, site: &Site, term: &Term, sort: &Term, names: &[Vec<u8>]) -> Result<State, Refusal> {
     let mut from = Vec::new();
     let to = crate::lower::parts_of(sort, &mut from);
-    if from.len() == 0 || from.len() > 3 || from.len() != names.len() || state.hyps.len() > 0 {
+    if from.len() == 0 || from.len() > 3 || from.len() != names.len() {
         return Err(Refusal::NoFunction(term.clone()));
     }
     let mut inner = state.clone();
     inner.moves = Vec::new();
     inner.ensure = Vec::new();
+    inner.hyps = Vec::new();
     inner.derived = Vec::new();
     inner.duties = Vec::new();
     inner.sort = to;
@@ -787,6 +871,30 @@ fn outward(step: &Step) -> Option<&Step> {
     }
 }
 
+fn spoken(state: &State, binder: &Binder) -> bool {
+    let names = std::slice::from_ref(binder);
+    let mut found = mentions(&state.out, names) || mentions(&state.goal, names);
+    for wire in &state.wires {
+        found = found || mentions(&wire.1, names);
+    }
+    for other in &state.params {
+        found = found || mentions(&other.sort, names);
+    }
+    for made in &state.moves {
+        found = found || mentions(&made.frame, names);
+        for entry in &made.arguments {
+            found = found || mentions(&entry.1, names);
+        }
+    }
+    for atom in owed(state).iter().chain(state.ensure.iter()) {
+        found = found || mentions(atom, names);
+    }
+    for body in &state.bodies {
+        found = found || spoken(&body.state, binder);
+    }
+    found
+}
+
 fn within(
     library: &Library,
     state: &State,
@@ -794,46 +902,60 @@ fn within(
     names: &[Vec<u8>],
     step: &Step,
     depth: u64,
-) -> Result<State, Refusal> {
+) -> Result<(State, Step), Refusal> {
     if let Some(bound) = outward(step) {
-        return apply(library, state, bound, depth);
+        let next = apply(library, state, bound, depth)?.0;
+        return Ok((next, Step::Within(site.clone(), names.to_vec(), Box::new(step.clone()))));
     }
-    let own = own_body(library, state, site, names)?.duties.len();
-    let inner = body_at(library, state, site, names)?;
-    let ahead = inner.duties.len();
-    let mut changed = apply(library, &inner, step, depth)?;
+    let inner = body_at(library, state, site, names, depth)?;
+    let (changed, spelled) = apply(library, &inner, step, depth)?;
     for binder in &state.params {
         if !has_binder(&changed.params, &binder.name) {
             return Err(Refusal::OuterParam(binder.name.clone()));
         }
     }
+    let mut body = match known_body(state, site) {
+        Some(known) => known,
+        None => crate::Body {
+            site: site.clone(),
+            names: names.to_vec(),
+            steps: Vec::new(),
+            opens: Vec::new(),
+            state: inner,
+        },
+    };
     for binder in &changed.params {
-        if !has_binder(&state.params, &binder.name) && taken(state, &binder.name) {
-            return Err(Refusal::NameTaken(binder.name.clone()));
+        if !has_binder(&state.params, &binder.name) {
+            if taken(state, &binder.name) {
+                return Err(Refusal::NameTaken(binder.name.clone()));
+            }
+            body.opens.push(binder.name.clone());
         }
     }
-    let mut duties = changed.duties[..own].to_vec();
-    duties.extend_from_slice(&changed.duties[ahead..]);
-    changed.duties = duties;
+    body.steps.push(spelled.clone());
     let mut next = state.clone();
     next.params = changed.params.clone();
+    body.state = changed;
     next.bodies = Vec::new();
-    for body in &state.bodies {
-        if !same_site(&body.site, site) {
-            next.bodies.push(body.clone());
+    for known in &state.bodies {
+        if !same_site(&known.site, site) {
+            next.bodies.push(known.clone());
         }
     }
-    next.bodies.push(crate::Body { site: site.clone(), names: names.to_vec(), state: changed });
-    Ok(next)
+    next.bodies.push(body);
+    Ok((next, Step::Within(site.clone(), names.to_vec(), Box::new(spelled))))
 }
 
 fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64) -> Result<State, Refusal> {
     let setting = setting_of(library, state, depth);
+    if let Some(name) = unknown_name(state, &[], atom) {
+        return Err(Refusal::Unbound(name));
+    }
     let goal = replace(&setting.flat, atom);
     if mentions(&goal, &state.params) {
         return Err(Refusal::OpenFact);
     }
-    let (enough, step) = turned(&setting, &goal, turn)?;
+    let (enough, step) = turned(library, state, &setting, &goal, turn)?;
     match judge(depth, &setting.knows, &setting.facts, &enough) {
         Verdict::Proved(proof) => {
             let mut next = state.clone();
@@ -909,6 +1031,10 @@ fn share(state: &State, name: &Vec<u8>, site: &Site) -> Result<State, Refusal> {
     for body in &state.bodies {
         let mut placed = body.clone();
         placed.site = moved(state, &flat, &whole, site.wire, &body.site);
+        placed.steps = Vec::new();
+        for step in &body.steps {
+            placed.steps.push(after(&Step::Share(name.clone(), site.clone()), step));
+        }
         for other in &next.bodies {
             if same_site(&other.site, &placed.site) {
                 return Err(Refusal::OtherNames);
@@ -1025,6 +1151,11 @@ fn same_path(left: &Vec<u8>, right: &Vec<u8>) -> bool {
 }
 
 fn after(taken: &Step, step: &Step) -> Step {
+    if let (Step::Within(site, names, earlier), Step::Within(other, own, inner)) = (taken, step) {
+        if same_site(site, other) && names.as_slice() == own.as_slice() {
+            return Step::Within(other.clone(), own.clone(), Box::new(after(earlier, inner)));
+        }
+    }
     let place = match taken {
         Step::Share(_, site) => site.wire,
         Step::Slice(steps) => {
@@ -1046,7 +1177,9 @@ fn after(taken: &Step, step: &Step) -> Step {
         }
         Step::Pick(site, name) => Step::Pick(shifted(site), name.clone()),
         Step::Share(name, site) => Step::Share(name.clone(), shifted(site)),
-        Step::Within(site, names, inner) => Step::Within(shifted(site), names.clone(), inner.clone()),
+        Step::Within(site, names, inner) => {
+            Step::Within(shifted(site), names.clone(), Box::new(after(taken, inner)))
+        }
         Step::Slice(steps) => {
             let mut moved = Vec::new();
             for one in steps {
@@ -1059,18 +1192,37 @@ fn after(taken: &Step, step: &Step) -> Step {
 }
 
 pub fn apart(library: &Library, state: &State, one: &Step, other: &Step, depth: u64) -> Result<bool, Refusal> {
-    let first = apply(library, state, one, depth)?;
-    let second = apply(library, state, other, depth)?;
-    match apply(library, &first, &after(one, other), depth) {
-        Ok(here) => match apply(library, &second, &after(other, one), depth) {
-            Ok(there) => Ok(same_program(&here, &there)),
+    let (first, one_spelled) = apply(library, state, one, depth)?;
+    let (second, other_spelled) = apply(library, state, other, depth)?;
+    match apply(library, &first, &after(&one_spelled, other), depth) {
+        Ok(here) => match apply(library, &second, &after(&other_spelled, one), depth) {
+            Ok(there) => Ok(same_program(&here.0, &there.0)),
             Err(_) => Ok(false),
         },
         Err(_) => Ok(false),
     }
 }
 
-fn slice(library: &Library, state: &State, steps: &[Step], depth: u64) -> Result<State, Refusal> {
+fn valued(step: &Step, spelled: &Step) -> Step {
+    match (step, spelled) {
+        (Step::Rewrite(site, rule, index, forth, _), Step::Rewrite(_, _, _, _, given)) => {
+            Step::Rewrite(site.clone(), rule.clone(), *index, *forth, given.clone())
+        }
+        (Step::Within(site, names, inner), Step::Within(_, _, other)) => {
+            Step::Within(site.clone(), names.clone(), Box::new(valued(inner, other)))
+        }
+        (Step::Slice(steps), Step::Slice(others)) => {
+            let mut full = Vec::new();
+            for (one, other) in steps.iter().zip(others.iter()) {
+                full.push(valued(one, other));
+            }
+            Step::Slice(full)
+        }
+        _ => step.clone(),
+    }
+}
+
+fn slice(library: &Library, state: &State, steps: &[Step], depth: u64) -> Result<(State, Step), Refusal> {
     let mut one = 0;
     while one < steps.len() {
         let mut other = one + 1;
@@ -1083,53 +1235,43 @@ fn slice(library: &Library, state: &State, steps: &[Step], depth: u64) -> Result
         one += 1;
     }
     let mut next = state.clone();
+    let mut full = Vec::new();
     let mut position = 0;
     while position < steps.len() {
         let mut step = steps[position].clone();
         for earlier in &steps[..position] {
             step = after(earlier, &step);
         }
-        next = apply(library, &next, &step, depth)?;
+        let (later, spelled) = apply(library, &next, &step, depth)?;
+        next = later;
+        full.push(valued(&steps[position], &spelled));
         position += 1;
     }
     if domain(library, &next, &[], depth).is_empty() {
         return Err(Refusal::NoChoice);
     }
-    Ok(next)
+    Ok((next, Step::Slice(full)))
 }
 
-pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Result<State, Refusal> {
-    match step {
+pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Result<(State, Step), Refusal> {
+    let (next, spelled) = match step {
         Step::Rewrite(site, rule, index, forth, given) => {
-            rewrite(library, state, site, rule, *index, *forth, given, depth)
+            let next = rewrite(library, state, site, rule, *index, *forth, given, depth)?;
+            let mut values = given.clone();
+            if let Some(made) = next.moves.last() {
+                values.extend_from_slice(&made.found);
+            }
+            (next, Step::Rewrite(site.clone(), rule.clone(), *index, *forth, values))
         }
-        Step::Bind(name, value) => bind(library, state, name, value, depth),
-        Step::Restrict(atom) => restrict(library, state, atom, depth),
-        Step::Pick(site, name) => pick(library, state, site, name, depth),
-        Step::Share(name, site) => share(state, name, site),
-        Step::Slice(steps) => slice(library, state, steps, depth),
-        Step::Within(site, names, inner) => within(library, state, site, names, inner, depth),
-        Step::Derive(atom, turn) => derive(library, state, atom, turn, depth),
-    }
-}
-
-pub fn replay(library: &Library, problem: &Problem, log: &[Step], depth: u64) -> Result<State, (u64, Refusal)> {
-    let mut state = match start(problem) {
-        Ok(begun) => begun,
-        Err(refusal) => return Err((0, refusal)),
+        Step::Bind(name, value) => (bind(library, state, name, value, depth)?, step.clone()),
+        Step::Restrict(atom) => (restrict(library, state, atom, depth)?, step.clone()),
+        Step::Pick(site, name) => (pick(library, state, site, name, depth)?, step.clone()),
+        Step::Share(name, site) => (share(state, name, site)?, step.clone()),
+        Step::Derive(atom, turn) => (derive(library, state, atom, turn, depth)?, step.clone()),
+        Step::Slice(steps) => slice(library, state, steps, depth)?,
+        Step::Within(site, names, inner) => within(library, state, site, names, inner, depth)?,
     };
-    if let Err(refusal) = settle(library, &state, depth) {
-        return Err((0, refusal));
-    }
-    let mut position: u64 = 1;
-    for step in log {
-        state = match apply(library, &state, step, depth) {
-            Ok(next) => next,
-            Err(refusal) => return Err((position, refusal)),
-        };
-        position += 1;
-    }
-    Ok(state)
+    Ok((rebuilt(library, next, depth)?, spelled))
 }
 
 pub fn review(library: &Library, state: &State, depth: u64) -> Vec<Need> {
@@ -1253,7 +1395,7 @@ pub fn domain(
     }
     let mut more = Vec::new();
     for atom in &goals {
-        if !is_test(atom) {
+        if !is_test(atom) || !crate::novelty::pure(atom) {
             others(library, state, &state.params, atom, &mut more);
         }
     }

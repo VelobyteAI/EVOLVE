@@ -5,33 +5,37 @@ use crate::emit::{bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package};
 use crate::syntax::{contains, Decl, Package};
 use evolve::course::sides;
-use evolve::novelty::{covered, redundant, witnessed};
+use evolve::novelty::{consistent, covered, redundant, witnessed};
 use evolve::roles::{of_impl, of_know};
 use evolve::terms::{fill, fit};
-use evolve::{Know, Library, Role, Term};
+use evolve::{Binder, Know, Library, Role, Term};
 use std::rc::Rc;
 
 pub fn is_revoked(revoked: &[Vec<u8>], name: &Vec<u8>) -> bool {
     contains(revoked, name) || contains(revoked, &evolve::lower::package_of(name))
 }
 
-pub fn contains_named(packages: &[Package], name: &Vec<u8>) -> bool {
+pub fn kind_of(packages: &[Package], name: &[u8]) -> &'static [u8] {
     for package in packages {
-        if &package.name == name {
-            return true;
+        if package.name.as_slice() == name {
+            return b"package";
         }
         for decl in &package.decls {
-            let known = match decl {
-                Decl::Mean(mean) => &mean.name,
-                Decl::Know(know) => &know.name,
-                Decl::Impl(choice) => &choice.name,
+            let (known, kind) = match decl {
+                Decl::Mean(mean) => (&mean.name, &b"mean"[..]),
+                Decl::Know(know) => (&know.name, &b"know"[..]),
+                Decl::Impl(choice) => (&choice.name, &b"impl"[..]),
             };
-            if known == name {
-                return true;
+            if known.as_slice() == name {
+                return kind;
             }
         }
     }
-    false
+    b"nothing"
+}
+
+fn satisfiable(library: &Library, binders: &[Binder], premises: &[Term], depth: u64) -> bool {
+    witnessed(binders, premises) && consistent(library, binders, premises, depth)
 }
 
 pub fn allowed(library: &Library, revoked: &[Vec<u8>]) -> Library {
@@ -173,7 +177,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             Decl::Mean(_) => marks.push(0),
             Decl::Know(know) => {
                 let plain = unfolded(&names, know);
-                if !witnessed(&know.binders, &know.premises) {
+                if !satisfiable(&known, &know.binders, &know.premises, desk.depth) {
                     marks.push(3);
                 } else if naming(package, know).is_some() {
                     marks.push(4);
@@ -184,7 +188,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 }
             }
             Decl::Impl(choice) => {
-                if !witnessed(&choice.binders, &choice.premises) {
+                if !satisfiable(&known, &choice.binders, &choice.premises, desk.depth) {
                     marks.push(3);
                 } else if covered(&known, choice, desk.depth, desk.forms) {
                     marks.push(2);

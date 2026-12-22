@@ -1,7 +1,8 @@
 #![dialect(Rust)]
 
 use crate::syntax::{builtin_name, Decl, Package, Sexp};
-use evolve::{Binder, Need, Refusal, Site, State, Term, Verdict};
+use evolve::course::body_at;
+use evolve::{Binder, Library, Need, Refusal, Site, State, Step, Term, Verdict};
 
 pub fn put(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
@@ -296,6 +297,15 @@ pub fn put_refusal(out: &mut Vec<u8>, refusal: &Refusal, state: Option<&State>) 
             put(out, name);
             out.push(b')');
         }
+        Refusal::InBody(inner) => {
+            if let Refusal::InBody(_) = &**inner {
+                put_refusal(out, inner, None);
+                return;
+            }
+            put(out, b"(in-a-body ");
+            put_refusal(out, inner, None);
+            out.push(b')');
+        }
         Refusal::OtherNames => put(out, b"(this-body-has-other-names)"),
         Refusal::OpenFact => put(out, b"(a-fact-cannot-wait-for-a-parameter)"),
         Refusal::NoFunction(term) => {
@@ -324,4 +334,88 @@ pub fn put_sexp(out: &mut Vec<u8>, sexp: &Sexp) {
             out.push(b')');
         }
     }
+}
+
+fn put_path(out: &mut Vec<u8>, path: &[u8]) {
+    if path.len() == 0 {
+        put(out, b"here");
+    }
+    for turn in path {
+        out.push(b'0' + *turn);
+    }
+}
+
+pub fn put_step(out: &mut Vec<u8>, library: &Library, state: &State, step: &Step, depth: u64) {
+    match step {
+        Step::Rewrite(site, rule, index, forth, given) => {
+            put(out, b"(rewrite ");
+            put_site(out, site, state);
+            out.push(b' ');
+            put(out, rule);
+            out.push(b' ');
+            put_number(out, *index);
+            put(out, if *forth { b" forth" } else { b" back" });
+            put_bindings(out, given);
+        }
+        Step::Bind(name, value) => {
+            put(out, b"(bind ");
+            put(out, name);
+            out.push(b' ');
+            put_term(out, value, b"");
+        }
+        Step::Restrict(atom) => {
+            put(out, b"(restrict ");
+            put_term(out, atom, b"");
+        }
+        Step::Pick(site, name) => {
+            put(out, b"(pick ");
+            put_site(out, site, state);
+            out.push(b' ');
+            put(out, name);
+        }
+        Step::Share(name, site) => {
+            put(out, b"(share ");
+            put(out, name);
+            out.push(b' ');
+            put_site(out, site, state);
+        }
+        Step::Slice(steps) => {
+            put(out, b"(slice");
+            for one in steps {
+                out.push(b' ');
+                put_step(out, library, state, one, depth);
+            }
+        }
+        Step::Derive(atom, turn) => {
+            put(out, b"(derive ");
+            put_term(out, atom, b"");
+            out.push(b' ');
+            put_path(out, &turn.path);
+            out.push(b' ');
+            put(out, &turn.rule);
+            out.push(b' ');
+            put_number(out, turn.conclusion);
+            put(out, if turn.forth { b" forth" } else { b" back" });
+            put_bindings(out, &turn.given);
+        }
+        Step::Within(site, names, inner) => {
+            put(out, b"(within ");
+            put_site(out, site, state);
+            put(out, b" (");
+            let mut first = true;
+            for name in names {
+                if !first {
+                    out.push(b' ');
+                }
+                first = false;
+                put(out, name);
+            }
+            put(out, b") ");
+            match body_at(library, state, site, names, depth) {
+                Ok(body) => put_step(out, library, &body, inner, depth),
+                Err(_) => put_step(out, library, state, inner, depth),
+            }
+        }
+    }
+    out.push(b')');
 }

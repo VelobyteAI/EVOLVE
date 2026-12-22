@@ -1,11 +1,12 @@
 #![dialect(Rust)]
 
-use crate::course::{holder, impl_named, opened, rewrite, same_site, setting_of, settle, sides, wire_index};
+use crate::course::{apply, holder, impl_named, opened, same_site, setting_of, settle, sides, taken, wire_index};
 use crate::sites::part;
 use crate::solve::judge;
 use crate::terms::{fill, replace, same_name};
-use crate::wires::fit_in;
-use crate::{Impl, Library, Refusal, Setting, Site, State, Term, Verdict, FN};
+use crate::roles::spine;
+use crate::wires::{expose, fit_in};
+use crate::{Impl, Library, Refusal, Setting, Site, State, Step, Term, Verdict, FN};
 
 #[derive(Clone, Drop)]
 pub enum Line {
@@ -23,7 +24,10 @@ pub struct Lowered {
     pub idle: Vec<Site>,
 }
 
+const NESTING: u64 = 12;
+
 struct Work {
+    level: u64,
     lines: Vec<Line>,
     built: Vec<(u64, Vec<u8>)>,
     counter: u64,
@@ -41,15 +45,12 @@ pub fn package_of(name: &Vec<u8>) -> Vec<u8> {
     package
 }
 
-pub fn head_of(term: &Term) -> Term {
-    match term {
-        Term::App(f, _) => head_of(f),
-        _ => term.clone(),
-    }
+fn head_of(setting: &Setting, term: &Term) -> Term {
+    spine(&expose(setting.reach, &setting.wires, &spine(term)))
 }
 
-fn owner_of(term: &Term) -> Option<Vec<u8>> {
-    match head_of(term) {
+fn owner_of(setting: &Setting, term: &Term) -> Option<Vec<u8>> {
+    match head_of(setting, term) {
         Term::Sym(name) => Some(package_of(&name)),
         _ => None,
     }
@@ -84,7 +85,7 @@ fn premises_hold(
 }
 
 pub fn default_impl(library: &Library, setting: &Setting, term: &Term, total: bool) -> Option<Impl> {
-    let owner = owner_of(term);
+    let owner = owner_of(setting, term);
     for choice in library.impls.as_ref() {
         if owned(&owner, &choice.name) && (choice.total || !total) {
             if let Some(bindings) =
@@ -161,11 +162,15 @@ fn place(state: &State, pattern: &Term, site: &Site, found: &mut Vec<(Vec<u8>, S
 
 fn fresh(work: &mut Work) -> Vec<u8> {
     work.counter += 1;
+    numbered(101u8, work.counter)
+}
+
+fn numbered(letter: u8, number: u64) -> Vec<u8> {
     let mut name = Vec::new();
-    name.push(101u8);
+    name.push(letter);
     name.push(95u8);
     let mut digits = Vec::new();
-    let mut rest = work.counter;
+    let mut rest = number;
     while rest > 0 {
         digits.push(48u8 + (rest % 10) as u8);
         rest = rest / 10;
@@ -233,7 +238,7 @@ fn value_at(
             work.lines.push(Line::Literal(variable.clone(), *value));
             Ok(variable)
         }
-        _ => match applied(state, &term) {
+        _ => match applied(setting, state, &term) {
             Some((name, count)) => {
                 let mut arguments = Vec::new();
                 let mut index = count;
@@ -284,14 +289,14 @@ pub fn parts_of(sort: &Term, from: &mut Vec<Term>) -> Term {
     sort.clone()
 }
 
-fn applied(state: &State, term: &Term) -> Option<(Vec<u8>, u64)> {
+fn applied(setting: &Setting, state: &State, term: &Term) -> Option<(Vec<u8>, u64)> {
     let mut count = 0;
     let mut rest = term;
     while let Term::App(f, _) = rest {
         count += 1;
         rest = f;
     }
-    if let Term::Var(name) = rest {
+    if let Term::Var(name) = &expose(setting.reach, &setting.wires, rest) {
         for binder in &state.inputs {
             if same_name(&binder.name, name) && count > 0 && arity(&binder.sort) == count {
                 return Some((name.clone(), count));
@@ -309,6 +314,8 @@ fn function_at(
     site: &Site,
     sort: &Term,
 ) -> Result<Vec<u8>, Refusal> {
+    let place = resolve(state, site);
+    let site = &place;
     let term = match holder(state, site.wire) {
         Some(held) => match part(&held, &site.path) {
             Some(found) => found,
@@ -334,17 +341,28 @@ fn function_at(
         Some(found) => found,
         None => {
             let mut names = Vec::new();
-            for index in 0..count {
-                let mut name = variable.clone();
-                name[0] = 120u8;
+            let mut stem = work.counter;
+            while names.len() < count as usize {
+                let mut name = numbered(120u8, stem);
                 name.push(95u8);
-                name.push(97u8 + index as u8);
-                names.push(name);
+                name.push(97u8 + names.len() as u8);
+                if taken(state, &name) {
+                    stem += 1;
+                    names = Vec::new();
+                } else {
+                    names.push(name);
+                }
             }
             opened(state, site, &term, sort, &names)?
         }
     };
-    let lowered = lower(library, &inner, setting.depth)?;
+    if work.level == NESTING {
+        return Err(Refusal::Endless(site.clone()));
+    }
+    let lowered = match lower_at(library, &inner, setting.depth, work.level + 1) {
+        Ok(found) => found,
+        Err(refusal) => return Err(Refusal::InBody(Box::new(refusal))),
+    };
     work.lines.push(Line::Function(variable.clone(), count, Box::new(lowered)));
     Ok(variable)
 }
@@ -399,13 +417,13 @@ fn node_at(
     Ok(variable)
 }
 
-fn plan(library: &Library, state: &State, depth: u64) -> Result<(Vec<Line>, Vec<u8>, Vec<Site>), Refusal> {
+fn plan(library: &Library, state: &State, depth: u64, level: u64) -> Result<(Vec<Line>, Vec<u8>, Vec<Site>), Refusal> {
     if state.params.len() > 0 {
         return Err(Refusal::Unbound(state.params[0].name.clone()));
     }
     settle(library, state, depth)?;
     let setting = setting_of(library, state, depth);
-    let mut work = Work { lines: Vec::new(), built: Vec::new(), counter: 0, used: Vec::new() };
+    let mut work = Work { level, lines: Vec::new(), built: Vec::new(), counter: 0, used: Vec::new() };
     let top = Site { wire: state.wires.len() as u64, path: Vec::new() };
     let result = value_at(library, &setting, state, &mut work, &top)?;
     if is_input(state, &result) {
@@ -427,7 +445,7 @@ fn plan(library: &Library, state: &State, depth: u64) -> Result<(Vec<Line>, Vec<
 
 fn reached(used: &[Site], site: &Site) -> bool {
     for known in used {
-        if same_site(known, site) {
+        if known.wire == site.wire && site.path.starts_with(&known.path) {
             return true;
         }
     }
@@ -435,7 +453,7 @@ fn reached(used: &[Site], site: &Site) -> bool {
 }
 
 fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64) -> Option<State> {
-    let owner = owner_of(term);
+    let owner = owner_of(&setting_of(library, state, depth), term);
     if owner.is_none() {
         return None;
     }
@@ -444,7 +462,8 @@ fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64
             let mut index: u64 = 0;
             for conclusion in &rule.conclusions {
                 if sides(conclusion).is_some() {
-                    if let Ok(next) = rewrite(library, state, site, &rule.name, index, true, &[], depth) {
+                    let step = Step::Rewrite(site.clone(), rule.name.clone(), index, true, Vec::new());
+                    if let Ok((next, _)) = apply(library, state, &step, depth) {
                         if next.params.len() == state.params.len() {
                             return Some(next);
                         }
@@ -503,10 +522,14 @@ fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) 
 }
 
 pub fn lower(library: &Library, state: &State, depth: u64) -> Result<Lowered, Refusal> {
+    lower_at(library, state, depth, 0)
+}
+
+fn lower_at(library: &Library, state: &State, depth: u64, level: u64) -> Result<Lowered, Refusal> {
     let mut current = state.clone();
     let mut fuel: u64 = 256;
     loop {
-        match plan(library, &current, depth) {
+        match plan(library, &current, depth, level) {
             Ok((lines, result, idle)) => return Ok(Lowered { state: current, lines, result, idle }),
             Err(Refusal::NoCover(site, term)) => {
                 if fuel == 0 {

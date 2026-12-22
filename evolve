@@ -352,6 +352,7 @@ rebuild() {
   out="$(cd "$1" && pwd -P)"
   [ ! -e "$dest" ] || fail "$dest already exists"
   (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
+  permitted "$out/entries"
   mkdir -p "$work" "$home/stamps" "$dest"
   open_toolchain
   while read -r kind name deps; do
@@ -497,6 +498,12 @@ permitted() {
 
 revoke() {
   [[ "$1" =~ ^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)?$ ]] || fail "revoke and restore take PACKAGE or PACKAGE.NAME"
+  if [ "$2" = revoke ]; then
+    case "$(ask_engine kind "$1")" in
+      "(kind nothing)") fail "there is no package or entry $1 here; name its library with -L" ;;
+      "(kind mean)") fail "$1 is a meaning and runs nothing; revoke its package, a know or an impl" ;;
+    esac
+  fi
   mkdir -p "$home"
   { [ ! -f "$home/revoked" ] || grep -vxF -e "$1" "$home/revoked" || true; [ "$2" = restore ] || printf '%s\n' "$1"; } \
     > "$home/revoked.next"
@@ -532,13 +539,20 @@ activate() {
 rollback() {
   local slot sha
   slot="$(slot_of "$1")"
-  [ -f "$slot/history" ] && [ "$(wc -l < "$slot/history")" -ge 2 ] || fail "$1 has no earlier program"
-  sed '$d' "$slot/history" > "$slot/history.next"
-  sha="$(tail -n 1 "$slot/history.next")"
-  permitted "$slot/$sha.entries"
-  mv -f "$slot/history.next" "$slot/history"
-  point "$slot" "$sha"
-  printf '(live %s %s)\n' "$1" "$sha"
+  [ -f "$slot/history" ] || fail "$1 has no earlier program"
+  cp "$slot/history" "$slot/history.next"
+  while [ "$(wc -l < "$slot/history.next")" -ge 2 ]; do
+    sed -i '$d' "$slot/history.next"
+    sha="$(tail -n 1 "$slot/history.next")"
+    if (permitted "$slot/$sha.entries"); then
+      mv -f "$slot/history.next" "$slot/history"
+      point "$slot" "$sha"
+      printf '(live %s %s)\n' "$1" "$sha"
+      return 0
+    fi
+  done
+  rm -f "$slot/history.next"
+  fail "$1 has no earlier program that is allowed here"
 }
 
 lane() {
@@ -727,6 +741,7 @@ case "${args[0]}" in
     mkdir -p "$home"
     if [ "${args[1]}" != none ]; then
       [ -f "${args[1]}/crates/chosen/src/lib.rt" ] || fail "${args[1]} does not realize a function named chosen"
+      permitted "${args[1]}/entries"
       rm -rf "$home/adopted.next"
       cp -R "${args[1]}" "$home/adopted.next"
     fi

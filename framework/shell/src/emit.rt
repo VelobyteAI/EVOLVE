@@ -197,6 +197,11 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
                 if let Term::Op(code) = &**op {
                     if let Some(mark) = sign(*code) {
                         say(page, "(");
+                        if let (Term::Num(_), Term::Num(_)) = (&**a, &**b) {
+                            if *code == evolve::SAME {
+                                say(page, "0 + ");
+                            }
+                        }
                         antt(page, a, mode);
                         say(page, " ");
                         say(page, mark);
@@ -807,7 +812,7 @@ fn made_function(page: &mut Page, state: &State, variable: &[u8], count: u64, in
     let lifetime = if held.len() > 0 { "'a" } else { "" };
     function(page, inner, &full, false)?;
     note_functions(page, held);
-    say(page, "\n#[derive(Drop)]\nstruct Fn_");
+    say(page, "\nstruct Fn_");
     put(&mut page.text, &full);
     generics(page, held, lifetime, true);
     say(page, " {\n");
@@ -823,6 +828,11 @@ fn made_function(page: &mut Page, state: &State, variable: &[u8], count: u64, in
         index += 1;
     }
     say(page, "}\n\nimpl");
+    generics(page, held, lifetime, true);
+    say(page, " Drop for Fn_");
+    put(&mut page.text, &full);
+    generics(page, held, lifetime, false);
+    say(page, " {\n    #[total]\n    fn drop(&mut self) {}\n}\n\nimpl");
     generics(page, held, lifetime, true);
     say(page, " call::Call");
     put_number(&mut page.text, count);
@@ -1004,9 +1014,9 @@ fn goal(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
     say(page, "\npub ");
     goal_name(page, name, step, last);
     let open = page.functions.len() > 0;
-    say(page, if open { " {𝓁} : (g : _) → needs." } else { " {𝓁} : needs." });
+    say(page, " {𝓁} : needs.");
     goal_name(page, name, step, last);
-    say(page, if open { "-goal {𝓁} g\n" } else { "-goal {𝓁}\n" });
+    say(page, "-goal {𝓁}\n");
     goal_name(page, name, step, last);
     say(page, if open { " g known =\n    " } else { " known =\n    " });
 }

@@ -190,7 +190,7 @@ fn holds(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> 
     true
 }
 
-pub fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) -> bool {
+pub fn computed(library: &Library, setting: &Setting, term: &Term, total: bool, fuel: u64) -> bool {
     match term {
         Term::Var(_) => true,
         Term::Num(_) => true,
@@ -199,13 +199,16 @@ pub fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) ->
                 return false;
             }
             for other in library.impls.as_ref() {
+                if total && !other.total {
+                    continue;
+                }
                 if let Some(bindings) = fit(&other.pattern, term, Vec::new()) {
                     if holds(setting, &other.premises, &bindings) {
                         let mut all = true;
                         for binder in &other.binders {
                             match lookup(&bindings, &binder.name) {
                                 Some(value) => {
-                                    if !computed(library, setting, &value, fuel - 1) {
+                                    if !computed(library, setting, &value, total, fuel - 1) {
                                         all = false;
                                     }
                                 }
@@ -227,11 +230,28 @@ pub fn covered(library: &Library, choice: &Impl, depth: u64, forms: u64) -> bool
     let case = case_of(&choice.binders, &choice.premises, &choice.pattern, &choice.sort);
     let setting = setting_of(library, &case, depth);
     for term in &forms_of(library, &case, &case.out, depth, forms).0 {
-        if computed(library, &setting, term, 64) {
+        if computed(library, &setting, term, choice.total, 64) {
             return true;
         }
     }
     false
+}
+
+pub fn consistent(library: &Library, binders: &[Binder], premises: &[Term], depth: u64) -> bool {
+    let truth = Term::Op(crate::PROP);
+    let hyps = case_of(binders, premises, &truth, &truth).hyps;
+    let mut index = 0;
+    while index < hyps.len() {
+        let mut others = Vec::new();
+        others.extend_from_slice(&hyps[..index]);
+        others.extend_from_slice(&hyps[index + 1..]);
+        let facts = facts_of(&others, &library.knows, depth);
+        if let Verdict::Refuted = judge(depth, &library.knows, &facts, &hyps[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 pub fn witnessed(binders: &[Binder], premises: &[Term]) -> bool {
@@ -262,7 +282,7 @@ pub fn witnessed(binders: &[Binder], premises: &[Term]) -> bool {
     assigned(&names, &tests, &values, &mut Vec::new(), &mut fuel)
 }
 
-fn pure(term: &Term) -> bool {
+pub fn pure(term: &Term) -> bool {
     match term {
         Term::Sym(_) => false,
         Term::App(f, a) => pure(f) && pure(a),

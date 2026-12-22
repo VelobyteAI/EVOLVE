@@ -422,7 +422,14 @@ fn offer_text(
         }
     }
     put(&mut out, b")");
-    if refuted {
+    let ends = match impl_named(&library.impls, &offer.found.rule) {
+        Some(choice) => offer.found.kind != 1 || choice.total || !state.total,
+        None => true,
+    };
+    if !ends {
+        put(&mut out, b"\n    (not-known-to-end)");
+    }
+    if refuted || !ends {
         put(&mut out, b"\n    (status blocked))");
         return out;
     }
@@ -676,6 +683,15 @@ fn held(desk: &Desk, extra: &[Term]) -> &'static [u8] {
     }
 }
 
+fn settled_by(term: &Term, params: &[Binder]) -> bool {
+    match term {
+        Term::Sym(_) => false,
+        Term::Var(name) => evolve::course::has_binder(params, name),
+        Term::App(f, a) => settled_by(f, params) && settled_by(a, params),
+        _ => true,
+    }
+}
+
 pub fn put_eligible(out: &mut Vec<u8>, desk: &Desk, extra: &[Term]) {
     let state = &desk.now().state;
     let some = domain(&desk.library, state, extra, desk.depth);
@@ -684,7 +700,7 @@ pub fn put_eligible(out: &mut Vec<u8>, desk: &Desk, extra: &[Term]) {
     let mut tests = true;
     for atom in extra {
         open = open || mentions(atom, &every.loose);
-        tests = tests && is_test(atom);
+        tests = tests && is_test(atom) && settled_by(atom, &state.params);
     }
     put(out, b"(eligible ");
     if open {
@@ -790,25 +806,43 @@ fn show_revoked(desk: &Desk) -> Vec<u8> {
     out
 }
 
-fn show_cites(desk: &Desk) -> Vec<u8> {
-    let state = &desk.now().state;
-    let mut needed = Vec::new();
-    packages_of(&state.goal, &mut needed);
+fn need_package(needed: &mut Vec<Vec<u8>>, name: &Vec<u8>) {
+    let package = package_of(name);
+    if !contains(needed, &package) {
+        needed.push(package);
+    }
+}
+
+fn cited_by(state: &State, needed: &mut Vec<Vec<u8>>) {
+    packages_of(&state.goal, needed);
     for held in crate::desk::holders(state) {
-        packages_of(&held, &mut needed);
+        packages_of(&held, needed);
+    }
+    for atom in state.hyps.iter().chain(state.duties.iter()).chain(state.ensure.iter()) {
+        packages_of(atom, needed);
     }
     for made in &state.moves {
-        let package = package_of(&made.rule);
-        if !contains(&needed, &package) {
-            needed.push(package);
-        }
+        need_package(needed, &made.rule);
     }
     for pick in &state.picks {
-        let package = package_of(&pick.1);
-        if !contains(&needed, &package) {
-            needed.push(package);
+        need_package(needed, &pick.1);
+    }
+    for fact in &state.derived {
+        packages_of(&fact.0, needed);
+        let mut found = Vec::new();
+        entries_in(&fact.1, &mut found);
+        for name in &found {
+            need_package(needed, name);
         }
     }
+    for body in &state.bodies {
+        cited_by(&body.state, needed);
+    }
+}
+
+fn show_cites(desk: &Desk) -> Vec<u8> {
+    let mut needed = Vec::new();
+    cited_by(&desk.now().state, &mut needed);
     let mut out = Vec::new();
     put(&mut out, b"(cites");
     for package in &ordered(&desk.packages, &needed) {
@@ -862,7 +896,7 @@ pub fn is_of_library(ask: &[Sexp]) -> bool {
     match atom_at(ask, 0) {
         Some(word) => {
             let word = word.as_slice();
-            word == b"canon" || word == b"admit" || word == b"bound" || word == b"closure" || word == b"uses"
+            word == b"canon" || word == b"admit" || word == b"bound" || word == b"closure" || word == b"uses" || word == b"kind"
         }
         None => false,
     }
@@ -947,6 +981,13 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
             Some(found) => found,
             None => return Err(word(b"this ask takes a name")),
         };
+        if kind == b"kind" {
+            let mut out = Vec::new();
+            put(&mut out, b"(kind ");
+            put(&mut out, crate::packages::kind_of(&desk.packages, &name));
+            put(&mut out, b")\n");
+            return Ok(out);
+        }
         if kind == b"uses" {
             return Ok(show_uses(&desk.library, &name));
         }
@@ -1007,7 +1048,7 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     }
     if kind == b"within" && ask.len() > 3 {
         let (site, names, _) = body_of(&ask[1], &ask[2], &desk.now().state)?;
-        return match body_at(&desk.library, &desk.now().state, &site, &names) {
+        return match body_at(&desk.library, &desk.now().state, &site, &names, desk.depth) {
             Ok(inner) => desk.inside(inner, &ask[3..]),
             Err(refusal) => Ok(crate::desk::refused(0, &refusal)),
         };

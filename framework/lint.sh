@@ -15,14 +15,14 @@ ours() {
 }
 
 while IFS= read -r file; do
-  ! grep -nE '(^|[[:space:]])//' "$file" | head -n 3 | grep . || refuse "$file has a comment"
+  ! grep -nE '(^|[[:space:]])//' "$file" | sed -n 1,3p | grep . || refuse "$file has a comment"
 done < <(ours -name '*.rt')
 while IFS= read -r file; do
-  ! grep -nE '(^|[[:space:]])--([[:space:]]|$)' "$file" | head -n 3 | grep . || refuse "$file has a comment"
-  ! grep -nE '(^|[^a-z])(axiom|unproved|\?[a-z])' "$file" | head -n 3 | grep . || refuse "$file leaves something unproved"
+  ! grep -nE '(^|[[:space:]])--([[:space:]]|$)' "$file" | sed -n 1,3p | grep . || refuse "$file has a comment"
+  ! grep -nE '(^|[^a-z])(axiom|unproved|\?[a-z])' "$file" | sed -n 1,3p | grep . || refuse "$file leaves something unproved"
 done < <(ours -name '*.antt')
 while IFS= read -r file; do
-  ! sed 1d "$file" | grep -nE '^[[:space:]]*#([^!]|$)' | head -n 3 | grep . || refuse "$file has a comment"
+  ! sed 1d "$file" | grep -nE '^[[:space:]]*#([^!]|$)' | sed -n 1,3p | grep . || refuse "$file has a comment"
   bash -n "$file" || refuse "$file does not parse"
 done < <(ours -name '*.sh'; printf 'evolve\n')
 while IFS= read -r file; do
@@ -32,7 +32,7 @@ while IFS= read -r file; do
   esac
 done < <(ours)
 while IFS= read -r file; do
-  ! grep -nP '\t| +$' "$file" | head -n 3 | grep . || refuse "$file has a tab or a trailing space"
+  ! grep -nP '\t| +$' "$file" | sed -n 1,3p | grep . || refuse "$file has a tab or a trailing space"
 done < <(ours -name '*.rt'; ours -name '*.antt'; ours -name '*.evolve')
 while IFS= read -r package; do
   name="$(basename "$package")"
