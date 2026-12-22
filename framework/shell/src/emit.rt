@@ -5,6 +5,7 @@ use crate::print::{local_name, put, put_number};
 use crate::recasts::{old_of, only, promised, recasts_of, shown, Old, Part, Shown};
 use crate::gains::{arguments_of, owed_name, Ground, Owed};
 use crate::syntax::{contains, Decl, Package, Recast};
+use evolve::course::impl_of;
 use evolve::course::{hole_name, result_name, rule_of, setting_of, sides};
 use evolve::lower::{arity, package_of, parts_of, Line, Lowered};
 use evolve::solve::judge;
@@ -1548,6 +1549,30 @@ fn goal_name(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
     say(page, last);
 }
 
+fn premised(library: &Library, called: &Vec<u8>, arguments: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut asked = Vec::new();
+    let mut found = Vec::new();
+    if let Some(choice) = impl_of(library, called) {
+        for premise in &choice.premises {
+            evolve::unify::holes(premise, &mut asked);
+        }
+        for (place, binder) in choice.binders.iter().enumerate() {
+            if contains(&asked, &binder.name) && !contains(&found, &arguments[place]) {
+                found.push(arguments[place].clone());
+            }
+        }
+    }
+    found
+}
+
+fn speaks_of_result(term: &Term) -> bool {
+    match term {
+        Term::App(f, a) => speaks_of_result(f) || speaks_of_result(a),
+        Term::Var(name) => name == &result_name(),
+        _ => false,
+    }
+}
+
 fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: &[u8], depth: u64) -> Result<(), Refusal> {
     let state = &lowered.state;
     for line in &lowered.lines {
@@ -1559,10 +1584,10 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
     let setting = setting_of(library, state, depth);
     let hyps = state.hyps.len();
     for line in &lowered.lines {
-        if let Line::Call(_, _, arguments, proofs, _) = line {
+        if let Line::Call(_, called, arguments, proofs, _) = line {
             if proofs.len() > 0 {
                 goal(page, name, Some(line), "-requires");
-                rewritten(page, &cone(&lowered.lines, arguments));
+                rewritten(page, &cone(&lowered.lines, &premised(library, called, arguments)));
                 say(page, "(");
                 let mut first = true;
                 for found in proofs {
@@ -1580,7 +1605,9 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
     }
     goal(page, name, None, "-returns");
     let mut roots = Vec::new();
-    roots.push(lowered.result.clone());
+    if state.ensure.len() == 0 || state.ensure.iter().any(|atom| speaks_of_result(atom)) {
+        roots.push(lowered.result.clone());
+    }
     rewritten(page, &cone(&lowered.lines, &roots));
     let last = replace(&flatten(&state.wires), &state.out);
     say(page, "(");

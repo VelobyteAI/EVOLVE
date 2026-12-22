@@ -119,7 +119,8 @@ Rattle's authors say that it has had no security audit and should not verify cod
 from an adversary. The machine lane runs the prover on a contribution in a
 sandbox with no network, no credentials and a read-only view of the checkout, so
 a contribution that broke the prover could forge its own verdict and nothing
-else. Keep the machine lane to contributors you would let open a pull request.
+else. One that broke the prover and Bubblewrap could forge the decision that the
+publisher acts on. Keep the machine lane to contributors you would let open a pull request.
 
 ## Limits, by kind
 

@@ -18,7 +18,7 @@ jobs:
     runs-on: graphide
     timeout-minutes: 10
     outputs:
-      lane: ${{ steps.lane.outputs.lane }}
+      commands: ${{ steps.lane.outputs.commands }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Check the form of the sources
         run: ./evolve lint
-      - name: Say whether a machine can admit the change
+      - name: Say what has to be verified
         id: lane
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -35,20 +35,17 @@ jobs:
           lane=review
           if [ -n "$BASE" ]; then lane="$(./evolve lane "$BASE" "$HEAD")"; fi
           printf '%s\n' "$lane"
-          printf 'lane=%s\n' "${lane%% *}" >> "$GITHUB_OUTPUT"
+          commands='["./evolve check","bash framework/scenarios/run.sh","bash framework/admission/trial.sh lanes","bash framework/admission/trial.sh measured"]'
+          if [[ "$lane" == machine\ * ]]; then commands="[\"./evolve admit ${lane#machine }\"]"; fi
+          printf 'commands=%s\n' "$commands" >> "$GITHUB_OUTPUT"
   part:
     needs: report
-    if: needs.report.outputs.lane == 'review'
     runs-on: graphide
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        command:
-          - ./evolve check
-          - bash framework/scenarios/run.sh
-          - bash framework/admission/trial.sh lanes
-          - bash framework/admission/trial.sh measured
+        command: ${{ fromJSON(needs.report.outputs.commands) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -67,7 +64,7 @@ jobs:
         run: ${{ matrix.command }}
   framework:
     needs: [report, part]
-    if: always() && needs.report.outputs.lane != 'machine'
+    if: always()
     runs-on: graphide
     timeout-minutes: 5
     steps:

@@ -158,9 +158,20 @@ fn first(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground) -
             if package_of(&head) == package.name {
                 return Err(b"the first impl of a meaning of the package itself adds nothing to what was there".to_vec());
             }
+            let mut asked = own_means(package, true);
+            asked.push(head.clone());
+            if choice.premises.iter().any(|atom| speaks_of(atom, &asked)) {
+                return Err(b"a premise of this impl speaks of what it computes or of a meaning of the package itself".to_vec());
+            }
+            let mut bound = Vec::new();
+            evolve::unify::holes(&choice.pattern, &mut bound);
+            if !choice.binders.iter().all(|binder| contains(&bound, &binder.name)) {
+                return Err(b"this impl takes an input that its term does not have".to_vec());
+            }
             for other in prior.impls.iter() {
                 let same = head_mean(&other.pattern).as_ref() == Some(&head);
-                if (same || is_hole(&spine(&other.pattern))) && (other.total || !choice.total) {
+                let reaches = other.premises.len() == 0 || choice.premises.len() > 0;
+                if (same || is_hole(&spine(&other.pattern))) && (other.total || !choice.total) && reaches {
                     return Err(b"the library already has an impl of this meaning".to_vec());
                 }
             }

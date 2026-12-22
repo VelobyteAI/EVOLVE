@@ -4,7 +4,7 @@ use crate::desk::{error, Desk};
 use crate::callers::{caller, with_callers};
 use crate::emit::{bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package, put_refusal};
-use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, puts_in_place, shown, furnished};
+use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, puts_in_place, returns_to, shown, furnished};
 use crate::gains::{claims_speed, grounded, gains_page, grounds, put_gain, speaks, bridges};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::sides;
@@ -245,7 +245,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 };
                 if !held {
                     marks.push(3);
-                } else if contains(&recast.by, &recast.entry) {
+                } else if returns_to(&now, &recasts_of(&present), recast) {
                     marks.push(5);
                 } else if let Err(refusal) = shown(&whole, recast, desk.depth) {
                     reasons.push((index, refusal));
@@ -351,7 +351,9 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         index += 1;
     }
-    let own = own_words(package);
+    let own_names: Vec<Vec<u8>> = package.decls.iter().filter(|decl| {
+        if let Decl::Recast(_) = decl { false } else { true }
+    }).map(name_of).collect();
     let own_recasts = recasts_of(std::slice::from_ref(package));
     let mut taken_away: Vec<Vec<u8>> = Vec::new();
     let mut put_in_place: Vec<Vec<u8>> = Vec::new();
@@ -361,7 +363,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             continue;
         }
         let mut instead = puts_in_place(&whole, &own_recasts, recast, desk.depth);
-        instead.retain(|name| contains(&own, name));
+        instead.retain(|name| contains(&own_names, name));
         if recast.conditions.len() > 0 {
             if instead.len() == 0 && crate::gains::stand(&grounds, b"covers", &recast.name) {
                 decided.push(b"covers".to_vec());
@@ -381,7 +383,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             }
         }
     }
-    if taken_away.len() > put_in_place.len() {
+    if weigh(&whole, &taken_away) > weigh(&whole, &put_in_place) {
         decided.push(b"retires".to_vec());
     }
     for known in &grounds {
@@ -509,19 +511,19 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-fn own_words(package: &Package) -> Vec<Vec<u8>> {
-    let means = crate::gains::own_means(package, true);
-    let mut found = Vec::new();
-    for decl in &package.decls {
-        match decl {
-            Decl::Impl(choice) => found.push(choice.name.clone()),
-            Decl::Know(know) if know.conclusions.iter().any(|atom| crate::gains::speaks_of(atom, &means)) => {
-                found.push(know.name.clone())
-            }
-            _ => {}
-        }
+fn weight(library: &evolve::Library, name: &Vec<u8>) -> usize {
+    match evolve::course::rule_of(library, name) {
+        Some(know) => know.conclusions.len(),
+        None => 1,
     }
-    found
+}
+
+fn weigh(library: &evolve::Library, names: &[Vec<u8>]) -> usize {
+    let mut sum = 0;
+    for name in names {
+        sum += weight(library, name);
+    }
+    sum
 }
 
 fn name_of(decl: &Decl) -> Vec<u8> {

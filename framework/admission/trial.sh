@@ -49,7 +49,7 @@ expect() {
       bash framework/admission/admit.sh decide "$trial/decision" main 7
       [ -z "$moves" ] || { git -C "$trial/origin.git" update-ref refs/heads/main "$moves"; moves=""; }
       git checkout -q --force --detach origin/main
-      bash framework/admission/admit.sh publish "$trial/decision" main || exit 1
+      bash framework/admission/admit.sh publish "$trial/decision" main 1 || exit 1
       [ -e "$trial/again" ] || break
     done
   ) > "$log" 2>&1 && got=0 || got=$?

@@ -37,7 +37,7 @@ updated, reopened or marked ready. It runs the workflow and the framework of
 
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
-   `package.evolve`, the `src/lib.rt` or a `specs`, `proofs` or `lemmas` `**.antt`
+   `package.evolve`, the `src/lib.rt` or a `specs`, `proofs`, `lemmas` or `gains` `**.antt`
    of a package that `main` does not have and did not have where the pull request
    branched. Those are exactly the files that the prover reads. Anything else is
    left for review, with the reason in a comment.
@@ -59,16 +59,18 @@ updated, reopened or marked ready. It runs the workflow and the framework of
    head, merges it by squash, and checks that the merge has that parent and tree.
 
 If `main` or the pull request moves in between, the publisher starts the workflow
-again. Only the first job sees the contribution, and its token can only read.
+again, up to six times. An open review thread also holds a merge back. Only the first job sees the contribution, and its token can only read.
 
 A refused pull request stays refused: a failed proof never moves a change to an
 easier lane. A new push starts a new run, and an earlier result decides nothing.
 
 `verify` runs on every pull request, on a push to `main` by a person, and when started
 by hand. `report` checks the form of the sources and says which lane the change takes.
-Unless a machine can admit it, `framework` then rebuilds the engine, verifies every
-package, replays the scenarios and runs the admission trial, side by side and with
-read access only. GitHub starts no workflow for a merge that a workflow's own token
+`framework` then waits for what the change needs, run side by side and with read
+access only: the packages themselves, if it only adds packages, and otherwise every
+package, the scenarios and the admission trial. So neither check is green before the
+change was verified, also for someone who merges by hand. A package that is proved
+and adds nothing passes, since a person may still want it. GitHub starts no workflow for a merge that a workflow's own token
 made, so a machine admission does not start it.
 
 ## Use it in another project
@@ -114,6 +116,13 @@ workflow to a commit. `runner` takes any label whose runners meet step 1 above.
   `framework`, GitHub itself refuses a merge onto a `main` that moved. Without that
   rule the job still finds out just after, and fails with
   `MERGED A TREE THAT WAS NOT VERIFIED`.
+- **Protect every branch, or keep only `main`.** An author can point a pull request at
+  another branch. The publisher looks before each step and refuses, but GitHub's merge
+  does not name the branch, so a change in that instant lands the verified package on
+  the other branch. `main` is not affected.
+- **Write access is trust.** Anyone who can push a branch can push a workflow that
+  reports `report` and `framework` on any commit. The rules on `main` hold against
+  people who cannot push, and a merge by hand is the word of whoever makes it.
 - **Two concurrent pull requests can add the same knowledge.** Each is new
   against the `main` it was judged on.
 - **The verdict is the prover's.** [What EVOLVE proves](trust.md) says what that

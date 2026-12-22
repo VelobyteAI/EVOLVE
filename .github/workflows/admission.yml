@@ -7,6 +7,10 @@ on:
         description: The number of the pull request to decide.
         type: string
         required: true
+      round:
+        description: How often this pull request was decided again because something moved.
+        type: string
+        default: '1'
       runner:
         description: The label of the runner that verifies.
         type: string
@@ -66,7 +70,7 @@ jobs:
   publish:
     needs: decide
     runs-on: ${{ inputs.publisher }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       actions: write
       checks: write
@@ -82,8 +86,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVOLVE_ADMISSION_PAUSED: ${{ inputs.paused }}
+          ROUND: ${{ inputs.round }}
           DECISION: ${{ needs.decide.outputs.decision }}
           HOME_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           printf '%s' "$DECISION" | base64 -d > "$RUNNER_TEMP/decision"
-          bash framework/admission/admit.sh publish "$RUNNER_TEMP/decision" "$HOME_BRANCH"
+          bash framework/admission/admit.sh publish "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$ROUND"

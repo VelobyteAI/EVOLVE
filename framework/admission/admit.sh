@@ -108,8 +108,16 @@ decide() {
 
 again() {
   local workflow="${GITHUB_WORKFLOW_REF%%@*}"
-  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/dispatches" -f ref="$home" -f "inputs[pull]=$pull"
+  if [ "$round" -ge 6 ]; then
+    report "verified, and the pull request or $branch kept moving; push again to start over"
+    return 1
+  fi
+  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/dispatches" -f ref="$home" -f "inputs[pull]=$pull" -f "inputs[round]=$((round + 1))"
   printf 'the pull request or its base moved, so it is decided again\n'
+}
+
+aimed() {
+  [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)" = "$home" ]
 }
 
 tree_of() {
@@ -130,7 +138,8 @@ publish() {
     report "verified, and publication is paused"
     return 0
   fi
-  if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)" != "$branch" ]; then
+  [ "$branch" = "$home" ] || stop "the decision is about another branch"
+  if ! aimed; then
     report "refused, since the pull request no longer targets $branch"
     return 1
   fi
@@ -156,12 +165,14 @@ publish() {
     again
     return 0
   fi
+  aimed || { report "refused, since the pull request no longer targets $branch"; return 1; }
   for name in report framework; do
     gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f name="$name" -f head_sha="$now" -f status=completed \
       -f conclusion=success -f "output[title]=Verified by admission" \
       -f "output[summary]=The tree $tree was verified against $base." > /dev/null
   done
-  for attempt in $(seq 1 12); do
+  for attempt in $(seq 1 60); do
+    aimed || { report "refused, since the pull request no longer targets $branch"; return 1; }
     if merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$now" \
       -f merge_method=squash -f commit_title="Admit $(field packages) (#$pull)" \
       -f commit_message="Verified against $base by the admission workflow." --jq .sha)"; then
@@ -175,7 +186,7 @@ publish() {
     sleep "$pace"
   done
   if [ -z "$merged" ]; then
-    report "verified, and GitHub declined the merge"
+    report "verified, and GitHub declined the merge: a check that failed or an open review thread holds it back"
     return 1
   fi
   if [ "$(tree_of "$merged")" != "$tree" ] || [ "$(git rev-parse "$merged^")" != "$base" ]; then
@@ -186,12 +197,16 @@ publish() {
 }
 
 [ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"
-[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL | admit.sh publish DECISION HOME"
+[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL | admit.sh publish DECISION HOME ROUND"
 decision="$2"
 home="$3"
 pace="${EVOLVE_ADMISSION_PACE:-10}"
 case "$1" in
   decide) decide "$4" ;;
-  publish) publish ;;
+  publish)
+    round="$4"
+    [[ "$round" =~ ^[1-9][0-9]?$ ]] || stop "malformed round"
+    publish
+    ;;
   *) stop "no such step $1" ;;
 esac
