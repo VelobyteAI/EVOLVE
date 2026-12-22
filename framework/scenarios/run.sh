@@ -5,13 +5,37 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 here="$root/framework/scenarios"
 out="$(mktemp -d "${TMPDIR:-/tmp}/evolve-scenarios.XXXXXX")"
 record=""
+adopt=""
 failed=0
-[ "${1:-}" != --record ] || record=1
+groups=()
+for word in "$@"; do
+  case "$word" in
+    --record) record=1 ;;
+    --adopt) adopt=1 ;;
+    *) groups+=("$word") ;;
+  esac
+done
+if [ "${#groups[@]}" -eq 0 ]; then
+  mapfile -t groups < <(find "$here" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort)
+  adopt=1
+fi
+
+cases() {
+  local group
+  for group in "${groups[@]}"; do
+    find "$here/$group" -maxdepth 1 \( -name '*.ask' -o -name '*.session' \) | LC_ALL=C sort
+  done
+}
 
 answer() {
-  local every="$1" case="$2" function="$3" question
+  local every="$1" file="$2" case="${2%.*}" function question
+  function="$(name_of "$case" | tr / _)"
   local -a options=(-p "$(dirname "$case")/problem") words=()
   [ ! -f "$case.log" ] || options+=(-l "$case.log")
+  if [ "$file" = "$case.session" ]; then
+    "$root/evolve" session "${options[@]}" < "$file" || true
+    return 0
+  fi
   while IFS= read -r question; do
     read -r -a words <<< "$question"
     case "${words[0]}" in
@@ -19,7 +43,7 @@ answer() {
       run) [ -z "$every" ] || "$root/evolve" run "$out/$function" "$function" < "$case.input" || true ;;
       *) "$root/evolve" ask "${options[@]}" "${words[@]}" || true ;;
     esac
-  done < "$case.ask"
+  done < "$file"
 }
 
 name_of() {
@@ -27,10 +51,9 @@ name_of() {
 }
 
 "$root/evolve" build > /dev/null
-for ask in "$here"/*/*.ask; do
-  case="${ask%.ask}"
-  function="$(name_of "$case" | tr / _)"
-  answer every "$case" "$function" > "$out/reply" 2>&1
+while IFS= read -r file; do
+  case="${file%.*}"
+  answer every "$file" > "$out/reply" 2>&1
   if [ -n "$record" ]; then
     cp "$out/reply" "$case.reply"
     printf 'recorded %s\n' "$(name_of "$case")"
@@ -41,19 +64,20 @@ for ask in "$here"/*/*.ask; do
     diff "$case.reply" "$out/reply" | head -n 40 || true
     failed=1
   fi
-done
+done < <(cases)
 
-"$root/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
-for ask in "$here"/*/*.ask; do
-  case="${ask%.ask}"
-  answer "" "$case" "" > "$out/reply" 2>&1
-  EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" answer "" "$case" "" > "$out/adopted" 2>&1
-  if ! cmp -s "$out/reply" "$out/adopted"; then
-    printf 'DIFFERS  %s under the engine built from the realized finder\n' "$(name_of "$case")"
-    diff "$out/reply" "$out/adopted" | head -n 40 || true
-    failed=1
-  fi
-done
-[ "$failed" -ne 0 ] || printf 'same     every question under the engine built from the realized finder\n'
+if [ -n "$adopt" ]; then
+  "$root/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
+  while IFS= read -r file; do
+    answer "" "$file" > "$out/reply" 2>&1
+    EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" answer "" "$file" > "$out/adopted" 2>&1
+    if ! cmp -s "$out/reply" "$out/adopted"; then
+      printf 'DIFFERS  %s under the engine built from the realized finder\n' "$(name_of "${file%.*}")"
+      diff "$out/reply" "$out/adopted" | head -n 40 || true
+      failed=1
+    fi
+  done < <(cases)
+  [ "$failed" -ne 0 ] || printf 'same     every question under the engine built from the realized finder\n'
+fi
 rm -rf "$out"
 exit "$failed"

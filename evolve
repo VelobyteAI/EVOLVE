@@ -20,6 +20,7 @@ usage() {
 usage:
   evolve build                                    verify and build the engine, and print its path
   evolve ask [-p PROBLEM] [-l LOG] WORD [ARG...]  ask the engine one question
+  evolve session [-p PROBLEM] [-l LOG]            keep a program open and take forms from standard input
   evolve format PACKAGE                           print a package entry in its canonical form
   evolve admit PACKAGE...                         verify packages and say what each adds
   evolve check                                    verify every package of the library
@@ -29,7 +30,9 @@ usage:
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
 
 questions for ask:
-  state  sites  offers [SITE]  check  domain  sufficient ATOM  plan  admit PACKAGE  closure PACKAGE
+  state  sites  offers [SITE]  changes  check  domain [ATOM...]  sufficient ATOM  class SITE  general
+  enable SITE RULE INDEX forth|back|impl [(BINDER TERM)...]  apart STEP STEP...  plan  history  audit  cites
+  uses NAME  admit PACKAGE  closure PACKAGE
 
 options:
   --depth N    how many rule applications a derivation may nest (default 6)
@@ -146,14 +149,15 @@ library_text() {
   done < <(package_names)
 }
 
+opening() {
+  printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
+  library_text
+  [ -z "${problem_file:-}" ] || cat "$problem_file"
+  [ -z "${log_file:-}" ] || cat "$log_file"
+}
+
 ask_engine() {
-  {
-    library_text
-    [ -z "${problem_file:-}" ] || cat "$problem_file"
-    [ -z "${log_file:-}" ] || cat "$log_file"
-    printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
-    printf '(ask %s)\n' "$*"
-  } | "$engine"
+  { opening; printf '(ask %s)\n' "$*"; } | "$engine"
 }
 
 refused() {
@@ -377,6 +381,11 @@ case "${args[0]}" in
     reply="$(ask_engine "${args[@]:1}")"
     printf '%s\n' "$reply"
     ! refused "$reply" || exit 1
+    ;;
+  session)
+    [ "${#args[@]}" -eq 1 ] || fail "session takes its forms from standard input"
+    build_engine
+    { opening; cat; } | "$engine"
     ;;
   format)
     [ "${#args[@]}" -eq 2 ] || fail "format needs a package"
