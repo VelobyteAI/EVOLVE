@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Logic use
-    Bindings, Consequence, covers, join, pull, pull-all, push-all, read, resolve, rows, same, weaken
+    Bindings, Consequence, covers, join, pull, pull-all, push-all, read, resolve, rows, weaken
 from Rattle.laws.specs.Model use
     All, Graph, Nums, Refines, Rule, Sound, State, World, instantiate, member, patch
 from native.Bool use eqb
@@ -132,23 +132,3 @@ cut w visible src dst known r p bs sound derive ok s h =
     let all = join w prior (rows bs p r.before) dst (push-all w bs prior before local) context in
     (prior, weaken w (rows bs p r.before ++ dst) src grind_qf prior all,
       stable rev result.0 s visible grind_qf)
-
-abbrev pub Enabled : Graph → Rule → Nums → Bindings → Bool
-Enabled g r p bs =
-    same r.hide [] && r.guard p && covers g (rows bs p r.needs) && covers g (rows bs p r.after)
-
-pub infer : (w : World) (g : Graph) (r : Rule) (p : Nums) (bs : Bindings)
-    → Sound w r
-    → Enabled g r p bs ≡ true
-    → Consequence w g (rows bs p r.before ++ g)
-infer w g r p bs sound ok s h =
-    let pre =
-      pull-all w bs s (map (instantiate p) r.needs) (weaken w g (rows bs p r.needs) grind_qf s h) in
-    let post =
-      pull-all w bs s (map (instantiate p) r.after) (weaken w g (rows bs p r.after) grind_qf s h) in
-    let result = sound p (pull bs s) grind_qf pre post in
-    let hidden : r.hide ≡ [] = Rattle.laws.specs.Logic.same-iff r.hide [] grind_qf in
-    let local =
-      subst (λ ns. All w (patch ns result.0 (pull bs s)) (map (instantiate p) r.before)) hidden
-        result.1 in
-    join w s (rows bs p r.before) g (push-all w bs s (map (instantiate p) r.before) local) h

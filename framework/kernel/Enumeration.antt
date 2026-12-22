@@ -1,18 +1,18 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Closure use
-    Scope, available, close, conforms, existsHere, permits, satisfied, settled, subjects, witnessed, witnesses
+    Scope, available, complete, existsHere, outside, publicRows, permits, satisfied, settled, witnesses
 from Rattle.laws.specs.Coverage use
-    Allowed, FitsAll, In, completeMatch, completeParams, enter, image, kept, registered
-from Rattle.laws.specs.Cut use Enabled, every, wires
+    Allowed, FitsAll, In, completeMatch, completeParams, enter, image, kept, registered, correctMatch
+from Rattle.laws.specs.Cut use every, wires
 from Rattle.laws.specs.Logic use Bindings, covers, read, rows, same
 from Rattle.laws.specs.Match use
     Instance, Match, allocate, concatMap, domains, empty, extendLinks, ground, instances, locked, matches,
     offers, product, unique
-from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, Verified, World, member
+from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, World, member
 from Rattle.laws.specs.Select use Plan, Request, Search, discover, inspect, wanted
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, false, not, true, ◌||◌
+from std.Bool use Bool, not, true, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
@@ -99,49 +99,30 @@ advertised w q src req e m u listed fitted solved named rewrite wantedNow =
         wantedNow in
     registered w q src req e u listed (rw (named, rewrite) row)
 
-pub closed :
-    (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Verified w es) (e : Entry)
-    (m : Match) (u : Instance)
-    → let c = close w g scope es ok in
-      let known = c.evidence.known in
-      c.stable ≡ true
-      → In e es
-      → permits scope e.rule.rights ≡ true
-      → FitsAll known (e.rule.after ++ e.rule.needs) empty m
-      → grounded e (known ++ scope.goals) scope.hints [] m u
-      → conforms scope e.rule u ≡ true
-      → Enabled known e.rule u.p u.bs ≡ true
-      → covers known (rows u.bs u.p e.rule.before) ≡ true
-closed w g scope es ok e m u stable listed granted fitted solved typed active =
-    let known = (close w g scope es ok).evidence.known in
-    let full = each (satisfied scope known) es e grind_qf listed in
-    let patterns = e.rule.after ++ e.rule.needs in
-    let binds = completeMatch scope.index known patterns empty m fitted in
-    let all = matches scope.index known patterns empty in
-    let reached =
-      enter (ground e (known ++ scope.goals) scope.hints []) all m u binds
-        (reaches e (known ++ scope.goals) scope.hints [] m u solved) in
-    let allClosed : every (settled scope known e) (instances scope.index e known scope.goals scope.hints) ≡ true =
-      grind_qf in
-    let done =
-      each (settled scope known e) (instances scope.index e known scope.goals scope.hints) u allClosed reached in
-    grind_qf
+abbrev pub Consequences : Graph → Entry → Instance → Type 0
+Consequences facts e u =
+    covers facts (rows u.bs u.p (publicRows e.rule)) ≡ true
+    × ((result : Match) × FitsAll facts (map (complete u.p) e.rule.before) (outside e.rule u) result)
 
-pub recovered :
-    (w : World) (g : Graph) (scope : Scope) (es : List Entry) (ok : Verified w es)
-    (e : Entry) (u : Instance)
-    → let c = close w g scope es ok in
-      c.stable ≡ true → In e es → permits scope e.rule.rights ≡ true
-      → same e.rule.hide [] ≡ false
-      → In u (subjects scope c.context.facts e)
-      → available scope c.context.facts e.rule u ≡ true
-      → (m : Match) × In m (witnesses scope c.context.facts e.rule u)
-recovered w g scope es ok e u stable listed rights hidden occurs enabled =
-    let facts = (close w g scope es ok).context.facts in
-    let complete = each (witnessed scope facts) es e grind_qf listed in
-    let found = each (λ v. not (available scope facts e.rule v) || existsHere (witnesses scope facts e.rule v))
-          (subjects scope facts e) u grind_qf occurs in
-    witness (witnesses scope facts e.rule u) grind_qf
+pub recovered : (scope : Scope) (facts : Graph) (e : Entry) (m : Match) (u : Instance)
+    → satisfied scope facts e ≡ true
+    → permits scope e.rule.rights ≡ true
+    → FitsAll facts (e.rule.after ++ e.rule.needs) empty m
+    → grounded e (facts ++ scope.goals) scope.hints (allocate e.rule.hide 0) m u
+    → available scope facts e.rule u ≡ true
+    → Consequences facts e u
+recovered scope facts e m u closed granted fit solved enabled =
+    let ps = e.rule.after ++ e.rule.needs in
+    let hit = completeMatch scope.index facts ps empty m fit in
+    let fresh = allocate e.rule.hide 0 in
+    let reached =
+        enter (ground e (facts ++ scope.goals) scope.hints fresh) (matches scope.index facts ps empty)
+          m u hit (reaches e (facts ++ scope.goals) scope.hints fresh m u solved) in
+    let found = each (settled scope facts e.rule) (instances scope.index e facts scope.goals scope.hints)
+        u grind_qf reached in
+    let match = witness (witnesses scope facts e.rule u) grind_qf in
+    (grind_qf, (match.0, correctMatch scope.index facts (map (complete u.p) e.rule.before)
+        (outside e.rule u) match.0 match.1))
   where
     witness : (ms : List Match) → existsHere ms ≡ true → (m : Match) × In m ms
     witness [] h = absurd grind_qf

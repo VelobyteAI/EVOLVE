@@ -1,5 +1,5 @@
 from Prim.Native.Nat use suc, zero, ℕ, max
-from Rattle.laws.specs.Cut use Agree, Enabled, Legal, cut, every, infer, same-values, under, wires
+from Rattle.laws.specs.Cut use Agree, Legal, cut, every, same-values, under, wires
 from Rattle.laws.specs.Index use Filter
 from Rattle.laws.specs.Logic use Consequence, covers, has, identity, rows, same, transitive, weaken
 from Rattle.laws.specs.Match use
@@ -100,15 +100,10 @@ abbrev intern : (w : World) (visible : Nums) (g : Graph) (r : Rule) →
     Option (Refines w visible (rows u.bs u.p r.before ++ g) g)
 intern w visible g r sound u =
     let new = rows u.bs u.p r.before in
-    cond (same r.hide [])
-      (elim (decide (Enabled g r u.p u.bs)) [
-        | none ↦ none
-        | some ok ↦ some (λ s h. (s, infer w g r u.p u.bs sound ok s h, λ _ _. refl))
-      ])
-      (elim (decide (Legal visible (new ++ g) g g r u.p u.bs)) [
-        | none ↦ none
-        | some ok ↦ some (cut w visible (new ++ g) g g r u.p u.bs sound (λ _ h. h) ok)
-      ])
+    elim (decide (Legal visible (new ++ g) g g r u.p u.bs)) [
+      | none ↦ none
+      | some ok ↦ some (cut w visible (new ++ g) g g r u.p u.bs sound (λ _ h. h) ok)
+    ]
 
 pub combined : (accepts : Atom → Bool) (added previous : Graph)
     → every accepts added ≡ true → every accepts previous ≡ true
@@ -158,10 +153,6 @@ abbrev pub existsHere : List Match → Bool
 existsHere [] = false
 existsHere (_ ∷ _) = true
 
-abbrev pub subjects : Scope → Graph → Entry → List Instance
-subjects scope g e = concatMap (ground e (g ++ scope.goals) scope.hints (allocate e.rule.hide 0))
-    (matches scope.index g (e.rule.after ++ e.rule.needs) empty)
-
 abbrev pub conforms : Scope → Rule → Instance → Bool
 conforms scope r u = every scope.accepts (map (instantiate u.p) (r.before ++ r.after ++ r.needs))
 
@@ -174,9 +165,8 @@ extend {g = g} scope r sound state (u ∷ rest) =
     let solved = existsHere (witnesses scope state.facts r u) in
     let start = suc (high (visible ++ wires state.facts)) in
     let fresh = record u { bs = allocate r.hide start ++ env } in
-    let next = cond (same r.hide []) (add r sound state u)
-        (cond solved state (add r sound state fresh)) in
-    extend scope r sound (cond (conforms scope r u) next state) rest
+    let next = cond (conforms scope r u && not solved) (add r sound state fresh) state in
+    extend scope r sound next rest
 
 abbrev applyStep : {w : World} {g : Graph} (scope : Scope)
     → (es : List Entry) → Verified w es → Instance → Context w g scope → Context w g scope
@@ -203,29 +193,24 @@ abbrev pub sweep : (w : World) (g : Graph)
     → Context w g scope
 sweep w g scope [] valid state = state
 sweep w g scope (e ∷ es) valid state =
-    let pending = cond (same e.rule.hide [])
-      (instances scope.index e state.facts scope.goals scope.hints)
-      (subjects scope state.facts e) in
+    let pending = instances scope.index e state.facts scope.goals scope.hints in
     let more = cond (permits scope e.rule.rights) pending [] in
     sweep w g scope es valid.1 (extend scope e.rule valid.0 state more)
 
-abbrev pub settled : Scope → Graph → Entry → Instance → Bool
-settled scope g e u =
-    not (conforms scope e.rule u && Enabled g e.rule u.p u.bs) || covers g (rows u.bs u.p e.rule.before)
-
-abbrev pub satisfied : Scope → Graph → Entry → Bool
-satisfied scope g e =
-    not (same e.rule.hide [] && permits scope e.rule.rights)
-    || every (settled scope g e) (instances scope.index e g scope.goals scope.hints)
+abbrev pub publicRows : Rule → List Pattern
+publicRows r = keep (λ a. every (λ n. not (member n r.hide)) a.ports) r.before
 
 abbrev pub available : Scope → Graph → Rule → Instance → Bool
 available scope g r u =
     conforms scope r u && r.guard u.p && covers g (rows u.bs u.p r.needs) && covers g (rows u.bs u.p r.after)
 
-abbrev pub witnessed : Scope → Graph → Entry → Bool
-witnessed scope g e = same e.rule.hide [] || not (permits scope e.rule.rights)
-    || every (λ u. not (available scope g e.rule u) || existsHere (witnesses scope g e.rule u))
-        (subjects scope g e)
+abbrev pub settled : Scope → Graph → Rule → Instance → Bool
+settled scope g r u = not (available scope g r u)
+    || (covers g (rows u.bs u.p (publicRows r)) && existsHere (witnesses scope g r u))
+
+abbrev pub satisfied : Scope → Graph → Entry → Bool
+satisfied scope g e = not (permits scope e.rule.rights)
+    || every (settled scope g e.rule) (instances scope.index e g scope.goals scope.hints)
 
 pub record Closure (w : World) (g : Graph) (scope : Scope) : Type 0 where
   pub context : Context w g scope
@@ -258,9 +243,8 @@ close w g scope es valid =
     let evidence = finish result.0 in
     record { context = result.0; evidence = evidence; stable = result.1
         && covers facts g
-        && every (satisfied scope evidence.known) es
-        && every (satisfied scope facts) es
-        && every (witnessed scope facts) es }
+        && every (λ e. not (same e.rule.hide []) || satisfied scope evidence.known e) es
+        && every (satisfied scope facts) es }
 
 selected : (p q : Atom → Bool) (g : Graph)
     → every p g ≡ true → every p (keep q g) ≡ true
@@ -294,9 +278,6 @@ pub record Reason : Type 0 where
 
 abbrev pub missing : Graph → Graph → Graph
 missing known need = keep (λ a. not (has known a)) need
-
-abbrev pub publicRows : Rule → List Pattern
-publicRows r = keep (λ a. every (λ n. not (member n r.hide)) a.ports) r.before
 
 abbrev pub explain : Scope → Graph → Atom → Entry → List Reason
 explain scope known goal e =

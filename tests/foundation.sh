@@ -6,7 +6,8 @@ printf 'pub mod laws\n' > "$root/src/Lib.antt"
 printf 'pub mod specs\n' > "$root/src/laws/Lib.antt"
 theorems=(
   Relation.answers Inquiry.advertised Match.sameInstances Match.sameOffers Cut.cut Closure.project Closure.witnessesFor
-  Closure.wellFormed Enumeration.recovered Saturation.fixed Saturation.established Saturation.provided Release.observe
+  Closure.wellFormed Enumeration.recovered Saturation.fixed Saturation.publicFacts Saturation.established
+  Saturation.provided Release.observe
   Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive Project.sameDefault
   History.lift History.progress Encoding.compose
