@@ -537,6 +537,37 @@ keep() {
   fi
 }
 
+disclose() {
+  local proofs="$1" message="$2" line goal="" module="" told=""
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^error:\ \`([A-Za-z0-9_-]+)-goal\`\ is\ for\ whatever\ some\ types\ hide ]]; then
+      goal="${BASH_REMATCH[1]}"
+    elif [ -n "$goal" ] && [[ "$line" =~ ^\ +(from\ [A-Za-z0-9_.-]+\ use\ .*-Hidden)$ ]]; then
+      module="${BASH_REMATCH[1]}"
+      grep -qxF -- "$module" "$proofs" || sed -i "/^mod proofs /a $module" "$proofs"
+    elif [ -n "$goal" ] && [[ "$line" =~ ^\ +\.\.\ [^⦃]*(⦃.*⦄)\ →\ \.\.$ ]]; then
+      grep -q -- "^pub $goal {.*} : needs\." "$proofs" || return 1
+      sed -i "s|^\(pub $goal {.*} : \)needs\.|\1${BASH_REMATCH[1]} → needs.|" "$proofs"
+      goal=""
+      told=1
+    fi
+  done < "$message"
+  [ -n "$told" ]
+}
+
+written_crate() {
+  local dir="$3" status round message="$home/message"
+  for round in 1 2 3 4; do
+    set +e
+    (set -e; crate "$@") > "$message" 2>&1
+    status=$?
+    set -e
+    [ "$status" -ne 0 ] || break
+    disclose "$dir/proofs/Lib.antt" "$message" || { cat "$message" >&2; exit 1; }
+  done
+  crate "$@"
+}
+
 realize() {
   local name="$1" out="$2" reply package linked
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
@@ -567,7 +598,7 @@ realize() {
   ask_engine emit "$name" source > "$out/crates/$name/src/lib.rt"
   ask_engine emit "$name" proofs > "$out/crates/$name/proofs/Lib.antt"
   bound_effects "$out/crates/$name" "${packages[@]}"
-  crate lib "$name" "$out/crates/$name" "${deps[@]}"
+  written_crate lib "$name" "$out/crates/$name" "${deps[@]}"
   printf '%s\n' "lib $name ${deps[*]}" >> "$out/order"
   if printf '%s\n' "$reply" | grep -q '(program yes)'; then
     mkdir -p "$out/crates/${name}_program/src" "$out/crates/${name}_program/proofs"

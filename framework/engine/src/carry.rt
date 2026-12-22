@@ -1,0 +1,52 @@
+#![dialect(Rust)]
+
+use crate::lower::{arity, parts_of};
+use crate::roles::spine;
+use crate::{Binder, Impl, Library, Term, HELD, TYPE};
+
+#[derive(Clone, Copy)]
+pub enum Carry {
+    Lent,
+    Called(u64),
+    Held,
+    Kind,
+}
+
+pub fn is_held(library: &Library, sort: &Term) -> bool {
+    match spine(sort) {
+        Term::Sym(name) => library.means.iter().any(|mean| {
+            mean.name == name
+                && match parts_of(&mean.sort, &mut Vec::new()) {
+                    Term::Op(code) => code == HELD,
+                    _ => false,
+                }
+        }),
+        _ => false,
+    }
+}
+
+pub fn is_kind(sort: &Term) -> bool {
+    match sort {
+        Term::Op(code) => *code == TYPE,
+        _ => false,
+    }
+}
+
+pub fn carried(library: &Library, sort: &Term) -> Carry {
+    let count = arity(sort);
+    if count > 0 {
+        Carry::Called(count)
+    } else if is_kind(sort) {
+        Carry::Kind
+    } else if is_held(library, sort) {
+        Carry::Held
+    } else {
+        Carry::Lent
+    }
+}
+
+pub fn passed(choice: &Impl) -> Vec<Binder> {
+    let mut found = choice.binders.clone();
+    found.retain(|binder| !is_kind(&binder.sort));
+    found
+}

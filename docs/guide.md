@@ -143,6 +143,29 @@ State works the same way. `process.serve` runs a turn function over a list of
 events and carries the state, and `framework/scenarios/service` builds a small
 service from a contributed turn.
 
+## Ask for something with memory
+
+A program can be a thing that lives on: it has a state, takes events one by one and
+answers each. The caller says what it has to keep to and never what it remembers:
+
+```
+(problem
+  (inputs)
+  (params (m machine.Machine))
+  (require (machine.Small m))
+  (yield m machine.Machine)
+  (ensure (machine.Small result))
+  (promise total))
+```
+
+`evolve realize` writes a crate whose function makes such a machine. Your program calls it
+once and steps the result for as long as it runs. A machine can be made of others: with a
+statement that a join keeps a promise if its parts keep theirs, EVOLVE proves the whole
+from the parts. `framework/scenarios/held` does this with three machines.
+
+A machine is made once and given away. It cannot be shared by two uses, cannot yet be an
+input of a problem, and a function that takes one has to return one.
+
 ## How discovery works
 
 Every transformation is data. When a package is adopted, the engine writes down
