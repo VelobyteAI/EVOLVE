@@ -543,7 +543,7 @@ elapsed() {
 }
 
 faster() {
-  local package="$1" reply name aim objective function rounds=5 round side place best worst won late
+  local package="$1" reply name aim objective function rounds=5 round side place turn best worst won late
   local -a rivals=() times=() others=() sides=()
   local measured="$home/measure/time"
   gained=""
@@ -581,17 +581,21 @@ faster() {
       done
       [ "${#sides[@]}" -gt 0 ] || continue
       for ((round = 0; round < rounds; round++)); do
-        for place in "${!sides[@]}"; do
+        for ((turn = 0; turn < ${#sides[@]}; turn++)); do
+          place=$(((turn + round) % ${#sides[@]}))
           late=""
           elapsed bash "$objective/trial" run "$home/measure/$place" "$function" "$home/measure/$place.work" \
             > "$home/measure/$place.reply" || late=1
           cat "$measured" >> "$home/measure/$place.times"
           if [ -n "$late" ]; then
+            : > "$home/measure/$place.reply"
             [ "$place" -ne 0 ] || { printf '(no gain shown %s.%s)\n' "$package" "$name"; return 0; }
             continue
           fi
           [ -s "$home/measure/$place.reply" ] || fail "$(basename "$objective") measured nothing"
-          cmp -s "$home/measure/0.reply" "$home/measure/$place.reply" \
+        done
+        for place in "${!sides[@]}"; do
+          [ ! -s "$home/measure/$place.reply" ] || cmp -s "$home/measure/0.reply" "$home/measure/$place.reply" \
             || fail "$package.$name answers $(basename "$objective") differently"
         done
       done
@@ -607,7 +611,7 @@ faster() {
           printf '(slower %s.%s)\n' "$package" "$name"
           return 0
         fi
-        if [ "$(basename "$objective")" = "$aim" ] && [ "$worst" -ge "${times[0]}" ]; then
+        if [ "$(basename "$objective")" = "$aim" ] && [ "$((worst * 10))" -gt "$((times[0] * 9))" ]; then
           won=0
         fi
       done

@@ -98,7 +98,7 @@ is never taken as a sign that something is new.
 | --- | --- | --- |
 | `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion, uses each of its binders, speaks only in words the library had before, and does not give the value of a named meaning at one point. | For each premise, that the statement is false without it, that the premises can hold, and that they fix no binder to one value. Then another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
 | `(gain NAME first IMPL)` | It is the first `impl` of this meaning, which the library had before, that is `total` and has no premises. The term is the meaning with an input for each argument. If the library can compute it through its equations, the `impl` is `covered`. | Nothing. |
-| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective than every `impl` of the meaning that can run there. | Nothing. It is measured there, for equal outputs. |
+| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective, by a tenth or more, than every `impl` of the meaning that can run there. | Nothing. It is measured there, for equal outputs. |
 | `(gain NAME covers RECAST)` | A recast serves an old `impl` exactly where the old term and the new one agree, and no recast served that before, of this `impl` or of another for the same term. | That they do not agree everywhere, that where they agree each condition holds, and that not every such setting lies under the conditions of an earlier recast. |
 | `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
 
@@ -194,10 +194,10 @@ reach a verdict on a program linked with all of them.
   else is `review`.
 
 `./evolve faster <name>` settles `measure`. Each `impl` that claims it is realized in
-the place of the one in use for every objective under `framework/objectives` that
-its term fits, and each side runs five times in turn. It passes if the outputs are
-the same, its slowest run is faster than the fastest of the one in use on the
-objective it named, and it is not slower in the same sense on any other. Objectives belong to
+the place of every other one, for each objective under `framework/objectives` that its
+term fits. The sides take turns for five rounds, in an order that changes. It passes if
+the outputs are the same, its slowest run on the objective it named beats the fastest
+of every other by a tenth, and it is not slower in the same sense anywhere else. Objectives belong to
 the framework. If none fits, open an issue or a reviewed change that adds one.
 
 A package is judged against the packages that do not use it, and packages that are
