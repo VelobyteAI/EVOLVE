@@ -409,6 +409,64 @@ fn cited(rest: &Library, part: &Part, goal: Option<&Term>, names: &mut Vec<Vec<u
     }
 }
 
+fn called(lines: &[Line], names: &mut Vec<Vec<u8>>) {
+    for line in lines {
+        match line {
+            Line::Call(_, name, _, _, _) => add_entry(names, name),
+            Line::Function(_, _, inner) => {
+                served_moves(&inner.state, names);
+                called(&inner.lines, names);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn served_moves(state: &State, names: &mut Vec<Vec<u8>>) {
+    for made in &state.moves {
+        add_entry(names, &made.rule);
+    }
+}
+
+fn served(part: &Part, names: &mut Vec<Vec<u8>>) {
+    match part {
+        Part::Made(lowered, _) => {
+            served_moves(&lowered.state, names);
+            called(&lowered.lines, names);
+        }
+        Part::Proved(state, _) => served_moves(state, names),
+        Part::Cases(_, parts) => {
+            for one in parts {
+                served(one, names);
+            }
+        }
+    }
+}
+
+pub fn puts_in_place(library: &Library, recasts: &[Recast], recast: &Recast, depth: u64) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    let mut waiting = vec![recast.clone()];
+    let mut next = 0;
+    while next < waiting.len() {
+        match shown(library, &waiting[next], depth) {
+            Ok(Shown::Function(part)) => served(&part, &mut found),
+            Ok(Shown::Statement(parts)) => {
+                for part in &parts {
+                    served(part, &mut found);
+                }
+            }
+            Err(_) => {}
+        }
+        for other in recasts {
+            if contains(&found, &other.name) && !waiting.iter().any(|known| known.name == other.name) {
+                waiting.push(other.clone());
+            }
+        }
+        next += 1;
+    }
+    found
+}
+
 pub fn shown(library: &Library, recast: &Recast, depth: u64) -> Result<Shown, Refusal> {
     let old = old_of(library, recast)?;
     let (binders, premises) = promised(&old, recast);
@@ -610,15 +668,15 @@ fn instead_of(library: &Library, state: &State, step: &Step, recast: &Recast, de
             let made = next.moves.last()?;
             match shown(library, recast, depth).ok()? {
                 Shown::Statement(parts) => {
-                    match settled(library, state, parts.get(*index as usize)?, &made.arguments, depth) {
-                        Some(Part::Proved(reached, steps)) => {
-                            placed(library, reached, steps, &made.arguments, site, *forth)
-                        }
-                        _ => {
-                            let given = undetermined(library, made, *forth, &[]);
-                            Some(vec![Step::Rewrite(site.clone(), recast.name.clone(), *index, *forth, given)])
+                    if let Some(Part::Proved(reached, steps)) =
+                        settled(library, state, parts.get(*index as usize)?, &made.arguments, depth)
+                    {
+                        if let Some(found) = placed(library, reached, steps, &made.arguments, site, *forth) {
+                            return Some(found);
                         }
                     }
+                    let given = undetermined(library, made, *forth, &[]);
+                    Some(vec![Step::Rewrite(site.clone(), recast.name.clone(), *index, *forth, given)])
                 }
                 _ => None,
             }
@@ -636,10 +694,14 @@ fn instead_of(library: &Library, state: &State, step: &Step, recast: &Recast, de
                 values.push((entry.0.clone(), replace(&setting.flat, &entry.1)));
             }
             match shown(library, recast, depth).ok()? {
-                Shown::Function(part) => match settled(library, state, &part, &values, depth) {
-                    Some(Part::Made(lowered, steps)) => chosen(library, lowered, steps, &values, site),
-                    _ => Some(vec![Step::Pick(site.clone(), recast.name.clone())]),
-                },
+                Shown::Function(part) => {
+                    if let Some(Part::Made(lowered, steps)) = settled(library, state, &part, &values, depth) {
+                        if let Some(found) = chosen(library, lowered, steps, &values, site) {
+                            return Some(found);
+                        }
+                    }
+                    Some(vec![Step::Pick(site.clone(), recast.name.clone())])
+                }
                 _ => None,
             }
         }

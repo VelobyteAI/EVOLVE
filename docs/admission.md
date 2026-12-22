@@ -17,7 +17,9 @@ what the machine does, and how another project can use the same workflow.
    merge a new package. It also means that GitHub does not hold a change to an
    existing package for the owner: the machine never merges one, and a person
    with write access can.
-3. Give the workflow token permission to write contents and pull requests.
+3. Require the checks `report` and `framework` on `main`, and branches that are up to
+   date. The publisher needs a token that can write actions, checks, contents and pull
+   requests, also for a pull request from a fork.
 4. Optionally set the repository variable `EVOLVE_SDK_DIR` to a directory on the
    runner that holds the pinned toolchain and that jobs cannot write. Without it
    each run downloads the toolchain from this repository's release, about 500 MB.
@@ -31,8 +33,7 @@ To stop publication, set the repository variable `EVOLVE_ADMISSION_PAUSED` to
 
 `admit` runs on every pull request against the default branch that is opened,
 updated, reopened or marked ready. It runs the workflow and the framework of
-`main`, never those of the pull request, and has ten minutes for everything
-below.
+`main`, never those of the pull request.
 
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
@@ -51,24 +52,24 @@ below.
    view of the checkout. An implementation of a term that the library can already
    compute is then measured against the one in use, in the same sandbox, and is
    left for review unless it wins.
-4. **Publish.** The job merges the pull request by squash at the head commit
-   that it verified, only if the launcher confirmed every package, `main` has not
-   moved since step 1 and the pull request still targets it. Afterwards it checks
-   that the merge's parent is the `main` it verified against and that the merge's
-   tree is the tree it verified.
+4. **Publish.** A second job, which runs nothing from the pull request, takes the
+   decision. If the branch is behind `main` it asks GitHub to update it. It goes on
+   only if `main` is still the one verified against and the head's tree is the tree
+   that was verified. It then reports the checks `report` and `framework` on that
+   head, merges it by squash, and checks that the merge has that parent and tree.
 
-If `main` moves during a run, the job starts again from step 1 against the new
-`main`, up to six times. Crates that did not change are not rebuilt. If the
-framework itself changed, the job stops, and running it again uses the new one.
+If `main` or the pull request moves in between, the publisher starts the workflow
+again. Only the first job sees the contribution, and its token can only read.
 
 A refused pull request stays refused: a failed proof never moves a change to an
 easier lane. A new push starts a new run, and an earlier result decides nothing.
 
-`verify` runs on pull requests that touch anything outside `library/`, on a push
-to `main` by a person, and when started by hand. It rebuilds the engine, verifies
-every package, replays the scenarios and runs the admission trial, from the tree
-it is given. It has read access only. GitHub starts no workflow for a merge that
-a workflow's own token made, so a machine admission does not start it.
+`verify` runs on every pull request, on a push to `main` by a person, and when started
+by hand. `report` checks the form of the sources and says which lane the change takes.
+Unless a machine can admit it, `framework` then rebuilds the engine, verifies every
+package, replays the scenarios and runs the admission trial, side by side and with
+read access only. GitHub starts no workflow for a merge that a workflow's own token
+made, so a machine admission does not start it.
 
 ## Use it in another project
 
@@ -80,15 +81,21 @@ which decides the repository, the permissions and the variables:
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pull: { type: string, required: true }
 permissions: {}
 jobs:
   library:
     if: github.repository == 'OWNER/PROJECT'
     permissions:
+      actions: write
+      checks: write
       contents: write
       pull-requests: write
     uses: VelobyteAI/EVOLVE/.github/workflows/admission.yml@COMMIT
     with:
+      pull: ${{ format('{0}', github.event.pull_request.number || inputs.pull) }}
       runner: graphide
       toolchain_repository: OWNER/PROJECT
 ```
@@ -102,15 +109,11 @@ workflow to a commit. `runner` takes any label whose runners meet step 1 above.
   requests arrive together, each merge makes the others verify again, which costs
   seconds each and bounds the lane at roughly one admission per run. A merge
   queue would lift this, and the workflow does not use one.
-- **GitHub's merge is not conditional on the base.** The job checks `main` just
-  before merging and checks the result just after. If another merge lands in
-  between, the job fails with `MERGED A TREE THAT WAS NOT VERIFIED`, and what
-  landed stays until a person acts: start `verify` on `main` by hand. Two pull
-  requests that add different packages still leave a set of packages that were
-  each proved. Two that add the same package with different files can merge into
-  a package that nobody proved. Requiring branches to be up to date before
-  merging, or a merge queue, closes this, and the workflow does not assume
-  either.
+- **Require branches to be up to date.** GitHub's merge names the head and not the
+  base. With `main` requiring up-to-date branches and the checks `report` and
+  `framework`, GitHub itself refuses a merge onto a `main` that moved. Without that
+  rule the job still finds out just after, and fails with
+  `MERGED A TREE THAT WAS NOT VERIFIED`.
 - **Two concurrent pull requests can add the same knowledge.** Each is new
   against the `main` it was judged on.
 - **The verdict is the prover's.** [What EVOLVE proves](trust.md) says what that

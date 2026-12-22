@@ -64,6 +64,7 @@ statements. A premise is refuted when `(not PREMISE)` has a derivation.
 (gain NAME beyond KNOW (MEAN...))
 (gain NAME first IMPL)
 (gain NAME faster IMPL OBJECTIVE)
+(gain NAME covers RECAST)
 ```
 
 A `recast` starts from the left side of a `same` conclusion and its steps have to

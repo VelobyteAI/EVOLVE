@@ -3,6 +3,7 @@
 use crate::emit::gains_specs;
 use crate::packages::{bare, later_than, library_with, names_in, ordered};
 use crate::print::{name_at, put};
+use crate::recasts::{old_of, promised, recasts_of};
 use crate::syntax::{contains, Decl, Gain, Package};
 use evolve::course::sides;
 use evolve::lower::{package_of, parts_of};
@@ -16,6 +17,7 @@ pub enum Owed {
     Reads(Mean),
     Keeps(Know),
     Fails(Know),
+    Opens(Vec<Binder>, Vec<Term>, Vec<Vec<Term>>),
 }
 
 pub struct Ground {
@@ -143,7 +145,7 @@ fn head_mean(term: &Term) -> Option<Vec<u8>> {
     }
 }
 
-fn first(prior: &Library, package: &Package, gain: &Gain) -> Result<(), Vec<u8>> {
+fn first(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
     for decl in &package.decls {
         if let Decl::Impl(choice) = decl {
             if choice.name != gain.subject {
@@ -171,10 +173,48 @@ fn first(prior: &Library, package: &Package, gain: &Gain) -> Result<(), Vec<u8>>
                     }
                 }
             }
+            if choice.premises.len() > 0 {
+                ground.owes.push(Owed::Opens(choice.binders.clone(), choice.premises.clone(), Vec::new()));
+            }
             return Ok(());
         }
     }
     Err(b"this is not an impl of the package".to_vec())
+}
+
+fn covers(prior: &Library, before: &[Package], package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
+    let own = recasts_of(std::slice::from_ref(package));
+    let recast = match own.iter().find(|recast| recast.name == gain.subject) {
+        Some(found) => found,
+        None => return Err(b"this is not a recast of the package".to_vec()),
+    };
+    if recast.conditions.len() == 0 {
+        return Err(b"a recast without conditions retires its entry and needs no claim".to_vec());
+    }
+    let old = match old_of(prior, recast) {
+        Ok(found) => found,
+        Err(_) => return Err(b"only an entry that the library had before can be covered".to_vec()),
+    };
+    let mut all = before.to_vec();
+    all.push(package.clone());
+    let mut taken = Vec::new();
+    for other in before {
+        if contains(&ordered(&all, std::slice::from_ref(&other.name)), &package.name) {
+            continue;
+        }
+        for known in &recasts_of(std::slice::from_ref(other)) {
+            if known.entry != recast.entry {
+                continue;
+            }
+            if known.conditions.len() == 0 {
+                return Err(b"the library already covers the whole of this entry".to_vec());
+            }
+            taken.push(promised(&old, known).1[..known.conditions.len()].to_vec());
+        }
+    }
+    let (binders, premises) = promised(&old, recast);
+    ground.owes.push(Owed::Opens(binders, premises, taken));
+    Ok(())
 }
 
 fn faster(package: &Package, gain: &Gain) -> Result<(), Vec<u8>> {
@@ -206,7 +246,9 @@ pub fn grounds(before: &[Package], package: &Package) -> Vec<Ground> {
             } else if gain.kind.as_slice() == b"beyond" {
                 beyond(&prior, package, gain, &mut ground)
             } else if gain.kind.as_slice() == b"first" {
-                first(&prior, package, gain)
+                first(&prior, package, gain, &mut ground)
+            } else if gain.kind.as_slice() == b"covers" {
+                covers(&prior, before, package, gain, &mut ground)
             } else {
                 faster(package, gain)
             };
@@ -219,13 +261,13 @@ pub fn grounds(before: &[Package], package: &Package) -> Vec<Ground> {
     found
 }
 
-fn stand(grounds: &[Ground], kind: &[u8], subject: &[u8]) -> bool {
+pub fn stand(grounds: &[Ground], kind: &[u8], subject: &[u8]) -> bool {
     grounds.iter().any(|known| {
         known.trouble.is_empty() && known.kind.as_slice() == kind && known.subject.as_slice() == subject
     })
 }
 
-fn own_means(package: &Package, types: bool) -> Vec<Vec<u8>> {
+pub fn own_means(package: &Package, types: bool) -> Vec<Vec<u8>> {
     let mut found = Vec::new();
     for decl in &package.decls {
         if let Decl::Mean(mean) = decl {
@@ -318,6 +360,10 @@ pub fn owed_name(ground: &Ground, owed: &Owed) -> Vec<u8> {
         Owed::Keeps(know) => {
             put(&mut name, b"-keeps");
             &know.name
+        }
+        Owed::Opens(_, _, _) => {
+            put(&mut name, b"-opens");
+            return name;
         }
         Owed::Fails(_) => {
             put(&mut name, b"-fails");

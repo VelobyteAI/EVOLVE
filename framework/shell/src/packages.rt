@@ -4,7 +4,7 @@ use crate::desk::{error, Desk};
 use crate::callers::{caller, with_callers};
 use crate::emit::{bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package, put_refusal};
-use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, shown, furnished};
+use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, puts_in_place, shown, furnished};
 use crate::gains::{claims_speed, grounded, gains_page, grounds, put_gain, speaks, bridges};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::sides;
@@ -337,20 +337,57 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             marks[*place] = 7;
         }
     }
-    let mut decided: Vec<Vec<u8>> = Vec::new();
-    for known in &grounds {
-        if known.trouble.is_empty() && known.kind.as_slice() != b"distinct" {
-            decided.push(known.kind.clone());
+    index = 0;
+    for decl in &package.decls {
+        if let Decl::Recast(recast) = decl {
+            if marks[index] == 0
+                && recast.conditions.len() > 0
+                && evolve::lower::package_of(&recast.entry) != package.name
+                && !contains(&resting, &recast.name)
+                && !crate::gains::stand(&grounds, b"covers", &recast.name)
+            {
+                marks[index] = 8;
+            }
         }
+        index += 1;
     }
+    let own = own_words(package);
+    let own_recasts = recasts_of(std::slice::from_ref(package));
+    let mut taken_away: Vec<Vec<u8>> = Vec::new();
+    let mut put_in_place: Vec<Vec<u8>> = Vec::new();
+    let mut decided: Vec<Vec<u8>> = Vec::new();
     for recast in &fresh {
         if evolve::lower::package_of(&recast.entry) == package.name || is_retired(&replaced, &recast.entry) {
             continue;
         }
-        decided.push(if recast.conditions.len() > 0 { b"covers".to_vec() } else { b"retires".to_vec() });
+        let mut instead = puts_in_place(&whole, &own_recasts, recast, desk.depth);
+        instead.retain(|name| contains(&own, name));
+        if recast.conditions.len() > 0 {
+            if instead.len() == 0 && crate::gains::stand(&grounds, b"covers", &recast.name) {
+                decided.push(b"covers".to_vec());
+            }
+            continue;
+        }
+        if instead.len() == 0 {
+            decided.push(b"retires".to_vec());
+            continue;
+        }
+        if !contains(&taken_away, &recast.entry) {
+            taken_away.push(recast.entry.clone());
+        }
+        for name in &instead {
+            if !contains(&put_in_place, name) {
+                put_in_place.push(name.clone());
+            }
+        }
     }
-    if grounds.iter().any(|known| known.trouble.is_empty() && known.kind.as_slice() == b"distinct") {
-        decided.push(b"distinct".to_vec());
+    if taken_away.len() > put_in_place.len() {
+        decided.push(b"retires".to_vec());
+    }
+    for known in &grounds {
+        if known.trouble.is_empty() && known.kind.as_slice() != b"covers" {
+            decided.push(known.kind.clone());
+        }
     }
     decided.retain(|kind| contains(&desk.accepts, kind));
     let mut out = Vec::new();
@@ -470,6 +507,21 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         put(&mut out, b"\n  (verdict review))\n");
     }
     out
+}
+
+fn own_words(package: &Package) -> Vec<Vec<u8>> {
+    let means = crate::gains::own_means(package, true);
+    let mut found = Vec::new();
+    for decl in &package.decls {
+        match decl {
+            Decl::Impl(choice) => found.push(choice.name.clone()),
+            Decl::Know(know) if know.conclusions.iter().any(|atom| crate::gains::speaks_of(atom, &means)) => {
+                found.push(know.name.clone())
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 fn name_of(decl: &Decl) -> Vec<u8> {

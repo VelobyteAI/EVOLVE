@@ -31,17 +31,27 @@ propose() {
 }
 
 expect() {
-  local branch="$1" paused="$2" status="$3" words="$4" target="${5:-main}" head log
+  local branch="$1" paused="$2" status="$3" words="$4" target="${5:-main}" moves="${6:-}" head log
   head="$(git -C "$trial/origin.git" rev-parse "$branch")"
   rm -rf "$trial/work"
   git clone -q "$trial/origin.git" "$trial/work"
   log="$trial/$branch.log"
+  rm -f "$trial/decision"
   (
     cd "$trial/work"
     export PATH="$trial/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=trial/trial
     export GITHUB_SERVER_URL=https://example.invalid RUNNER_TEMP="$trial" GH_TOKEN=trial
     export EVOLVE_ADMISSION_PAUSED="$paused" TRIAL="$trial" TRIAL_TARGET="$target"
-    bash framework/admission/admit.sh 7 "$head" main
+    export TRIAL_PULL="$trial/pull" EVOLVE_ADMISSION_PACE=1 GITHUB_WORKFLOW_REF=trial/trial/.github/workflows/admit.yml@refs/heads/main
+    printf '%s\n' "$head" > "$TRIAL_PULL"
+    while :; do
+      rm -f "$trial/again"
+      bash framework/admission/admit.sh decide "$trial/decision" main 7
+      [ -z "$moves" ] || { git -C "$trial/origin.git" update-ref refs/heads/main "$moves"; moves=""; }
+      git checkout -q --force --detach origin/main
+      bash framework/admission/admit.sh publish "$trial/decision" main || exit 1
+      [ -e "$trial/again" ] || break
+    done
   ) > "$log" 2>&1 && got=0 || got=$?
   if [ "$got" -eq "$status" ] && grep -q -- "$words" "$log"; then
     printf 'same     %s\n' "$branch"
@@ -67,12 +77,32 @@ cat > "$trial/bin/gh" <<'EOF'
 set -euo pipefail
 case "$*" in
   *"--jq .base.ref")
-    printf '%s\n' "$TRIAL_TARGET"
+    if [ -e "$TRIAL/decision" ]; then printf '%s\n' "$TRIAL_TARGET"; else printf 'main\n'; fi
+    ;;
+  *"--jq .head.sha")
+    cat "$TRIAL_PULL"
+    ;;
+  *"/dispatches "*)
+    touch "$TRIAL/again"
+    ;;
+  *"/check-runs "*)
+    printf '%s\n' "$@" | sed -n 's/^head_sha=//p' >> "$TRIAL/checked"
+    ;;
+  *"/update-branch "*)
+    cd "$TRIAL/merge"
+    git fetch -q "$TRIAL/origin.git" main
+    git fetch -q "$TRIAL/origin.git" "$(cat "$TRIAL_PULL")"
+    git checkout -q --detach FETCH_HEAD
+    git merge -q --no-edit "$(git ls-remote "$TRIAL/origin.git" refs/heads/main | cut -f1)" > /dev/null
+    git push -q -f "$TRIAL/origin.git" HEAD:refs/pull/7/head
+    git rev-parse HEAD > "$TRIAL_PULL"
     ;;
   *"/merge "*)
     head="$(printf '%s\n' "$@" | sed -n 's/^sha=//p')"
+    [ "$(grep -cx "$head" "$TRIAL/checked")" -ge 2 ]
     cd "$TRIAL/merge"
     git fetch -q "$TRIAL/origin.git" main "$head"
+    git merge-base --is-ancestor "$(git ls-remote "$TRIAL/origin.git" refs/heads/main | cut -f1)" "$head"
     git checkout -q --detach "$(git ls-remote "$TRIAL/origin.git" refs/heads/main | cut -f1)"
     git merge -q --squash "$head" > /dev/null
     git commit -q -m squash
@@ -161,9 +191,7 @@ expect added true 0 'publication is paused'
 expect added false 1 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
-(sleep 10 && git -C "$trial/origin.git" update-ref refs/heads/main "$moved" "$before") &
-expect added false 0 'admitted as'
-wait
+expect added false 0 'admitted as' main "$moved"
 expect restructured false 0 'admitted as'
 git -C "$trial/origin.git" cat-file -e main:library/trial_adds/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
 [ "$(git -C "$trial/origin.git" rev-parse main~2)" = "$moved" ] || { printf 'DIFFERS  the admission does not sit on the base that moved under it\n'; failed=1; }

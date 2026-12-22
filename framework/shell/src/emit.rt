@@ -1728,6 +1728,7 @@ pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
     let mut page = blank();
     say(&mut page, "pub mod Given\n\n");
     prelude(&mut page);
+    say(&mut page, "from RattleGenerated.Prelude use ◌⊎◌\n");
     say(&mut page, "use Rattle.");
     put(&mut page.text, &package.name);
     say(&mut page, "_gain.specs.Given as the-given\n");
@@ -1772,6 +1773,20 @@ pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
                     telescope(&mut page, &mean.binders);
                     antt(&mut page, &mean.sort, STATEMENT);
                     page.reads.push((mean.name.clone(), local.clone()));
+                }
+                Owed::Opens(binders, premises, taken) => {
+                    say(&mut page, "(");
+                    telescope(&mut page, binders);
+                    for premise in premises {
+                        antt(&mut page, premise, STATEMENT);
+                        say(&mut page, " → ");
+                    }
+                    for (place, conditions) in taken.iter().enumerate() {
+                        say(&mut page, if place == 0 { "(" } else { " ⊎ (" });
+                        product(&mut page, conditions, STATEMENT);
+                        say(&mut page, ")");
+                    }
+                    say(&mut page, if taken.len() == 0 { "⊥) → ⊥" } else { ") → ⊥" });
                 }
                 Owed::Keeps(know) => statement(&mut page, know),
                 Owed::Fails(know) => {

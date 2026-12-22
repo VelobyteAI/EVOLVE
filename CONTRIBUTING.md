@@ -97,12 +97,23 @@ is never taken as a sign that something is new.
 | Gain | Claims | You prove in `gains/Lib.antt` |
 | --- | --- | --- |
 | `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It speaks only in words the library had before. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. | Nothing. No earlier `impl` has it, and no earlier equation has it as the head of a side. |
+| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. | That its premises can hold, if it has any. No earlier `impl` has the meaning, and no earlier equation has it as the head of a side. |
 | `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
+| `(gain NAME covers RECAST)` | A recast with conditions serves settings of the old entry that no recast served before. | That not every setting under its conditions lies under those of an earlier recast of that entry. |
 | `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
 
-A `recast` that shows something new claims it by itself: it `retires` an entry, or
-`covers` part of one.
+The `covers` proof settles what a search cannot. If the conditions are impossible, or
+only narrow or restate what was covered, every such setting is already served and the
+proof does not exist.
+
+A `recast` without conditions `retires` its entry and needs no claim, since the entry
+was still offered. A recast with conditions needs `covers`, unless another recast of
+the package rests on it.
+
+What takes the old entry's place matters too. If it was in the library before, the
+recast decides an admission. If the package brings it along in its own words, it may
+be the old entry under a new name, so then a package decides only by retiring more
+entries than it puts in their place. Otherwise claim `faster`, or a person looks.
 
 New vocabulary is not yet a gain. Anyone can define a word, and `distinct` cannot
 rule out that it is an old one in disguise. So `distinct` supports what the package

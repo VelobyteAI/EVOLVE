@@ -30,97 +30,168 @@ sandbox() {
     "$@"
 }
 
-report() {
-  local body
-  body="$(printf '**EVOLVE admission: %s**\n\n```\n%s\n```\n' "$1" "$(printf '%s\n' "$2" | tr -d '`' | tail -n 60 | cut -c1-400)")"
-  printf '%s\n' "$body" | sed 's/^/| /'
-  printf '%s\n' "$body" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  [ -z "${GH_TOKEN:-}" ] || gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pull/comments" -f body="$body" > /dev/null || true
+field() {
+  sed -n "s/^$1 //p" "$decision" | head -n 1
 }
 
-main() {
-  [ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"
-  [ "$#" -eq 3 ] || stop "usage: admit.sh PULL HEAD BRANCH"
-  pull="$1"
-  branch="$3"
-  local head="$2" policy="" base now lane tree reply status merged package attempt
+settle() {
+  {
+    printf 'verdict %s\npull %s\nhead %s\nbranch %s\nbase %s\ntree %s\npackages %s\n' \
+      "$1" "$pull" "$head" "$branch" "$base" "$tree" "${packages[*]}"
+    printf '%s\n' "$2" | tr -d '`' | tail -n 60 | cut -c1-400 | sed 's/^/| /'
+  } > "$decision"
+  sed 's/^/| /' "$decision"
+}
+
+report() {
+  local body
+  body="$(printf '**EVOLVE admission: %s**\n\n```\n%s\n```\n' "$1" "$(sed -n 's/^| //p' "$decision")")"
+  printf '%s\n' "$body" | sed 's/^/| /'
+  printf '%s\n' "$body" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$(field pull)/comments" -f body="$body" > /dev/null || true
+}
+
+decide() {
+  local head base="" tree="" lane reply status=0 package
   local -a packages=()
-  [[ "$pull" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ && "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] \
-    || stop "malformed request"
+  pull="$1"
+  [[ "$pull" =~ ^[1-9][0-9]*$ ]] || stop "malformed request"
+  head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
+  branch="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)"
+  [[ "$head" =~ ^[0-9a-f]{40}$ && "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || stop "malformed pull request"
+  if [ "$branch" != "$home" ]; then
+    settle review "the pull request does not target $home"
+    return 0
+  fi
   command -v bwrap > /dev/null || stop "the runner has no bubblewrap to isolate verification in"
   sdk="$(cd "${EVOLVE_SDK_DIR:?}" && pwd -P)"
   scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/evolve-admission.XXXXXX")"
   trap 'rm -rf "$scratch" || true' EXIT
   mkdir -p "$scratch/tmp"
   sandbox true || stop "bubblewrap cannot start a namespace on this runner, so nothing can be verified in isolation"
-  for attempt in 1 2 3 4 5 6; do
-    for package in "${packages[@]}"; do
-      rm -rf "library/$package"
-    done
-    base="$(tip)"
-    [[ "$base" =~ ^[0-9a-f]{40}$ ]] || stop "no branch $branch"
-    origin fetch -q --no-tags origin "$base" "$head"
-    git checkout -q --force --detach "$base"
-    now="$(git rev-parse "$base:framework" "$base:evolve" "$base:.github" | sha256sum)"
-    [ -z "$policy" ] || [ "$policy" = "$now" ] || stop "the framework changed while this ran; run it again"
-    policy="$now"
-    lane="$(./evolve lane "$base" "$head")"
-    if [[ "$lane" != machine\ * ]]; then
-      report "left for review" "${lane#review }"
-      return 0
-    fi
-    read -r -a packages <<< "${lane#machine }"
-    for package in "${packages[@]}"; do
-      [[ "$package" =~ ^[a-z][a-z0-9_]*$ ]] || stop "malformed package name"
-      git checkout -q "$head" -- "library/$package"
-    done
-    tree="$(git write-tree)"
-    if ! reply="$(sandbox ./evolve lint 2>&1)"; then
-      report "refused" "$reply"
-      return 1
-    fi
-    status=0
-    reply="$(sandbox ./evolve admit --eligible "${packages[@]}" 2>&1)" || status=$?
-    if [ "$status" -eq 3 ]; then
-      report "left for review" "$reply"
-      return 0
-    fi
-    if [ "$status" -ne 0 ]; then
-      report "refused" "$reply"
-      return 1
-    fi
-    for package in "${packages[@]}"; do
-      if ! grep -qx "(verified $package)" <<< "$reply"; then
-        report "refused" "the verification did not confirm $package"
-        return 1
-      fi
-    done
-    [ "$(tip)" = "$base" ] || continue
-    if [ "${EVOLVE_ADMISSION_PAUSED:-}" = true ]; then
-      report "verified, and publication is paused" "$reply"
-      return 0
-    fi
-    if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)" != "$branch" ]; then
-      report "refused" "the pull request no longer targets $branch"
-      return 1
-    fi
-    if ! merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$head" \
-      -f merge_method=squash -f commit_title="Admit ${packages[*]} (#$pull)" \
-      -f commit_message="Verified against $base by the admission workflow." --jq .sha)"; then
-      [ "$(tip)" = "$base" ] || continue
-      report "verified, and GitHub declined the merge" "$reply"
-      return 1
-    fi
-    origin fetch -q --no-tags origin "$merged" || true
-    if [ "$(git rev-parse "$merged^" 2> /dev/null)" != "$base" ] \
-      || [ "$(git rev-parse "$merged^{tree}" 2> /dev/null)" != "$tree" ]; then
-      report "MERGED A TREE THAT WAS NOT VERIFIED" "merge $merged; verified base $base and tree $tree"
-      return 1
-    fi
-    report "admitted as $merged" "$reply"
+  base="$(tip)"
+  [[ "$base" =~ ^[0-9a-f]{40}$ ]] || stop "no branch $branch"
+  origin fetch -q --no-tags origin "$base" "$head"
+  git checkout -q --force --detach "$base"
+  lane="$(./evolve lane "$base" "$head")"
+  if [[ "$lane" != machine\ * ]]; then
+    settle review "${lane#review }"
     return 0
+  fi
+  read -r -a packages <<< "${lane#machine }"
+  for package in "${packages[@]}"; do
+    [[ "$package" =~ ^[a-z][a-z0-9_]*$ ]] || stop "malformed package name"
+    git checkout -q "$head" -- "library/$package"
   done
-  stop "the base branch kept moving"
+  tree="$(git write-tree)"
+  if ! reply="$(sandbox ./evolve lint 2>&1)"; then
+    settle refused "$reply"
+    return 0
+  fi
+  reply="$(sandbox ./evolve admit --eligible "${packages[@]}" 2>&1)" || status=$?
+  if [ "$status" -eq 3 ]; then
+    settle review "$reply"
+    return 0
+  fi
+  if [ "$status" -ne 0 ]; then
+    settle refused "$reply"
+    return 0
+  fi
+  for package in "${packages[@]}"; do
+    if ! grep -qx "(verified $package)" <<< "$reply"; then
+      settle refused "the verification did not confirm $package"
+      return 0
+    fi
+  done
+  settle verified "$reply"
 }
 
-main "$@"
+again() {
+  local workflow="${GITHUB_WORKFLOW_REF%%@*}"
+  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/dispatches" -f ref="$home" -f "inputs[pull]=$pull"
+  printf 'the pull request or its base moved, so it is decided again\n'
+}
+
+tree_of() {
+  origin fetch -q --no-tags origin "$1"
+  git rev-parse "$1^{tree}"
+}
+
+publish() {
+  local head base tree now merged attempt name
+  pull="$(field pull)" head="$(field head)" base="$(field base)" tree="$(field tree)" branch="$(field branch)"
+  case "$(field verdict)" in
+    review) report "left for review"; return 0 ;;
+    refused) report "refused"; return 1 ;;
+    verified) ;;
+    *) stop "no decision to publish" ;;
+  esac
+  if [ "${EVOLVE_ADMISSION_PAUSED:-}" = true ]; then
+    report "verified, and publication is paused"
+    return 0
+  fi
+  if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)" != "$branch" ]; then
+    report "refused, since the pull request no longer targets $branch"
+    return 1
+  fi
+  now="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
+  if [ "$now" != "$head" ] || [ "$(tip)" != "$base" ]; then
+    again
+    return 0
+  fi
+  origin fetch -q --no-tags origin "$base" "$head"
+  if ! git merge-base --is-ancestor "$base" "$head"; then
+    if ! gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/update-branch" -f expected_head_sha="$head" > /dev/null; then
+      report "verified, and the branch is behind $branch: bring it up to date, or allow maintainers to edit it"
+      return 1
+    fi
+    for attempt in $(seq 1 30); do
+      now="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
+      [ "$now" = "$head" ] || break
+      sleep "$pace"
+    done
+    [[ "$now" =~ ^[0-9a-f]{40}$ ]] || stop "malformed head"
+  fi
+  if [ "$(tree_of "$now")" != "$tree" ]; then
+    again
+    return 0
+  fi
+  for name in report framework; do
+    gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f name="$name" -f head_sha="$now" -f status=completed \
+      -f conclusion=success -f "output[title]=Verified by admission" \
+      -f "output[summary]=The tree $tree was verified against $base." > /dev/null
+  done
+  for attempt in $(seq 1 12); do
+    if merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$now" \
+      -f merge_method=squash -f commit_title="Admit $(field packages) (#$pull)" \
+      -f commit_message="Verified against $base by the admission workflow." --jq .sha)"; then
+      break
+    fi
+    merged=""
+    if [ "$(tip)" != "$base" ]; then
+      again
+      return 0
+    fi
+    sleep "$pace"
+  done
+  if [ -z "$merged" ]; then
+    report "verified, and GitHub declined the merge"
+    return 1
+  fi
+  if [ "$(tree_of "$merged")" != "$tree" ] || [ "$(git rev-parse "$merged^")" != "$base" ]; then
+    report "MERGED A TREE THAT WAS NOT VERIFIED: merge $merged, verified base $base and tree $tree"
+    return 1
+  fi
+  report "admitted as $merged"
+}
+
+[ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"
+[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL | admit.sh publish DECISION HOME"
+decision="$2"
+home="$3"
+pace="${EVOLVE_ADMISSION_PACE:-10}"
+case "$1" in
+  decide) decide "$4" ;;
+  publish) publish ;;
+  *) stop "no such step $1" ;;
+esac

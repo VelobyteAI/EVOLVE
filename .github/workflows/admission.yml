@@ -3,8 +3,16 @@ name: admission
 on:
   workflow_call:
     inputs:
+      pull:
+        description: The number of the pull request to decide.
+        type: string
+        required: true
       runner:
-        description: The label of the runner that verifies and publishes.
+        description: The label of the runner that verifies.
+        type: string
+        default: graphide
+      publisher:
+        description: The label of the runner that publishes. It runs nothing from the pull request.
         type: string
         default: graphide
       toolchain:
@@ -24,16 +32,17 @@ permissions: {}
 
 jobs:
   decide:
-    if: github.event.pull_request.draft == false
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      pull-requests: read
+    outputs:
+      decision: ${{ steps.decide.outputs.decision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
       - name: Provide the sandbox
@@ -44,12 +53,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ inputs.toolchain_repository }}
         run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$SOURCE"
-      - name: Verify the packages that the pull request adds, and publish them
+      - name: Verify the packages that the pull request adds
+        id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
+          PULL: ${{ inputs.pull }}
+          HOME_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bash framework/admission/admit.sh decide "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$PULL"
+          printf 'decision=%s\n' "$(base64 -w0 "$RUNNER_TEMP/decision")" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: decide
+    runs-on: ${{ inputs.publisher }}
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish what was decided
+        env:
+          GH_TOKEN: ${{ github.token }}
           EVOLVE_ADMISSION_PAUSED: ${{ inputs.paused }}
-          PULL: ${{ github.event.pull_request.number }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          BRANCH: ${{ github.event.pull_request.base.ref }}
-        run: bash framework/admission/admit.sh "$PULL" "$HEAD" "$BRANCH"
+          DECISION: ${{ needs.decide.outputs.decision }}
+          HOME_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          printf '%s' "$DECISION" | base64 -d > "$RUNNER_TEMP/decision"
+          bash framework/admission/admit.sh publish "$RUNNER_TEMP/decision" "$HOME_BRANCH"

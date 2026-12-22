@@ -40,7 +40,11 @@ deleted, and a retired entry can still be used by name.
 judged with. `beyond` is exact: a statement that fails under a reading in which all
 earlier statements hold follows from them by no derivation. It treats meanings as
 names, so it says nothing about what unfolding their definitions would give.
-`distinct` compares a meaning with constants, with its own arguments and with each
+`covers` is exact too: its proof says that not every setting under the recast's
+conditions lies under those of an earlier recast of the same entry. So an impossible
+condition, a narrower one and an old one in other words have no such proof, whether
+or not the engine recognizes them. A `first` implementation with premises proves in
+the same way that they can hold. `distinct` compares a meaning with constants, with its own arguments and with each
 earlier one of the same sort. It does not rule out that a combination of earlier ones
 equals it, which is why it never decides an admission by itself. These proofs are checked at admission and not afterwards,
 since a larger library changes what they are about.
@@ -117,40 +121,67 @@ sandbox with no network, no credentials and a read-only view of the checkout, so
 a contribution that broke the prover could forge its own verdict and nothing
 else. Keep the machine lane to contributors you would let open a pull request.
 
-## What the engine does not do yet
+## Limits, by kind
 
-- **It does not try equations by itself when it proves a premise.** `enable` and
-  `sufficient` name the equations that would carry a proved fact to the premise, and
-  `derive` takes one. A chain of them is one `derive` each.
-- **The sort of a term is checked where it can be computed.** A term under a sort
-  parameter is left to AnTT, which refuses a wrong one at admission or realization.
-- **A program is a function of its inputs.** State, histories and turns are values
-  that library entries pass along, as in `library/process`. Input and output happen
-  only in the adapter around a realized program. An effect in the middle of a
-  program, a system resource and a deadline have no form in the library yet, so a
-  long-lived server is realized as the function it computes and not as the
-  process that holds the sockets.
-- **An implementation cannot return a function.** The body of a function does not see what the caller
-  assumes, so a step there cannot rely on it.
-- **Only a problem with one input of bytes, a result of bytes and no assumption
-  becomes an executable.** Every other problem is realized as a proved function.
-- **A second implementation needs an objective.** Without one that uses its term, an
-  improvement waits for review, and what counts as an objective is the
-  framework's to say.
-- **A recast says how in the library's own steps.** A correspondence that takes an
-  argument outside them, such as an induction, goes into a `know` that the recast
-  cites. Cases are never put
-  together by themselves: someone has to contribute the recast that does it. `through` does
-  not spell a recast that shares a value.
+**Limits that no change here removes.**
+
+- **Not finding a proof is not a refutation.** Whether a statement follows from
+  others is undecidable in general, so `unproved` and `unclaimed` mean only that no
+  grounds were given or found. That is why a gain is proved by who claims it.
+- **Whether two meanings are the same is undecidable too.** `distinct` is evidence
+  about a meaning and never decides an admission.
+- **A measurement speaks for one machine and one objective.**
+
+**Boundaries that are trusted.** A fault here hides an offer or misroutes a pull
+request, and cannot make a statement or a program pass Rattle.
+
+- **The session's bookkeeping.** Matching, refreshing after a step and growing by a
+  package are proved equal to starting over (`refresh_is_scan`, `grow_is_scan`), so
+  neither loses an offer. Undoing, sharing, slicing, assuming, revoking and
+  remembering verdicts are built from those and have no theorem of their own.
+  `(ask audit)` recomputes the board and every verdict and compares.
+- **Which recasts count as shown**, which is the session's to compute, before the
+  proved `retire` runs on them.
+- **Parsing, printing and emission**, as said above.
+
+**What is left to contributions.** The library's own form can express these, and
+nothing in the framework has to change.
+
+- **A correspondence that needs an argument**, such as an induction, goes into a
+  `know` that a recast cites.
+- **Coverage is never put together by itself.** Someone contributes the recast.
+- **Equations are not tried by themselves for a premise.** `enable` and
+  `sufficient` name those that would carry a proved fact there, and `derive` takes
+  one.
+- **State, histories and turns** are values that entries pass along, as in
+  `library/process`.
+
+**What the framework cannot express yet.** These need a change to it.
+
+- An effect in the middle of a program, a system resource or a deadline. A
+  long-lived server is realized as the function it computes and not as the process
+  that holds the sockets.
+- An implementation that returns a function, and a step in a function's body that
+  relies on what the caller assumes.
+- An executable for a problem other than one input of bytes, a result of bytes and
+  no assumption. Every other problem is realized as a proved function.
+- An objective that comes with the library. What counts as one is the framework's
+  to say.
+
+**Choices worth knowing.**
+
+- **Shared values.** A recast may share a value, and then its generated function
+  computes it once. `through` offers such a recast by its own name and does not spell
+  its steps, since the name of the shared value could be taken at the site.
 - **The form of the index is fixed.** A contribution can replace how a class is
-  looked up, how its roles are tried, or both. Another form of index is a change
-  to the framework.
-- **A default can move.** A step that leaves a binder open takes the first value
-  the library offers, in the order of the library. `ask state` shows what was
-  taken. Write the value into the step to keep it.
-- **The search for a repetition is bounded, and decides nothing in your favor.** It
-  follows the library's rewrites through at most `--forms` forms. What it finds is
-  refused as known. What it does not find still needs a gain.
+  looked up and how its roles are tried.
+- **A default can move.** A step that leaves a binder open takes the first value the
+  library offers, in the order of the library. Write the value into the step to keep
+  it.
+- **The sort of a term is checked where it can be computed.** A term under a sort
+  parameter is left to AnTT, which refuses a wrong one.
+- **Retiring is not ranking.** An entry leaves the offers because others serve all of
+  its domain, whether or not they are faster. It stays usable by name.
 
 ## What has not been exercised
 

@@ -2,7 +2,6 @@ name: verify
 
 on:
   pull_request:
-    paths-ignore: ['library/**']
   push:
     branches: [main]
   workflow_dispatch:
@@ -15,15 +14,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  system:
+  report:
     runs-on: graphide
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      lane: ${{ steps.lane.outputs.lane }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the form of the sources
+        run: ./evolve lint
+      - name: Say whether a machine can admit the change
+        id: lane
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          lane=review
+          if [ -n "$BASE" ]; then lane="$(./evolve lane "$BASE" "$HEAD")"; fi
+          printf '%s\n' "$lane"
+          printf 'lane=%s\n' "${lane%% *}" >> "$GITHUB_OUTPUT"
+  part:
+    needs: report
+    if: needs.report.outputs.lane == 'review'
+    runs-on: graphide
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        command:
+          - ./evolve check
+          - bash framework/scenarios/run.sh
+          - bash framework/admission/trial.sh lanes
+          - bash framework/admission/trial.sh measured
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check the form of the sources
-        run: ./evolve lint
       - name: Provide the sandbox
         run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
       - name: Fetch the pinned toolchain
@@ -31,11 +60,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$GITHUB_REPOSITORY"
-      - name: Verify the engine and every package, then run the scenarios and the admission trial
+      - name: Verify
         env:
           EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
           EVOLVE_HOME: ${{ runner.temp }}/evolve
-        run: |
-          ./evolve check
-          bash framework/scenarios/run.sh
-          bash framework/admission/trial.sh
+        run: ${{ matrix.command }}
+  framework:
+    needs: [report, part]
+    if: always() && needs.report.outputs.lane != 'machine'
+    runs-on: graphide
+    timeout-minutes: 5
+    steps:
+      - name: Require every part
+        env:
+          PARTS: ${{ needs.part.result }}
+        run: test "$PARTS" = success
