@@ -7,7 +7,7 @@ use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
     term_of, validate, word, Package, Sexp,
 };
-use board::{grow, renew, scan, size, visits, Board};
+use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, indexed, scene_of, setting_of, settle, start};
 use evolve::solve::{first, judge};
 use evolve::terms::{is_ground, lookup, mentions, same_name, same_term};
@@ -118,6 +118,11 @@ fn stirred(old: &State, new: &State) -> Vec<Vec<u8>> {
             names.push(wire.0.clone());
         }
     }
+    for wire in &old.wires {
+        if lookup(&new.wires, &wire.0).is_none() {
+            names.push(wire.0.clone());
+        }
+    }
     names
 }
 
@@ -137,23 +142,24 @@ fn earlier(old: &Frame, new: &State, place: usize) -> Option<(Term, Rc<Board>)> 
 
 pub fn framed(index: &Rc<Index>, old: Option<&Frame>, state: State, step: Option<Rc<Sexp>>) -> Frame {
     let scene = scene_of(index, &state);
-    let names = match old {
-        Some(frame) => stirred(&frame.state, &state),
-        None => Vec::new(),
+    let (names, before) = match old {
+        Some(frame) => (stirred(&frame.state, &state), scene_of(index, &frame.state)),
+        None => (Vec::new(), scene.clone()),
     };
+    let covered = covers(&names, &before, &scene);
     let mut boards = Vec::new();
     let mut scanned: u64 = 0;
     let mut sites: u64 = 0;
     let mut place = 0;
     for term in &holders(&state) {
-        let before = match old {
+        let kept = match old {
             Some(frame) => earlier(frame, &state, place),
             None => None,
         };
-        match before {
+        match kept {
             Some((known, held)) => {
-                scanned += visits(&names, &known, term);
-                boards.push(Rc::new(renew(&scene, &names, &known, term, &held)));
+                scanned += if covered { visits(&names, &known, term) } else { size(term) };
+                boards.push(Rc::new(refresh(&before, &scene, &names, &known, term, &held)));
             }
             None => {
                 scanned += size(term);

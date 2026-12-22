@@ -1,0 +1,411 @@
+from Rattle.board.specs.Board use
+    all_settled, covers, grow, is_clean, refresh, renew, same_found, scan, settled, stands
+from Rattle.board.types use Board, Fork, Leaf
+from Rattle.evolve.specs.Laws use Bindings, cases, find_is_every, play_all_append, same_name_is, same_term_is
+from Rattle.evolve.specs.Roles use candidates, find, index_of, key_of, look, play, play_all, spine
+from Rattle.evolve.specs.Terms use has_name, lookup, mentions, replace, same_name, same_term
+from Rattle.evolve.specs.Wires use expose, fit_in, is_wire
+from Rattle.evolve.types use App, Hole, Num, Op, Role, Scene, Sym, Term, Var
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.Bool use eqb-eq-true_iff
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub Clean : List (List ℕ) → Term → Type 0
+Clean names t = mentions t names ≡ false
+
+and_true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+and_true true b e = (refl, e)
+and_true false b e = absurd (grind only (e))
+
+or_false : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+or_false true b e = absurd (grind only (e))
+or_false false b e = (refl, e)
+
+not_true : (a : Bool) → not a ≡ true → a ≡ false
+not_true true e = absurd (grind only (e))
+not_true false e = refl
+
+pub record Agrees (names : List (List ℕ)) (old new : Scene) : Type 0 where
+  pub reach : old.reach ≡ new.reach
+  pub wires : (x : List ℕ) → has_name names x ≡ false → lookup x old.wires ≡ lookup x new.wires
+  pub flat : (x : List ℕ) → has_name names x ≡ false → lookup x old.flat ≡ lookup x new.flat
+  pub closed : (x : List ℕ) (d : Term) → has_name names x ≡ false → lookup x new.wires ≡ Some d → Clean names d
+
+abbrev Cleans : List (List ℕ) → Bindings → Type 0
+Cleans names [] = ⊤
+Cleans names (entry ∷ rest) = Clean names entry.1 × Cleans names rest
+
+abbrev Grows : List (List ℕ) → Option Bindings → Type 0
+Grows names None = ⊤
+Grows names (Some s) = Cleans names s
+
+cleans_push : (names : List (List ℕ)) (s : Bindings) (x : List ℕ) (t : Term)
+    → Cleans names s → Clean names t → Cleans names (s ++ [ (x, t) ])
+cleans_push names [] x t all here = (here, tt)
+cleans_push names (entry ∷ rest) x t all here = (all.0, cleans_push names rest x t all.1 here)
+
+cleans_find : (names : List (List ℕ)) (s : Bindings) (x : List ℕ) (d : Term)
+    → Cleans names s → lookup x s ≡ Some d → Clean names d
+cleans_find names [] x d all e = absurd (cc only (e))
+cleans_find names (entry ∷ rest) x d all e =
+    elim (cases (same_name entry.0 x)) [
+      | inl here ↦
+          let is : entry.1 ≡ d = grind only (e, here) in
+          ap (λ it. mentions it names) (sym is) ∙ all.0
+      | inr there ↦ cleans_find names rest x d all.1 (grind only (e, there))
+    ]
+
+mod _ (names : List (List ℕ)) (old new : Scene) (same : Agrees names old new) where
+  exposes : (n : ℕ) (t : Term) → Clean names t → expose n old.wires t ≡ expose n new.wires t
+  exposes zero t clean = refl
+  exposes (suc n) (Hole x) clean = refl
+  exposes (suc n) (Num x) clean = refl
+  exposes (suc n) (Sym x) clean = refl
+  exposes (suc n) (Op x) clean = refl
+  exposes (suc n) (App f a) clean = refl
+  exposes (suc n) (Var x) clean =
+      go (λ d is. exposes n d (same.closed x d clean is)) (lookup x new.wires) refl
+    where
+      go : ((d : Term) → lookup x new.wires ≡ Some d → expose n old.wires d ≡ expose n new.wires d)
+          → (found : Option Term) → lookup x new.wires ≡ found
+          → expose (suc n) old.wires (Var x) ≡ expose (suc n) new.wires (Var x)
+      go below None is = grind only (is, same.wires x clean)
+      go below (Some d) is = grind only (is, same.wires x clean, below d is)
+
+  replaces : (t : Term) → Clean names t → replace old.flat t ≡ replace new.flat t
+  replaces (Hole x) clean = refl
+  replaces (Num x) clean = refl
+  replaces (Sym x) clean = refl
+  replaces (Op x) clean = refl
+  replaces (Var x) clean = grind only (same.flat x clean)
+  replaces (App f a) clean =
+      let (left, right) = or_false (mentions f names) (mentions a names) clean in
+      cc only (replaces f left, replaces a right)
+
+  exposes_clean : (n : ℕ) (t : Term) → Clean names t → Clean names (expose n new.wires t)
+  exposes_clean zero t clean = clean
+  exposes_clean (suc n) (Hole x) clean = refl
+  exposes_clean (suc n) (Num x) clean = refl
+  exposes_clean (suc n) (Sym x) clean = refl
+  exposes_clean (suc n) (Op x) clean = refl
+  exposes_clean (suc n) (App f a) clean = clean
+  exposes_clean (suc n) (Var x) clean =
+      go (λ d is. exposes_clean n d (same.closed x d clean is)) (lookup x new.wires) refl
+    where
+      go : ((d : Term) → lookup x new.wires ≡ Some d → Clean names (expose n new.wires d))
+          → (found : Option Term) → lookup x new.wires ≡ found
+          → Clean names (expose (suc n) new.wires (Var x))
+      go below None is = grind only (is, clean)
+      go below (Some d) is = grind only (is, below d is)
+
+  abbrev Same : ℕ → Term → Term → Bindings → Type 0
+  Same n p t s =
+      (fit_in old.wires old.flat n p t s ≡ fit_in new.wires new.flat n p t s)
+      × Grows names (fit_in new.wires new.flat n p t s)
+
+  abbrev at_hole : Bindings → List ℕ → Term → Bindings → Option Term → Option Bindings
+  at_hole flat x t s found =
+      elim found [
+        | None ↦ Some (s ++ [ (x, t) ])
+        | Some bound ↦ cond (same_term (replace flat bound) (replace flat t)) (Some s) None
+      ]
+
+  grows_cond : (b : Bool) (s : Bindings) → Cleans names s → Grows names (cond b (Some s) None)
+  grows_cond true s all = all
+  grows_cond false s all = tt
+
+  hole_same : (x : List ℕ) (t : Term) (s : Bindings) → Clean names t → Cleans names s
+      → (found : Option Term) → lookup x s ≡ found
+      → (at_hole old.flat x t s found ≡ at_hole new.flat x t s found) × Grows names (at_hole new.flat x t s found)
+  hole_same x t s clean all None is = (refl, cleans_push names s x t all clean)
+  hole_same x t s clean all (Some bound) is =
+      let left = replaces bound (cleans_find names s x bound all is) in
+      let right = replaces t clean in
+      (ap (λ it. cond (same_term it (replace old.flat t)) (Some s) None) left
+          ∙ ap (λ it. cond (same_term (replace new.flat bound) it) (Some s) None) right,
+        grows_cond (same_term (replace new.flat bound) (replace new.flat t)) s all)
+
+  abbrev at_var : List ℕ → Bindings → Term → Option Bindings
+  at_var x s u = elim u [ Var y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+
+  abbrev at_num : ℕ → Bindings → Term → Option Bindings
+  at_num x s u = elim u [ Num y ↦ cond (eqb x y) (Some s) None | other ↦ None ]
+
+  abbrev at_sym : List ℕ → Bindings → Term → Option Bindings
+  at_sym x s u = elim u [ Sym y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+
+  abbrev at_op : ℕ → Bindings → Term → Option Bindings
+  at_op x s u = elim u [ Op y ↦ cond (eqb x y) (Some s) None | other ↦ None ]
+
+  grows_var : (x : List ℕ) (s : Bindings) (u : Term) → Cleans names s → Grows names (at_var x s u)
+  grows_var x s (Hole _) all = tt
+  grows_var x s (Var y) all = grows_cond (same_name x y) s all
+  grows_var x s (Num _) all = tt
+  grows_var x s (Sym _) all = tt
+  grows_var x s (Op _) all = tt
+  grows_var x s (App _ _) all = tt
+
+  grows_num : (x : ℕ) (s : Bindings) (u : Term) → Cleans names s → Grows names (at_num x s u)
+  grows_num x s (Hole _) all = tt
+  grows_num x s (Var _) all = tt
+  grows_num x s (Num y) all = grows_cond (eqb x y) s all
+  grows_num x s (Sym _) all = tt
+  grows_num x s (Op _) all = tt
+  grows_num x s (App _ _) all = tt
+
+  grows_sym : (x : List ℕ) (s : Bindings) (u : Term) → Cleans names s → Grows names (at_sym x s u)
+  grows_sym x s (Hole _) all = tt
+  grows_sym x s (Var _) all = tt
+  grows_sym x s (Num _) all = tt
+  grows_sym x s (Sym y) all = grows_cond (same_name x y) s all
+  grows_sym x s (Op _) all = tt
+  grows_sym x s (App _ _) all = tt
+
+  grows_op : (x : ℕ) (s : Bindings) (u : Term) → Cleans names s → Grows names (at_op x s u)
+  grows_op x s (Hole _) all = tt
+  grows_op x s (Var _) all = tt
+  grows_op x s (Num _) all = tt
+  grows_op x s (Sym _) all = tt
+  grows_op x s (Op y) all = grows_cond (eqb x y) s all
+  grows_op x s (App _ _) all = tt
+
+  abbrev then_fit : Bindings → Bindings → ℕ → Term → Term → Option Bindings → Option Bindings
+  then_fit ws flat n a b first = elim first [ None ↦ None | Some grown ↦ fit_in ws flat n a b grown ]
+
+  abbrev at_app : Bindings → Bindings → ℕ → Term → Term → Bindings → Term → Option Bindings
+  at_app ws flat n f a s u =
+      elim u [ App g b ↦ then_fit ws flat n a b (fit_in ws flat n f g s) | other ↦ None ]
+
+  then_same : (n : ℕ) (a b : Term) → ((s : Bindings) → Cleans names s → Same n a b s)
+      → (first : Option Bindings) → Grows names first
+      → (then_fit old.wires old.flat n a b first ≡ then_fit new.wires new.flat n a b first)
+        × Grows names (then_fit new.wires new.flat n a b first)
+  then_same n a b beside None grown = (refl, tt)
+  then_same n a b beside (Some s) grown = beside s grown
+
+  app_same : (n : ℕ) (f a : Term) (s : Bindings)
+      → ((g : Term) → Clean names g → Same n f g s)
+      → ((b : Term) → Clean names b → (r : Bindings) → Cleans names r → Same n a b r)
+      → (u : Term) → Clean names u
+      → (at_app old.wires old.flat n f a s u ≡ at_app new.wires new.flat n f a s u)
+        × Grows names (at_app new.wires new.flat n f a s u)
+  app_same n f a s below beside (Hole _) clean = (refl, tt)
+  app_same n f a s below beside (Var _) clean = (refl, tt)
+  app_same n f a s below beside (Num _) clean = (refl, tt)
+  app_same n f a s below beside (Sym _) clean = (refl, tt)
+  app_same n f a s below beside (Op _) clean = (refl, tt)
+  app_same n f a s below beside (App g b) clean =
+      let parts = or_false (mentions g names) (mentions b names) clean in
+      let head = below g parts.0 in
+      let rest = then_same n a b (beside b parts.1) (fit_in new.wires new.flat n f g s) head.1 in
+      (ap (then_fit old.wires old.flat n a b) head.0 ∙ rest.0, rest.1)
+
+  fits : (n : ℕ) (p t : Term) (s : Bindings) → Clean names t → Cleans names s → Same n p t s
+  fits n (Hole x) t s clean all = hole_same x t s clean all (lookup x s) refl
+  fits n (Var x) t s clean all =
+      (ap (at_var x s) (exposes n t clean), grows_var x s (expose n new.wires t) all)
+  fits n (Num x) t s clean all =
+      (ap (at_num x s) (exposes n t clean), grows_num x s (expose n new.wires t) all)
+  fits n (Sym x) t s clean all =
+      (ap (at_sym x s) (exposes n t clean), grows_sym x s (expose n new.wires t) all)
+  fits n (Op x) t s clean all =
+      (ap (at_op x s) (exposes n t clean), grows_op x s (expose n new.wires t) all)
+  fits n (App f a) t s clean all =
+      let there =
+        app_same n f a s (λ g fine. fits n f g s fine all) (λ b fine r every. fits n a b r fine every)
+          (expose n new.wires t) (exposes_clean n t clean) in
+      (ap (at_app old.wires old.flat n f a s) (exposes n t clean) ∙ there.0, there.1)
+
+  spine_clean : (t : Term) → Clean names t → Clean names (spine t)
+  spine_clean (Hole x) clean = clean
+  spine_clean (Var x) clean = clean
+  spine_clean (Num x) clean = clean
+  spine_clean (Sym x) clean = clean
+  spine_clean (Op x) clean = clean
+  spine_clean (App f a) clean = spine_clean f (or_false (mentions f names) (mentions a names) clean).0
+
+  wire_same : (k : Term) → Clean names k → is_wire old.wires k ≡ is_wire new.wires k
+  wire_same (Hole _) clean = refl
+  wire_same (Var x) clean = ap (λ found. elim found [ None ↦ false | Some _ ↦ true ]) (same.wires x clean)
+  wire_same (Num _) clean = refl
+  wire_same (Sym _) clean = refl
+  wire_same (Op _) clean = refl
+  wire_same (App _ _) clean = refl
+
+  key_same : (t : Term) → Clean names t → key_of old t ≡ key_of new t
+  key_same t clean =
+      ap (λ n. spine (expose n old.wires (spine t))) same.reach
+        ∙ ap spine (exposes new.reach (spine t) (spine_clean t clean))
+
+  key_clean : (t : Term) → Clean names t → Clean names (key_of new t)
+  key_clean t clean =
+      spine_clean (expose new.reach new.wires (spine t))
+        (exposes_clean new.reach (spine t) (spine_clean t clean))
+
+  play_same : (t : Term) → Clean names t → (role : Role) → play old t role ≡ play new t role
+  play_same t clean role =
+      let fitted : fit_in old.wires old.flat old.reach role.pattern t []
+          ≡ fit_in new.wires new.flat new.reach role.pattern t [] =
+        ap (λ n. fit_in old.wires old.flat n role.pattern t []) same.reach
+          ∙ (fits new.reach role.pattern t [] clean tt).0 in
+      grind only (fitted)
+
+  plays_same : (t : Term) → Clean names t → (roles : List Role) → play_all old t roles ≡ play_all new t roles
+  plays_same t clean [] = refl
+  plays_same t clean (role ∷ rest) = cc only (play_same t clean role, plays_same t clean rest)
+
+  mod _ (index : old.index ≡ new.index) where
+    pub finds : (t : Term) → Clean names t → find old t ≡ find new t
+    finds t clean =
+        let k = key_of new t in
+        let found : candidates old t ≡ candidates new t =
+          ap (λ it. cond (is_wire old.wires it) old.index.every (look old.index it)) (key_same t clean)
+            ∙ ap (λ b. cond b old.index.every (look old.index k)) (wire_same k (key_clean t clean))
+            ∙ ap (λ i. cond (is_wire new.wires k) i.every (look i k)) index in
+        ap (play_all old t) found ∙ plays_same t clean (candidates new t)
+
+    scans : (t : Term) → Clean names t → scan old t ≡ scan new t
+    scans (Hole x) clean = ap Leaf (finds (Hole x) clean)
+    scans (Var x) clean = ap Leaf (finds (Var x) clean)
+    scans (Num x) clean = ap Leaf (finds (Num x) clean)
+    scans (Sym x) clean = ap Leaf (finds (Sym x) clean)
+    scans (Op x) clean = ap Leaf (finds (Op x) clean)
+    scans (App f a) clean =
+        let (left, right) = or_false (mentions f names) (mentions a names) clean in
+        cc only (finds (App f a) clean, scans f left, scans a right)
+
+    standing : (a b : Term) → stands names a b ≡ true → scan old a ≡ scan new b
+    standing a b e =
+        let (equal, clean) = and_true (same_term a b) _ e in
+        ap (scan old) (same_term_is a b equal) ∙ scans b (not_true (mentions b names) clean)
+
+    chosen_board : (a b : Term) (other : Board) → other ≡ scan new b
+        → cond (stands names a b) (scan old a) other ≡ scan new b
+    chosen_board a b other is =
+        elim (cases (stands names a b)) [
+          | inl kept ↦ ap (λ it. cond it (scan old a) other) kept ∙ standing a b kept
+          | inr lost ↦ ap (λ it. cond it (scan old a) other) lost ∙ is
+        ]
+
+    pub renew_is_scan : (a b : Term) → renew new names a b (scan old a) ≡ scan new b
+    renew_is_scan a (Hole x) = chosen_board a (Hole x) _ refl
+    renew_is_scan a (Var x) = chosen_board a (Var x) _ refl
+    renew_is_scan a (Num x) = chosen_board a (Num x) _ refl
+    renew_is_scan a (Sym x) = chosen_board a (Sym x) _ refl
+    renew_is_scan a (Op x) = chosen_board a (Op x) _ refl
+    renew_is_scan (App g y) (App f x) =
+        chosen_board (App g y) (App f x) _ (cc only (renew_is_scan g f, renew_is_scan y x))
+    renew_is_scan (Hole z) (App f x) = chosen_board (Hole z) (App f x) _ refl
+    renew_is_scan (Var z) (App f x) = chosen_board (Var z) (App f x) _ refl
+    renew_is_scan (Num z) (App f x) = chosen_board (Num z) (App f x) _ refl
+    renew_is_scan (Sym z) (App f x) = chosen_board (Sym z) (App f x) _ refl
+    renew_is_scan (Op z) (App f x) = chosen_board (Op z) (App f x) _ refl
+
+same_found_is : (a b : Option Term) → same_found a b ≡ true → a ≡ b
+same_found_is None None e = refl
+same_found_is None (Some _) e = absurd (grind only (e))
+same_found_is (Some _) None e = absurd (grind only (e))
+same_found_is (Some x) (Some y) e = ap Some (same_term_is x y e)
+
+mod _ (names : List (List ℕ)) (old new : Scene) where
+  settled_at : (entries : Bindings) (x : List ℕ)
+      → all_settled names old new entries ≡ true
+      → (lookup x entries ≡ None) ⊎ (settled names old new x ≡ true)
+  settled_at [] x e = inl refl
+  settled_at (entry ∷ rest) x e =
+      let (here, later) = and_true (settled names old new entry.0) _ e in
+      elim (cases (same_name entry.0 x)) [
+        | inl is ↦ inr (ap (settled names old new) (sym (same_name_is entry.0 x is)) ∙ here)
+        | inr differs ↦ elim (settled_at rest x later) [
+            | inl none ↦ inl (grind only (differs, none))
+            | inr fine ↦ inr fine
+          ]
+      ]
+
+  record Fine (x : List ℕ) : Type 0 where
+    wires : lookup x old.wires ≡ lookup x new.wires
+    flat : lookup x old.flat ≡ lookup x new.flat
+    clean : is_clean names (lookup x new.wires) ≡ true
+
+  fine_if : (x : List ℕ) → has_name names x ≡ false → settled names old new x ≡ true → Fine x
+  fine_if x free e =
+      let both : (same_found (lookup x old.wires) (lookup x new.wires)
+            && same_found (lookup x old.flat) (lookup x new.flat)
+            && is_clean names (lookup x new.wires)) ≡ true =
+        grind only (e, free) in
+      let (rest, clean) = and_true _ (is_clean names (lookup x new.wires)) both in
+      let (wires, flat) = and_true _ (same_found (lookup x old.flat) (lookup x new.flat)) rest in
+      record { wires = same_found_is _ _ wires; flat = same_found_is _ _ flat; clean = clean }
+
+  agrees : covers names old new ≡ true → Agrees names old new
+  agrees e =
+      let (e1, new_flat) = and_true _ (all_settled names old new new.flat) e in
+      let (e2, old_flat) = and_true _ (all_settled names old new old.flat) e1 in
+      let (e3, news) = and_true _ (all_settled names old new new.wires) e2 in
+      let (reach, olds) = and_true _ (all_settled names old new old.wires) e3 in
+      let wires_at : (x : List ℕ) → has_name names x ≡ false → lookup x old.wires ≡ lookup x new.wires =
+        λ x free.
+          elim (settled_at old.wires x olds) [
+            | inr fine ↦ (fine_if x free fine).wires
+            | inl none ↦ elim (settled_at new.wires x news) [
+                | inr fine ↦ (fine_if x free fine).wires
+                | inl gone ↦ none ∙ sym gone
+              ]
+          ] in
+      let flat_at : (x : List ℕ) → has_name names x ≡ false → lookup x old.flat ≡ lookup x new.flat =
+        λ x free.
+          elim (settled_at old.flat x old_flat) [
+            | inr fine ↦ (fine_if x free fine).flat
+            | inl none ↦ elim (settled_at new.flat x new_flat) [
+                | inr fine ↦ (fine_if x free fine).flat
+                | inl gone ↦ none ∙ sym gone
+              ]
+          ] in
+      let closed_at :
+          (x : List ℕ) (d : Term) → has_name names x ≡ false → lookup x new.wires ≡ Some d → Clean names d =
+        λ x d free is.
+          elim (settled_at new.wires x news) [
+            | inr fine ↦
+                not_true (mentions d names) (ap (is_clean names) (sym is) ∙ (fine_if x free fine).clean)
+            | inl gone ↦ absurd (cc only (gone, is))
+          ] in
+      record {
+        reach = (eqb-eq-true_iff old.reach new.reach).0 reach;
+        wires = wires_at;
+        flat = flat_at;
+        closed = closed_at;
+      }
+
+  pub refresh_is_scan : (a b : Term) → old.index ≡ new.index → refresh old new names a b (scan old a) ≡ scan new b
+  refresh_is_scan a b index =
+      elim (cases (covers names old new)) [
+        | inl safe ↦
+            ap (λ it. cond it (renew new names a b (scan old a)) (scan new b)) safe
+              ∙ renew_is_scan names old new (agrees safe) index a b
+        | inr unsafe ↦ ap (λ it. cond it (renew new names a b (scan old a)) (scan new b)) unsafe
+      ]
+
+abbrev with_roles : Scene → List Role → Scene
+with_roles scene roles = record scene { index = index_of roles }
+
+pub find_grows : (scene : Scene) (some more : List Role) (t : Term)
+    → find (with_roles scene some) t ++ find (with_roles scene more) t ≡ find (with_roles scene (some ++ more)) t
+find_grows scene some more t =
+    ap (λ it. it ++ find (with_roles scene more) t) (find_is_every (with_roles scene some) t some refl)
+      ∙ ap (λ it. play_all scene t some ++ it) (find_is_every (with_roles scene more) t more refl)
+      ∙ sym (play_all_append scene t some more)
+      ∙ sym (find_is_every (with_roles scene (some ++ more)) t (some ++ more) refl)
+
+pub grow_is_scan : (scene : Scene) (some more : List Role) (t : Term)
+    → grow (scan (with_roles scene some) t) (scan (with_roles scene more) t)
+      ≡ scan (with_roles scene (some ++ more)) t
+grow_is_scan scene some more (Hole x) = ap Leaf (find_grows scene some more (Hole x))
+grow_is_scan scene some more (Var x) = ap Leaf (find_grows scene some more (Var x))
+grow_is_scan scene some more (Num x) = ap Leaf (find_grows scene some more (Num x))
+grow_is_scan scene some more (Sym x) = ap Leaf (find_grows scene some more (Sym x))
+grow_is_scan scene some more (Op x) = ap Leaf (find_grows scene some more (Op x))
+grow_is_scan scene some more (App f a) =
+    cc only
+      (find_grows scene some more (App f a), grow_is_scan scene some more f, grow_is_scan scene some more a)

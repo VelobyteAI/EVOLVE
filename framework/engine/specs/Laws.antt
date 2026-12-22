@@ -1,0 +1,319 @@
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
+from Rattle.evolve.specs.Roles use
+    admits, among, candidates, classes, find, index_of, is_hole, is_var, kept, key_of, keys, look, opened, play,
+    play_all, spine
+from Rattle.evolve.specs.Terms use has_name, has_term, lookup, mentions, replace, same_name, same_term
+from Rattle.evolve.specs.Wires use expose, fit_in, is_wire
+from Rattle.evolve.types use App, Hole, Num, Op, Role, Scene, Sym, Term, Var
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.Bool use eqb-eq-true_iff
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+eqb_itself : (n : ℕ) → eqb n n ≡ true
+eqb_itself n = (eqb-eq-true_iff n n).1 refl
+
+pub same_name_is : (a b : List ℕ) → same_name a b ≡ true → a ≡ b
+same_name_is a b e = same_if_list_eq eqb a b e (λ x y h. (eqb-eq-true_iff x y).0 h)
+
+pub same_name_itself : (a : List ℕ) → same_name a a ≡ true
+same_name_itself a = list_eq_itself eqb a eqb_itself
+
+pub same_term_is : (a b : Term) → same_term a b ≡ true → a ≡ b
+same_term_is (Hole x) (Hole y) e = ap Hole (same_name_is x y e)
+same_term_is (Hole _) (Var _) e = absurd (grind only e)
+same_term_is (Hole _) (Num _) e = absurd (grind only e)
+same_term_is (Hole _) (Sym _) e = absurd (grind only e)
+same_term_is (Hole _) (Op _) e = absurd (grind only e)
+same_term_is (Hole _) (App _ _) e = absurd (grind only e)
+same_term_is (Var x) (Var y) e = ap Var (same_name_is x y e)
+same_term_is (Var _) (Hole _) e = absurd (grind only e)
+same_term_is (Var _) (Num _) e = absurd (grind only e)
+same_term_is (Var _) (Sym _) e = absurd (grind only e)
+same_term_is (Var _) (Op _) e = absurd (grind only e)
+same_term_is (Var _) (App _ _) e = absurd (grind only e)
+same_term_is (Num x) (Num y) e = ap Num ((eqb-eq-true_iff x y).0 e)
+same_term_is (Num _) (Hole _) e = absurd (grind only e)
+same_term_is (Num _) (Var _) e = absurd (grind only e)
+same_term_is (Num _) (Sym _) e = absurd (grind only e)
+same_term_is (Num _) (Op _) e = absurd (grind only e)
+same_term_is (Num _) (App _ _) e = absurd (grind only e)
+same_term_is (Sym x) (Sym y) e = ap Sym (same_name_is x y e)
+same_term_is (Sym _) (Hole _) e = absurd (grind only e)
+same_term_is (Sym _) (Var _) e = absurd (grind only e)
+same_term_is (Sym _) (Num _) e = absurd (grind only e)
+same_term_is (Sym _) (Op _) e = absurd (grind only e)
+same_term_is (Sym _) (App _ _) e = absurd (grind only e)
+same_term_is (Op x) (Op y) e = ap Op ((eqb-eq-true_iff x y).0 e)
+same_term_is (Op _) (Hole _) e = absurd (grind only e)
+same_term_is (Op _) (Var _) e = absurd (grind only e)
+same_term_is (Op _) (Num _) e = absurd (grind only e)
+same_term_is (Op _) (Sym _) e = absurd (grind only e)
+same_term_is (Op _) (App _ _) e = absurd (grind only e)
+same_term_is (App f x) (App g y) e =
+    let left : f ≡ g = same_term_is f g (grind only e) in
+    let right : x ≡ y = same_term_is x y (grind only e) in
+    cc only (left, right)
+same_term_is (App _ _) (Hole _) e = absurd (grind only e)
+same_term_is (App _ _) (Var _) e = absurd (grind only e)
+same_term_is (App _ _) (Num _) e = absurd (grind only e)
+same_term_is (App _ _) (Sym _) e = absurd (grind only e)
+same_term_is (App _ _) (Op _) e = absurd (grind only e)
+
+pub same_term_itself : (a : Term) → same_term a a ≡ true
+same_term_itself (Hole x) = same_name_itself x
+same_term_itself (Var x) = same_name_itself x
+same_term_itself (Num n) = eqb_itself n
+same_term_itself (Sym x) = same_name_itself x
+same_term_itself (Op n) = eqb_itself n
+same_term_itself (App f x) = grind (same_term_itself f, same_term_itself x)
+
+pub cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+cases true = inl refl
+cases false = inr refl
+
+has_term_front : (seen more : List Term) (t : Term) → has_term seen t ≡ true → has_term (seen ++ more) t ≡ true
+has_term_front [] more t e = absurd (grind only e)
+has_term_front (first ∷ rest) more t e =
+    elim (cases (same_term first t)) [
+      | inl here ↦ grind only (here)
+      | inr not_here ↦ grind only (not_here, has_term_front rest more t (grind only (e, not_here)))
+    ]
+
+has_term_back : (seen : List Term) (t : Term) → has_term (seen ++ [ t ]) t ≡ true
+has_term_back [] t = grind (same_term_itself t)
+has_term_back (first ∷ rest) t = grind (has_term_back rest t)
+
+keys_keep : (roles : List Role) (seen : List Term) (t : Term) → has_term seen t ≡ true → has_term (keys seen roles) t ≡ true
+keys_keep [] seen t e = e
+keys_keep (role ∷ rest) seen t e =
+    elim (cases (is_hole (spine role.pattern) || has_term seen (spine role.pattern))) [
+      | inl skip ↦ grind only (skip, keys_keep rest seen t e)
+      | inr add ↦
+          grind only
+            (add, keys_keep rest (seen ++ [ spine role.pattern ]) t (has_term_front seen [ spine role.pattern ] t e))
+    ]
+
+distinct : (ks : List Term) (a b : Term) → has_term ks a ≡ true → has_term ks b ≡ false → same_term a b ≡ false
+distinct ks a b has misses =
+    elim (cases (same_term a b)) [
+      | inl same ↦ absurd (grind only (ap (has_term ks) (same_term_is a b same), has, misses))
+      | inr differ ↦ differ
+    ]
+
+unnamed : (roles : List Role) (seen : List Term) (key : Term)
+    → has_term (keys seen roles) key ≡ false → kept key roles ≡ opened roles
+unnamed [] seen key e = refl
+unnamed (role ∷ rest) seen key e =
+    let h = spine role.pattern in
+    elim (cases (is_hole h)) [
+      | inl hole ↦ grind only (hole, unnamed rest seen key (grind only (e, hole)))
+      | inr solid ↦ elim (cases (has_term seen h)) [
+          | inl old ↦
+              let later : has_term (keys seen rest) key ≡ false = grind only (e, solid, old) in
+              grind only
+                (solid, unnamed rest seen key later,
+                  distinct (keys seen rest) h key (keys_keep rest seen h old) later)
+          | inr new ↦
+              let later : has_term (keys (seen ++ [ h ]) rest) key ≡ false = grind only (e, solid, new) in
+              grind only
+                (solid, unnamed rest (seen ++ [ h ]) key later,
+                  distinct (keys (seen ++ [ h ]) rest) h key
+                    (keys_keep rest (seen ++ [ h ]) h (has_term_back seen h)) later)
+        ]
+    ]
+
+among_named : (roles : List Role) (ks : List Term) (loose : List Role) (key : Term)
+    → among (classes roles ks) loose key ≡ cond (has_term ks key) (kept key roles) loose
+among_named roles [] loose key = refl
+among_named roles (k ∷ ks) loose key =
+    elim (cases (same_term k key)) [
+      | inl same ↦ grind only (same, ap (λ it. kept it roles) (same_term_is k key same))
+      | inr differ ↦ grind only (differ, among_named roles ks loose key)
+    ]
+
+pub look_is_kept : (roles : List Role) (key : Term) → look (index_of roles) key ≡ kept key roles
+look_is_kept roles key =
+    elim (cases (has_term (keys [] roles) key)) [
+      | inl named ↦ grind only (named, among_named roles (keys [] roles) (opened roles) key)
+      | inr not_named ↦
+          grind only
+            (not_named, among_named roles (keys [] roles) (opened roles) key, unnamed roles [] key not_named)
+    ]
+
+abbrev pub Bindings : Type 0
+Bindings = List (List ℕ × Term)
+
+expose_solid : (n : ℕ) (ws : Bindings) (t : Term) → is_wire ws t ≡ false → expose n ws t ≡ t
+expose_solid zero ws t e = refl
+expose_solid (suc n) ws (Hole x) e = refl
+expose_solid (suc n) ws (Var x) e = by_lookup (lookup x ws) refl
+  where
+    by_lookup : (found : Option Term) → lookup x ws ≡ found → expose (suc n) ws (Var x) ≡ Var x
+    by_lookup None is = grind only (is)
+    by_lookup (Some d) is = absurd (grind only (is, e))
+expose_solid (suc n) ws (Num x) e = refl
+expose_solid (suc n) ws (Sym x) e = refl
+expose_solid (suc n) ws (Op x) e = refl
+expose_solid (suc n) ws (App f a) e = refl
+
+spine_twice : (t : Term) → spine (spine t) ≡ spine t
+spine_twice (Hole x) = refl
+spine_twice (Var x) = refl
+spine_twice (Num x) = refl
+spine_twice (Sym x) = refl
+spine_twice (Op x) = refl
+spine_twice (App f a) = spine_twice f
+
+abbrev resolved : ℕ → Bindings → Term → Term
+resolved n ws t = spine (expose n ws (spine t))
+
+abbrev settle : ℕ → Bindings → Term → Term
+settle n ws u = elim u [ App g b ↦ resolved n ws g | other ↦ other ]
+
+spine_settles : (n : ℕ) (ws : Bindings) (u : Term) → is_wire ws (spine u) ≡ false → spine u ≡ settle n ws u
+spine_settles n ws (Hole x) e = refl
+spine_settles n ws (Var x) e = refl
+spine_settles n ws (Num x) e = refl
+spine_settles n ws (Sym x) e = refl
+spine_settles n ws (Op x) e = refl
+spine_settles n ws (App g b) e = sym (ap spine (expose_solid n ws (spine g) e) ∙ spine_twice g)
+
+settles : (n : ℕ) (ws : Bindings) (t : Term)
+    → is_wire ws (resolved n ws t) ≡ false → resolved n ws t ≡ settle n ws (expose n ws t)
+settles n ws (Hole x) e =
+    ap spine (expose_solid n ws (Hole x) refl) ∙ sym (ap (settle n ws) (expose_solid n ws (Hole x) refl))
+settles n ws (Num x) e =
+    ap spine (expose_solid n ws (Num x) refl) ∙ sym (ap (settle n ws) (expose_solid n ws (Num x) refl))
+settles n ws (Sym x) e =
+    ap spine (expose_solid n ws (Sym x) refl) ∙ sym (ap (settle n ws) (expose_solid n ws (Sym x) refl))
+settles n ws (Op x) e =
+    ap spine (expose_solid n ws (Op x) refl) ∙ sym (ap (settle n ws) (expose_solid n ws (Op x) refl))
+settles n ws (App f a) e = sym (ap (settle n ws) (expose_solid n ws (App f a) refl))
+settles n ws (Var x) e = spine_settles n ws (expose n ws (Var x)) e
+
+mod _ (ws flat : Bindings) (n : ℕ) where
+  abbrev at_var : List ℕ → Bindings → Term → Option Bindings
+  at_var x s u = elim u [ Var y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+
+  abbrev at_num : ℕ → Bindings → Term → Option Bindings
+  at_num x s u = elim u [ Num y ↦ cond (eqb x y) (Some s) None | other ↦ None ]
+
+  abbrev at_sym : List ℕ → Bindings → Term → Option Bindings
+  at_sym x s u = elim u [ Sym y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+
+  abbrev at_op : ℕ → Bindings → Term → Option Bindings
+  at_op x s u = elim u [ Op y ↦ cond (eqb x y) (Some s) None | other ↦ None ]
+
+  abbrev at_app : Term → Term → Bindings → Term → Option Bindings
+  at_app f a s u =
+      elim u [
+        | App g b ↦ elim (fit_in ws flat n f g s) [ None ↦ None | Some grown ↦ fit_in ws flat n a b grown ]
+        | other ↦ None
+      ]
+
+  no_var : (x : List ℕ) (s : Bindings) (u : Term) → same_term (Var x) (settle n ws u) ≡ false → at_var x s u ≡ None
+  no_var x s (Hole y) e = refl
+  no_var x s (Var y) e = grind only (e)
+  no_var x s (Num y) e = refl
+  no_var x s (Sym y) e = refl
+  no_var x s (Op y) e = refl
+  no_var x s (App g b) e = refl
+
+  no_num : (x : ℕ) (s : Bindings) (u : Term) → same_term (Num x) (settle n ws u) ≡ false → at_num x s u ≡ None
+  no_num x s (Hole y) e = refl
+  no_num x s (Var y) e = refl
+  no_num x s (Num y) e = grind only (e)
+  no_num x s (Sym y) e = refl
+  no_num x s (Op y) e = refl
+  no_num x s (App g b) e = refl
+
+  no_sym : (x : List ℕ) (s : Bindings) (u : Term) → same_term (Sym x) (settle n ws u) ≡ false → at_sym x s u ≡ None
+  no_sym x s (Hole y) e = refl
+  no_sym x s (Var y) e = refl
+  no_sym x s (Num y) e = refl
+  no_sym x s (Sym y) e = grind only (e)
+  no_sym x s (Op y) e = refl
+  no_sym x s (App g b) e = refl
+
+  no_op : (x : ℕ) (s : Bindings) (u : Term) → same_term (Op x) (settle n ws u) ≡ false → at_op x s u ≡ None
+  no_op x s (Hole y) e = refl
+  no_op x s (Var y) e = refl
+  no_op x s (Num y) e = refl
+  no_op x s (Sym y) e = refl
+  no_op x s (Op y) e = grind only (e)
+  no_op x s (App g b) e = refl
+
+  no_app : (f a : Term) (s : Bindings) (u : Term)
+      → ((g : Term) → is_wire ws (resolved n ws g) ≡ false → same_term (spine f) (resolved n ws g) ≡ false
+        → fit_in ws flat n f g s ≡ None)
+      → is_wire ws (settle n ws u) ≡ false
+      → same_term (spine f) (settle n ws u) ≡ false
+      → at_app f a s u ≡ None
+  no_app f a s (Hole y) below solid e = refl
+  no_app f a s (Var y) below solid e = refl
+  no_app f a s (Num y) below solid e = refl
+  no_app f a s (Sym y) below solid e = refl
+  no_app f a s (Op y) below solid e = refl
+  no_app f a s (App g b) below solid e = grind only (below g solid e)
+
+  pub unfit : (pattern t : Term) (s : Bindings)
+      → is_wire ws (resolved n ws t) ≡ false
+      → is_hole (spine pattern) ≡ false
+      → same_term (spine pattern) (resolved n ws t) ≡ false
+      → fit_in ws flat n pattern t s ≡ None
+  unfit (Hole x) t s solid named differs = absurd (grind only (named))
+  unfit (Var x) t s solid named differs =
+      no_var x s (expose n ws t) (ap (same_term (Var x)) (sym (settles n ws t solid)) ∙ differs)
+  unfit (Num x) t s solid named differs =
+      no_num x s (expose n ws t) (ap (same_term (Num x)) (sym (settles n ws t solid)) ∙ differs)
+  unfit (Sym x) t s solid named differs =
+      no_sym x s (expose n ws t) (ap (same_term (Sym x)) (sym (settles n ws t solid)) ∙ differs)
+  unfit (Op x) t s solid named differs =
+      no_op x s (expose n ws t) (ap (same_term (Op x)) (sym (settles n ws t solid)) ∙ differs)
+  unfit (App f a) t s solid named differs =
+      no_app f a s (expose n ws t) (λ g wire apart. unfit f g s wire named apart)
+        (ap (is_wire ws) (sym (settles n ws t solid)) ∙ solid)
+        (ap (same_term (spine f)) (sym (settles n ws t solid)) ∙ differs)
+
+or_false : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+or_false true b e = absurd (grind only (e))
+or_false false b e = (refl, e)
+
+unplayed : (scene : Scene) (t : Term) (role : Role)
+    → is_wire scene.wires (key_of scene t) ≡ false
+    → admits (key_of scene t) role ≡ false
+    → play scene t role ≡ []
+unplayed scene t role solid e =
+    let (named, differs) = or_false (is_hole (spine role.pattern)) _ e in
+    grind only (unfit scene.wires scene.flat scene.reach role.pattern t [] solid named differs)
+
+kept_plays_all : (scene : Scene) (t : Term) (roles : List Role)
+    → is_wire scene.wires (key_of scene t) ≡ false
+    → play_all scene t (kept (key_of scene t) roles) ≡ play_all scene t roles
+kept_plays_all scene t [] solid = refl
+kept_plays_all scene t (role ∷ rest) solid =
+    elim (cases (admits (key_of scene t) role)) [
+      | inl in_class ↦ grind only (in_class, kept_plays_all scene t rest solid)
+      | inr out ↦ grind only (out, unplayed scene t role solid out, kept_plays_all scene t rest solid)
+    ]
+
+pub find_is_every : (scene : Scene) (t : Term) (roles : List Role)
+    → scene.index ≡ index_of roles → find scene t ≡ play_all scene t roles
+find_is_every scene t roles is =
+    elim (cases (is_wire scene.wires (key_of scene t))) [
+      | inl wire ↦ grind only (wire, ap (λ index. index.every) is)
+      | inr solid ↦
+          let looked : look scene.index (key_of scene t) ≡ kept (key_of scene t) roles =
+            ap (λ index. look index (key_of scene t)) is ∙ look_is_kept roles (key_of scene t) in
+          grind only (solid, looked, kept_plays_all scene t roles solid)
+    ]
+
+pub play_all_append : (scene : Scene) (t : Term) (some more : List Role)
+    → play_all scene t (some ++ more) ≡ play_all scene t some ++ play_all scene t more
+play_all_append scene t [] more = refl
+play_all_append scene t (role ∷ some) more =
+    ap (λ rest. play scene t role ++ rest) (play_all_append scene t some more)
+      ∙ sym (append_assoc (play scene t role) (play_all scene t some) (play_all scene t more))

@@ -1,7 +1,7 @@
 #![targets("x86_64-linux")]
 
 use evolve::roles::join;
-use evolve::terms::{mentions, same_term};
+use evolve::terms::{has_name, lookup, mentions, same_term};
 use evolve::{Match, Scene, Term};
 use std::rc::Rc;
 
@@ -51,6 +51,70 @@ pub fn renew(scene: &Scene, stirred: &[Vec<u8>], old: &Term, new: &Term, board: 
             _ => scan(scene, new),
         },
         _ => scan(scene, new),
+    }
+}
+
+fn same_found(one: &Option<Term>, other: &Option<Term>) -> bool
+    ensures { result ≡ twin.same_found one.now other.now }
+{
+    match (one, other) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same_term(left, right),
+        _ => false,
+    }
+}
+
+fn is_clean(stirred: &[Vec<u8>], found: &Option<Term>) -> bool
+    ensures { result ≡ twin.is_clean stirred.now found.now }
+{
+    match found {
+        None => true,
+        Some(term) => !mentions(term, stirred),
+    }
+}
+
+fn settled(stirred: &[Vec<u8>], old: &Scene, new: &Scene, name: &Vec<u8>) -> bool
+    ensures { result ≡ twin.settled stirred.now old.now new.now name.now }
+{
+    has_name(stirred, name)
+        || (same_found(&lookup(&old.wires, name), &lookup(&new.wires, name))
+            && same_found(&lookup(&old.flat, name), &lookup(&new.flat, name))
+            && is_clean(stirred, &lookup(&new.wires, name)))
+}
+
+fn all_settled(stirred: &[Vec<u8>], old: &Scene, new: &Scene, entries: &[(Vec<u8>, Term)]) -> bool
+    ensures { result ≡ twin.all_settled stirred.now old.now new.now entries.now }
+{
+    match entries {
+        [] => true,
+        [entry, rest @ ..] => settled(stirred, old, new, &entry.0) && all_settled(stirred, old, new, rest),
+    }
+}
+
+pub fn covers(stirred: &[Vec<u8>], old: &Scene, new: &Scene) -> bool
+    ensures { result ≡ twin.covers stirred.now old.now new.now }
+{
+    old.reach == new.reach
+        && all_settled(stirred, old, new, &old.wires)
+        && all_settled(stirred, old, new, &new.wires)
+        && all_settled(stirred, old, new, &old.flat)
+        && all_settled(stirred, old, new, &new.flat)
+}
+
+pub fn refresh(
+    before: &Scene,
+    scene: &Scene,
+    stirred: &[Vec<u8>],
+    old: &Term,
+    new: &Term,
+    board: &Board,
+) -> Board
+    ensures { result ≡ twin.refresh before.now scene.now stirred.now old.now new.now board.now }
+{
+    if covers(stirred, before, scene) {
+        renew(scene, stirred, old, new, board)
+    } else {
+        scan(scene, new)
     }
 }
 

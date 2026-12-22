@@ -1,8 +1,9 @@
 from Rattle.board.types use Board, Fork, Leaf
 from Rattle.evolve.specs.Roles use find
-from Rattle.evolve.specs.Terms use mentions, same_term
+from Rattle.evolve.specs.Terms use has_name, lookup, mentions, same_term
 from Rattle.evolve.types use App, Hole, Num, Op, Scene, Sym, Term, Var
-from RattleGenerated.Prelude use Bool, List, cond, not, ℕ, ◌&&◌, ◌++◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
 
 abbrev pub scan : Scene → Term → Board
 scan scene (Hole x) = Leaf (find scene (Hole x))
@@ -31,6 +32,38 @@ renew scene stirred old (App f a) board =
           ]
         | other ↦ scan scene (App f a)
       ])
+
+abbrev pub same_found : Option Term → Option Term → Bool
+same_found None other = elim other [ None ↦ true | Some _ ↦ false ]
+same_found (Some left) other = elim other [ None ↦ false | Some right ↦ same_term left right ]
+
+abbrev pub is_clean : List (List ℕ) → Option Term → Bool
+is_clean stirred None = true
+is_clean stirred (Some term) = not (mentions term stirred)
+
+abbrev pub settled : List (List ℕ) → Scene → Scene → List ℕ → Bool
+settled stirred old new name =
+    has_name stirred name
+      || (same_found (lookup name old.wires) (lookup name new.wires)
+        && same_found (lookup name old.flat) (lookup name new.flat)
+        && is_clean stirred (lookup name new.wires))
+
+abbrev pub all_settled : List (List ℕ) → Scene → Scene → List (List ℕ × Term) → Bool
+all_settled stirred old new [] = true
+all_settled stirred old new (entry ∷ rest) =
+    settled stirred old new entry.0 && all_settled stirred old new rest
+
+abbrev pub covers : List (List ℕ) → Scene → Scene → Bool
+covers stirred old new =
+    eqb old.reach new.reach
+      && all_settled stirred old new old.wires
+      && all_settled stirred old new new.wires
+      && all_settled stirred old new old.flat
+      && all_settled stirred old new new.flat
+
+abbrev pub refresh : Scene → Scene → List (List ℕ) → Term → Term → Board → Board
+refresh before scene stirred old new board =
+    cond (covers stirred before scene) (renew scene stirred old new board) (scan scene new)
 
 abbrev pub grow : Board → Board → Board
 grow (Leaf here) more = elim more [ Leaf new ↦ Leaf (here ++ new) | Fork _ _ _ ↦ Leaf here ]
