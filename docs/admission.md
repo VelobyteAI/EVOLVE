@@ -1,163 +1,116 @@
-# Private repository admission
+# Operate admission
 
-**Review checkpoint.** Local verification and an isolated Git rehearsal
-exercise the implementation. No live private admission or publication was
-performed for this revision. Leave automatic publication disabled pending
-owner review and an authorized hosted trial.
+A pull request that only adds new packages is verified and merged by a machine.
+Every other pull request waits for a person. This page says how to turn that on,
+what the machine does, and how another project can use the same workflow.
 
-## What the controller does
+## Turn it on
 
-1. [EVOLVE checks](../.github/workflows/verify.yml) runs structural checks,
-   the controller tests and a scope preflight on the PR. A same-repository
-   addition gets a [preview](../framework/ci/preview.mjs) against the base
-   framework in isolation. Other local changes run the library tests.
-   A failed ordinary check fails the required report. When only library
-   files change outside the additive route, [review](../framework/ci/review.mjs)
-   also requires the configured owner's current approval on this exact head.
-   Review events can refresh this check. The PR job has read access.
-   A pass triggers an independent decision.
-2. [EVOLVE private admission](../.github/workflows/admit.yml) runs on
-   completion of the named workflow. It checks out the default-branch
-   revision, fetches the PR head as Git objects and checks its exact SHA.
-   It uses the controller, framework and comparison library from the base.
-   Only the first successful `pull_request` attempt for one same-repository
-   PR is eligible. A review event cannot trigger automatic admission.
-3. [Transition](../framework/ci/transition.mjs) compares complete Git trees.
-   All existing paths must retain their mode and object. Only regular
-   non-executable blobs in entirely new `library/Name/` folders with
-   recognized package filenames qualify. The comparison base must be an
-   ancestor of the head. The current limits are 256 new files, 512 KiB per
-   file and 2 MiB total. Other changes require human review. A failed
-   validation cannot produce an automatic decision.
-4. [Sandbox](../framework/ci/sandbox.mjs) provides the trusted framework,
-   library, kit and candidate in read-only mounts. Bubblewrap creates
-   isolated namespaces, clears the environment, drops capabilities and
-   provides writable scratch. The child runs the same `verify` command
-   described in [Contributing](../CONTRIBUTING.md). This stage does not
-   pass GitHub credentials to the candidate. Protect the runner itself
-   with job isolation, resource controls and disposable workspaces.
-5. [Publication](../framework/ci/publication.mjs) binds the result to the
-   policy, identities, trigger and controller runs, PR, base, head, tree,
-   files, evidence hash and timestamps. A separate job with write access
-   fetches the candidate again, reconstructs the exact transition and blob
-   manifest, and revalidates the tree, repository, PR, branch, both workflow
-   runs and effective protections. The first trigger attempt must show one
-   successful job for each required check on the designated runner label,
-   for this exact head. It asks for a squash pinned to the
-   expected head. It checks the resulting tree and sole parent and records
-   the receipt and its hash in the commit message. `./evolve history` can
-   read those records. It does not authenticate their authorship.
+1. [Create a Graphide account and connect GitHub](https://graphide.com/signin?next=/dashboard/),
+   then switch this repository to Graphide in its dashboard. The workflows ask for
+   the runner label `graphide`. The runner needs Bubblewrap and unprivileged user
+   namespaces, and it has to be made for one job and discarded: `verify` runs a
+   pull request's own code on the same label.
+2. Protect `main`: require a pull request, require review from code owners with
+   no further approvals, and allow squash merges. [`CODEOWNERS`](../.github/CODEOWNERS)
+   gives everything an owner except `library/`, which is what lets the machine
+   merge a new package. It also means that GitHub does not hold a change to an
+   existing package for the owner: the machine never merges one, and a person
+   with write access can.
+3. Give the workflow token permission to write contents and pull requests.
+4. Optionally set the repository variable `EVOLVE_SDK_DIR` to a directory on the
+   runner that holds the pinned toolchain and that jobs cannot write. Without it
+   each run downloads the toolchain from this repository's release, about 500 MB.
+   Either way every file of the toolchain is checked against the pinned manifest
+   before anything is built.
 
-The ten-minute budget starts at the triggering verification run's creation
-time. It includes queueing, setup, both verifications and time between
-jobs. Both runs must be first attempts. The
-controller checks the budget again before submitting the merge and reserves
-five seconds for publication. Job timeouts alone do not enforce this budget.
-A timeout, stale base, missing field, failed check or invalid proof gives
-no automatic approval. Rebase onto the current base and submit a fresh
-candidate. Retain failed evidence.
+To stop publication, set the repository variable `EVOLVE_ADMISSION_PAUSED` to
+`true`. Pull requests are still verified and nothing is merged.
 
-## Operator prerequisites
+## What happens to a pull request
 
-The installed policy is [policy.json](../framework/ci/policy.json). The
-repository name, IDs, branch, ruleset, required checks and budget are
-installation-specific. The private exception accepts no fork or public
-repository. It does not depend on independent vendor-signed receipts.
-This implementation has no public publication route.
+`admit` runs on every pull request against the default branch that is opened,
+updated, reopened or marked ready. It runs the workflow and the framework of
+`main`, never those of the pull request, and has ten minutes for everything
+below.
 
-Before enabling a reviewed installation, its owner needs to do the following.
+1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
+   lane only if every file is added, is a plain file of at most 256 KiB, and is the
+   `package.evolve`, the `src/lib.rt` or a `specs`, `proofs` or `lemmas` `**.antt`
+   of a package that `main` does not have and did not have where the pull request
+   branched. Those are exactly the files that the prover reads. Anything else is
+   left for review, with the reason in a comment.
+2. **Screen and judge.** The engine checks that each entry is in canonical form
+   and says what it adds. A package with nothing new, or with an implementation
+   of a term that the library can already compute, is left for review before any
+   proof runs.
+3. **Prove.** Rattle builds each package on the packages it uses, proves the
+   generated binding crate, and reaches a verdict on a program linked with all of
+   them. This runs in a sandbox with no network, no credentials and a read-only
+   view of the checkout.
+4. **Publish.** The job merges the pull request by squash at the head commit
+   that it verified, only if the launcher confirmed every package, `main` has not
+   moved since step 1 and the pull request still targets it. Afterwards it checks
+   that the merge's parent is the `main` it verified against and that the merge's
+   tree is the tree it verified.
 
-- [Sign up for Graphide](https://graphide.com/signin/?intent=start&next=/dashboard/)
-  and enable isolated, ephemeral Linux runners with the `graphide` label
-  and working unprivileged bubblewrap namespaces. Follow [setup](setup.md)
-  for a pinned cold install or a reviewed read-only kit and
-  `EVOLVE_PREPARED_ANTT_SHA256`. Keep the PR, controller and publisher
-  separate, without a writable shared cache or any reusable job credentials.
-  Confirm a fresh set of jobs finishes within the overall budget.
-- Review the controller identity, workflow paths and pinned checkout action.
-  Enforce strict, current Actions checks `framework` and `report`, linear
-  history, squash merges, deletion and force-push protection, code-owner
-  review, stale-review dismissal and resolved conversations. Verify no
-  bypass privilege applies to the publishing identity.
-- Inspect [CODEOWNERS](../.github/CODEOWNERS) and **all** identities able to
-  write or merge. Its exemptions for package files also match edits inside
-  existing packages. The additional report check for library-only edits uses
-  `reviewerId` from the installed policy. Protected and mixed changes rely on
-  host code-owner enforcement. The controller never publishes them. Verify
-  that a manual path cannot substitute a candidate-controlled green job or
-  use a dismissed review. These are host prerequisites.
-- Only after that review, the required Actions variables are
-  `EVOLVE_PRIVATE_PUBLISH` set to the decimal repository ID and
-  `EVOLVE_STRICT_NO_BYPASS` set to `1`, with `EVOLVE_ADMISSION_PAUSED`
-  explicitly set to `false`. Missing values stop publication.
-  `EVOLVE_STRICT_NO_BYPASS` is an operator attestation. The controller cannot independently establish every bypass
-  configuration. To pause, set `EVOLVE_ADMISSION_PAUSED` to `true`, remove
-  the publishing opt-in and cancel pending publisher jobs. A running job
-  may have already read its environment or submitted a merge.
-- Reusing this machinery in another project requires an owner-reviewed
-  policy, repository identities, branch protections, workflow paths,
-  workload definitions, tool distribution and ownership rules there.
-  Copying this tree confers no publisher credentials or consent.
+If `main` moves during a run, the job starts again from step 1 against the new
+`main`, up to six times. Crates that did not change are not rebuilt. If the
+framework itself changed, the job stops, and running it again uses the new one.
 
-### Reuse from another private project
+A refused pull request stays refused: a failed proof never moves a change to an
+easier lane. A new push starts a new run, and an earlier result decides nothing.
 
-The [controller](../.github/workflows/admit.yml) also accepts
-`workflow_call`. Install the reviewed framework and project-specific
-policy in the other repository. Keep the triggering workflow name, check
-names and filenames consistent with the policy checks above. The caller's
-reviewed default branch supplies the tools and base library. Use
-`.github/workflows/admit.yml` as the caller, replacing `REVISION` with a
-reviewed full commit ID. Enable runner access through
-[Graphide signup](https://graphide.com/signin/?intent=start&next=/dashboard/).
+`verify` runs on pull requests that touch anything outside `library/`, on a push
+to `main` by a person, and when started by hand. It rebuilds the engine, verifies
+every package, replays the scenarios and runs the admission trial, from the tree
+it is given. It has read access only. GitHub starts no workflow for a merge that
+a workflow's own token made, so a machine admission does not start it.
+
+## Use it in another project
+
+`.github/workflows/admission.yml` is a reusable workflow. A project that carries
+`evolve`, `framework/` and its own `library/` calls it from a workflow of its own,
+which decides the repository, the permissions and the variables:
 
 ```yaml
-name: EVOLVE private admission
 on:
-  workflow_run:
-    workflows: ["EVOLVE checks"]
-    types: [completed]
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions: {}
 jobs:
-  decision:
-    if: github.repository == 'OWNER/PROJECT' && github.event.repository.private
-    uses: VelobyteAI/EVOLVE/.github/workflows/admit.yml@REVISION
+  library:
+    if: github.repository == 'OWNER/PROJECT'
     permissions:
       contents: write
-      actions: read
-      pull-requests: read
+      pull-requests: write
+    uses: VelobyteAI/EVOLVE/.github/workflows/admission.yml@COMMIT
+    with:
+      runner: graphide
+      toolchain_repository: OWNER/PROJECT
 ```
 
-Provide the pinned release or an independently reviewed prepared kit. The
-reusable workflow fixes the runner to `graphide` and narrows the verifier
-job to read access. A real cross-repository invocation needs its own
-qualification before enablement.
+Name the repository in `if`, so that a fork does not inherit the lane. Pin the
+workflow to a commit. `runner` takes any label whose runners meet step 1 above.
 
-## What to inspect in an authorized trial
+## Know its limits
 
-Keep publication paused while confirming the actual protected revision,
-job identities, rejected cases and verification time. Authorize a single
-controlled live trial separately. Use a new agent-authored additive
-submission against the approved base. Capture
-the trigger and controller payloads, trusted source revision, installed
-policy, evidence and elapsed time. Verify the actual commit's parent and
-tree. Open a clean checkout of that commit. With no additional registration
-or extra library flag, confirm that discovery reports the new contribution,
-pin it and exercise the checked image. For an index change, compare the
-old and new executable digests, tables and corresponding discovery answers.
-
-Also check the hosted behavior for concurrent changes, new base commits,
-new head commits, stale attempts, protected edits, denied credentials and
-expired budgets. A response lost after sending a merge request has an
-unknown outcome. Inspect the actual PR and branch before any further
-publication. A mismatch detected after the write needs human investigation.
-There is no transaction here that can undo that write. Require evidence of
-a real private squash and of use from the fresh merged tree before broad
-autonomous submission.
-
-The merge request includes a head SHA. Its base protection relies on the
-host's strict up-to-date rules and lack of bypass. See GitHub's
-[merge endpoint](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
-and [protected branch behavior](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
-The controller is operational code outside the AnTT proof. An admission or
-merge does not activate an installation, authorize external effects or
-enable any telemetry.
+- **One base at a time.** A run verifies against one `main`. When many pull
+  requests arrive together, each merge makes the others verify again, which costs
+  seconds each and bounds the lane at roughly one admission per run. A merge
+  queue would lift this, and the workflow does not use one.
+- **GitHub's merge is not conditional on the base.** The job checks `main` just
+  before merging and checks the result just after. If another merge lands in
+  between, the job fails with `MERGED A TREE THAT WAS NOT VERIFIED`, and what
+  landed stays until a person acts: start `verify` on `main` by hand. Two pull
+  requests that add different packages still leave a set of packages that were
+  each proved. Two that add the same package with different files can merge into
+  a package that nobody proved. Requiring branches to be up to date before
+  merging, or a merge queue, closes this, and the workflow does not assume
+  either.
+- **Two concurrent pull requests can add the same knowledge.** Each is new
+  against the `main` it was judged on.
+- **The verdict is the prover's.** [What EVOLVE proves](trust.md) says what that
+  rests on.
+- **A merge changes the library and nothing else.** No program that is already
+  realized or running is rebuilt, replaced or restarted.

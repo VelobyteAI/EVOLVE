@@ -1,3 +1,434 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec node "$(dirname -- "$0")/framework/host/cli.mjs" "$@"
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+home="${EVOLVE_HOME:-$root/.evolve}"
+work="$home/work"
+engine="$home/bin/engine"
+declare -A built=() proved=() closures=()
+declare -a closure=()
+
+source "$root/framework/toolchain/rattle.sh"
+
+fail() {
+  echo "evolve: $1" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'EOF'
+usage:
+  evolve build                                    verify and build the engine, and print its path
+  evolve ask [-p PROBLEM] [-l LOG] WORD [ARG...]  ask the engine one question
+  evolve format PACKAGE                           print a package entry in its canonical form
+  evolve admit PACKAGE...                         verify packages and say what each adds
+  evolve check                                    verify every package of the library
+  evolve realize -p PROBLEM [-l LOG] NAME OUT     verify and build the selected program into OUT
+  evolve run OUT NAME                             run a realized program on standard input
+  evolve lane BASE HEAD                           say whether a change can be admitted by machine
+  evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
+
+questions for ask:
+  state  sites  offers [SITE]  check  domain  sufficient ATOM  plan  admit PACKAGE  closure PACKAGE
+
+options:
+  --depth N    how many rule applications a derivation may nest (default 6)
+  --budget N   how many joint parameter choices to list (default 64)
+  --forms N    how many equal forms of a term the novelty check explores (default 64)
+  --eligible   make admit stop with status 3, before any proof, unless every package is eligible
+
+environment:
+  EVOLVE_SDK_DIR   the pinned Rattle toolchain (default ~/.local/share/evolve/toolchain)
+  EVOLVE_HOME      where verified builds are kept (default .evolve beside this file)
+  EVOLVE_FINDER    a realized `chosen` to build the engine's discovery from, in a home of its own
+EOF
+}
+
+reserved() {
+  case "$1" in
+    chosen | shell | cli | engine | witness | *_bound | *_program) return 0 ;;
+  esac
+  toolchain_reserved "$1"
+}
+
+package_dir() {
+  if [ "$1" = evolve ]; then
+    printf '%s\n' "$root/framework/engine"
+  else
+    printf '%s\n' "$root/library/$1"
+  fi
+}
+
+package_names() {
+  printf 'evolve\n'
+  [ ! -d "$root/library" ] || find "$root/library" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
+    | sed 's|.*/||' | LC_ALL=C sort
+}
+
+open_toolchain() {
+  [ -z "${toolchain_sdk:-}" ] || return 0
+  local sdk="${EVOLVE_SDK_DIR:-$HOME/.local/share/evolve/toolchain}"
+  [ -d "$sdk" ] || fail "no Rattle toolchain at $sdk; set EVOLVE_SDK_DIR or run: evolve toolchain $sdk OWNER/REPOSITORY"
+  toolchain_open "$sdk" "$work"
+}
+
+stamp_of() {
+  local source="$1" dep
+  shift
+  {
+    printf '%s\n' "$toolchain_release_sha" "$@"
+    (cd "$source" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
+    for dep in "$@"; do cat "$home/stamps/$dep"; done
+  } | sha256sum | cut -d' ' -f1
+}
+
+crate() {
+  local kind="$1" name="$2" source="$3" stamp
+  shift 3
+  [ -z "${built[$name]:-}" ] || return 0
+  stamp="$(stamp_of "$source" "$@")"
+  if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
+    || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
+    open_toolchain
+    rm -f "$home/stamps/$name"
+    toolchain_crate "$kind" "$name" "$source" "$@"
+    printf '%s\n' "$stamp" > "$home/stamps/$name"
+  fi
+  built[$name]=1
+}
+
+adopted_finder() {
+  local kind name deps
+  [ -f "$EVOLVE_FINDER/order" ] || fail "$EVOLVE_FINDER is not a realized program"
+  rm -rf "$home/finder"
+  mkdir -p "$home/finder"
+  cp -R "$EVOLVE_FINDER/crates" "$home/finder/crates"
+  while read -r kind name deps; do
+    [[ "$kind $name $deps" =~ ^[a-z0-9_\ ]+$ ]] || fail "$EVOLVE_FINDER/order is malformed"
+    [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != cli ] || continue
+    crate lib "$name" "$home/finder/crates/$name" $deps
+    finder+=("$name")
+  done < "$EVOLVE_FINDER/order"
+  [ "${finder[-1]:-}" = chosen ] || fail "$EVOLVE_FINDER does not realize a function named chosen"
+}
+
+build_engine() {
+  [ -z "${engine_ready:-}" ] || return 0
+  mkdir -p "$work" "$home/bin" "$home/stamps"
+  local stamp
+  local -a finder=()
+  crate lib evolve "$root/framework/engine"
+  if [ -n "${EVOLVE_FINDER:-}" ]; then
+    adopted_finder
+  else
+    crate lib chosen "$root/framework/chosen" evolve
+    finder=(chosen)
+  fi
+  crate lib shell "$root/framework/shell" evolve "${finder[@]}"
+  crate lib cli "$root/framework/filter"
+  crate bin engine "$root/framework/main" evolve "${finder[@]}" shell cli
+  stamp="$(cat "$home/stamps/engine")"
+  if [ ! -x "$engine" ] || [ "$(cat "$home/stamps/engine.linked" 2>/dev/null || true)" != "$stamp" ]; then
+    open_toolchain
+    install -m 0755 "$(toolchain_link engine evolve "${finder[@]}" shell cli engine)" "$engine.next"
+    mv -f "$engine.next" "$engine"
+    printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
+  fi
+  engine_ready=1
+}
+
+library_text() {
+  local name
+  while IFS= read -r name; do
+    cat "$(package_dir "$name")/package.evolve"
+  done < <(package_names)
+}
+
+ask_engine() {
+  {
+    library_text
+    [ -z "${problem_file:-}" ] || cat "$problem_file"
+    [ -z "${log_file:-}" ] || cat "$log_file"
+    printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
+    printf '(ask %s)\n' "$*"
+  } | "$engine"
+}
+
+refused() {
+  case "$1" in
+    "(error "* | "(unmet "* | "(refused "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+words_of() {
+  sed -n "s/^ *($1\\([^()]*\\))*\$/\\1/p" | head -n 1 | tr -s ' ' '\n' | sed '/^$/d'
+}
+
+closure_of() {
+  local reply
+  if [ -z "${closures[$1]:-}" ]; then
+    reply="$(ask_engine closure "$1")"
+    ! refused "$reply" || fail "$1: $reply"
+    closures[$1]="$(printf '%s\n' "$reply" | words_of closure | tr '\n' ' ')"
+  fi
+  read -r -a closure <<< "${closures[$1]}"
+}
+
+stage_package() {
+  local name="$1" dir staged part
+  dir="$(package_dir "$name")"
+  if [ -f "$dir/src/lib.rt" ]; then
+    printf '%s\n' "$dir"
+    return 0
+  fi
+  staged="$home/staged/$name"
+  rm -rf "$staged"
+  mkdir -p "$staged/src"
+  printf '#![targets("x86_64-linux")]\n' > "$staged/src/lib.rt"
+  for part in specs proofs lemmas; do
+    [ ! -d "$dir/$part" ] || ln -s "$dir/$part" "$staged/$part"
+  done
+  printf '%s\n' "$staged"
+}
+
+package_crate() {
+  local name="$1" used
+  [ -z "${built[$name]:-}" ] || return 0
+  closure_of "$name"
+  local -a below=("${closure[@]:0:${#closure[@]}-1}")
+  for used in "${below[@]}"; do
+    package_crate "$used"
+  done
+  crate lib "$name" "$(stage_package "$name")" "${below[@]}"
+}
+
+screen_package() {
+  local name="$1" dir reply
+  [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
+  ! reserved "$name" || fail "the package name $name is reserved"
+  dir="$(package_dir "$name")"
+  [ -f "$dir/package.evolve" ] || fail "no package $name"
+  reply="$(ask_engine canon "$name")"
+  ! refused "$reply" || fail "$name: $reply"
+  ask_engine canon "$name" | cmp -s - "$dir/package.evolve" \
+    || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+}
+
+prove_package() {
+  local name="$1" bound part
+  [ -z "${proved[$name]:-}" ] || return 0
+  screen_package "$name"
+  package_crate "$name"
+  closure_of "$name"
+  local -a crates=("${closure[@]}")
+  bound="$home/bound/${name}_bound"
+  rm -rf "$bound"
+  mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
+  ask_engine bound "$name" source > "$bound/src/lib.rt"
+  ask_engine bound "$name" specs > "$bound/specs/Lib.antt"
+  ask_engine bound "$name" proofs > "$bound/proofs/Lib.antt"
+  for part in src/lib.rt specs/Lib.antt; do
+    ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
+  done
+  crate lib "${name}_bound" "$bound" "${crates[@]}"
+  proved[$name]=1
+}
+
+verify_package() {
+  local name="$1"
+  prove_package "$name"
+  closure_of "$name"
+  local -a crates=("${closure[@]}")
+  crate lib cli "$root/framework/filter"
+  crate bin witness "$root/framework/witness" cli
+  open_toolchain
+  toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
+}
+
+keep() {
+  local out="$1" kind="$2" name="$3" source="$4"
+  shift 4
+  if [ ! -e "$out/crates/$name" ]; then
+    cp -RL "$source" "$out/crates/$name"
+    printf '%s\n' "$kind $name $*" >> "$out/order"
+  fi
+}
+
+realize() {
+  local name="$1" out="$2" reply package
+  [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
+  [ "$name" = chosen ] || ! reserved "$name" || fail "the name $name is reserved"
+  [ ! -e "$(package_dir "$name")" ] || fail "$name is the name of a package"
+  [ ! -e "$out" ] || fail "$out already exists"
+  reply="$(ask_engine realize "$name")"
+  if refused "$reply"; then
+    printf '%s\n' "$reply"
+    exit 1
+  fi
+  local -a packages=() deps=()
+  mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
+  mkdir -p "$out/crates"
+  : > "$out/order"
+  for package in "${packages[@]}"; do
+    prove_package "$package"
+    closure_of "$package"
+    keep "$out" lib "$package" "$(stage_package "$package")" "${closure[@]:0:${#closure[@]}-1}"
+    keep "$out" lib "${package}_bound" "$home/bound/${package}_bound" "${closure[@]}"
+    deps+=("$package" "${package}_bound")
+  done
+  mkdir -p "$out/crates/$name/src" "$out/crates/$name/proofs"
+  ask_engine emit "$name" source > "$out/crates/$name/src/lib.rt"
+  ask_engine emit "$name" proofs > "$out/crates/$name/proofs/Lib.antt"
+  crate lib "$name" "$out/crates/$name" "${deps[@]}"
+  printf '%s\n' "lib $name ${deps[*]}" >> "$out/order"
+  if printf '%s\n' "$reply" | grep -q '(program yes)'; then
+    mkdir -p "$out/crates/${name}_program/src" "$out/crates/${name}_program/proofs"
+    ask_engine emit "$name" program_source > "$out/crates/${name}_program/src/main.rt"
+    ask_engine emit "$name" program_proofs > "$out/crates/${name}_program/proofs/Lib.antt"
+    crate lib cli "$root/framework/filter"
+    keep "$out" lib cli "$root/framework/filter"
+    crate bin "${name}_program" "$out/crates/${name}_program" "${deps[@]}" "$name" cli
+    printf '%s\n' "bin ${name}_program ${deps[*]} $name cli" >> "$out/order"
+    open_toolchain
+    install -m 0755 "$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")" "$out/$name.run"
+  fi
+  cp "$problem_file" "$out/problem"
+  [ -z "$log_file" ] || cp "$log_file" "$out/log"
+  library_text > "$out/library"
+  ask_engine plan > "$out/plan"
+  (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
+  printf '%s\n' "$reply"
+}
+
+lane() {
+  local base="$1" head="$2" fork status path package mode size
+  local -a packages=()
+  fork="$(git -C "$root" merge-base --all "$base" "$head" 2>/dev/null)" \
+    || { printf 'review the change shares no history with the base\n'; return 0; }
+  [[ "$fork" =~ ^[0-9a-f]+$ ]] || { printf 'review the change branches from the base in more than one place\n'; return 0; }
+  while IFS=$'\t' read -r status path; do
+    [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
+    [[ "$path" =~ ^library/([a-z][a-z0-9_]*)/(package\.evolve|src/lib\.rt|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)$ ]] \
+      || { printf 'review %s is outside a library package\n' "$path"; return 0; }
+    package="${BASH_REMATCH[1]}"
+    [[ "$path" != library/*/specs/Lemmas/* ]] \
+      || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
+    if [ "$package" = evolve ] || reserved "$package"; then
+      printf 'review the package name %s is reserved\n' "$package"
+      return 0
+    fi
+    if git -C "$root" cat-file -e "$base:library/$package" 2>/dev/null \
+      || git -C "$root" cat-file -e "$fork:library/$package" 2>/dev/null; then
+      printf 'review the package %s already exists\n' "$package"
+      return 0
+    fi
+    mode="$(git -C "$root" ls-tree "$head" -- "$path" | cut -d' ' -f1)"
+    [ "$mode" = 100644 ] || { printf 'review %s is not a plain file\n' "$path"; return 0; }
+    size="$(git -C "$root" cat-file -s "$head:$path")"
+    [ "$size" -le 262144 ] || { printf 'review %s is larger than 256 KiB\n' "$path"; return 0; }
+    packages+=("$package")
+  done < <(git -C "$root" diff --no-renames --name-status "$fork" "$head")
+  [ "${#packages[@]}" -gt 0 ] || { printf 'review the change adds nothing to the library\n'; return 0; }
+  mapfile -t packages < <(printf '%s\n' "${packages[@]}" | LC_ALL=C sort -u)
+  for package in "${packages[@]}"; do
+    git -C "$root" cat-file -e "$head:library/$package/package.evolve" 2>/dev/null \
+      || { printf 'review the package %s has no package.evolve\n' "$package"; return 0; }
+  done
+  printf 'machine %s\n' "${packages[*]}"
+}
+
+problem_file=""
+log_file=""
+depth=6
+budget=64
+forms=64
+eligible=""
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -p) problem_file="$2"; shift 2 ;;
+    -l) log_file="$2"; shift 2 ;;
+    --depth) depth="$2"; shift 2 ;;
+    --budget) budget="$2"; shift 2 ;;
+    --forms) forms="$2"; shift 2 ;;
+    --eligible) eligible=1; shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+[ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
+[[ "$depth$budget$forms" =~ ^[0-9]+$ ]] || fail "depth, budget and forms are numbers"
+[ -z "$problem_file" ] || [ -f "$problem_file" ] || fail "no problem file $problem_file"
+[ -z "$log_file" ] || [ -f "$log_file" ] || fail "no log file $log_file"
+
+case "${args[0]}" in
+  help | -h | --help)
+    usage
+    ;;
+  build)
+    build_engine
+    printf '%s\n' "$engine"
+    ;;
+  ask)
+    [ "${#args[@]}" -ge 2 ] || fail "ask needs a question"
+    build_engine
+    reply="$(ask_engine "${args[@]:1}")"
+    printf '%s\n' "$reply"
+    ! refused "$reply" || exit 1
+    ;;
+  format)
+    [ "${#args[@]}" -eq 2 ] || fail "format needs a package"
+    build_engine
+    ask_engine canon "${args[1]}"
+    ;;
+  admit)
+    [ "${#args[@]}" -ge 2 ] || fail "admit needs a package"
+    build_engine
+    replies=""
+    for name in "${args[@]:1}"; do
+      screen_package "$name"
+      reply="$(ask_engine admit "$name")"
+      ! refused "$reply" || fail "$name: $reply"
+      replies+="$reply"$'\n'
+    done
+    if [ -n "$eligible" ] && [ "$(grep -c '^  (verdict eligible))$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
+      printf '%s' "$replies"
+      exit 3
+    fi
+    for name in "${args[@]:1}"; do
+      verify_package "$name"
+    done
+    printf '%s' "$replies"
+    printf '(verified %s)\n' "${args[@]:1}"
+    ;;
+  check)
+    build_engine
+    while IFS= read -r name; do
+      verify_package "$name"
+      printf '(verified %s)\n' "$name"
+    done < <(package_names)
+    ;;
+  realize)
+    [ "${#args[@]}" -eq 3 ] && [ -n "$problem_file" ] || fail "realize needs -p PROBLEM NAME OUT"
+    build_engine
+    realize "${args[1]}" "${args[2]}"
+    ;;
+  run)
+    [ "${#args[@]}" -eq 3 ] || fail "run needs OUT NAME"
+    (cd "${args[1]}" && sha256sum -c --quiet record) || fail "${args[1]} differs from its record"
+    [ -x "${args[1]}/${args[2]}.run" ] || fail "${args[1]} holds no executable ${args[2]}: only a problem from bytes to bytes gets one"
+    exec "${args[1]}/${args[2]}.run"
+    ;;
+  lane)
+    [ "${#args[@]}" -eq 3 ] || fail "lane needs BASE HEAD"
+    lane "${args[1]}" "${args[2]}"
+    ;;
+  toolchain)
+    [ "${#args[@]}" -eq 3 ] || fail "toolchain needs DEST REPOSITORY"
+    toolchain_fetch "${args[1]}" "${args[2]}"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

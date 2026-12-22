@@ -1,0 +1,40 @@
+#![targets("x86_64-linux")]
+
+ghost { use Rattle.text.specs as of_text };
+
+fn fold_byte(b: u8) -> u8
+    ensures { result ≡ of_text.fold_byte b }
+{
+    if 65 <= b && b <= 90 {
+        b + 32
+    } else {
+        b
+    }
+}
+
+fn batch(size: u64, lanes: u64, limit: usize) -> usize {
+    size.saturating_mul(lanes).min(limit as u64) as usize
+}
+
+fn fold_reserving(room: usize, d: &Vec<u8>) -> Vec<u8>
+    ensures { result ≡ of_text.fold d.now }
+{
+    let mut out = Vec::with_capacity(room);
+    for &b in d {
+        out.push(fold_byte(b));
+    }
+    out
+}
+
+pub fn fold_tuned_loop(x: &u64, y: &u64, d: &Vec<u8>) -> Vec<u8>
+    ensures { result ≡ specs.fold_tuned x.now y.now d.now }
+{
+    fold_reserving(batch(*x, *y, d.len()), d)
+}
+
+pub fn fold_wide_loop(x: &u64, y: &u64, d: &Vec<u8>) -> Vec<u8>
+    requires { (16 ≤ x.now) × (2 ≤ y.now) }
+    ensures { result ≡ specs.fold_wide x.now y.now d.now }
+{
+    fold_reserving(batch(*x, *y, d.len()), d)
+}

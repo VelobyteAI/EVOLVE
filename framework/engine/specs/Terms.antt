@@ -1,0 +1,65 @@
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.evolve.types use App, Hole, Num, Op, Sym, Term, Var
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
+
+abbrev pub same_name : List ℕ → List ℕ → Bool
+same_name a b = list_eq eqb a b
+
+abbrev pub same_term : Term → Term → Bool
+same_term (Hole x) t = elim t [ Hole y ↦ same_name x y | other ↦ false ]
+same_term (Var x) t = elim t [ Var y ↦ same_name x y | other ↦ false ]
+same_term (Num x) t = elim t [ Num y ↦ eqb x y | other ↦ false ]
+same_term (Sym x) t = elim t [ Sym y ↦ same_name x y | other ↦ false ]
+same_term (Op x) t = elim t [ Op y ↦ eqb x y | other ↦ false ]
+same_term (App f x) t = elim t [ App g y ↦ same_term f g && same_term x y | other ↦ false ]
+
+abbrev pub lookup : List ℕ → List (List ℕ × Term) → Option Term
+lookup _ [] = None
+lookup name (entry ∷ rest) = cond (same_name entry.0 name) (Some entry.1) (lookup name rest)
+
+abbrev pub fill : List (List ℕ × Term) → Term → Term
+fill s (Hole x) = elim (lookup x s) [ None ↦ Hole x | Some bound ↦ bound ]
+fill s (Var x) = Var x
+fill s (Num n) = Num n
+fill s (Sym x) = Sym x
+fill s (Op code) = Op code
+fill s (App f a) = App (fill s f) (fill s a)
+
+abbrev pub replace : List (List ℕ × Term) → Term → Term
+replace s (Hole x) = Hole x
+replace s (Var x) = elim (lookup x s) [ None ↦ Var x | Some bound ↦ bound ]
+replace s (Num n) = Num n
+replace s (Sym x) = Sym x
+replace s (Op code) = Op code
+replace s (App f a) = App (replace s f) (replace s a)
+
+abbrev pub is_ground : Term → Bool
+is_ground (Hole _) = false
+is_ground (Var _) = true
+is_ground (Num _) = true
+is_ground (Sym _) = true
+is_ground (Op _) = true
+is_ground (App f a) = is_ground f && is_ground a
+
+abbrev pub fit : Term → Term → List (List ℕ × Term) → Option (List (List ℕ × Term))
+fit (Hole x) t s =
+    elim (lookup x s) [ None ↦ Some (s ++ [ (x, t) ]) | Some bound ↦ cond (same_term bound t) (Some s) None ]
+fit (Var x) t s = elim t [ Var y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+fit (Num n) t s = elim t [ Num m ↦ cond (eqb n m) (Some s) None | other ↦ None ]
+fit (Sym x) t s = elim t [ Sym y ↦ cond (same_name x y) (Some s) None | other ↦ None ]
+fit (Op code) t s = elim t [ Op other ↦ cond (eqb code other) (Some s) None | unlike ↦ None ]
+fit (App f a) t s =
+    elim t [ App g b ↦ elim (fit f g s) [ None ↦ None | Some grown ↦ fit a b grown ] | other ↦ None ]
+
+abbrev pub has_name : List (List ℕ) → List ℕ → Bool
+has_name [] name = false
+has_name (first ∷ rest) name = same_name first name || has_name rest name
+
+abbrev pub mentions : Term → List (List ℕ) → Bool
+mentions (Hole _) names = false
+mentions (Var name) names = has_name names name
+mentions (Num _) names = false
+mentions (Sym _) names = false
+mentions (Op _) names = false
+mentions (App f a) names = mentions f names || mentions a names

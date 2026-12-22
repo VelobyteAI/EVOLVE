@@ -1,0 +1,100 @@
+from Rattle.evolve.specs.Sites use part, walk
+from Rattle.evolve.specs.Solve use bump, judge
+from Rattle.evolve.specs.Terms use fill, mentions, replace
+from Rattle.evolve.specs.Wires use fit_in
+from Rattle.evolve.types use App, Hole, Impl, Know, Need, Num, Offer, Op, Setting, Sym, Term, Var, Waiting
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, true, ℕ, ◌++◌, ◌∷◌
+
+abbrev pub arguments : Term → List Term
+arguments (Hole _) = []
+arguments (Var _) = []
+arguments (Num _) = []
+arguments (Sym _) = []
+arguments (Op _) = []
+arguments (App f a) = arguments f ++ [ a ]
+
+abbrev pub weigh : Setting → List Term → List (List ℕ × Term) → List Need
+weigh setting [] s = []
+weigh setting (premise ∷ later) s =
+    record {
+      atom = replace setting.flat (fill s premise);
+      verdict =
+          cond (mentions (replace setting.flat (fill s premise)) setting.free) Waiting
+            (judge setting.depth setting.knows setting.facts (replace setting.flat (fill s premise)));
+    }
+      ∷ weigh setting later s
+
+abbrev pub is_hole : Term → Bool
+is_hole term = elim term [ Hole _ ↦ true | other ↦ false ]
+
+abbrev pub is_var : Term → Bool
+is_var term = elim term [ Var _ ↦ true | other ↦ false ]
+
+abbrev pub anchored :
+    Setting → ℕ → List ℕ → Term → ℕ → List ℕ → List Term → ℕ → ℕ → Term → List Offer
+anchored setting wire path subject kind name premises conclusion anchor pattern =
+    cond (is_hole pattern) []
+      (elim (fit_in setting.wires setting.flat setting.reach pattern subject []) [
+        | None ↦ []
+        | Some s ↦
+            [ record {
+                wire = wire;
+                path = path;
+                kind = kind;
+                rule = name;
+                conclusion = conclusion;
+                anchor = anchor;
+                bindings = s;
+                needs = weigh setting premises s;
+              } ]
+      ])
+
+abbrev pub anchors : Setting → ℕ → List ℕ → Term → Know → ℕ → ℕ → List Term → List Offer
+anchors setting wire path subject rule conclusion anchor [] = []
+anchors setting wire path subject rule conclusion anchor (pattern ∷ later) =
+    anchored setting wire path subject 0 rule.name rule.premises conclusion anchor pattern
+      ++ anchors setting wire path subject rule conclusion (bump anchor) later
+
+abbrev pub conclusions : Setting → ℕ → List ℕ → Term → Know → ℕ → List Term → List Offer
+conclusions setting wire path subject rule conclusion [] = []
+conclusions setting wire path subject rule conclusion (atom ∷ later) =
+    anchors setting wire path subject rule conclusion 0 (arguments atom)
+      ++ conclusions setting wire path subject rule (bump conclusion) later
+
+abbrev pub by_knows : Setting → ℕ → List ℕ → Term → List Know → List Offer
+by_knows setting wire path subject [] = []
+by_knows setting wire path subject (rule ∷ later) =
+    conclusions setting wire path subject rule 0 rule.conclusions ++ by_knows setting wire path subject later
+
+abbrev pub by_impls : Setting → ℕ → List ℕ → Term → List Impl → List Offer
+by_impls setting wire path subject [] = []
+by_impls setting wire path subject (choice ∷ later) =
+    anchored setting wire path subject 1 choice.name choice.premises 0 0 choice.pattern
+      ++ by_impls setting wire path subject later
+
+abbrev pub at_site : Setting → ℕ → Term → List ℕ → List Offer
+at_site setting wire term path =
+    elim (part term path) [
+      | None ↦ []
+      | Some subject ↦
+          by_knows setting wire path subject setting.knows
+            ++ cond (is_var subject) [] (by_impls setting wire path subject setting.impls)
+    ]
+
+abbrev pub over_paths : Setting → ℕ → Term → List (List ℕ) → List Offer
+over_paths setting wire term [] = []
+over_paths setting wire term (path ∷ later) = at_site setting wire term path ++ over_paths setting wire term later
+
+abbrev pub in_term : Setting → ℕ → Term → List Offer
+in_term setting wire term = over_paths setting wire term (walk term [])
+
+abbrev pub over_wires : Setting → ℕ → List (List ℕ × Term) → List Offer
+over_wires setting index [] = []
+over_wires setting index (wire ∷ later) = in_term setting index wire.1 ++ over_wires setting (bump index) later
+
+abbrev pub count : List (List ℕ × Term) → ℕ → ℕ
+count [] index = index
+count (wire ∷ later) index = count later (bump index)
+
+abbrev pub offers : Setting → Term → List Offer
+offers setting out = over_wires setting 0 setting.wires ++ in_term setting (count setting.wires 0) out

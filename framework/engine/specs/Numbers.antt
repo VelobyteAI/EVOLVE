@@ -1,0 +1,47 @@
+from Rattle.evolve.specs.Terms use same_term
+from Rattle.evolve.types use App, Holds, Hole, Num, Op, Reading, Stuck, Sym, Term, Truth, Var, Waits, Whole
+from RattleGenerated.Prelude use
+    Bool, None, Option, Some, cond, eqb, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+
+abbrev pub whole_if_small : ℕ → Reading
+whole_if_small n = cond (ltb n (2 ^ 64)) (Whole n) Stuck
+
+abbrev pub compute : ℕ → ℕ → ℕ → Reading
+compute code x y =
+    cond (eqb code 8) (whole_if_small (x + y))
+      (cond (eqb code 9) (whole_if_small (x * y))
+        (cond (eqb code 10) (Whole (x - y))
+          (cond (eqb code 11) (cond (eqb y 0) Stuck (Whole (x / y)))
+            (cond (eqb code 12) (cond (eqb y 0) Stuck (Whole (x % y)))
+              (cond (eqb code 6) (Truth (leb x y))
+                (cond (eqb code 7) (Truth (ltb x y))
+                  (cond (eqb code 5) (Truth (eqb x y)) Stuck)))))))
+
+abbrev pub step : Reading → Reading → Reading
+step left right =
+    elim left [
+      | Waits code ↦ elim right [ Whole x ↦ Holds code x | other ↦ Stuck ]
+      | Holds code x ↦ elim right [ Whole y ↦ compute code x y | other ↦ Stuck ]
+      | other ↦ Stuck
+    ]
+
+abbrev pub read : Term → Reading
+read (Hole _) = Stuck
+read (Var _) = Stuck
+read (Num n) = Whole n
+read (Sym _) = Stuck
+read (Op code) = Waits code
+read (App f a) = step (read f) (read a)
+
+abbrev pub reflexive : Term → Bool
+reflexive atom =
+    elim atom [
+      | App f b ↦ elim f [
+          | App op a ↦ elim op [ Op code ↦ eqb code 5 && same_term a b | other ↦ false ]
+          | other ↦ false
+        ]
+      | other ↦ false
+    ]
+
+abbrev pub decide : Term → Option Bool
+decide atom = elim (read atom) [ Truth holds ↦ Some holds | other ↦ cond (reflexive atom) (Some true) None ]

@@ -2,5 +2,10 @@ EVOLVE
 Copyright 2026 Velobyte, Inc.
 
 EVOLVE is distributed under the Apache License, Version 2.0.
-Rattle and AnTT are separate works. Keep their licenses and notices
-with any upstream source or compiler artifacts you redistribute.
+
+EVOLVE is built with Rattle and AnTT. The directory `framework/filter` is the
+standard input and output adapter from the Rattle repository
+(`rattle/examples/zlib/cli` at revision 3237c1496bb7566637d2bacf51c67d8c984d4e56),
+Copyright 2026 Anthropic PBC, under the Apache License, Version 2.0. Its files keep
+their original notices. Retain the upstream licenses and notices with any toolchain,
+source or binary that you redistribute.

@@ -1,128 +1,222 @@
 # EVOLVE
 
-EVOLVE is a mathematical library for Rattle programs. A caller states an obligation.
-Contributors supply meanings, conditional proofs, decompositions and implementations.
-Opening those sources makes the new knowledge available to every matching occurrence,
-including occurrences in older projects. The same checked definitions answer
-questions, plan a realization and justify the program Rattle builds.
+EVOLVE is a growing library of proved knowledge about [Rattle](https://github.com/anthropics/rattle)
+programs, and an engine that tells you what that library lets you do to a
+program.
 
-Start with [setup](docs/setup.md) on Linux x86-64-v3. An installed kit works
-offline without an account. Local use sends nothing anywhere.
+A contribution adds meanings, statements and implementations. Each statement has
+the form
 
-## From a new caller to two implementations
+    ∀θ. (P₁ ∧ … ∧ Pₙ) ⇒ (Q₁ ∧ … ∧ Qₘ)
 
-The [Bucket project](examples/buckets/project/Bucket/operation.antt) asks for
-the input length modulo a number from 1 through 256. It accepts a single byte or two
-identical copies. It has no code. The [program](examples/buckets/program.json)
-sets the modulus to 31. It names no provider.
+and comes with a proof that AnTT checks. Each implementation is a Rattle function
+proved to compute a term of the library whenever its premises hold. The engine
+answers questions about a program: which statements apply where, what each still
+needs, which values a parameter may take, and how to run the result. It ranks
+nothing and searches for nothing. A person, an agent or a search algorithm picks
+the steps, and Rattle proves the program that the picks describe.
 
-Run these blocks in Bash at the checkout root with the kit loaded. Use a fresh
-private directory for this example.
+## Run it
 
-```sh
-out=$(mktemp -d)
-export EVOLVE_HOME="$out/store"
-p=examples/buckets
-base=(--library "$p/project" --library examples/bounds/library)
-./evolve verify "$p/project"
-./evolve diagnose "$p/program.json" "${base[@]}" | jq '.status, .frontier[].partial.pending'
-```
-
-The pending operation is `Bucket`. A second contributor supplies
-[Residue](examples/buckets/provider/Residue) and proves it meets the contract.
-Its call needs a bound on the result. EVOLVE finds an earlier
-[capacity theorem](examples/bounds/library/Capacity) and instantiates it
-on the actual input. Save the resulting selection.
+EVOLVE needs Linux on x86-64, `bash`, `jq` and the pinned Rattle toolchain.
 
 ```sh
-./evolve verify "$p/provider" "${base[@]}" --to "$out/admission"
-one=("${base[@]}" --library "$p/provider")
-./evolve plan "$p/program.json" "${one[@]}" | jq '{schedule,inputEvidence}'
-./evolve pin "$p/program.json" "${one[@]}" > "$out/one.json"
-printf abc | ./evolve run "$out/one.json" "${one[@]}" | od -An -tu1
+./evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
+./evolve build
 ```
 
-This prints `3`. A third contributor adds [only a proof and a rule](examples/buckets/alternate/Repeat).
-The rule uses the same residue twice as the ordered inputs to the existing
-concatenation operation. The unchanged caller can discover both constructions.
+`evolve toolchain` downloads the toolchain with the GitHub CLI. A copy from any
+other source works too: point `EVOLVE_SDK_DIR` at it. EVOLVE checks its hashes
+before every build, and nothing else needs an account or a network.
+
+Ask what the library offers a program:
 
 ```sh
-./evolve verify "$p/alternate" "${one[@]}"
-both=("${one[@]}" --library "$p/alternate")
-./evolve query "$p/program.json" "${both[@]}" |
-  jq '[.alternatives[].options[] | select(.runnable) | .rule]'
-printf abc | ./evolve run "$out/one.json" "${both[@]}" | od -An -tu1
-printf abc | ./evolve run "$p/double.json" "${both[@]}" | od -An -tu1
+./evolve ask -p framework/scenarios/facts/problem offers
 ```
 
-The pin still gives `3`. The new choice gives `3 3`. A caller that requires
-the single-byte result cannot use the doubling rule. Try the
-[directional refinement test](tests/buckets.test.mjs) to challenge that distinction.
+```
+(offers
+  ...
+  (offer (yield) (rewrite text_facts.tight_squeeze 0 forth)
+    (binds (x (text.clean input)))
+    (opens)
+    (needs (proved (text_facts.Tight (text.clean input))))
+    (status ready))
+  (offer (yield) (impl text.squeeze_loop)
+    (binds (x (text.clean input)))
+    (opens)
+    (needs)
+    (status ready))
+  ...)
+```
 
-## Use a proof independently
-
-A theorem can establish several facts sharing private values. This question asks
-for a ticket, the remaining stock and the equation that puts the stock back
-together. One proof supplies the three rows.
+Take a step, then build and run the program that results:
 
 ```sh
-t=examples/tickets
-./evolve derive "$t/witness.json" --library "$t/library" --library "$t/split" \
-  --to "$out/question" | jq '.matches'
-printf abc | ./evolve run "$t/program.json" --library "$t/library" --client "$t" | od -An -tu1
+./evolve realize -p framework/scenarios/facts/problem -l framework/scenarios/facts/joint.log tidy out
+printf ' A b ' | ./evolve run out tidy
 ```
 
-The exported `Question.obtain` lets another proof consume a subset without
-giving a private witness an executable wire. The separate [Rattle client](examples/tickets/src/main.rt)
-attempts three withdrawals and writes the remaining stock followed by a status byte.
-For `abc` only `0` remains. Its [ledger](examples/tickets/specs/Ledger.antt) proves
-conservation for any finite withdrawal count.
+`out/tidy.run` is an executable that Rattle has proved to write
+`text.squeeze (text.clean input)` for the input it reads. The step used a
+statement about `Tight` strings to drop the second pass, so the program runs one
+loop and not two.
 
-## Change EVOLVE through the library
+## What the library holds
 
-EVOLVE uses an ordinary Rattle program to prefilter matches. Open three independent
-additions. The first exposes an interior. The second proves two properties of the
-intermediate. The third replaces a comparison when the corresponding proof is available.
+A package under `library/` declares three kinds of thing.
 
-```sh
-addons=(--library examples/contribution/library --library examples/accumulate/knowledge \
-  --library examples/accumulate/reuse)
-./evolve query examples/contribution/program.json "${addons[@]}" |
-  jq '.alternatives[].options[] | select(.rule=="Recycle") | {selectable,evidence}'
-./evolve check "${addons[@]}" | jq .state
-./evolve check "${addons[@]}" --index examples/accumulate/steps.json | jq .state
+| Declaration | Says |
+| --- | --- |
+| `(mean NAME (BINDERS) SORT)` | `NAME` is a mathematical object of that sort, defined in AnTT. |
+| `(know NAME (BINDERS) (PREMISES) (CONCLUSIONS))` | For every value of the binders, the premises give every conclusion. |
+| `(impl NAME (BINDERS) (PREMISES) TERM SORT)` | The Rattle function `NAME` computes `TERM` whenever the premises hold. |
+
+Nothing in the engine knows what a byte string, a fold or a block size is. A
+`mean` can be a function, a property, a relation or a class of functions. A `know`
+whose conclusion is `(same L R)` is a rewrite, usable in both directions at any
+site that fits. A `know` with any other conclusion is a fact that premises can be
+derived from. A binder that no site determines is a parameter of the step.
+
+Only a proved equality replaces a term, and only where its premises are proved.
+A one-way statement is a fact: it can satisfy a premise, and it never rewrites.
+
+```
+(package blocks
+  (use text)
+  (mean Size () (fn Nat Prop))
+  (mean Lanes () (fn Nat Prop))
+  (mean fold_tuned () (fn Nat (fn Nat (fn Bytes Bytes))))
+  ...
+  (know tune ((x Nat) (y Nat) (d Bytes)) ((Size x) (Lanes y) (le (mul x y) 32)) ((same (text.fold d) (fold_tuned x y d))))
+  (know widen ((x Nat) (y Nat) (d Bytes)) ((le 16 x) (le 2 y)) ((same (fold_tuned x y d) (fold_wide x y d))))
+  (impl fold_tuned_loop ((x Nat) (y Nat) (d Bytes)) () (fold_tuned x y d) Bytes)
+  (impl fold_wide_loop ((x Nat) (y Nat) (d Bytes)) ((le 16 x) (le 2 y)) (fold_wide x y d) Bytes))
 ```
 
-The worker digest changes. Its table and the answers to discovery stay the same.
-The [publication rehearsal](tests/rehearse.mjs) verifies and lands these as
-three separate additions in a disposable Git repository, then reopens each
-tree. It simulates GitHub responses. No hosted merge or speedup is claimed.
+## Describe a program
 
-A separate [ordinary contribution](examples/resolver/library/FirstReady)
-can perform the choice of the first feasible caller setting. It is activated
-only by the operator. Its answer is checked against the complete program.
+A problem names inputs, optional assumptions, optional shared values and the term
+to compute.
 
-```sh
-./evolve verify examples/resolver/library
-./evolve build examples/resolver/program.json --library examples/families/library \
-  --library examples/resolver/library --resolver examples/resolver/worker.json |
-  jq '.receipt.key | {resolution,settings:.plan.settings,schedule:.plan.schedule}'
+```
+(problem
+  (inputs (input Bytes))
+  (wires (w (text.clean input)))
+  (yield (text.join (text.stamp w) w) Bytes))
 ```
 
-The two parameters have nine combinations. Only `[16,2]` satisfies the
-joint constraints here. An external searcher can inspect or restrict any
-combination without changing what the library knows.
+A wire is computed once and used wherever it is named. A site is a wire or the
+yield, with a path of `0` for the function side and `1` for the argument side of
+an application: `(w)`, `(yield)`, `(yield 01)`. A step at `(w)` changes the shared
+value for every use. A step at a use, such as `(yield 1)`, changes that use alone.
 
-## Work in another project
+## Ask
 
-Use absolute paths to the `evolve` launcher and your own package roots, or import
-[framework/api.mjs](framework/api.mjs) from Node.js. You can import a selected
-component into a Rattle crate, keep contributions private, restore an exact
-installation and prepare a replacement without activating it.
+| Question | Answer |
+| --- | --- |
+| `sites` | Every site and the term at it. |
+| `offers [SITE]` | Every rewrite, fact and implementation that fits a site, with what it binds, what it leaves open and what each premise needs. |
+| `sufficient ATOM` | Each statement that would give this fact, and what it needs in turn. |
+| `check` | The premises that the steps so far rely on. |
+| `domain` | The joint values that the open parameters may still take. |
+| `plan` | The implementations that would run now, in order. |
+| `state` | The program after the steps. |
 
-- [Guide for users and external searchers](docs/use.md)
-- [Guide for contributors](CONTRIBUTING.md)
-- [Mathematical contract](SPEC.md) and [evidence map](docs/audit.md)
-- [Review guide](HANDOFF.md) and [private publication controls](docs/admission.md)
+A premise is `proved`, `refuted`, `unproved` or `waiting`. `unproved` means that no
+derivation was found within the depth of the request, so a later contribution may
+prove it. `waiting` means that it depends on a parameter nobody has chosen. An
+offer is `ready` when it can be taken now, `blocked` when a premise is refuted,
+`unproved` or `waiting` otherwise.
 
-EVOLVE is licensed under [Apache 2.0](LICENSE.md).
+## Select
+
+A selection is a list of steps. The engine replays the whole list on every
+request and keeps nothing between requests, so undoing a step means sending the
+list without it, and two branches are two lists.
+
+```
+(log
+  (rewrite (yield) blocks.tune 0 forth (x bx) (y by))
+  (restrict (le 16 bx))
+  (rewrite (yield) blocks.widen 0 forth)
+  (bind bx 16)
+  (bind by 2)
+  (pick (yield) blocks.fold_wide_loop))
+```
+
+| Step | Does |
+| --- | --- |
+| `(rewrite SITE RULE INDEX forth\|back (BINDER TERM)...)` | Rewrites the site by conclusion `INDEX` of `RULE`. A new name as a binder's value makes it a parameter. |
+| `(bind PARAMETER TERM)` | Gives a parameter its value. |
+| `(restrict ATOM)` | Adds a condition on the parameters. |
+| `(pick SITE IMPL)` | Chooses the implementation for a site. |
+
+A step is refused when a premise it needs is refuted or cannot be proved, and the
+refusal says which. After the first step above, `domain` lists the six pairs that
+satisfy `Size`, `Lanes` and the product together. The restriction leaves three, and
+`widen` leaves `(16, 2)`. Binding `bx` to 8 before `widen` gets
+`(refused 3 (refuted (le 16 8)))`.
+
+## Realize and run
+
+`plan` needs no search. For each site it takes the first implementation that the
+package owning the term declares and whose premises are proved, and unfolds by
+that package's first defining rewrite when it has none. The order is the owning
+package's own, so adding a package never reorders it. Picks and rewrites replace
+the default site by site. When no default exists, `plan` names the site and the
+term that nothing computes.
+
+`evolve realize -p PROBLEM [-l LOG] NAME OUT` writes the selected program as a
+Rattle function with its proof, has Rattle verify it, and keeps in `OUT` the
+problem, the steps, the plan, the library entries, the source of every crate that
+was proved, the order to build them in, and a record of their hashes. A problem from
+bytes to bytes also becomes the executable `OUT/NAME.run`, which reads standard
+input and writes standard output. `evolve run OUT NAME` checks the record and
+starts it.
+
+## Search from outside
+
+`./evolve build` prints the path of the engine. The engine is a filter: it reads
+the library's entries, a problem, a list of steps and one question, and writes the
+answer. A searcher can call it directly, as often as it likes, on as many
+branches as it likes. [The protocol](docs/protocol.md) describes every form.
+
+## Improve the engine through the library
+
+The engine's own discovery is a term of the library, `evolve.find`, whose meaning
+is the specification in `framework/engine/specs`. `library/finder_idle` is a
+contributed implementation of it. Realizing `evolve.find` with a pick builds a
+proved finder, and `EVOLVE_FINDER=OUT EVOLVE_HOME=elsewhere ./evolve build`
+builds an engine around it. Admission always runs the engine of the protected
+checkout, so a contribution never judges itself.
+
+## Contribute
+
+[Contributing](CONTRIBUTING.md) explains how to write a package and what the
+machine admits without review. [Admission](docs/admission.md) explains how to
+operate that lane and how another project can adopt it.
+
+## Know what is proved
+
+[What EVOLVE proves](docs/trust.md) lists what Rattle checks, what is assumed,
+what the engine does not do yet and what has never been exercised.
+
+## Find your way
+
+| Path | Holds |
+| --- | --- |
+| `evolve` | The command. |
+| `library/` | The packages. Contributions add to it. |
+| `framework/engine` | Terms, matching, the solver, discovery, selection, lowering and novelty, as the Rattle crate `evolve`. |
+| `framework/shell` | The request language, the replies and the Rattle and AnTT that realization writes. |
+| `framework/chosen` | The finder that the engine is built with by default. |
+| `framework/filter` | Reading standard input and writing standard output, from Rattle's examples. |
+| `framework/main`, `framework/witness` | The engine's program, and the program that admission links a package with. |
+| `framework/toolchain` | The pinned Rattle release and the steps that build a crate with it. |
+| `framework/admission` | What decides a pull request. |
+| `framework/scenarios` | Problems, selections and the answers they have to get. |
+
+EVOLVE is under the [Apache License 2.0](LICENSE.md). [NOTICE](NOTICE.md) lists
+what it includes from others.

@@ -1,0 +1,264 @@
+#![dialect(Rust)]
+
+use crate::syntax::{builtin_name, Decl, Package};
+use evolve::{Binder, Need, Refusal, Site, State, Term, Verdict};
+
+pub fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(bytes);
+}
+
+pub fn put_number(out: &mut Vec<u8>, value: u64) {
+    if value == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits = Vec::new();
+    let mut rest = value;
+    while rest > 0 {
+        digits.push(b'0' + (rest % 10) as u8);
+        rest /= 10;
+    }
+    while let Some(digit) = digits.pop() {
+        out.push(digit);
+    }
+}
+
+fn starts_with(name: &[u8], home: &[u8]) -> bool {
+    if home.len() == 0 || name.len() <= home.len() || name[home.len()] != b'.' {
+        return false;
+    }
+    let mut index = 0;
+    while index < home.len() {
+        if name[index] != home[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+pub fn local_name(name: &[u8]) -> Vec<u8> {
+    let mut index = 0;
+    while index < name.len() && name[index] != b'.' {
+        index += 1;
+    }
+    if index >= name.len() {
+        return name.to_vec();
+    }
+    name[index + 1..].to_vec()
+}
+
+fn put_spine(out: &mut Vec<u8>, term: &Term, home: &[u8]) {
+    match term {
+        Term::App(f, a) => {
+            put_spine(out, f, home);
+            out.push(b' ');
+            put_term(out, a, home);
+        }
+        _ => put_term(out, term, home),
+    }
+}
+
+pub fn put_term(out: &mut Vec<u8>, term: &Term, home: &[u8]) {
+    match term {
+        Term::Hole(name) => put(out, name),
+        Term::Var(name) => put(out, name),
+        Term::Num(value) => put_number(out, *value),
+        Term::Sym(name) => {
+            if starts_with(name, home) {
+                put(out, &local_name(name));
+            } else {
+                put(out, name);
+            }
+        }
+        Term::Op(code) => put(out, &builtin_name(*code)),
+        Term::App(_, _) => {
+            out.push(b'(');
+            put_spine(out, term, home);
+            out.push(b')');
+        }
+    }
+}
+
+fn put_terms(out: &mut Vec<u8>, terms: &[Term], home: &[u8]) {
+    out.push(b'(');
+    let mut first = true;
+    for term in terms {
+        if !first {
+            out.push(b' ');
+        }
+        first = false;
+        put_term(out, term, home);
+    }
+    out.push(b')');
+}
+
+pub fn put_binders(out: &mut Vec<u8>, binders: &[Binder], home: &[u8]) {
+    out.push(b'(');
+    let mut first = true;
+    for binder in binders {
+        if !first {
+            out.push(b' ');
+        }
+        first = false;
+        out.push(b'(');
+        put(out, &binder.name);
+        out.push(b' ');
+        put_term(out, &binder.sort, home);
+        out.push(b')');
+    }
+    out.push(b')');
+}
+
+pub fn put_package(out: &mut Vec<u8>, package: &Package) {
+    let home = package.name.as_slice();
+    put(out, b"(package ");
+    put(out, home);
+    put(out, b"\n  (use");
+    for used in &package.uses {
+        out.push(b' ');
+        put(out, used);
+    }
+    out.push(b')');
+    for decl in &package.decls {
+        put(out, b"\n  (");
+        match decl {
+            Decl::Mean(mean) => {
+                put(out, b"mean ");
+                put(out, &local_name(&mean.name));
+                out.push(b' ');
+                put_binders(out, &mean.binders, home);
+                out.push(b' ');
+                put_term(out, &mean.sort, home);
+            }
+            Decl::Know(know) => {
+                put(out, b"know ");
+                put(out, &local_name(&know.name));
+                out.push(b' ');
+                put_binders(out, &know.binders, home);
+                out.push(b' ');
+                put_terms(out, &know.premises, home);
+                out.push(b' ');
+                put_terms(out, &know.conclusions, home);
+            }
+            Decl::Impl(choice) => {
+                put(out, b"impl ");
+                put(out, &local_name(&choice.name));
+                out.push(b' ');
+                put_binders(out, &choice.binders, home);
+                out.push(b' ');
+                put_terms(out, &choice.premises, home);
+                out.push(b' ');
+                put_term(out, &choice.pattern, home);
+                out.push(b' ');
+                put_term(out, &choice.sort, home);
+            }
+        }
+        out.push(b')');
+    }
+    put(out, b")\n");
+}
+
+pub fn put_site(out: &mut Vec<u8>, site: &Site, state: &State) {
+    out.push(b'(');
+    if (site.wire as usize) < state.wires.len() {
+        put(out, &state.wires[site.wire as usize].0);
+    } else {
+        put(out, b"yield");
+    }
+    if site.path.len() > 0 {
+        out.push(b' ');
+        for turn in &site.path {
+            out.push(b'0' + *turn);
+        }
+    }
+    out.push(b')');
+}
+
+pub fn put_need(out: &mut Vec<u8>, need: &Need) {
+    out.push(b'(');
+    match &need.verdict {
+        Verdict::Proved(_) => put(out, b"proved "),
+        Verdict::Refuted => put(out, b"refuted "),
+        Verdict::Unknown => put(out, b"unproved "),
+        Verdict::Waiting => put(out, b"waiting "),
+    }
+    put_term(out, &need.atom, b"");
+    out.push(b')');
+}
+
+pub fn put_bindings(out: &mut Vec<u8>, bindings: &[(Vec<u8>, Term)]) {
+    for entry in bindings {
+        put(out, b" (");
+        put(out, &entry.0);
+        out.push(b' ');
+        put_term(out, &entry.1, b"");
+        out.push(b')');
+    }
+}
+
+pub fn put_refusal(out: &mut Vec<u8>, refusal: &Refusal, state: Option<&State>) {
+    match refusal {
+        Refusal::NameTaken(name) => {
+            put(out, b"(name-taken ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::NoSite => put(out, b"(no-such-site)"),
+        Refusal::NoRule(name) => {
+            put(out, b"(no-such-rule ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::NoConclusion => put(out, b"(no-such-conclusion)"),
+        Refusal::NotEquation => put(out, b"(conclusion-is-not-an-equation)"),
+        Refusal::NoFit => put(out, b"(pattern-does-not-fit-the-site)"),
+        Refusal::NotBinder(name) => {
+            put(out, b"(not-a-free-binder ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::Unproved(atom) => {
+            put(out, b"(unproved ");
+            put_term(out, atom, b"");
+            out.push(b')');
+        }
+        Refusal::Refuted(atom) => {
+            put(out, b"(refuted ");
+            put_term(out, atom, b"");
+            out.push(b')');
+        }
+        Refusal::NoParam(name) => {
+            put(out, b"(no-such-parameter ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::NoImpl(name) => {
+            put(out, b"(no-such-impl ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::Unbound(name) => {
+            put(out, b"(unbound ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::NoCover(site, term) => {
+            put(out, b"(no-default-realization ");
+            if let Some(known) = state {
+                put_site(out, site, known);
+                out.push(b' ');
+            }
+            put_term(out, term, b"");
+            out.push(b')');
+        }
+        Refusal::Endless(site) => {
+            put(out, b"(lowering-does-not-end ");
+            if let Some(known) = state {
+                put_site(out, site, known);
+            }
+            out.push(b')');
+        }
+        Refusal::BareInput => put(out, b"(the-yield-is-an-input)"),
+    }
+}

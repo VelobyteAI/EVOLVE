@@ -1,0 +1,55 @@
+name: admission
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: The label of the runner that verifies and publishes.
+        type: string
+        default: graphide
+      toolchain:
+        description: A directory on the runner that holds the pinned Rattle toolchain. Leave it empty to download the toolchain.
+        type: string
+        default: ''
+      toolchain_repository:
+        description: The repository whose release holds the pinned Rattle toolchain.
+        type: string
+        default: VelobyteAI/EVOLVE
+      paused:
+        description: Verify without publishing.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  decide:
+    if: github.event.pull_request.draft == false
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Provide the sandbox
+        run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+      - name: Fetch the pinned toolchain
+        if: inputs.toolchain == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.toolchain_repository }}
+        run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$SOURCE"
+      - name: Verify the packages that the pull request adds, and publish them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
+          EVOLVE_ADMISSION_PAUSED: ${{ inputs.paused }}
+          PULL: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: bash framework/admission/admit.sh "$PULL" "$HEAD" "$BRANCH"

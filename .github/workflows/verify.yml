@@ -1,74 +1,39 @@
-name: EVOLVE checks
+name: verify
+
 on:
   pull_request:
+    paths-ignore: ['library/**']
+  push:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed, edited]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  framework:
+  system:
     runs-on: graphide
-    timeout-minutes: 10
-    outputs:
-      lane: ${{ steps.scope.outputs.lane }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - run: bash framework/ci/lint.sh
-      - run: node --test tests/control.test.mjs
-      - id: scope
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          LOCAL: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
-        run: node framework/ci/preflight.mjs
-      - if: github.event.pull_request.head.repo.id == github.event.repository.id && vars.EVOLVE_PREPARED_ANTT_SHA256 == ''
+      - name: Provide the sandbox
+        run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+      - name: Fetch the pinned toolchain
+        if: vars.EVOLVE_SDK_DIR == ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download rattle-3237c1496bb7-linux-x86_64 -R "$GITHUB_REPOSITORY" \
-            -p rattle-sdk-1a4905df3398.tar.zst -O "$RUNNER_TEMP/kit.tar.zst"
-      - if: github.event.pull_request.head.repo.id == github.event.repository.id
+        run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$GITHUB_REPOSITORY"
+      - name: Verify the engine and every package, then run the scenarios and the admission trial
         env:
-          EVOLVE_PREPARED_ANTT_SHA256: ${{ vars.EVOLVE_PREPARED_ANTT_SHA256 }}
+          EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
+          EVOLVE_HOME: ${{ runner.temp }}/evolve
         run: |
-          export EVOLVE_SDK_ARCHIVE="$RUNNER_TEMP/kit.tar.zst"
-          bash framework/toolchain/setup.sh "$RUNNER_TEMP/tools"
-      - if: steps.scope.outputs.lane == 'library'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          source "$RUNNER_TEMP/tools/env"
-          node framework/ci/preview.mjs
-      - if: steps.scope.outputs.lane != 'library' && github.event.pull_request.head.repo.id == github.event.repository.id
-        run: |
-          source "$RUNNER_TEMP/tools/env"
-          export EVOLVE_HOME="$RUNNER_TEMP/verified"
-          bash tests/check.sh
-  report:
-    needs: framework
-    runs-on: graphide
-    timeout-minutes: 2
-    if: always()
-    steps:
-      - env:
-          RESULT: ${{ needs.framework.result }}
-        run: test "$RESULT" = success
-      - if: github.event.pull_request && needs.framework.outputs.lane != 'library'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - if: github.event.pull_request && needs.framework.outputs.lane != 'library'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node framework/ci/review.mjs
+          ./evolve check
+          bash framework/scenarios/run.sh
+          bash framework/admission/trial.sh

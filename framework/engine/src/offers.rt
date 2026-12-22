@@ -1,0 +1,219 @@
+use crate::sites::{part, walk};
+use crate::solve::judge;
+use crate::terms::{fill, mentions, replace};
+use crate::wires::fit_in;
+use crate::{Know, Need, Offer, Setting, Term, Verdict};
+
+ghost { use Rattle.evolve.specs.Offers as twin };
+
+pub fn arguments(term: &Term) -> Vec<Term>
+    ensures { result ≡ twin.arguments term.now }
+{
+    match term {
+        Term::App(f, a) => {
+            let mut found = arguments(f);
+            let argument: &Term = a;
+            found.push(argument.clone());
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub fn weigh(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> Vec<Need>
+    ensures { result ≡ twin.weigh setting.now premises.now bindings.now }
+{
+    let mut needs = Vec::new();
+    for premise in premises {
+        let atom = replace(&setting.flat, &fill(bindings, premise));
+        let verdict = if mentions(&atom, &setting.free) {
+            Verdict::Waiting
+        } else {
+            judge(setting.depth, &setting.knows, &setting.facts, &atom)
+        };
+        needs.push(Need { atom, verdict });
+    }
+    needs
+}
+
+fn is_hole(term: &Term) -> bool
+    ensures { result ≡ twin.is_hole term.now }
+{
+    match term {
+        Term::Hole(_) => true,
+        _ => false,
+    }
+}
+
+fn is_var(term: &Term) -> bool
+    ensures { result ≡ twin.is_var term.now }
+{
+    match term {
+        Term::Var(_) => true,
+        _ => false,
+    }
+}
+
+fn anchored(
+    setting: &Setting,
+    wire: u64,
+    path: &Vec<u8>,
+    subject: &Term,
+    kind: u8,
+    name: &Vec<u8>,
+    premises: &[Term],
+    conclusion: u64,
+    anchor: u64,
+    pattern: &Term,
+) -> Vec<Offer>
+    ensures {
+        result ≡ twin.anchored setting.now wire path.now subject.now kind name.now premises.now conclusion anchor
+            pattern.now
+    }
+{
+    let mut found = Vec::new();
+    if is_hole(pattern) {
+        return found;
+    }
+    match fit_in(&setting.wires, &setting.flat, setting.reach, pattern, subject, Vec::new()) {
+        None => {}
+        Some(bindings) => {
+            let needs = weigh(setting, premises, &bindings);
+            found.push(Offer {
+                wire,
+                path: path.clone(),
+                kind,
+                rule: name.clone(),
+                conclusion,
+                anchor,
+                bindings,
+                needs,
+            });
+        }
+    }
+    found
+}
+
+fn anchors(
+    setting: &Setting,
+    wire: u64,
+    path: &Vec<u8>,
+    subject: &Term,
+    rule: &Know,
+    conclusion: u64,
+    anchor: u64,
+    patterns: &[Term],
+) -> Vec<Offer>
+    ensures {
+        result ≡ twin.anchors setting.now wire path.now subject.now rule.now conclusion anchor patterns.now
+    }
+{
+    match patterns {
+        [] => Vec::new(),
+        [pattern, later @ ..] => {
+            let mut found =
+                anchored(setting, wire, path, subject, 0, &rule.name, &rule.premises, conclusion, anchor, pattern);
+            let mut more =
+                anchors(setting, wire, path, subject, rule, conclusion, anchor.saturating_add(1), later);
+            found.append(&mut more);
+            found
+        }
+    }
+}
+
+fn conclusions(
+    setting: &Setting,
+    wire: u64,
+    path: &Vec<u8>,
+    subject: &Term,
+    rule: &Know,
+    conclusion: u64,
+    atoms: &[Term],
+) -> Vec<Offer>
+    ensures { result ≡ twin.conclusions setting.now wire path.now subject.now rule.now conclusion atoms.now }
+{
+    match atoms {
+        [] => Vec::new(),
+        [atom, later @ ..] => {
+            let patterns = arguments(atom);
+            let mut found = anchors(setting, wire, path, subject, rule, conclusion, 0, &patterns);
+            let mut more =
+                conclusions(setting, wire, path, subject, rule, conclusion.saturating_add(1), later);
+            found.append(&mut more);
+            found
+        }
+    }
+}
+
+fn by_knows(setting: &Setting, wire: u64, path: &Vec<u8>, subject: &Term) -> Vec<Offer>
+    ensures { result ≡ twin.by_knows setting.now wire path.now subject.now setting.now.knows }
+{
+    let mut found = Vec::new();
+    for rule in &setting.knows {
+        let mut more = conclusions(setting, wire, path, subject, rule, 0, &rule.conclusions);
+        found.append(&mut more);
+    }
+    found
+}
+
+fn by_impls(setting: &Setting, wire: u64, path: &Vec<u8>, subject: &Term) -> Vec<Offer>
+    ensures { result ≡ twin.by_impls setting.now wire path.now subject.now setting.now.impls }
+{
+    let mut found = Vec::new();
+    for choice in &setting.impls {
+        let mut more =
+            anchored(setting, wire, path, subject, 1, &choice.name, &choice.premises, 0, 0, &choice.pattern);
+        found.append(&mut more);
+    }
+    found
+}
+
+fn at_site(setting: &Setting, wire: u64, term: &Term, path: &Vec<u8>) -> Vec<Offer>
+    ensures { result ≡ twin.at_site setting.now wire term.now path.now }
+{
+    match part(term, path) {
+        None => Vec::new(),
+        Some(subject) => {
+            let mut found = by_knows(setting, wire, path, &subject);
+            if !is_var(&subject) {
+                let mut more = by_impls(setting, wire, path, &subject);
+                found.append(&mut more);
+            }
+            found
+        }
+    }
+}
+
+fn over_paths(setting: &Setting, wire: u64, term: &Term, paths: &[Vec<u8>]) -> Vec<Offer>
+    ensures { result ≡ twin.over_paths setting.now wire term.now paths.now }
+{
+    let mut found = Vec::new();
+    for path in paths {
+        let mut more = at_site(setting, wire, term, path);
+        found.append(&mut more);
+    }
+    found
+}
+
+pub fn in_term(setting: &Setting, wire: u64, term: &Term) -> Vec<Offer>
+    ensures { result ≡ twin.in_term setting.now wire term.now }
+{
+    let root = Vec::new();
+    let paths = walk(term, &root);
+    over_paths(setting, wire, term, &paths)
+}
+
+pub fn offers(setting: &Setting, out: &Term) -> Vec<Offer>
+    ensures { result ≡ twin.offers setting.now out.now }
+{
+    let mut found = Vec::new();
+    let mut index: u64 = 0;
+    for wire in &setting.wires {
+        let mut more = in_term(setting, index, &wire.1);
+        found.append(&mut more);
+        index = index.saturating_add(1);
+    }
+    let mut last = in_term(setting, index, out);
+    found.append(&mut last);
+    found
+}

@@ -1,88 +1,24 @@
-name: EVOLVE private admission
+name: admit
+
 on:
-  workflow_call:
-  workflow_run:
-    workflows: ["EVOLVE checks"]
-    types: [completed]
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
 concurrency:
-  group: admission-${{ github.event.workflow_run.id }}
+  group: admit-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
-  verify:
+  library:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 &&
-      github.event.repository.private == true && github.event.repository.fork == false &&
-      github.event.workflow_run.head_repository.id == github.event.repository.id &&
-      github.event.workflow_run.path == '.github/workflows/verify.yml' &&
-      github.event.workflow_run.pull_requests[0].number != null &&
-      github.event.workflow_run.pull_requests[1] == null
-    runs-on: graphide
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    outputs:
-      decision: ${{ steps.check.outputs.decision }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Read the PR as Git objects
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: bash framework/ci/fetch.sh
-      - id: scope
-        run: node framework/ci/publication.mjs classify
-      - if: steps.scope.outputs.lane == 'library'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVOLVE_PREPARED_ANTT_SHA256: ${{ vars.EVOLVE_PREPARED_ANTT_SHA256 }}
-        run: bash framework/toolchain/setup.sh "$RUNNER_TEMP/tools"
-      - id: check
-        if: steps.scope.outputs.lane == 'library'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          source "$RUNNER_TEMP/tools/env"
-          node framework/ci/publication.mjs verify
-  publish:
-    needs: verify
-    if: >-
-      needs.verify.result == 'success' && needs.verify.outputs.decision != '' &&
-      vars.EVOLVE_ADMISSION_PAUSED == 'false' &&
-      vars.EVOLVE_PRIVATE_PUBLISH == github.repository_id && vars.EVOLVE_STRICT_NO_BYPASS == '1'
-    runs-on: graphide
-    timeout-minutes: 2
+      github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE' &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
     permissions:
       contents: write
-      actions: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: bash framework/ci/fetch.sh
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          EVOLVE_DECISION: ${{ needs.verify.outputs.decision }}
-          EVOLVE_ADMISSION_PAUSED: ${{ vars.EVOLVE_ADMISSION_PAUSED }}
-          EVOLVE_PRIVATE_PUBLISH: ${{ vars.EVOLVE_PRIVATE_PUBLISH }}
-          EVOLVE_STRICT_NO_BYPASS: ${{ vars.EVOLVE_STRICT_NO_BYPASS }}
-        run: node framework/ci/publication.mjs publish
+      pull-requests: write
+    uses: ./.github/workflows/admission.yml
+    with:
+      toolchain: ${{ vars.EVOLVE_SDK_DIR }}
+      paused: ${{ vars.EVOLVE_ADMISSION_PAUSED == 'true' }}
