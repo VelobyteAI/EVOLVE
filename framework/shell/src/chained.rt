@@ -7,9 +7,9 @@ use crate::syntax::contains;
 use evolve::course::{is_test, setting_of};
 use evolve::roles::{is_hole, spine};
 use evolve::solve::judge;
-use evolve::terms::{fill, replace};
+use evolve::terms::{fill, replace, same_term};
 use evolve::unify::{holes, resolve, unify};
-use evolve::{Know, Setting, State, Step, Term, Verdict};
+use evolve::{Binder, Know, Setting, State, Step, Term, Verdict};
 
 const REACH: u64 = 64;
 const GOALS: u64 = 16384;
@@ -21,6 +21,9 @@ struct Search {
     goals: u64,
     most: u64,
     renamed: u64,
+    asked: Vec<Binder>,
+    inputs: Vec<Binder>,
+    sorts: Known,
     found: Vec<(Known, Vec<Term>)>,
     deeper: bool,
     tired: bool,
@@ -85,6 +88,11 @@ impl Search {
             name.push(b'_');
             put_number(&mut name, self.renamed);
             names.push((binder.name.clone(), Term::Hole(name)));
+        }
+        for (binder, name) in know.binders.iter().zip(names.iter()) {
+            if let Term::Hole(hole) = &name.1 {
+                self.sorts.push((hole.clone(), fill(&names, &binder.sort)));
+            }
         }
         names
     }
@@ -174,6 +182,40 @@ impl Search {
             }
         }
         self.found.push((known.clone(), still));
+        self.supply(known, left);
+    }
+
+    fn supply(&mut self, known: &Known, left: &Vec<Term>) {
+        let mut open = Vec::new();
+        for binder in &self.asked {
+            holes(&resolve(known, &Term::Hole(binder.name.clone()), REACH), &mut open);
+        }
+        let mut ways = vec![known.clone()];
+        for hole in &open {
+            let sort = match evolve::terms::lookup(&self.sorts, hole) {
+                Some(found) => resolve(known, &found, REACH),
+                None => return,
+            };
+            let mut more = Vec::new();
+            for way in &ways {
+                for input in &self.inputs {
+                    if same_term(&input.sort, &sort) && (more.len() as u64) < self.most {
+                        let mut grown = way.clone();
+                        grown.push((hole.clone(), Term::Var(input.name.clone())));
+                        more.push(grown);
+                    }
+                }
+            }
+            ways = more;
+        }
+        if open.is_empty() {
+            return;
+        }
+        for way in &ways {
+            if left.iter().all(|atom| self.holds(&resolve(way, atom, REACH))) {
+                self.found.push((way.clone(), Vec::new()));
+            }
+        }
     }
 }
 
@@ -200,6 +242,9 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u
         goals: GOALS,
         most: desk.budget,
         renamed: 0,
+        asked: state.params.clone(),
+        inputs: state.inputs.clone(),
+        sorts: Vec::new(),
         found: Vec::new(),
         deeper: false,
         tired: false,

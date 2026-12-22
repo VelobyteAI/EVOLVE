@@ -87,8 +87,10 @@ if [ "$part" = hosted ]; then
   mkdir -p packages contract
   cp -R "$root/framework/scenarios/candidates/library/plans" packages/
   cp "$root/framework/scenarios/candidates/problem" contract/plan
+  cp -R "$root"/framework/scenarios/promised/library/* packages/
+  sed 's/(t table.Table))/(t table.Table) (most Nat))/' "$root/framework/scenarios/promised/problem" > contract/whole
   git remote add origin git@github.com:trial/host.git
-  tools/evolve/evolve init packages contract/plan > "$trial/init"
+  tools/evolve/evolve init packages contract/plan contract/whole > "$trial/init"
   git remote remove origin
   grep -q "lane.yml@$(git -C "$trial/seed" rev-parse HEAD)" .github/workflows/evolve.yml || { printf 'DIFFERS  init does not pin the workflow\n'; failed=1; }
   git add -A
@@ -245,6 +247,21 @@ idle() {
   printf '(package idle\n  (use plans)\n  (mean Odd () (fn Nat Prop))\n  (know odd_5 () () ((Odd 5))))\n' > packages/idle/package.evolve
   printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Odd : ℕ → Type 0\nOdd n = n ≡ 5\n\npub odd_5 : Odd 5\nodd_5 = refl\n' > packages/idle/specs/Lib.antt
 }
+part() {
+  mkdir -p packages/quiet/specs packages/quiet/src packages/quiet/proofs
+  printf '(package quiet\n  (use halves machine terms)\n  (mean quiet () machine.Machine)\n  (know quiet_backs ((m terms.Terms)) () ((halves.Back m quiet)))\n  (impl quiet_open () () quiet machine.Machine total))\n' > packages/quiet/package.evolve
+  {
+    printf 'from Rattle.halves.specs use Back\nfrom Rattle.machine.specs use Machine, at\nfrom Rattle.terms.specs use Terms\nfrom RattleGenerated.Prelude use ℕ\n\n'
+    printf 'abbrev pub quiet : Machine\nquiet = record { State = ℕ; first = 0; step = λ s event. (s, 0) }\n\nabbrev pub quiet_at : ℕ → Machine\nquiet_at s = at quiet s\n\n'
+    printf 'pub quiet_backs : (m : Terms) → Back m quiet\nquiet_backs m s event = omega\n'
+  } > packages/quiet/specs/Lib.antt
+  {
+    printf '#![targets("x86_64-linux")]\n\nuse machine::Machine;\n\n#[derive(Drop)]\nstruct Quiet {\n    kept: u64,\n}\n\n'
+    printf 'impl<level l> Machine<l> for Quiet where l >= 1 {\n    ghost meaning = { λ it. specs.quiet_at it.kept };\n\n    #[total]\n    fn step(&mut self, _event: u64) -> u64 {\n        0\n    }\n}\n\n'
+    printf '#[total]\npub fn quiet_open<level l>() -> impl Machine<l> + Drop<l>\nwhere\n    l >= 1,\n    logic l\n    ensures { result-Machine.meaning result ≡ specs.quiet }\n{\n    Quiet { kept: 0 }\n}\n'
+  } > packages/quiet/src/lib.rt
+  cp packages/plans/proofs/Lib.antt packages/quiet/proofs/
+}
 rides() { steady; idle; }
 overflows() {
   steady
@@ -261,6 +278,7 @@ if [ "$part" = hosted ]; then
   propose false overflows
   propose rewritten rewrites
   propose served steady
+  propose parted part
   propose bumped bumps
   expect ridden false 0 'no contract needs idle'
   expect idled false 0 'no contract gains a candidate'
@@ -278,6 +296,8 @@ if [ "$part" = hosted ]; then
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a certificate\n'; failed=1; }
   printf 'true\n' > "$trial/certified"
   expect served false 0 'admitted as'
+  expect parted false 0 'admitted as'
+  grep -q 'serves contract/whole' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
   rm -rf "$trial"
   exit "$failed"

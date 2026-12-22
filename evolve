@@ -130,33 +130,37 @@ open_host() {
   [ -n "$host" ] || return 0
   [ -f "$host/evolve.host" ] || fail "$host has no evolve.host; see: evolve init"
   host="$(cd "$host" && pwd -P)"
-  ! grep -vnE '^(library|contract) [A-Za-z0-9_][A-Za-z0-9._/-]*$|^author ([A-Za-z0-9-]+|\*)$' "$host/evolve.host" >&2 \
-    || fail "evolve.host has lines other than: library DIR, contract PROBLEM, author LOGIN"
+  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$' "$host/evolve.host" >&2 \
+    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], author LOGIN"
   ! grep -F .. "$host/evolve.host" > /dev/null || fail "evolve.host names a path outside the repository"
   shelf="$(host_says library)"
   [ -n "$shelf" ] && [ "$(wc -l <<< "$shelf")" -eq 1 ] || fail "evolve.host needs one library"
   shelf="${shelf%/}"
   repository="$host"
   while IFS= read -r said; do
-    [ -f "$host/$said" ] || fail "no contract at $host/$said"
+    [ -f "$host/${said% *}" ] || fail "no contract at $host/${said% *}"
   done < <(host_says contract)
   [ ! -d "$host/$shelf" ] || libraries+=("$host/$shelf")
 }
 
 candidates_of() {
-  local reply line opens closes family="" problem_file="$1" log_file="" without="${2:-}"
-  reply="$(ask_engine candidates)" || fail "$problem_file: the engine gave no answer"
-  [[ "$reply" == "(candidates"* ]] || fail "$problem_file: $reply"
-  while IFS= read -r line; do
-    case "$line" in
-      "  (family "*) read -r _ family opens _ <<< "$line"; family+=" $opens" ;;
-      "    (log"*)
-        line="${line#    }"
-        opens="${line//[^(]/}" closes="${line//[^)]/}"
-        printf '%s\t%s\n' "$family" "${line:0:${#line}-${#closes}+${#opens}}"
-        ;;
-    esac
-  done <<< "$reply" | LC_ALL=C sort -u
+  local reply line opens closes question depth=3 log_file="" budget=512 without="${2:-}" problem_file="$host/${1% *}"
+  [[ "$1" != *" "* ]] || depth="${1##* }"
+  for question in candidates "candidates $depth"; do
+    reply="$(ask_engine "$question")" || fail "$problem_file: the engine gave no answer"
+    [[ "$reply" == "(candidates"* ]] || fail "$problem_file: $reply"
+    [[ "$reply" != *"(stopped budget)"* && "$reply" != *"(stopped goals)"* ]] || printf 'cut short\n'
+    while IFS= read -r line; do
+      [[ "$line" =~ ^\ +(\(log.*)$ ]] || continue
+      line="${BASH_REMATCH[1]}"
+      opens="${line//[^(]/}" closes="${line//[^)]/}"
+      printf '%s\n' "${line:0:${#line}-${#closes}+${#opens}}"
+    done <<< "$reply"
+  done | LC_ALL=C sort -u
+}
+
+only_first() {
+  LC_ALL=C comm -23 <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed '/^$/d'
 }
 
 resting_on() {
@@ -169,32 +173,35 @@ resting_on() {
 }
 
 serves() {
-  local contract had now new name family last rest
+  local contract had now new name rest own
   local -A needed=()
   samples=()
   while IFS= read -r contract; do
-    now="$(candidates_of "$host/$contract")" || exit 1
-    had="$(candidates_of "$host/$contract" "$*")" || exit 1
-    if [ -n "$(LC_ALL=C comm -23 <(printf '%s\n' "$had") <(printf '%s\n' "$now") | sed '/^$/d')" ]; then
-      printf '(displaces %s)\n' "$contract"
+    now="$(candidates_of "$contract")" || exit 1
+    had="$(candidates_of "$contract" "$*")" || exit 1
+    if grep -qx 'cut short' <<< "$now"$'\n'"$had"; then
+      printf '(more candidates for %s than can be compared, so a person has to look)\n' "${contract% *}"
       return 1
     fi
-    new="$(LC_ALL=C comm -13 <(printf '%s\n' "$had") <(printf '%s\n' "$now") | sed '/^$/d')"
+    if [ -n "$(only_first "$had" "$now")" ]; then
+      printf '(displaces %s)\n' "${contract% *}"
+      return 1
+    fi
+    new="$(only_first "$now" "$had")"
     [ -n "$new" ] || continue
-    printf '(serves %s (candidates %s))\n' "$contract" "$(wc -l <<< "$new")"
-    last=""
-    while IFS=$'\t' read -r family name; do
-      [ "$family" = "$last" ] || samples+=("$contract"$'\t'"$name")
-      last="$family"
-    done <<< "$new"
+    printf '(serves %s (candidates %s))\n' "${contract% *}" "$(wc -l <<< "$new")"
     for name in "$@"; do
       rest="$(resting_on "$name" "$@")" || exit 1
-      rest="$(candidates_of "$host/$contract" "${rest//$'\n'/ }")" || exit 1
-      [ "$rest" = "$now" ] || needed[$name]=1
+      rest="$(candidates_of "$contract" "${rest//$'\n'/ }")" || exit 1
+      own="$(only_first "$now" "$rest")"
+      [ -n "$own" ] || continue
+      needed[$name]=1
+      own="${contract% *}"$'\t'"$(head -n 1 <<< "$own")"
+      [[ " ${samples[*]} " == *" $own "* ]] || samples+=("$own")
     done
   done < <(host_says contract)
   if [ "${#samples[@]}" -eq 0 ]; then
-    printf '(no contract gains a candidate)\n'
+    printf '(no contract gains a candidate within its depth: %s)\n' "$(host_says contract | sed 's/^\([^ ]*\)$/\1 3/' | paste -sd, | sed 's/,/, /g')"
     return 1
   fi
   for name in "$@"; do
