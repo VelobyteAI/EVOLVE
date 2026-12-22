@@ -1,42 +1,32 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Logic use Consequence
 from Rattle.laws.specs.Model use
-    All, Arg, Atom, Entry, Graph, Holds, Nums, Pattern, Refines, Rule, State, Verified, World, patch,
+    All, Arg, Atom, Entry, Graph, Nums, Pattern, Refines, Rule, State, Verified, World, patch,
     eval, instantiate, lit, var
 from native.Bool use eqb
 from std.Bool use Bool, true, false, ◌&&◌, ◌||◌, not
 from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌
-
-pub record Fact (old : List Entry) (given : Graph) (goal : Atom) : Type 1 where
-  pub interpretation : World
-  pub valid : Verified interpretation old
-  pub state : State
-  pub premises : All interpretation state given
-  pub refutes : ¬ Holds interpretation state goal
+from std.Path use refl, ◌≡◌
 
 pub record Change (old : List Entry) (before after : Graph) (visible : Nums) : Type 1 where
   pub interpretation : World
   pub valid : Verified interpretation old
   pub refutes : ¬ Refines interpretation visible before after
 
-abbrev pub Previously : List Entry → Graph → Atom → Type 1
-Previously old given goal =
-    (w : World) → Verified w old → Consequence w given [ goal ]
-
 abbrev pub Obtainable : List Entry → Graph → Graph → Nums → Type 1
 Obtainable old before after visible =
     (w : World) → Verified w old → Refines w visible before after
 
-pub newFact : (old : List Entry) (given : Graph) (goal : Atom) →
-    Fact old given goal → ¬ Previously old given goal
-newFact old given goal f derive =
-    f.refutes (derive f.interpretation f.valid f.state f.premises).0
-
 pub newChoice : (old : List Entry) (before after : Graph) (visible : Nums) →
     Change old before after visible → ¬ Obtainable old before after visible
 newChoice old before after visible c derive = c.refutes (derive c.interpretation c.valid)
+
+pub newFact : (old : List Entry) (given : Graph) (goal : Atom) (visible : Nums)
+    → Change old [ goal ] given visible
+    → ¬ ((w : World) → Verified w old → Consequence w given [ goal ])
+newFact old given goal visible c known =
+    newChoice old [ goal ] given visible c λ w ok s h. (s, known w ok s h, λ _ _. refl)
 
 abbrev pub deny : ℕ → World
 deny k key _ _ = eqb key k ≡ false
@@ -109,18 +99,6 @@ model k (e ∷ es) ok =
     (λ p s guard needs after. (s, prove k e.rule p s (patch e.rule.hide s s) e.rule.before grind_qf needs after),
       model k es grind_qf)
 
-pub unprovedHead : {old : List Entry} {given : Graph} {goal : Atom}
-    → excludes goal.key old ≡ true
-    → All (deny goal.key) (λ _. []) given
-    → Fact old given goal
-unprovedHead {old} {given} {goal} ok facts = record {
-  interpretation = deny goal.key;
-  valid = model goal.key old ok;
-  state = λ _. [];
-  premises = facts;
-  refutes = λ h. absurd grind_qf;
-}
-
 pub undecomposed : {old : List Entry} {a : Atom} {rest after : Graph} {visible : Nums}
     → excludes a.key old ≡ true
     → All (deny a.key) (λ _. []) after
@@ -130,3 +108,9 @@ undecomposed {old} {a} ok facts = record {
   valid = model a.key old ok;
   refutes = λ h. absurd (grind_qf (h (λ _. []) facts).1.0);
 }
+
+pub unprovedHead : {old : List Entry} {given : Graph} {goal : Atom} {visible : Nums}
+    → excludes goal.key old ≡ true
+    → All (deny goal.key) (λ _. []) given
+    → Change old [ goal ] given visible
+unprovedHead ok facts = undecomposed ok facts

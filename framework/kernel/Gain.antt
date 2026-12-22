@@ -3,7 +3,7 @@ from Rattle.laws.specs.Closure use Scope, close, focus, names
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Index use all
 from Rattle.laws.specs.Input use local, ready
-from Rattle.laws.specs.Logic use covers, has
+from Rattle.laws.specs.Logic use covers
 from Rattle.laws.specs.Match use concatMap, first, keep
 from Rattle.laws.specs.Model use
     All, Atom, Entry, Graph, Library, Nums, Operation, State, Value, Verified, World, atom, member
@@ -11,7 +11,7 @@ from Rattle.laws.specs.Cut use wires
 from Rattle.laws.specs.Network use symbol, valid, word
 pub from Rattle.laws.specs.Network use shape, validFact
 from Rattle.laws.specs.Release use present
-from Rattle.laws.specs.Separation use Fact, Change, excludes
+from Rattle.laws.specs.Separation use Change, excludes
 from Rattle.laws.specs.Select use Opportunity, Search, any, discover, initial
 from native.Bool use eqb, ltb
 from native.List use drop, length
@@ -165,21 +165,12 @@ scopeFor lib hints rounds = record {
 abbrev pub possible : World → Graph → Type 0
 possible w g = (s : State) × All w s g × ((i : ℕ) → every (λ v. ltb v 256) (s i) ≡ true)
 
-abbrev pub newFact :
-    (w : World) (lib : Library) → Verified w lib.rules → ℕ → Graph → Atom → Nums → ℕ → Bool
-newFact w lib ok id given goal hints rounds =
-    let scope = scopeFor lib hints rounds in
-    let next = close w given (focus scope [ goal ]) lib.rules ok in
-    every (validFact lib) (goal ∷ given)
-    && has next.evidence.known goal
-    && not (every (λ u. not (eqb u.id id)) next.evidence.used)
-
-abbrev pub newJoint :
-    (w : World) (lib : Library) → Verified w lib.rules → ℕ → Graph → Graph → Nums → ℕ → Bool
-newJoint w lib ok id given claims hints rounds =
-    let c = close w given (scopeFor lib hints rounds) lib.rules ok in
-    every (validFact lib) (claims ++ given)
-    && covers c.context.facts claims
+abbrev pub gained :
+    (w : World) (lib : Library) → Verified w lib.rules → ℕ → Graph → Graph → Graph → Nums → ℕ → Bool
+gained w lib ok id given goals private hints rounds =
+    let c = close w given (focus (scopeFor lib hints rounds) goals) lib.rules ok in
+    every (validFact lib) (goals ++ private ++ given)
+    && covers c.evidence.known goals && covers c.context.facts private
     && not (every (λ u. not (eqb u.id id)) c.context.used)
 
 abbrev pub sameGraph : Graph → Graph → Bool
@@ -212,21 +203,26 @@ newChoice w lib ok id before after visible hints rounds =
     && present (first (offersGraph w q id after) mine)
 
 pub data Useful (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 1 where
-  learns : (given : Graph) (goal : Atom) (hints : Nums) (rounds : ℕ)
+  derives : (given goals private : Graph) (hints : Nums) (rounds : ℕ)
       → possible w given
-      → newFact w lib ok id given goal hints rounds ≡ true
-      → Fact (without w id lib.rules ok).entries given goal
-      → Useful w lib ok id
-  witnesses : (given claims : Graph) (hints : Nums) (rounds : ℕ)
-      → possible w given
-      → newJoint w lib ok id given claims hints rounds ≡ true
-      → Change (without w id lib.rules ok).entries claims given (names given (scopeFor lib hints rounds))
+      → gained w lib ok id given goals private hints rounds ≡ true
+      → Change (without w id lib.rules ok).entries (goals ++ private) given
+          (names given (focus (scopeFor lib hints rounds) goals))
       → Useful w lib ok id
   exposes : (before after : Graph) (visible hints : Nums) (rounds : ℕ)
       → possible w after
       → newChoice w lib ok id before after visible hints rounds ≡ true
       → Change (without w id lib.rules ok).entries before after visible
       → Useful w lib ok id
+
+pub learns : {w : World} {lib : Library} {ok : Verified w lib.rules} {id : ℕ}
+    (given : Graph) (goal : Atom) (hints : Nums) (rounds : ℕ)
+    → possible w given
+    → gained w lib ok id given [ goal ] [] hints rounds ≡ true
+    → Change (without w id lib.rules ok).entries [ goal ] given
+        (names given (focus (scopeFor lib hints rounds) [ goal ]))
+    → Useful w lib ok id
+learns given goal = derives given [ goal ] []
 
 pub record Realization (w : World) (lib : Library) (ok : Verified w lib.rules) (id : ℕ) : Type 0 where
   pub subject : ℕ
