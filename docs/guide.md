@@ -163,8 +163,12 @@ once and steps the result for as long as it runs. A machine can be made of other
 statement that a join keeps a promise if its parts keep theirs, EVOLVE proves the whole
 from the parts. `framework/scenarios/held` does this with three machines.
 
-A machine is made once and given away. It cannot be shared by two uses, cannot yet be an
-input of a problem, and a function that takes one has to return one.
+A machine can also be an input, so that your program supplies a part of its own and EVOLVE
+finds what goes around it. Say what your part keeps to under `assume`.
+`framework/scenarios/supplied` does that.
+
+A machine is given away when it is used, so it cannot be used twice: such a selection is
+refused as `given-away-twice`. A function that takes one has to return one.
 
 ## How discovery works
 

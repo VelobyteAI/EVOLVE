@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
-use crate::lower::{arity, parts_of};
+use crate::course::impl_of;
+use crate::lower::{arity, parts_of, Line};
 use crate::roles::spine;
 use crate::{Binder, Impl, Library, Term, GHOST, HELD, TYPE};
 
@@ -54,6 +55,31 @@ pub fn carried(library: &Library, sort: &Term) -> Carry {
     } else {
         Carry::Lent
     }
+}
+
+pub fn spent(library: &Library, inputs: &[Binder], lines: &[Line]) -> Option<Vec<u8>> {
+    let mut held = Vec::new();
+    for binder in inputs {
+        if is_held(library, &binder.sort) {
+            held.push(binder.name.clone());
+        }
+    }
+    for line in lines {
+        if let Line::Call(made, name, _, _, _) = line {
+            if impl_of(library, name).map_or(false, |choice| is_held(library, &choice.sort)) {
+                held.push(made.clone());
+            }
+        }
+    }
+    held.into_iter().find(|name| {
+        let mut uses = 0;
+        for line in lines {
+            if let Line::Call(_, _, arguments, _, _) = line {
+                uses += arguments.iter().filter(|argument| argument == &name).count();
+            }
+        }
+        uses > 1
+    })
 }
 
 pub fn passed(library: &Library, choice: &Impl) -> Vec<Binder> {
