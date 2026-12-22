@@ -119,7 +119,7 @@ pub fn scene_of(index: &Rc<Index>, state: &State) -> Scene {
     }
 }
 
-pub fn rule_named(knows: &[Know], name: &Vec<u8>) -> Option<Know> {
+fn rule_named(knows: &[Know], name: &Vec<u8>) -> Option<Know> {
     for rule in knows {
         if same_name(&rule.name, name) {
             return Some(rule.clone());
@@ -128,13 +128,27 @@ pub fn rule_named(knows: &[Know], name: &Vec<u8>) -> Option<Know> {
     None
 }
 
-pub fn impl_named(impls: &[Impl], name: &Vec<u8>) -> Option<Impl> {
+fn impl_named(impls: &[Impl], name: &Vec<u8>) -> Option<Impl> {
     for choice in impls {
         if same_name(&choice.name, name) {
             return Some(choice.clone());
         }
     }
     None
+}
+
+pub fn rule_of(library: &Library, name: &Vec<u8>) -> Option<Know> {
+    match rule_named(&library.knows, name) {
+        Some(found) => Some(found),
+        None => rule_named(&library.said, name),
+    }
+}
+
+pub fn impl_of(library: &Library, name: &Vec<u8>) -> Option<Impl> {
+    match impl_named(&library.impls, name) {
+        Some(found) => Some(found),
+        None => impl_named(&library.ran, name),
+    }
 }
 
 pub fn sides(conclusion: &Term) -> Option<(Term, Term)> {
@@ -392,7 +406,7 @@ pub fn rewrite(
     given: &[(Vec<u8>, Term)],
     depth: u64,
 ) -> Result<State, Refusal> {
-    let rule = match rule_named(&library.knows, rule_name) {
+    let rule = match rule_of(library, rule_name) {
         Some(found) => found,
         None => return Err(Refusal::NoRule(rule_name.clone())),
     };
@@ -672,7 +686,7 @@ fn restrict(library: &Library, state: &State, atom: &Term, depth: u64) -> Result
 }
 
 fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u64) -> Result<State, Refusal> {
-    let choice = match impl_named(&library.impls, name) {
+    let choice = match impl_of(library, name) {
         Some(found) => found,
         None => return Err(Refusal::NoImpl(name.clone())),
     };
@@ -714,7 +728,7 @@ pub fn turned(
     atom: &Term,
     turn: &Turn,
 ) -> Result<(Term, Term), Refusal> {
-    let rule = match rule_named(&setting.knows, &turn.rule) {
+    let rule = match rule_of(library, &turn.rule) {
         Some(found) => found,
         None => return Err(Refusal::NoRule(turn.rule.clone())),
     };
@@ -843,7 +857,7 @@ pub fn body_at(
 pub fn opened(state: &State, site: &Site, term: &Term, sort: &Term, names: &[Vec<u8>]) -> Result<State, Refusal> {
     let mut from = Vec::new();
     let to = crate::lower::parts_of(sort, &mut from);
-    if from.len() == 0 || from.len() > 3 || from.len() != names.len() {
+    if from.len() == 0 || from.len() != names.len() {
         return Err(Refusal::NoFunction(term.clone()));
     }
     let mut inner = state.clone();

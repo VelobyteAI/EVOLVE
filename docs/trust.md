@@ -23,11 +23,27 @@ defines. Only the verdict rules that out.
 **Of every restructuring.** For a `recast` admission generates the old entry's own
 statement and a proof of it that cites only the entries the recast lists, or a
 function with the old implementation's contract that calls only those. Rattle checks
-it. That an entry without conditions then leaves the list of independent offers is
-the session's doing and has no proof. It retires an entry only if the steps replay and
-some chain of recasts ends in entries that do not lead back to it, whatever the order
-of the packages. Nothing is deleted, and the entry can still be
-used by name.
+it. A recast by cases has a proof that its cases leave nothing out, and one for each
+case. For an implementation the generated function computes the case, so it keeps the
+whole of the old promise for every input.
+
+**Of what leaves the offers.** `nothing_is_lost` says of the function that retires
+entries: whatever holds of every entry that is still offered, and passes from what a
+recast rests on to the entry it recasts, holds of every retired entry. So a retired
+entry always goes back, through recasts, to entries that are offered.
+`rest_is_offered` says that no other role leaves the index. Rattle proves that the
+running functions compute what these theorems are about. That the recasts handed to
+them are the ones that were shown is the session's doing and has no proof. Nothing is
+deleted, and a retired entry can still be used by name.
+
+**Of what a contribution adds.** The proofs of its gains, against the library it was
+judged with. `beyond` is exact: a statement that fails under a reading in which all
+earlier statements hold follows from them by no derivation. It treats meanings as
+names, so it says nothing about what unfolding their definitions would give.
+`distinct` compares a meaning with each earlier one of the same sort. It does not rule
+out that a combination of earlier ones equals it, and if no earlier meaning has its
+sort it says only that. These proofs are checked at admission and not afterwards,
+since a larger library changes what they are about.
 
 **Of discovery.** The functions that index the library, match a site and keep the
 board are proved equal to their specifications, and about those specifications
@@ -114,8 +130,7 @@ else. Keep the machine lane to contributors you would let open a pull request.
   program, a system resource and a deadline have no form in the library yet, so a
   long-lived server is realized as the function it computes and not as the
   process that holds the sockets.
-- **A function has one to three arguments, and returns a value.** An implementation
-  cannot return a function. The body of a function does not see what the caller
+- **An implementation cannot return a function.** The body of a function does not see what the caller
   assumes, so a step there cannot rely on it.
 - **Only a problem with one input of bytes, a result of bytes and no assumption
   becomes an executable.** Every other problem is realized as a proved function.
@@ -124,8 +139,8 @@ else. Keep the machine lane to contributors you would let open a pull request.
   framework's to say.
 - **A recast says how in the library's own steps.** A correspondence that takes an
   argument outside them, such as an induction, goes into a `know` that the recast
-  cites. Coverage by cases is not added up: several conditional recasts leave the
-  entry active even if their conditions together leave nothing out. `through` does
+  cites. Cases are never put
+  together by themselves: someone has to contribute the recast that does it. `through` does
   not spell a recast that shares a value.
 - **The form of the index is fixed.** A contribution can replace how a class is
   looked up, how its roles are tried, or both. Another form of index is a change
@@ -133,9 +148,9 @@ else. Keep the machine lane to contributors you would let open a pull request.
 - **A default can move.** A step that leaves a binder open takes the first value
   the library offers, in the order of the library. `ask state` shows what was
   taken. Write the value into the step to keep it.
-- **The novelty check is bounded.** It follows the library's rewrites through at
-  most `--forms` forms of a term. A restatement further away than that counts as
-  new.
+- **The search for a repetition is bounded, and decides nothing in your favor.** It
+  follows the library's rewrites through at most `--forms` forms. What it finds is
+  refused as known. What it does not find still needs a gain.
 
 ## What has not been exercised
 

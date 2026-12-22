@@ -65,7 +65,7 @@ loop and not two.
 
 ## What the library holds
 
-A package under `library/` declares four kinds of thing.
+A package under `library/` declares five kinds of thing.
 
 | Declaration | Says |
 | --- | --- |
@@ -73,6 +73,7 @@ A package under `library/` declares four kinds of thing.
 | `(know NAME (BINDERS) (PREMISES) (CONCLUSIONS))` | For every value of the binders, the premises give every conclusion. |
 | `(impl NAME (BINDERS) (PREMISES) TERM SORT)` | The Rattle function `NAME` computes `TERM` whenever the premises hold. |
 | `(recast NAME ENTRY (CONDITIONS) (BY) (STEPS)...)` | An entry that is already there follows from the entries `BY`. |
+| `(gain NAME KIND ENTRY ...)` | What the package adds to the library that is there, in a form that can be checked. |
 
 Nothing in the engine knows what a byte string, a fold or a block size is. A
 `mean` can be a function, a property, a relation or a class of functions. A `know`
@@ -130,6 +131,20 @@ a function with the old contract. Rattle proves it, and it stays in the library.
   it apart, as `(restructured SITE WAY (by NAME)...)`. It keeps its name, its
   identity and every program that uses it, and it can still be taken as a step.
 - With conditions, the old entry stays, since it still says more.
+- Conditional recasts add up. A recast can end in cases, which map every setting of
+  the old entry to the replacement that serves it:
+
+  ```
+  (recast fold_run text.fold_loop () (quiet.fold_quiet loud.fold_loud which_scan which_low which_loud which_two)
+    ((cases (whole.which x) ((pick (yield) quiet.fold_quiet)) ((pick (yield) loud.fold_loud)))))
+  ```
+
+  `quiet` and `loud` were written by people who did not know of each other. `whole`
+  proves that `which x` is always 0 or 1 and that each answer brings the condition of
+  one of them. For an implementation the choice is computed when the program runs.
+  If a case is missing, the bound has no proof and the old entry stays.
+- A recast is an entry too. It can be picked, taken as a step, and listed under what
+  another recast rests on.
 - One entry can have several recasts, and the entries it was recast by can be
   recast in turn.
 - If what a recast rests on is revoked, the old entry is a choice again.
@@ -138,6 +153,7 @@ a function with the old contract. Rattle proves it, and it stays in the library.
 already taken, so an old search goes on from where it was, with the new parameters
 open to it. `framework/scenarios/restructured` merges the equations, facts and loops
 of five packages into one family, and then recasts that family by another.
+`framework/scenarios/collective` is the example above.
 
 ## Describe a program
 
@@ -159,7 +175,8 @@ value for every use. A step at a use, such as `(yield 1)`, changes that use alon
 ## Pass functions
 
 An input, an argument of an implementation and a parameter can be a function. A
-sort `(fn Bytes Bytes)` is realized through a trait of `framework/call`, so a
+sort `(fn Bytes Bytes)` is realized through a trait. There is one for each number
+of arguments, made when it is needed, so there is no largest number. A
 program can take a caller's computation and a library loop can take any function
 the program can build:
 
@@ -412,7 +429,6 @@ what the engine does not do yet and what has never been exercised.
 | `framework/main`, `framework/witness` | The engine's program, and the program that admission links a package with. |
 | `framework/toolchain` | The pinned Rattle release and the steps that build a crate with it. |
 | `framework/admission` | What decides a pull request. |
-| `framework/call` | The traits through which a function is passed to an implementation. |
 | `framework/lint.sh` | The form that sources have to have, checked in under a second. |
 | `framework/scenarios` | Problems, selections and the answers they have to get. |
 

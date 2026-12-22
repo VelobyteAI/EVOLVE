@@ -1,0 +1,294 @@
+#![dialect(Rust)]
+
+use crate::emit::gains_specs;
+use crate::packages::{bare, later_than, library_with, naming, ordered};
+use crate::print::{name_at, put};
+use crate::syntax::{contains, Decl, Gain, Package};
+use evolve::course::sides;
+use evolve::lower::{package_of, parts_of};
+use evolve::roles::{is_hole, spine};
+use evolve::{Binder, Impl, Know, Library, Mean, Term};
+
+pub enum Owed {
+    Apart(Mean, Mean),
+    Reads(Mean),
+    Keeps(Know),
+    Fails(Know),
+}
+
+pub struct Ground {
+    pub name: Vec<u8>,
+    kind: Vec<u8>,
+    subject: Vec<u8>,
+    pub trouble: Vec<u8>,
+    pub owes: Vec<Owed>,
+}
+
+pub fn put_gain(out: &mut Vec<u8>, gain: &Gain, home: &[u8]) {
+    put(out, b"gain ");
+    put(out, &name_at(&gain.name, home));
+    out.push(b' ');
+    put(out, &gain.kind);
+    out.push(b' ');
+    put(out, &name_at(&gain.subject, home));
+    for name in &gain.rest {
+        out.push(b' ');
+        put(out, &name_at(name, home));
+    }
+}
+
+fn speaks_of(term: &Term, names: &[Vec<u8>]) -> bool {
+    match term {
+        Term::Sym(name) => contains(names, name),
+        Term::App(f, a) => speaks_of(f, names) || speaks_of(a, names),
+        _ => false,
+    }
+}
+
+fn know_speaks_of(know: &Know, names: &[Vec<u8>]) -> bool {
+    know.binders.iter().any(|binder| speaks_of(&binder.sort, names))
+        || know.premises.iter().any(|atom| speaks_of(atom, names))
+        || know.conclusions.iter().any(|atom| speaks_of(atom, names))
+}
+
+fn is_type(sort: &Term) -> bool {
+    let mut from = Vec::new();
+    match parts_of(sort, &mut from) {
+        Term::Op(code) => code == evolve::TYPE,
+        _ => false,
+    }
+}
+
+fn distinct(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
+    for decl in &package.decls {
+        if let Decl::Mean(mean) = decl {
+            if mean.name != gain.subject {
+                continue;
+            }
+            if mean.binders.len() > 0 || is_type(&mean.sort) {
+                return Err(b"only a function or a property without binders can be shown distinct".to_vec());
+            }
+            for other in &package.decls {
+                if let Decl::Know(know) = other {
+                    if let Some((name, _)) = naming(package, know) {
+                        if head_mean(&name).as_ref() == Some(&mean.name) {
+                            return Err(b"the package itself says that this meaning is a name for another term".to_vec());
+                        }
+                    }
+                }
+            }
+            for other in &prior.means {
+                if other.binders.len() == 0 && evolve::terms::same_term(&other.sort, &mean.sort) {
+                    ground.owes.push(Owed::Apart(mean.clone(), other.clone()));
+                }
+            }
+            return Ok(());
+        }
+    }
+    Err(b"this is not a mean of the package".to_vec())
+}
+
+fn beyond(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
+    let mut subject = None;
+    for decl in &package.decls {
+        if let Decl::Know(know) = decl {
+            if know.name == gain.subject {
+                subject = Some(know.clone());
+            }
+        }
+    }
+    let know = match subject {
+        Some(found) => found,
+        None => return Err(b"this is not a know of the package".to_vec()),
+    };
+    if gain.rest.len() == 0 {
+        return Err(b"name the meanings of the library that are read otherwise".to_vec());
+    }
+    for name in &gain.rest {
+        match prior.means.iter().find(|mean| &mean.name == name) {
+            Some(mean) => ground.owes.push(Owed::Reads(mean.clone())),
+            None => return Err(b"what is read otherwise has to be a meaning that the library had before".to_vec()),
+        }
+    }
+    for other in prior.knows.iter() {
+        if know_speaks_of(other, &gain.rest) {
+            ground.owes.push(Owed::Keeps(other.clone()));
+        }
+    }
+    ground.owes.push(Owed::Fails(know));
+    Ok(())
+}
+
+fn head_mean(term: &Term) -> Option<Vec<u8>> {
+    match spine(term) {
+        Term::Sym(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn first(prior: &Library, package: &Package, gain: &Gain) -> Result<(), Vec<u8>> {
+    for decl in &package.decls {
+        if let Decl::Impl(choice) = decl {
+            if choice.name != gain.subject {
+                continue;
+            }
+            let head = match head_mean(&choice.pattern) {
+                Some(found) => found,
+                None => return Err(b"the term of this impl starts with no meaning".to_vec()),
+            };
+            for other in prior.impls.iter() {
+                let same = head_mean(&other.pattern).as_ref() == Some(&head);
+                if (same || is_hole(&spine(&other.pattern))) && (other.total || !choice.total) {
+                    return Err(b"the library already has an impl of this meaning".to_vec());
+                }
+            }
+            for know in prior.knows.iter() {
+                for conclusion in &know.conclusions {
+                    if let Some((left, right)) = sides(conclusion) {
+                        if head_mean(&left).as_ref() == Some(&head) || head_mean(&right).as_ref() == Some(&head) {
+                            return Err(b"an equation of the library may already lead to a program for this meaning".to_vec());
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+    Err(b"this is not an impl of the package".to_vec())
+}
+
+fn faster(package: &Package, gain: &Gain) -> Result<(), Vec<u8>> {
+    let known = package.decls.iter().any(|decl| match decl {
+        Decl::Impl(choice) => choice.name == gain.subject,
+        _ => false,
+    });
+    if known {
+        Ok(())
+    } else {
+        Err(b"this is not an impl of the package".to_vec())
+    }
+}
+
+pub fn grounds(before: &[Package], package: &Package) -> Vec<Ground> {
+    let prior = library_with(&bare(), before);
+    let mut found = Vec::new();
+    for decl in &package.decls {
+        if let Decl::Gain(gain) = decl {
+            let mut ground = Ground {
+                name: gain.name.clone(),
+                kind: gain.kind.clone(),
+                subject: gain.subject.clone(),
+                trouble: Vec::new(),
+                owes: Vec::new(),
+            };
+            let judged = if gain.kind.as_slice() == b"distinct" {
+                distinct(&prior, package, gain, &mut ground)
+            } else if gain.kind.as_slice() == b"beyond" {
+                beyond(&prior, package, gain, &mut ground)
+            } else if gain.kind.as_slice() == b"first" {
+                first(&prior, package, gain)
+            } else {
+                faster(package, gain)
+            };
+            if let Err(message) = judged {
+                ground.trouble = message;
+            }
+            found.push(ground);
+        }
+    }
+    found
+}
+
+fn stand(grounds: &[Ground], kind: &[u8], subject: &[u8]) -> bool {
+    grounds.iter().any(|known| {
+        known.trouble.is_empty() && known.kind.as_slice() == kind && known.subject.as_slice() == subject
+    })
+}
+
+pub fn speaks(grounds: &[Ground], know: &Know) -> bool {
+    let mut means = Vec::new();
+    for known in grounds {
+        if stand(grounds, b"distinct", &known.subject) {
+            means.push(known.subject.clone());
+        }
+    }
+    stand(grounds, b"beyond", &know.name) || know_speaks_of(know, &means)
+}
+
+pub fn grounded(grounds: &[Ground], choice: &Impl) -> bool {
+    let own = match head_mean(&choice.pattern) {
+        Some(head) => stand(grounds, b"distinct", &head),
+        None => false,
+    };
+    own || stand(grounds, b"first", &choice.name) || stand(grounds, b"faster", &choice.name)
+}
+
+pub fn claims_speed(package: &Package, name: &[u8]) -> bool {
+    package.decls.iter().any(|decl| match decl {
+        Decl::Gain(gain) => gain.kind.as_slice() == b"faster" && gain.subject.as_slice() == name,
+        _ => false,
+    })
+}
+
+pub fn gains_page(desk: &crate::desk::Desk, package: &Package, word: &[u8], beside: &[Vec<u8>]) -> Vec<u8> {
+    let later = later_than(desk, package, beside);
+    let mut before = Vec::new();
+    for other in &desk.packages {
+        if !contains(&later, &other.name) {
+            before.push(other.clone());
+        }
+    }
+    let grounds = grounds(&before, package);
+    let page = gains_specs(package, &grounds);
+    if word == b"owes" {
+        return page.text;
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(packages");
+    if grounds.iter().any(|known| known.owes.len() > 0) {
+        let mut wanted = page.cites.clone();
+        wanted.push(package.name.clone());
+        for name in &ordered(&desk.packages, &wanted) {
+            out.push(b' ');
+            put(&mut out, name);
+        }
+    }
+    put(&mut out, b")\n");
+    out
+}
+
+pub fn owed_name(ground: &Ground, owed: &Owed) -> Vec<u8> {
+    let mut name = crate::print::local_name(&ground.name);
+    let subject = match owed {
+        Owed::Apart(_, other) => {
+            put(&mut name, b"-apart");
+            &other.name
+        }
+        Owed::Reads(mean) => &mean.name,
+        Owed::Keeps(know) => {
+            put(&mut name, b"-keeps");
+            &know.name
+        }
+        Owed::Fails(_) => {
+            put(&mut name, b"-fails");
+            return name;
+        }
+    };
+    name.push(b'-');
+    put(&mut name, &package_of(subject));
+    name.push(b'-');
+    put(&mut name, &crate::print::local_name(subject));
+    name
+}
+
+pub fn arguments_of(mean: &Mean) -> (Vec<Binder>, Term) {
+    let mut from = Vec::new();
+    let to = parts_of(&mean.sort, &mut from);
+    let mut binders = Vec::new();
+    for (index, sort) in from.iter().enumerate() {
+        let mut name = b"x".to_vec();
+        crate::print::put_number(&mut name, index as u64);
+        binders.push(Binder { name, sort: sort.clone() });
+    }
+    (binders, to)
+}

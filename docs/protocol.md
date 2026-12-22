@@ -60,6 +60,10 @@ statements. A premise is refuted when `(not PREMISE)` has a derivation.
 (impl NAME (BINDER...) (PREMISE...) TERM SORT)
 (impl NAME (BINDER...) (PREMISE...) TERM SORT total)
 (recast NAME ENTRY (CONDITION...) (ENTRY...) (STEP...)...)
+(gain NAME distinct MEAN)
+(gain NAME beyond KNOW (MEAN...))
+(gain NAME first IMPL)
+(gain NAME faster IMPL OBJECTIVE)
 ```
 
 A `recast` starts from the left side of a `same` conclusion and its steps have to
@@ -69,6 +73,14 @@ an `impl` they start from its term, and what they reach has to run. The binders 
 premises are those of the entry, and conditions speak of its binders. Steps write
 every name in full. They can use the listed entries and no others, and every listed entry
 has to be used.
+
+The last step of a list can be `(cases TERM (STEP...) (STEP...)...)`. `TERM` is a
+number, and with *n* lists `(lt TERM n)` has to be proved. List *k* goes on from there
+with `(same TERM k)` as one more premise, and each list has to arrive. For an `impl`,
+`TERM` has to run too. Cases can be nested.
+
+A recast that is shown is an entry of its own name, with the conditions as further
+premises.
 
 `total` says that the function ends without a panic for every argument that meets
 the premises, given that its function arguments do.
@@ -129,8 +141,8 @@ a parameter is kept, and has to be proved once the parameter is bound.
 `share` names the value at a site as a new wire and uses it for every equal term
 of that wire, the later wires and the yield. It changes no meaning.
 
-`within` takes a step in the body of the function at `SITE`, which has one to three
-arguments, named by `NAME...`. In there `(yield)` is the function applied to those
+`within` takes a step in the body of the function at `SITE`, whose arguments are
+named by `NAME...`. In there `(yield)` is the function applied to those
 names. The same names have to be used for a body each time. A parameter opened in a
 body belongs to the whole program, and `bind` binds it everywhere. A rewrite at or
 above the site replaces the function and drops what was done in its body, which the
@@ -179,7 +191,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
-| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|vacuous\|circular\|unshown REASON)... (verdict eligible\|measure\|review))` |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (verdict eligible\|measure\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
 

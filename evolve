@@ -31,6 +31,7 @@ usage:
   evolve recall PIN                               replay a saved selection and say what has changed under it
   evolve identity NAME                            print the identity of a declaration, as PACKAGE.NAME
   evolve locate IDENTITY                          find the declaration with this identity
+  evolve owes PACKAGE                             print what the package has to prove of the gains it claims
   evolve faster PACKAGE                           measure its implementations against the ones in use
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
   evolve lint                                     check the form of the sources in seconds
@@ -62,7 +63,7 @@ EOF
 
 reserved() {
   case "$1" in
-    chosen | board | shell | cli | engine | witness | *_bound | *_program) return 0 ;;
+    chosen | board | shell | cli | engine | witness | *_bound | *_program | *_gain | call[0-9]*) return 0 ;;
   esac
   toolchain_reserved "$1"
 }
@@ -70,7 +71,7 @@ reserved() {
 package_dir() {
   local place
   case "$1" in
-    call) printf '%s\n' "$root/framework/call" ;;
+    call[1-9]*) caller_dir "$1" ;;
     evolve) printf '%s\n' "$root/framework/engine" ;;
     *)
       for place in "${libraries[@]}"; do
@@ -84,9 +85,22 @@ package_dir() {
   esac
 }
 
+caller_dir() {
+  local dir
+  dir="$home/callers/$(sha256sum "$home/bin/engine" | cut -c1-16)/$1"
+  if [ ! -f "$dir/package.evolve" ]; then
+    mkdir -p "$dir/src" "$dir/proofs"
+    ask_engine caller "$1" source > "$dir/src/lib.rt"
+    printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\n' > "$dir/proofs/Lib.antt"
+    printf 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' >> "$dir/proofs/Lib.antt"
+    ask_engine caller "$1" package > "$dir/package.evolve"
+  fi
+  printf '%s\n' "$dir"
+}
+
 package_names() {
   local place
-  printf 'call\nevolve\n'
+  printf 'evolve\n'
   for place in "${libraries[@]}"; do
     [ ! -d "$place" ] || find -L "$place" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
       | sed 's|.*/||' | LC_ALL=C sort
@@ -141,7 +155,7 @@ adopted_finder() {
   cp -R "$from/crates" "$home/finder/crates"
   while read -r kind name deps; do
     [[ "$kind $name $deps" =~ ^[a-z0-9_\ ]+$ ]] || fail "$from/order is malformed"
-    [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != call ] && [ "$name" != cli ] || continue
+    [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != cli ] || continue
     crate lib "$name" "$home/finder/crates/$name" $deps
     finder+=("$name")
   done < "$from/order"
@@ -153,7 +167,6 @@ build_engine() {
   mkdir -p "$work" "$home/bin" "$home/stamps"
   local stamp
   local -a finder=()
-  crate lib call "$root/framework/call"
   crate lib evolve "$root/framework/engine"
   if [ -n "${EVOLVE_FINDER:-}" ]; then
     adopted_finder "$EVOLVE_FINDER"
@@ -249,6 +262,7 @@ package_crate() {
 
 screen_package() {
   local name="$1" dir reply
+  [[ ! "$name" =~ ^call[1-9][0-9]*$ ]] || return 0
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
@@ -292,6 +306,26 @@ prove_package() {
   done
   crate lib "${name}_bound" "$bound" "${crates[@]}"
   proved[$name]=1
+}
+
+prove_gains() {
+  local name="$1" dir package reply
+  local -a packages=()
+  reply="$(ask_engine gains "$@")"
+  ! refused "$reply" || fail "$name: $reply"
+  mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
+  [ "${#packages[@]}" -gt 0 ] || return 0
+  [ -f "$(package_dir "$name")/gains/Lib.antt" ] || fail "$name owes proofs of its gains in gains/Lib.antt; see: evolve owes $name"
+  for package in "${packages[@]}"; do
+    package_crate "$package"
+  done
+  dir="$home/gains/${name}_gain"
+  rm -rf "$dir"
+  mkdir -p "$dir/src" "$dir/specs"
+  printf '#![targets("x86_64-linux")]\n' > "$dir/src/lib.rt"
+  ask_engine owes "$@" > "$dir/specs/Lib.antt"
+  cp "$(package_dir "$name")/gains/Lib.antt" "$dir/specs/Given.antt"
+  crate lib "${name}_gain" "$dir" "${packages[@]}"
 }
 
 verify_package() {
@@ -451,14 +485,17 @@ elapsed() {
 }
 
 faster() {
-  local package="$1" reply name objective case function rounds=5 round side won
+  local package="$1" reply name aim objective case function rounds=5 round side won
   local -a rivals=() times=()
   local measured="$home/measure/time"
   gained=""
   reply="$(ask_engine admit "$package" "${@:2}")"
-  mapfile -t rivals < <(sed -n 's/^  (impl \([A-Za-z0-9_]*\) covered)$/\1/p' <<< "$reply")
+  mapfile -t rivals < <(sed -n 's/^  (gain [A-Za-z0-9_]* faster \([A-Za-z0-9_]* [A-Za-z0-9_]*\) (owes 0))$/\1/p' <<< "$reply")
   for name in "${rivals[@]}"; do
+    aim="${name#* }"
+    name="${name%% *}"
     won=0
+    [ -f "$root/framework/objectives/$aim/problem" ] || { printf '(no objective %s)\n' "$aim"; return 0; }
     for objective in "$root"/framework/objectives/*/; do
       function="$(cat "$objective/name")"
       problem_file="$objective/problem"
@@ -488,7 +525,7 @@ faster() {
       printf '(measured %s.%s %s (rival %s %s %s) (used %s %s %s))\n' "$package" "$name" "$(basename "$objective")" \
         "${times[0]}" "${times[2]}" "${times[4]}" "${times[5]}" "${times[7]}" "${times[9]}"
       if [ "${times[4]}" -lt "${times[5]}" ]; then
-        won=1
+        [ "$(basename "$objective")" != "$aim" ] || won=1
       elif [ "${times[0]}" -gt "${times[9]}" ]; then
         printf '(slower %s.%s)\n' "$package" "$name"
         return 0
@@ -580,12 +617,12 @@ lane() {
   [[ "$fork" =~ ^[0-9a-f]+$ ]] || { printf 'review the change branches from the base in more than one place\n'; return 0; }
   while IFS=$'\t' read -r status path; do
     [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
-    [[ "$path" =~ ^library/([a-z][a-z0-9_]*)/(package\.evolve|src/lib\.rt|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)$ ]] \
+    [[ "$path" =~ ^library/([a-z][a-z0-9_]*)/(package\.evolve|src/lib\.rt|(specs|proofs|lemmas|gains)/[A-Za-z0-9_/]+\.antt)$ ]] \
       || { printf 'review %s is outside a library package\n' "$path"; return 0; }
     package="${BASH_REMATCH[1]}"
     [[ "$path" != library/*/specs/Lemmas/* ]] \
       || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
-    if [ "$package" = evolve ] || [ "$package" = call ] || reserved "$package"; then
+    if [ "$package" = evolve ] || reserved "$package"; then
       printf 'review the package name %s is reserved\n' "$package"
       return 0
     fi
@@ -680,6 +717,7 @@ case "${args[0]}" in
     fi
     for name in "${args[@]:1}"; do
       verify_package "$name"
+      prove_gains "$name" "${args[@]:1}"
     done
     printf '%s' "$replies"
     if [ -n "$eligible" ]; then
@@ -749,6 +787,11 @@ case "${args[0]}" in
   revoke | restore)
     [ "${#args[@]}" -eq 2 ] || fail "${args[0]} needs PACKAGE or PACKAGE.NAME"
     revoke "${args[1]}" "${args[0]}"
+    ;;
+  owes)
+    [ "${#args[@]}" -ge 2 ] || fail "owes needs a package"
+    build_engine
+    ask_engine owes "${args[@]:1}"
     ;;
   lint)
     bash "$root/framework/lint.sh"

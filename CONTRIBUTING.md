@@ -12,6 +12,7 @@ library/<name>/
   src/lib.rt          the Rattle implementations that the entry names (leave it out if there are none)
   proofs/             the proofs of those implementations
   lemmas/             proofs that other packages may import (optional)
+  gains/Lib.antt      the proofs that the package adds what it claims to add
 ```
 
 ## Declare
@@ -60,13 +61,13 @@ pub fn squeeze_fold_pass(x: &Vec<u8>) -> Vec<u8>
 ```
 
 A binder of sort `(fn A R)` is a type parameter in that place, bounded by the
-trait `call::Call1<A, R>`, with `Call2` and `Call3` for more arguments. Put `call`
-under `use`, call it with `f.call(x)`, and write its meaning in the contract:
+trait `call1::Call<A, R>`. A function of five arguments is a `call5::Call`, and so on
+for any number. Put `call1` under `use`, call it with `f.call(x)`, and write its meaning in the contract:
 
 ```rattle
 #[total]
-pub fn each_loop<F: call::Call1<Vec<u8>, Vec<u8>>>(f: &F, x: &Rows) -> Rows
-    ensures { result ≡ specs.each (F-Call1.meaning f.now) x.now }
+pub fn each_loop<F: call1::Call<Vec<u8>, Vec<u8>>>(f: &F, x: &Rows) -> Rows
+    ensures { result ≡ specs.each (F-Call.meaning f.now) x.now }
 ```
 
 End the declaration with `total` and mark the function `#[total]` if it always ends
@@ -86,6 +87,34 @@ the engine writes the theorem or the function that shows the old entry:
 ```
 (recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...)
 ```
+
+## Say what it adds
+
+The burden is yours: a package says what it adds to the library that is there, and
+the checker decides whether that is true. A search that finds no earlier derivation
+is never taken as a sign that something is new.
+
+| Gain | Claims | You prove in `gains/Lib.antt` |
+| --- | --- | --- |
+| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
+| `(gain NAME distinct MEAN)` | The meaning is none of the earlier meanings of its sort. | For each of those, that the two are not the same. |
+| `(gain NAME first IMPL)` | Nothing computed this meaning. | Nothing. No earlier `impl` has it, and no earlier equation has it as the head of a side. |
+| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
+
+`./evolve owes <name>` prints the exact statements. A `know` is grounded by its own
+`beyond`, or by speaking of a meaning shown `distinct`. An `impl` is grounded by
+computing such a meaning, or by its own `first` or `faster`. A `recast` is its own
+claim. If the library moves before your package is admitted, you may owe more.
+
+```
+(package text_parts
+  (use text)
+  (know clean_splits ((x Bytes)) () ((same (text.clean x) (text.fold (text.squeeze x)))))
+  (gain splits beyond clean_splits (text.clean)))
+```
+
+Reading `text.clean` as the function that returns nothing keeps every earlier
+statement about it and breaks `clean_splits`, so nothing that was there implies it.
 
 ## Verify
 
@@ -130,15 +159,18 @@ reach a verdict on a program linked with all of them.
   a term is a claim of improvement, and has to show it. `squeeze_fold_pass` is
   covered because `fuse` says that its term is `text.fold (text.squeeze x)`, which
   `text` already computes.
+- `unclaimed` marks a `know` or `impl` that no gain grounds. A gain whose claim is
+  false on its face is `refused`, and `(owes N)` counts the proofs that the others need.
 - `eligible` means that every `know`, `impl` and `recast` is new and that there is at
-  least one. `measure` means that some `impl` is covered and nothing is known or vacuous. Anything
+  least one. The proofs of the gains have to hold as well. `measure` means that some `impl` claims to be faster and nothing else stands against
+  it. Anything
   else is `review`.
 
-`./evolve faster <name>` settles `measure`. Each covered `impl` is realized in the
-place of the one in use for every objective under `framework/objectives` that
+`./evolve faster <name>` settles `measure`. Each `impl` that claims it is realized in
+the place of the one in use for every objective under `framework/objectives` that
 its term fits, and each side runs five times in turn. It passes if the outputs are
-the same, its slowest run is faster than the fastest of the one in use on at least
-one objective, and it is not slower in the same sense on any. Objectives belong to
+the same, its slowest run is faster than the fastest of the one in use on the
+objective it named, and it is not slower in the same sense on any other. Objectives belong to
 the framework. If none fits, open an issue or a reviewed change that adds one.
 
 A package is judged against the packages that do not use it, and packages that are
@@ -149,7 +181,7 @@ to a known one. That is new knowledge, and the default stays what it was.
 ## What a pull request may contain
 
 A pull request that only adds new packages, with only `package.evolve`,
-`src/lib.rt`, `specs/**.antt`, `proofs/**.antt` and `lemmas/**.antt` as plain
+`src/lib.rt`, `specs/**.antt`, `proofs/**.antt`, `lemmas/**.antt` and `gains/**.antt` as plain
 files, is verified and merged by machine when each package is `eligible`, or is
 `measure` and shows its gain, within ten minutes. A package whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells you which way a change goes before
 you open it.

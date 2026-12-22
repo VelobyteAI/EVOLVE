@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::course::{apply, holder, impl_named, opened, same_site, setting_of, settle, sides, taken, wire_index};
+use crate::course::{apply, holder, impl_of, opened, same_site, setting_of, settle, sides, taken, wire_index};
 use crate::sites::part;
 use crate::solve::judge;
 use crate::terms::{fill, replace, same_name};
@@ -163,6 +163,13 @@ fn place(state: &State, pattern: &Term, site: &Site, found: &mut Vec<(Vec<u8>, S
 fn fresh(work: &mut Work) -> Vec<u8> {
     work.counter += 1;
     numbered(101u8, work.counter)
+}
+
+fn lettered(name: &mut Vec<u8>, index: usize) {
+    if index >= 26 {
+        lettered(name, index / 26 - 1);
+    }
+    name.push(97u8 + (index % 26) as u8);
 }
 
 fn numbered(letter: u8, number: u64) -> Vec<u8> {
@@ -345,7 +352,7 @@ fn function_at(
             while names.len() < count as usize {
                 let mut name = numbered(120u8, stem);
                 name.push(95u8);
-                name.push(97u8 + names.len() as u8);
+                lettered(&mut name, names.len());
                 if taken(state, &name) {
                     stem += 1;
                     names = Vec::new();
@@ -376,7 +383,7 @@ fn node_at(
     term: &Term,
 ) -> Result<Vec<u8>, Refusal> {
     let choice = match pick_at(state, site) {
-        Some(name) => match impl_named(&library.impls, &name) {
+        Some(name) => match impl_of(library, &name) {
             Some(found) => {
                 work.used.push(site.clone());
                 found

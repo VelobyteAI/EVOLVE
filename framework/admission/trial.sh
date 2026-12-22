@@ -11,7 +11,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 
 package() {
   mkdir -p "library/$1/specs"
-  printf '(package %s\n  (use text)\n  (know %s ((x Bytes)) () ((same %s %s))))\n' "$1" "$2" "$3" "$4" > "library/$1/package.evolve"
+  printf '(package %s\n  (use text)\n  (know %s ((x Bytes)) () ((same %s %s)))\n  (gain claim beyond %s (text.join)))\n' "$1" "$2" "$3" "$4" "$2" > "library/$1/package.evolve"
   {
     printf 'from Rattle.text.specs use fold, join, twice\n'
     printf 'from RattleGenerated.Prelude use List, ℕ, ◌≡◌\n'
@@ -83,7 +83,27 @@ esac
 EOF
 chmod +x "$trial/bin/gh"
 
-adds() { package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
+adds() {
+  package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'
+  mkdir -p library/trial_adds/gains
+  cat > library/trial_adds/gains/Lib.antt << 'EOF'
+from Rattle.text.specs use twice
+from Rattle.text_facts.specs use Tight
+from RattleGenerated.Prelude use List, [], ℕ, ◌∷◌, ◌≡◌
+from std.Path use refl
+
+abbrev pub claim-text-join : List ℕ → List ℕ → List ℕ
+claim-text-join x y = []
+
+pub claim-keeps-text_facts-join_keeps_tight : (x : List ℕ) → (y : List ℕ) → Tight x → Tight y → Tight (claim-text-join x y)
+claim-keeps-text_facts-join_keeps_tight x y one two = refl
+
+pub claim-fails : ((x : List ℕ) → twice x ≡ claim-text-join x x) → ⊥
+claim-fails all = grind only (all [ 0 ])
+EOF
+}
+silent() { adds; sed -i -e '/^  (gain /d' -e 's/^  (know .*/&)/' library/trial_adds/package.evolve; }
+owing() { adds; rm -r library/trial_adds/gains; }
 comments() { adds; printf '%s a remark\n' -- >> library/trial_adds/specs/Lib.antt; }
 mixes() { adds; printf '\n' >> evolve; }
 repeats() { package trial_repeats twice_twice '(text.twice x)' '(text.twice x)' 'twice x' 'twice x'; }
@@ -95,7 +115,7 @@ restructures() { cp -R "$root/framework/scenarios/restructured/library/passes" l
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
   mkdir -p library/finder_copy/src library/finder_copy/proofs
-  printf '(package finder_copy\n  (use evolve)\n  (impl find_again ((scene evolve.Scene) (subject evolve.Term)) () (evolve.find scene subject) evolve.Matches))\n' > library/finder_copy/package.evolve
+  printf '(package finder_copy\n  (use evolve)\n  (impl find_again ((scene evolve.Scene) (subject evolve.Term)) () (evolve.find scene subject) evolve.Matches)\n  (gain copy faster find_again find))\n' > library/finder_copy/package.evolve
   {
     printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.evolve.specs as of_evolve };\n\n'
     printf 'pub fn find_again(scene: &evolve::Scene, subject: &evolve::Term) -> evolve::Matches\n'
@@ -120,6 +140,8 @@ propose mixed mixes
 propose commented comments
 propose repeated repeats
 propose false lies
+propose unclaimed silent
+propose unproved owing
 propose helped helps
 propose strayed strays
 propose shadowed shadows
@@ -130,6 +152,8 @@ expect mixed false 0 'left for review'
 expect commented false 1 'has a comment'
 expect repeated false 0 'twice_twice known'
 expect false false 1 'refused'
+expect unclaimed false 0 'twice_joins unclaimed'
+expect unproved false 1 'owes proofs of its gains'
 expect helped false 1 'refused'
 expect strayed false 0 'payload.rt is outside a library package'
 expect shadowed false 0 'the package name evolve is reserved'

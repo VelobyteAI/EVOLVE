@@ -1,0 +1,109 @@
+from Rattle.evolve.specs.Laws use cases, same_name_is
+from Rattle.evolve.specs.Terms use has_name, same_name
+from Rattle.evolve.types use Rest, Role
+from RattleGenerated.Prelude use Bool, List, [], cond, false, inl, inr, not, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.Path use refl, subst, sym
+
+abbrev pub Name : Type 0
+Name = List ℕ
+
+abbrev pub entries : List Rest → List Name
+entries [] = []
+entries (rest ∷ later) = rest.entry ∷ entries later
+
+abbrev pub founded : List Name → List Name → List Name → Bool
+founded all done [] = true
+founded all done (name ∷ later) = (has_name done name || not (has_name all name)) && founded all done later
+
+abbrev pub ordered : List Name → List Name → List Rest → Bool
+ordered all done [] = true
+ordered all done (rest ∷ later) = founded all done rest.by && ordered all (rest.entry ∷ done) later
+
+abbrev pub retire : List Rest → List Rest
+retire rests = cond (ordered (entries rests) [] rests) rests []
+
+abbrev pub offered : List Rest → List Role → List Role
+offered rests [] = []
+offered rests (role ∷ later) =
+    cond (not (has_name (entries rests) role.rule)) (role ∷ offered rests later) (offered rests later)
+
+abbrev pub Each : (Name → Type 0) → List Name → Type 0
+Each Holds [] = ⊤
+Each Holds (name ∷ later) = Holds name × Each Holds later
+
+abbrev pub Passes : (Name → Type 0) → List Rest → Type 0
+Passes Holds [] = ⊤
+Passes Holds (rest ∷ later) = (Each Holds rest.by → Holds rest.entry) × Passes Holds later
+
+split : (p q : Bool) → p && q ≡ true → (p ≡ true) × (q ≡ true)
+split true q both = (refl, both)
+split false q both = absurd (grind only both)
+
+found : (Holds : Name → Type 0) → (names : List Name) → (name : Name) → Each Holds names → has_name names name ≡ true → Holds name
+found Holds [] name each has = absurd (grind only has)
+found Holds (one ∷ later) name (here, rest) has =
+    elim (cases (same_name one name)) [
+      | inl same ↦ subst Holds (same_name_is one name same) here
+      | inr differs ↦ found Holds later name rest (grind only (has, differs))
+    ]
+
+open_or_done :
+    (Holds : Name → Type 0) → (all done : List Name) → (name : Name) →
+    ((n : Name) → has_name all n ≡ false → Holds n) → Each Holds done →
+    (d a : Bool) → has_name done name ≡ d → has_name all name ≡ a → (d || not a) ≡ true → Holds name
+open_or_done Holds all done name free each true a is_done _ _ = found Holds done name each is_done
+open_or_done Holds all done name free each false false _ is_open _ = free name is_open
+open_or_done Holds all done name free each false true _ _ bad = absurd (grind only bad)
+
+carried_by :
+    (Holds : Name → Type 0) → (all done by : List Name) →
+    ((n : Name) → has_name all n ≡ false → Holds n) → Each Holds done → founded all done by ≡ true → Each Holds by
+carried_by Holds all done [] free each _ = tt
+carried_by Holds all done (name ∷ later) free each good =
+    let (here, rest) = split (has_name done name || not (has_name all name)) (founded all done later) good in
+    (open_or_done Holds all done name free each (has_name done name) (has_name all name) refl refl here,
+     carried_by Holds all done later free each rest)
+
+carried :
+    (Holds : Name → Type 0) → (all done : List Name) → (rests : List Rest) →
+    ((n : Name) → has_name all n ≡ false → Holds n) → Each Holds done → ordered all done rests ≡ true →
+    Passes Holds rests → Each Holds (entries rests)
+carried Holds all done [] free each _ _ = tt
+carried Holds all done (rest ∷ later) free each good (passes, more) =
+    let (here, after) = split (founded all done rest.by) (ordered all (rest.entry ∷ done) later) good in
+    let now : Holds rest.entry = passes (carried_by Holds all done rest.by free each here) in
+    (now, carried Holds all (rest.entry ∷ done) later free (now, each) after more)
+
+chosen :
+    (Holds : Name → Type 0) → (rests : List Rest) → (t : Bool) → ordered (entries rests) [] rests ≡ t →
+    ((n : Name) → has_name (entries (cond t rests [])) n ≡ false → Holds n) →
+    Passes Holds (cond t rests []) → Each Holds (entries (cond t rests []))
+chosen Holds rests true good free passes = carried Holds (entries rests) [] rests free tt good passes
+chosen Holds rests false _ free passes = tt
+
+pub nothing_is_lost :
+    (Holds : Name → Type 0) → (rests : List Rest) →
+    ((n : Name) → has_name (entries (retire rests)) n ≡ false → Holds n) →
+    Passes Holds (retire rests) → Each Holds (entries (retire rests))
+nothing_is_lost Holds rests free passes =
+    chosen Holds rests (ordered (entries rests) [] rests) refl free passes
+
+abbrev pub Among : Role → List Role → Type 0
+Among role [] = ⊥
+Among role (one ∷ later) = (role ≡ one) ⊎ Among role later
+
+pub rest_is_offered :
+    (rests : List Rest) → (roles : List Role) → (role : Role) → Among role roles →
+    has_name (entries rests) role.rule ≡ false → Among role (offered rests roles)
+rest_is_offered rests [] role here unretired = elim here [ ]
+rest_is_offered rests (one ∷ later) role here unretired =
+    elim (cases (has_name (entries rests) one.rule)) [
+      | inl gone ↦ elim here [
+          | inl same ↦ absurd (grind only (gone, same, unretired))
+          | inr more ↦ rw gone (rest_is_offered rests later role more unretired)
+        ]
+      | inr stays ↦ elim here [
+          | inl same ↦ rw stays (inl same)
+          | inr more ↦ rw stays (inr (rest_is_offered rests later role more unretired))
+        ]
+    ]

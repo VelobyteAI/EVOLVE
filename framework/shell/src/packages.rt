@@ -1,15 +1,17 @@
 #![dialect(Rust)]
 
 use crate::desk::{error, Desk};
+use crate::callers::{caller, with_callers};
 use crate::emit::{bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package, put_refusal};
-use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, shown};
+use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, shown, furnished};
+use crate::gains::{claims_speed, grounded, gains_page, grounds, put_gain, speaks};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::sides;
 use evolve::novelty::{consistent, covered, redundant, witnessed};
 use evolve::roles::{of_impl, of_know};
 use evolve::terms::{fill, fit, same_term};
-use evolve::{Binder, Know, Library, Role, Term};
+use evolve::{Binder, Impl, Know, Library, Mean, Role, Term};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -28,6 +30,7 @@ pub fn kind_of(packages: &[Package], name: &[u8]) -> &'static [u8] {
                 Decl::Know(know) => (&know.name, &b"know"[..]),
                 Decl::Impl(choice) => (&choice.name, &b"impl"[..]),
                 Decl::Recast(recast) => (&recast.name, &b"recast"[..]),
+                Decl::Gain(gain) => (&gain.name, &b"gain"[..]),
             };
             if known.as_slice() == name {
                 return kind;
@@ -39,6 +42,20 @@ pub fn kind_of(packages: &[Package], name: &[u8]) -> &'static [u8] {
 
 fn satisfiable(library: &Library, binders: &[Binder], premises: &[Term], depth: u64) -> bool {
     witnessed(binders, premises) && consistent(library, binders, premises, depth)
+}
+
+pub fn filled(means: Vec<Mean>, knows: Vec<Know>, impls: Vec<Impl>) -> Library {
+    Library {
+        means,
+        knows: Rc::new(knows),
+        impls: Rc::new(impls),
+        said: Rc::new(Vec::new()),
+        ran: Rc::new(Vec::new()),
+    }
+}
+
+pub fn bare() -> Library {
+    filled(Vec::new(), Vec::new(), Vec::new())
 }
 
 pub fn allowed(library: &Library, revoked: &[Vec<u8>]) -> Library {
@@ -54,7 +71,7 @@ pub fn allowed(library: &Library, revoked: &[Vec<u8>]) -> Library {
             impls.push(choice.clone());
         }
     }
-    Library { means: library.means.clone(), knows: Rc::new(knows), impls: Rc::new(impls) }
+    filled(library.means.clone(), knows, impls)
 }
 
 pub fn library_with(base: &Library, packages: &[Package]) -> Library {
@@ -67,11 +84,11 @@ pub fn library_with(base: &Library, packages: &[Package]) -> Library {
                 Decl::Mean(mean) => means.push(mean.clone()),
                 Decl::Know(know) => knows.push(know.clone()),
                 Decl::Impl(choice) => impls.push(choice.clone()),
-                Decl::Recast(_) => {}
+                Decl::Recast(_) | Decl::Gain(_) => {}
             }
         }
     }
-    Library { means, knows: Rc::new(knows), impls: Rc::new(impls) }
+    filled(means, knows, impls)
 }
 
 pub fn roles_with(packages: &[Package]) -> Vec<Role> {
@@ -79,7 +96,7 @@ pub fn roles_with(packages: &[Package]) -> Vec<Role> {
     for package in packages {
         for decl in &package.decls {
             match decl {
-                Decl::Mean(_) | Decl::Recast(_) => {}
+                Decl::Mean(_) | Decl::Recast(_) | Decl::Gain(_) => {}
                 Decl::Know(know) => roles.append(&mut of_know(know)),
                 Decl::Impl(choice) => roles.append(&mut of_impl(choice)),
             }
@@ -126,7 +143,7 @@ pub fn ordered(packages: &[Package], needed: &[Vec<u8>]) -> Vec<Vec<u8>> {
     placed
 }
 
-pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
+pub fn later_than(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<Vec<u8>> {
     let mut later = Vec::new();
     for other in &desk.packages {
         let mut wanted = Vec::new();
@@ -137,7 +154,12 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             later.push(other.name.clone());
         }
     }
-    let mut base = Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) };
+    later
+}
+
+pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
+    let later = later_than(desk, package, beside);
+    let mut base = bare();
     for other in &desk.packages {
         if !contains(&later, &other.name) {
             base = library_with(&base, std::slice::from_ref(other));
@@ -166,14 +188,16 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             present.push(other.clone());
         }
     }
-    let whole = library_with(&base, std::slice::from_ref(package));
     let mut tried = BTreeMap::new();
-    let earlier = retired_by(&whole, &before, &[], desk.depth, &mut tried);
-    let now = retired_by(&whole, &present, &[], desk.depth, &mut tried);
+    let whole = furnished(library_with(&base, std::slice::from_ref(package)), &present, &[], desk.depth, &mut tried);
+    let earlier = retired_by(&whole, &before);
+    let now = retired_by(&whole, &present);
     let undone = earlier.iter().any(|old| !is_retired(&now, &old.entry));
+    let grounds = grounds(&before, package);
     let mut known_recasts = recasts_of(&before);
     let mut fresh: Vec<Recast> = Vec::new();
     let mut resting: Vec<Vec<u8>> = Vec::new();
+    let mut faster = false;
     let mut reasons = Vec::new();
     let mut marks: Vec<u8> = Vec::new();
     let mut index = 0;
@@ -190,14 +214,25 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                             impls.push(choice.clone());
                         }
                     }
-                    Decl::Mean(_) | Decl::Recast(_) => {}
+                    Decl::Mean(_) | Decl::Recast(_) | Decl::Gain(_) => {}
                 }
             }
             position += 1;
         }
-        let known = Library { means: base.means.clone(), knows: Rc::new(knows), impls: Rc::new(impls) };
+        let known = filled(base.means.clone(), knows, impls);
         match decl {
             Decl::Mean(_) => marks.push(0),
+            Decl::Gain(gain) => match grounds.iter().find(|known| known.name == gain.name) {
+                Some(known) => {
+                    if known.trouble.is_empty() {
+                        faster = faster || gain.kind.as_slice() == b"faster";
+                        marks.push(0);
+                    } else {
+                        marks.push(9);
+                    }
+                }
+                None => marks.push(9),
+            },
             Decl::Recast(recast) => {
                 let held = match old_of(&whole, recast) {
                     Ok(old) => {
@@ -234,8 +269,10 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                     marks.push(4);
                 } else if redundant(&known, &plain, desk.depth, desk.forms) {
                     marks.push(1);
-                } else {
+                } else if speaks(&grounds, know) {
                     marks.push(0);
+                } else {
+                    marks.push(8);
                 }
             }
             Decl::Impl(choice) => {
@@ -243,8 +280,10 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                     marks.push(3);
                 } else if covered(&known, choice, desk.depth, desk.forms) {
                     marks.push(2);
-                } else {
+                } else if grounded(&grounds, choice) {
                     marks.push(0);
+                } else {
+                    marks.push(8);
                 }
             }
         }
@@ -292,7 +331,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     put(&mut out, &package.name);
     let mut adds = false;
     let mut repeats = false;
-    let mut rivals = false;
+    let mut rivals = faster;
     index = 0;
     for decl in &package.decls {
         put(&mut out, b"\n  (");
@@ -313,13 +352,20 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 put(&mut out, b"recast ");
                 put(&mut out, &local_name(&recast.name));
             }
+            Decl::Gain(gain) => {
+                put_gain(&mut out, gain, &package.name);
+            }
         }
         if marks[index] == 1 {
             put(&mut out, b" known)");
             repeats = true;
         } else if marks[index] == 2 {
             put(&mut out, b" covered)");
-            rivals = true;
+            if claims_speed(package, &name_of(decl)) {
+                rivals = true;
+            } else {
+                repeats = true;
+            }
         } else if marks[index] == 3 {
             put(&mut out, b" vacuous)");
             repeats = true;
@@ -337,14 +383,39 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             }
             out.push(b')');
             repeats = true;
+        } else if marks[index] == 8 {
+            put(&mut out, b" unclaimed)");
+            repeats = true;
+        } else if marks[index] == 9 {
+            put(&mut out, b" refused");
+            for known in &grounds {
+                if known.name == name_of(decl) {
+                    out.push(b' ');
+                    let text = error(&known.trouble);
+                    put(&mut out, &text[..text.len() - 1]);
+                }
+            }
+            out.push(b')');
+            repeats = true;
         } else if marks[index] == 7 {
             put(&mut out, b" merges)");
             adds = true;
         } else {
-            put(&mut out, b" new)");
-            if let Decl::Mean(_) = decl {
-            } else {
-                adds = true;
+            match decl {
+                Decl::Mean(_) => put(&mut out, b" new)"),
+                Decl::Gain(gain) => {
+                    for known in &grounds {
+                        if known.name == gain.name {
+                            put(&mut out, b" (owes ");
+                            crate::print::put_number(&mut out, known.owes.len() as u64);
+                            put(&mut out, b"))");
+                        }
+                    }
+                }
+                _ => {
+                    put(&mut out, b" new)");
+                    adds = true;
+                }
             }
         }
         index += 1;
@@ -359,6 +430,16 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
+fn name_of(decl: &Decl) -> Vec<u8> {
+    match decl {
+        Decl::Mean(mean) => mean.name.clone(),
+        Decl::Know(know) => know.name.clone(),
+        Decl::Impl(choice) => choice.name.clone(),
+        Decl::Recast(recast) => recast.name.clone(),
+        Decl::Gain(gain) => gain.name.clone(),
+    }
+}
+
 fn repeats_recast(other: &Recast, recast: &Recast) -> bool {
     other.entry == recast.entry
         && other.by.iter().all(|name| contains(&recast.by, name))
@@ -368,7 +449,7 @@ fn repeats_recast(other: &Recast, recast: &Recast) -> bool {
 pub fn closure(desk: &Desk, package: &Package) -> Vec<u8> {
     let mut wanted = Vec::new();
     wanted.push(package.name.clone());
-    let placed = ordered(&desk.packages, &wanted);
+    let placed = ordered(&with_callers(&desk.packages, &wanted), &wanted);
     if !contains(&placed, &package.name) {
         return error(b"the uses of this package form a cycle");
     }
@@ -383,16 +464,16 @@ pub fn closure(desk: &Desk, package: &Package) -> Vec<u8> {
 }
 
 
-fn named<'a>(packages: &'a [Package], name: &[u8]) -> Option<&'a Package> {
-    for package in packages {
-        if package.name.as_slice() == name {
-            return Some(package);
+fn named(packages: &[Package], name: &Vec<u8>) -> Option<Package> {
+    for package in &with_callers(packages, std::slice::from_ref(name)) {
+        if &package.name == name {
+            return Some(package.clone());
         }
     }
     None
 }
 
-fn naming(package: &Package, know: &Know) -> Option<(Term, Term)> {
+pub fn naming(package: &Package, know: &Know) -> Option<(Term, Term)> {
     if know.premises.len() > 0 || know.conclusions.len() != 1 {
         return None;
     }
@@ -458,8 +539,8 @@ fn unfolded(names: &[(Term, Term)], know: &Know) -> Know {
     changed
 }
 
-pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8], beside: &[Vec<u8>]) -> Vec<u8> {
-    let package = match named(&desk.packages, name) {
+pub fn about(desk: &Desk, word: &[u8], name: &Vec<u8>, file: &[u8], beside: &[Vec<u8>]) -> Vec<u8> {
+    let package = &match named(&desk.packages, name) {
         Some(found) => found,
         None => return error(b"this package is not in the request"),
     };
@@ -471,8 +552,14 @@ pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8], beside: &[Vec<u
     if word == b"admit" {
         return admit(desk, package, beside);
     }
+    if word == b"gains" || word == b"owes" {
+        return gains_page(desk, package, word, beside);
+    }
     if word == b"closure" {
         return closure(desk, package);
+    }
+    if word == b"caller" {
+        return caller(name, file);
     }
     if file == b"source" {
         return match bound_source(package, &desk.library, desk.depth) {

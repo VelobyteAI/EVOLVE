@@ -43,11 +43,11 @@ below.
 2. **Screen and judge.** `evolve lint` checks the form of the sources in under a
    second: no comments, nothing left unproved, no framework file that names a
    package. The engine checks that each entry is in canonical form
-   and says what it adds. A package with nothing new, or that restates something
+   and says what it adds. A package with nothing new, whose entries no claimed gain grounds, or that restates something
    known, is left for review before any proof runs.
 3. **Prove.** Rattle builds each package on the packages it uses, proves the
    generated binding crate, and reaches a verdict on a program linked with all of
-   them. This runs in a sandbox with no network, no credentials and a read-only
+   them, and proves the gains that the package claims against the library of the base. This runs in a sandbox with no network, no credentials and a read-only
    view of the checkout. An implementation of a term that the library can already
    compute is then measured against the one in use, in the same sandbox, and is
    left for review unless it wins.

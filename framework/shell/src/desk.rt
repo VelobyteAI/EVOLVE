@@ -1,8 +1,9 @@
 #![dialect(Rust)]
 
 use crate::answers::answer;
-use crate::packages::{allowed, kind_of, library_with, roles_with};
-use crate::recasts::{recasts_of, retired_by, Retired};
+use crate::callers::with_callers;
+use crate::packages::{allowed, bare, kind_of, library_with, roles_with};
+use crate::recasts::{furnished, is_shown, recasts_of, retired_by};
 use crate::print::{put, put_number, put_refusal, put_sexp, put_site, put_step, put_term};
 use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
@@ -13,7 +14,7 @@ use evolve::course::{apply, indexed, scene_of, setting_of, settle, start};
 use evolve::solve::{first, judge};
 use evolve::terms::{has_name, is_ground, lookup, mentions, replace, same_name, same_term};
 use evolve::wires::flatten;
-use evolve::{Index, Library, Need, Problem, Refusal, Role, Scene, Setting, State, Term, Verdict};
+use evolve::{Index, Library, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Term, Verdict};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -48,7 +49,7 @@ pub struct Desk {
     arrived: usize,
     pub library: Library,
     pub revoked: Vec<Vec<u8>>,
-    retired: Vec<Retired>,
+    retired: Vec<Rest>,
     shown: BTreeMap<Vec<u8>, bool>,
     roles: Vec<Role>,
     pub index: Rc<Index>,
@@ -74,7 +75,7 @@ pub fn open() -> Desk {
         nesting: 0,
         packages: Vec::new(),
         arrived: 0,
-        library: Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) },
+        library: bare(),
         revoked: Vec::new(),
         retired: Vec::new(),
         shown: BTreeMap::new(),
@@ -352,10 +353,7 @@ impl Desk {
 
     pub fn recasts(&self) -> Vec<Recast> {
         let mut found = recasts_of(&self.packages);
-        found.retain(|recast| {
-            !crate::packages::is_revoked(&self.revoked, &recast.name)
-                && !recast.by.iter().any(|entry| crate::packages::is_revoked(&self.revoked, entry))
-        });
+        found.retain(|recast| is_shown(&self.library, recast));
         found
     }
 
@@ -363,6 +361,11 @@ impl Desk {
         if self.arrived == self.packages.len() {
             return Ok(());
         }
+        let mut used = Vec::new();
+        for package in &self.packages {
+            used.extend_from_slice(&package.uses);
+        }
+        self.packages = with_callers(&self.packages, &used);
         if let Err(message) = validate(&self.packages) {
             while self.packages.len() > self.arrived {
                 self.packages.pop();
@@ -400,18 +403,14 @@ impl Desk {
 
     fn resettle(&mut self) -> Vec<u8> {
         let whole = library_with(
-            &Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) },
+            &bare(),
             &self.packages,
         );
-        self.library = allowed(&whole, &self.revoked);
-        self.retired = retired_by(&whole, &self.packages, &self.revoked, self.depth, &mut self.shown);
-        let mut roles = Vec::new();
-        for role in roles_with(&self.packages) {
-            if !crate::packages::is_revoked(&self.revoked, &role.rule) && !self.is_retired(&role.rule) {
-                roles.push(role);
-            }
-        }
-        self.roles = roles;
+        self.library = furnished(allowed(&whole, &self.revoked), &self.packages, &self.revoked, self.depth, &mut self.shown);
+        self.retired = retired_by(&self.library, &self.packages);
+        let mut roles = roles_with(&self.packages);
+        roles.retain(|role| !crate::packages::is_revoked(&self.revoked, &role.rule));
+        self.roles = evolve::retire::offered(&self.retired, &roles);
         self.index = indexed(&self.roles);
         self.memo = blank();
         let mut text = Vec::new();
