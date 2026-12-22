@@ -108,6 +108,21 @@ jobs:
 Name the repository in `if`, so that a fork does not inherit the lane. Pin the
 workflow to a commit. `runner` takes any label whose runners meet step 1 above.
 
+## What waits for a person on purpose
+
+A package that brings a new `mean` is never merged by a machine, even if all of it is
+proved. This is a restriction and costs something: the first step of a decomposition
+into parts that the library has no words for waits for someone to look. It waits once
+for each meaning. When the meaning is on `main`, implementations of it, facts about it
+and restructurings that use it are admitted without anyone.
+
+The reason is that the machine cannot tell a new word from an old one in disguise.
+Independent reviewers passed off copies of old functions and facts through each
+narrower rule that was tried: proving a meaning distinct from each old one, asking
+that a gain be stated in old words beside it, and weighing what a package takes away
+against what it brings. `framework/admission/accepts` can list `distinct` for a
+library whose contributors are trusted that far.
+
 ## Know its limits
 
 - **One base at a time.** A run verifies against one `main`. When many pull

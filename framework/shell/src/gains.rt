@@ -1,9 +1,9 @@
 #![dialect(Rust)]
 
 use crate::emit::gains_specs;
-use crate::packages::{bare, later_than, library_with, names_in, ordered};
+use crate::packages::{bare, library_with, names_in, ordered, standing_of};
 use crate::print::{name_at, put};
-use crate::recasts::{old_of, promised, recasts_of};
+use crate::recasts::{old_of, promised, recasts_of, serves, Old};
 use crate::syntax::{contains, Decl, Gain, Package};
 use evolve::course::sides;
 use evolve::lower::{package_of, parts_of};
@@ -19,6 +19,7 @@ pub enum Owed {
     Keeps(Know),
     Fails(Know),
     Opens(Vec<Binder>, Vec<Term>, Vec<Vec<Term>>),
+    Needs(Vec<Binder>, Vec<Term>, Term, usize),
 }
 
 pub struct Ground {
@@ -100,6 +101,17 @@ fn distinct(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground
     Err(b"this is not a mean of the package".to_vec())
 }
 
+fn spoken_of(know: &Know, name: &Vec<u8>) -> bool {
+    let mut found = Vec::new();
+    for atom in know.premises.iter().chain(know.conclusions.iter()) {
+        evolve::unify::holes(atom, &mut found);
+    }
+    for binder in &know.binders {
+        evolve::unify::holes(&binder.sort, &mut found);
+    }
+    contains(&found, name)
+}
+
 fn at_a_number(term: &Term, names: &[Vec<u8>]) -> bool {
     match term {
         Term::App(f, a) => {
@@ -161,9 +173,13 @@ fn beyond(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground) 
     if know.conclusions.len() != 1 {
         return Err(b"claim each conclusion apart, in a know of its own".to_vec());
     }
-    if know.binders.len() == 0 && at_a_number(&know.conclusions[0], &gain.rest) {
+    if at_a_number(&know.conclusions[0], &gain.rest) {
         return Err(b"one value of a function is not a statement about it".to_vec());
     }
+    if !know.binders.iter().all(|binder| spoken_of(&know, &binder.name)) {
+        return Err(b"every binder of the statement has to occur in it".to_vec());
+    }
+    needed(&know.binders, &know.premises, know.premises.len(), &know.conclusions[0], ground);
     if know.premises.len() > 0 {
         ground.owes.push(Owed::Opens(know.binders.clone(), know.premises.clone(), Vec::new()));
     }
@@ -231,6 +247,20 @@ fn heads_reached(prior: &Library, head: &Vec<u8>) -> Vec<Vec<u8>> {
     found
 }
 
+fn leads_to_input(prior: &Library, heads: &[Vec<u8>]) -> bool {
+    prior.knows.iter().any(|know| {
+        know.conclusions.iter().any(|conclusion| match sides(conclusion) {
+            Some((left, right)) => {
+                let one = is_hole(&spine(&left)) || head_mean(&left).is_none();
+                let two = is_hole(&spine(&right)) || head_mean(&right).is_none();
+                (one && head_mean(&right).map_or(false, |name| contains(heads, &name)))
+                    || (two && head_mean(&left).map_or(false, |name| contains(heads, &name)))
+            }
+            None => false,
+        })
+    })
+}
+
 fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
     for decl in &package.decls {
         if let Decl::Impl(choice) = decl {
@@ -255,10 +285,10 @@ fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain, gr
             };
             let mut taken = Vec::new();
             for other in prior.impls.iter() {
-                if is_hole(&spine(&other.pattern)) && other.premises.len() == 0 && (other.total || !choice.total) {
+                if is_hole(&spine(&other.pattern)) && other.premises.len() == 0 {
                     return Err(b"the library already has an impl for terms of any meaning".to_vec());
                 }
-                if head_mean(&other.pattern).as_ref() != Some(&head) || !(other.total || !choice.total) {
+                if head_mean(&other.pattern).as_ref() != Some(&head) {
                     continue;
                 }
                 if let Some(theirs) = takes_any(&other.pattern, &other.binders) {
@@ -276,7 +306,12 @@ fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain, gr
                         conditions.push(fill(&named, premise));
                     }
                     taken.push(conditions);
+                } else {
+                    return Err(b"an impl of the library computes some terms of this meaning".to_vec());
                 }
+            }
+            if leads_to_input(prior, &heads_reached(prior, &head)) {
+                return Err(b"an equation of the library may already lead to a program for this meaning".to_vec());
             }
             for name in &heads_reached(prior, &head) {
                 if name != &head && prior.impls.iter().any(|other| head_mean(&other.pattern).as_ref() == Some(name)) {
@@ -292,7 +327,22 @@ fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain, gr
     Err(b"this is not an impl of the package".to_vec())
 }
 
-fn covers(prior: &Library, before: &[Package], package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
+fn needed(binders: &[Binder], premises: &[Term], count: usize, statement: &Term, ground: &mut Ground) {
+    for place in 0..count {
+        let mut others = premises.to_vec();
+        others.remove(place);
+        ground.owes.push(Owed::Needs(binders.to_vec(), others, statement.clone(), place));
+    }
+}
+
+fn covers(
+    whole: &Library,
+    before: &[Package],
+    package: &Package,
+    gain: &Gain,
+    ground: &mut Ground,
+    depth: u64,
+) -> Result<(), Vec<u8>> {
     let own = recasts_of(std::slice::from_ref(package));
     let recast = match own.iter().find(|recast| recast.name == gain.subject) {
         Some(found) => found,
@@ -301,9 +351,13 @@ fn covers(prior: &Library, before: &[Package], package: &Package, gain: &Gain, g
     if recast.conditions.len() == 0 {
         return Err(b"a recast without conditions retires its entry and needs no claim".to_vec());
     }
-    let old = match old_of(prior, recast) {
-        Ok(found) => found,
-        Err(_) => return Err(b"only an entry that the library had before can be covered".to_vec()),
+    let old = match old_of(whole, recast) {
+        Ok(Old::Ran(found)) if package_of(&recast.entry) != package.name => Old::Ran(found),
+        _ => return Err(b"only an impl that the library had before can be covered".to_vec()),
+    };
+    let (left, right) = match serves(whole, recast, depth) {
+        Some(found) => found,
+        None => return Err(b"what covers an impl is shown, and without cases".to_vec()),
     };
     let mut all = before.to_vec();
     all.push(package.clone());
@@ -323,6 +377,8 @@ fn covers(prior: &Library, before: &[Package], package: &Package, gain: &Gain, g
         }
     }
     let (binders, premises) = promised(&old, recast);
+    let same = Term::App(Box::new(Term::App(Box::new(Term::Op(evolve::SAME)), Box::new(left))), Box::new(right));
+    needed(&binders, &premises, recast.conditions.len(), &same, ground);
     ground.owes.push(Owed::Opens(binders, premises, taken));
     Ok(())
 }
@@ -339,7 +395,7 @@ fn faster(package: &Package, gain: &Gain) -> Result<(), Vec<u8>> {
     }
 }
 
-pub fn grounds(before: &[Package], beside: &[Vec<u8>], package: &Package) -> Vec<Ground> {
+pub fn grounds(whole: &Library, before: &[Package], beside: &[Vec<u8>], package: &Package, depth: u64) -> Vec<Ground> {
     let prior = library_with(&bare(), before);
     let mut found = Vec::new();
     for decl in &package.decls {
@@ -358,7 +414,7 @@ pub fn grounds(before: &[Package], beside: &[Vec<u8>], package: &Package) -> Vec
             } else if gain.kind.as_slice() == b"first" {
                 first(&prior, beside, package, gain, &mut ground)
             } else if gain.kind.as_slice() == b"covers" {
-                covers(&prior, before, package, gain, &mut ground)
+                covers(whole, before, package, gain, &mut ground, depth)
             } else {
                 faster(package, gain)
             };
@@ -424,14 +480,8 @@ pub fn claims_speed(package: &Package, name: &[u8]) -> bool {
 }
 
 pub fn gains_page(desk: &crate::desk::Desk, package: &Package, word: &[u8], beside: &[Vec<u8>]) -> Vec<u8> {
-    let later = later_than(desk, package, beside);
-    let mut before = Vec::new();
-    for other in &desk.packages {
-        if !contains(&later, &other.name) {
-            before.push(other.clone());
-        }
-    }
-    let grounds = grounds(&before, beside, package);
+    let standing = standing_of(desk, package, beside);
+    let grounds = grounds(&standing.whole, &standing.before, beside, package, desk.depth);
     let page = gains_specs(package, &grounds);
     if word == b"owes" {
         return page.text;
@@ -470,6 +520,11 @@ pub fn owed_name(ground: &Ground, owed: &Owed) -> Vec<u8> {
         Owed::Keeps(know) => {
             put(&mut name, b"-keeps");
             &know.name
+        }
+        Owed::Needs(_, _, _, place) => {
+            put(&mut name, b"-needs-");
+            crate::print::put_number(&mut name, *place as u64);
+            return name;
         }
         Owed::Opens(_, _, _) => {
             put(&mut name, b"-opens");

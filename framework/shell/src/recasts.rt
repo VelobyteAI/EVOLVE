@@ -464,41 +464,57 @@ pub fn joins_coverage(library: &Library, earlier: &[Recast], recast: &Recast, de
         })
 }
 
-pub fn calls_once(library: &Library, recast: &Recast, depth: u64) -> bool {
-    let mut parts = Vec::new();
-    match shown(library, recast, depth) {
-        Ok(Shown::Function(part)) => parts.push(part),
-        _ => return true,
-    }
-    let mut next = 0;
-    let mut waiting = parts;
-    while next < waiting.len() {
-        let mut more = Vec::new();
-        match &waiting[next] {
-            Part::Made(lowered, _) => {
-                let mut calls = 0;
-                for line in &lowered.lines {
-                    match line {
-                        Line::Call(_, _, _, _, _) => calls += 1,
-                        Line::Function(_, _, _) => calls += 2,
-                        _ => {}
+fn most_calls(library: &Library, recasts: &[Recast], part: &Part, depth: u64, fuel: u64) -> u64 {
+    match part {
+        Part::Made(lowered, _) => {
+            let mut calls = 0;
+            for line in &lowered.lines {
+                match line {
+                    Line::Call(_, name, _, _, _) => {
+                        calls += match recasts.iter().find(|known| &known.name == name) {
+                            Some(recast) => calls_of(library, recasts, recast, depth, fuel),
+                            None => 1,
+                        }
                     }
-                }
-                if calls > 1 {
-                    return false;
-                }
-            }
-            Part::Cases(_, inner) => {
-                for one in inner {
-                    more.push(one.clone());
+                    Line::Function(_, _, _) => calls += 2,
+                    _ => {}
                 }
             }
-            Part::Proved(_, _) => {}
+            calls
         }
-        waiting.append(&mut more);
-        next += 1;
+        Part::Cases(_, parts) => {
+            let mut most = 0;
+            for one in parts {
+                let calls = most_calls(library, recasts, one, depth, fuel);
+                if calls > most {
+                    most = calls;
+                }
+            }
+            most
+        }
+        Part::Proved(_, _) => 0,
     }
-    true
+}
+
+pub fn calls_of(library: &Library, recasts: &[Recast], recast: &Recast, depth: u64, fuel: u64) -> u64 {
+    if fuel == 0 {
+        return 2;
+    }
+    match shown(library, recast, depth) {
+        Ok(Shown::Function(part)) => most_calls(library, recasts, &part, depth, fuel - 1),
+        Ok(Shown::Statement(_)) => 0,
+        Err(_) => 2,
+    }
+}
+
+pub fn serves(library: &Library, recast: &Recast, depth: u64) -> Option<(Term, Term)> {
+    match shown(library, recast, depth) {
+        Ok(Shown::Function(Part::Made(lowered, _))) => {
+            let state = &lowered.state;
+            Some((state.goal.clone(), replace(&flatten(&state.wires), &state.out)))
+        }
+        _ => None,
+    }
 }
 
 pub fn unneeded(library: &Library, recast: &Recast, depth: u64) -> bool {

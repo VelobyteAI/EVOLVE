@@ -141,7 +141,11 @@ lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x'
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
-restructures() { cp -R "$root/framework/scenarios/restructured/library/passes" library/; }
+restructures() {
+  mkdir -p library/trial_paced/specs
+  printf '(package trial_paced\n  (use blocks blocks_paced)\n  (recast paced blocks.fold_tuned_loop () (blocks_paced.tuned_is_paced blocks_paced.fold_paced_loop)\n    ((rewrite (yield) blocks_paced.tuned_is_paced 0 forth))))\n' > library/trial_paced/package.evolve
+  printf 'from RattleGenerated.Prelude use List, ℕ\n' > library/trial_paced/specs/Lib.antt
+}
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
   mkdir -p library/finder_copy/src library/finder_copy/proofs
