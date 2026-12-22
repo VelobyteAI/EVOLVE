@@ -141,7 +141,26 @@ lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x'
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
-restructures() { cp -R "$root/framework/scenarios/restructured/library/passes" library/; }
+restructures() {
+  mkdir -p library/trial_at_least/specs
+  printf '(package trial_at_least\n  (use order)\n  (recast again order.at_least () (order.at_most)))\n' > library/trial_at_least/package.evolve
+  printf 'from RattleGenerated.Prelude use ℕ\n' > library/trial_at_least/specs/Lib.antt
+}
+copies_again() {
+  copies
+  mv library/finder_copy library/finder_again
+  sed -i -e 's/finder_copy/finder_again/' -e 's/(use evolve)/(use evolve finder_in_place)/' library/finder_again/package.evolve
+  sed -i 's/evolve::find_here(/finder_in_place::find_in_place(/' library/finder_again/src/lib.rt
+}
+folds() {
+  mkdir -p library/fold_copy/src library/fold_copy/proofs
+  printf '(package fold_copy\n  (use text)\n  (impl fold_again ((x Bytes)) () (text.fold x) Bytes total)\n  (gain copy faster fold_again fold))\n' > library/fold_copy/package.evolve
+  {
+    printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.text.specs as of_text };\n\n'
+    printf '#[total]\npub fn fold_again(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ of_text.fold x.now }\n{\n    text::fold_loop(x)\n}\n'
+  } > library/fold_copy/src/lib.rt
+  printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > library/fold_copy/proofs/Lib.antt
+}
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
   mkdir -p library/finder_copy/src library/finder_copy/proofs
@@ -156,8 +175,12 @@ copies() {
 if [ "$part" = all ] || [ "$part" = measured ]; then
   propose copied copies
   propose gained gains
+  propose again copies_again
+  propose folded folds
   expect copied false 0 'no gain shown finder_copy.find_again'
   expect gained false 0 'admitted as'
+  expect folded false 0 'no gain shown fold_copy.fold_again'
+  expect again false 0 'no gain shown finder_again.find_again'
   git -C "$trial/origin.git" cat-file -e main:library/finder_in_place/package.evolve \
     || { printf 'DIFFERS  the measured improvement is not on main\n'; failed=1; }
 fi

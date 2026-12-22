@@ -96,34 +96,38 @@ is never taken as a sign that something is new.
 
 | Gain | Claims | You prove in `gains/Lib.antt` |
 | --- | --- | --- |
-| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It speaks only in words the library had before. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. | That its premises can hold, if it has any. They speak neither of the meaning it computes nor of the package's own. No earlier `impl` has the meaning, and no earlier equation has it as the head of a side. |
-| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
-| `(gain NAME covers RECAST)` | A recast with conditions serves settings of the old entry that no recast served before. | That not every setting under its conditions lies under those of an earlier recast of that entry. |
+| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion, uses each of its binders, speaks only in words the library had before, and does not give the value of a named meaning at one point. | For each premise, that the statement is false without it, that the premises can hold, and that they fix no binder to one value. Then another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
+| `(gain NAME first IMPL)` | It is the first `impl` of this meaning, which the library had before, that is `total` and has no premises. The term is the meaning with an input for each argument. If the library can compute it through its equations, the `impl` is `covered`. | Nothing. |
+| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective, by a tenth or more, than every `impl` of the meaning that can run there. | Nothing. It is measured there, for equal outputs. |
+| `(gain NAME covers RECAST)` | A recast serves an old `impl` exactly where the old term and the new one agree, and no recast served that before, of this `impl` or of another for the same term. | That they do not agree everywhere, that where they agree each condition holds, and that not every such setting lies under the conditions of an earlier recast. |
 | `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
 
-The `covers` proof settles what a search cannot. If the conditions are impossible, or
-only narrow or restate what was covered, every such setting is already served and the
-proof does not exist.
+These proofs settle what a search cannot. If a condition is impossible, only narrows or
+restates what was covered, or was never needed, the proof does not exist.
 
 A `recast` without conditions `retires` its entry and needs no claim, since the entry
-was still offered. A recast with conditions needs `covers`, unless another recast of
-the package rests on it.
+was still offered.
 
-What takes the old entry's place matters too: the rules and implementations that the
-steps end up using, whatever words they are in. If the library had them all, the
-recast decides an admission. If the package brings some along, they may be the old
-entry under a new name, so then it decides only by taking away more conclusions than
-it puts in their place, where an `impl` counts as one. What only proves that a case
-or a premise holds is not counted. A replacement that itself goes back to the old
-entry is `circular`.
+A machine admits **one package with one entry**: one `know`, one `impl` or one
+`recast`, and that entry is the gain. Nothing else can come along unseen. What needs
+more goes in steps, each a package of its own, or is left for a person. The kinds that
+may decide are listed in `framework/admission/accepts`, and the list is the owner's to
+change.
 
-New vocabulary is not yet a gain. Anyone can define a word, and `distinct` cannot
-rule out that it is an old one in disguise. So `distinct` supports what the package
-says in its own words, and something else has to decide: a package is `eligible` only
-if at least one of its gains is of a kind listed in `framework/admission/accepts`,
-which are `beyond`, `first`, `faster`, `retires` and `covers`. A package that brings
-only new vocabulary goes to a person. The list is the owner's to change.
+- `beyond`, `first` and `faster` decide. An `impl` that is partial or has premises is
+  left for a person unless it is faster, so that it cannot hold the place of a whole
+  one.
+- `covers` decides if everything under `BY` was in the library before.
+- `retires` decides for a `know` whose place is taken by entries that were there. For
+  an `impl` it decides if every case ends in one earlier recast of the same entry,
+  which is how independent conditional work is joined. Otherwise a person looks, since
+  the old one may have been the faster way.
+- **A new meaning is left for a person.** Anyone can define a word, and what it hides
+  from a machine is unbounded: an old function, an old fact, a second copy of the
+  library. `distinct` helps the person. A meaning waits once. As soon as it is in the
+  library, whatever is said in it is decided like anything else.
+
+A replacement that goes back to the old entry is `circular`.
 
 `./evolve owes <name>` prints the exact statements. A `know` stands on its own
 `beyond`, or on meanings shown `distinct` that each of its conclusions speaks of, or,
@@ -173,9 +177,6 @@ reach a verdict on a program linked with all of them.
   name taken away.
 - `vacuous` marks a declaration whose conditions on numbers no value was found to
   meet. The search is small, so a person may know better.
-- `merges` marks an entry that would be `known` or `covered`, in a package that uses
-  such entries to recast a larger number of entries of other packages, so that the
-  library ends with fewer independent choices. It counts as new.
 - `unshown` marks a `recast` whose steps do not get to the old entry, with the
   reason. `circular` marks one that rests on the entry itself, or whose admission would
   undo a recast that is there. A recast that shows no more than another is `known`.
@@ -193,10 +194,10 @@ reach a verdict on a program linked with all of them.
   else is `review`.
 
 `./evolve faster <name>` settles `measure`. Each `impl` that claims it is realized in
-the place of the one in use for every objective under `framework/objectives` that
-its term fits, and each side runs five times in turn. It passes if the outputs are
-the same, its slowest run is faster than the fastest of the one in use on the
-objective it named, and it is not slower in the same sense on any other. Objectives belong to
+the place of every other one, for each objective under `framework/objectives` that its
+term fits. The sides take turns for five rounds, in an order that changes. It passes if
+the outputs are the same, its slowest run on the objective it named beats the fastest
+of every other by a tenth, and it is not slower in the same sense anywhere else. Objectives belong to
 the framework. If none fits, open an issue or a reviewed change that adds one.
 
 A package is judged against the packages that do not use it, and packages that are

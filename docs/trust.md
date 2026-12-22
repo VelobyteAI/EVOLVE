@@ -113,7 +113,7 @@ against drift, and not against someone who can rewrite the record.
 | Part | What a fault there could do |
 | --- | --- |
 | Rattle and AnTT at the pinned release, every file of which is checked against the pinned manifest before a build, and all that [their threat model](https://github.com/anthropics/rattle) trusts | Accept a false proof, or build a program other than the one proved |
-| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed | Report a package or a program as verified when a step was skipped |
+| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed. Before they claim anything they compare the stamp of every proof with the sources it is about | Report a package or a program as verified when a step was skipped |
 | `framework/filter`, whose statement says what reading and writing a stream means | Make the claim about a program's output mean less than it reads |
 | The engine, for what it alone decides: whether an entry is canonical, whether a contribution is new, the order and names of crates | Send a contribution down the wrong lane. It cannot make a statement true |
 | `framework/admission/admit.sh`, the workflow that calls it, the runner and GitHub | Merge something other than what was verified |
@@ -132,6 +132,10 @@ publisher acts on. Keep the machine lane to contributors you would let open a pu
 - **Not finding a proof is not a refutation.** Whether a statement follows from
   others is undecidable in general, so `unproved` and `unclaimed` mean only that no
   grounds were given or found. That is why a gain is proved by who claims it.
+- **New is not useful.** A gain shows that something was not there. A library has
+  endlessly many true statements that do not follow from the ones it has, and most are
+  of no use. The machine keeps out what repeats, and a person who cares about value
+  has to look at what is admitted. `framework/admission/accepts` narrows what it takes.
 - **Whether two meanings are the same is undecidable too.** `distinct` is evidence
   about a meaning and never decides an admission.
 - **A measurement speaks for one machine and one objective.**
@@ -192,8 +196,9 @@ nothing in the framework has to change.
 - A pull request from a fork has not been through admission. On GitHub the machine
   admitted a package, then one that builds on it from a branch that was behind, and
   refused a false proof, a missing proof of a gain and a condition that never holds.
-- No other project has been moved onto this revision. The HTTP reply of EVOLVE-LLM,
-  with its definitions, was verified as an outside library and combined with a
-  rewrite from this one. Its server was not changed or started.
+- One other project of the same owner builds on EVOLVE. Its program calls three
+  functions that EVOLVE realized, and Rattle's verdict on the whole accepted the
+  crates that EVOLVE compiled. It was run on a small fixed set of requests, and not
+  under load.
 - Nobody but the authors has contributed a package.
 - The largest library tried has 800 generated packages.

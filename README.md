@@ -361,9 +361,13 @@ starts it.
 
 ## Operate
 
+Commands that build take turns in one `EVOLVE_HOME`: a second one waits for the first.
+Give each its own home to run them side by side.
+
 | Command | Does |
 | --- | --- |
 | `rebuild OUT DEST` | Proves and builds a realized program again from the sources it carries, without the library or a network. |
+| `artifacts CRATE` | Prints the directory of a built crate's compiled files, so that another Rattle build can link it. Copy the whole directory before the next build, and put the crate's sources from `OUT/crates` at `CRATE/src/lib.rt` of that build, where the files expect them. |
 | `activate OUT NAME SLOT` | Makes a realized program the live one of a slot. A program that is already running keeps its own executable. |
 | `rollback SLOT`, `live SLOT` | Return to the program before, and run the live one. |
 

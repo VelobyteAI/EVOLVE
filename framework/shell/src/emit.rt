@@ -1821,6 +1821,37 @@ pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
                     antt(&mut page, &mean.sort, STATEMENT);
                     page.reads.push((mean.name.clone(), local.clone()));
                 }
+                Owed::Exact(binders, premises, condition, _) => {
+                    telescope(&mut page, binders);
+                    for premise in premises {
+                        antt(&mut page, premise, STATEMENT);
+                        say(&mut page, " → ");
+                    }
+                    antt(&mut page, condition, STATEMENT);
+                }
+                Owed::Free(binders, premises, place) => {
+                    say(&mut page, "(the-one : ");
+                    antt(&mut page, &binders[*place].sort, STATEMENT);
+                    say(&mut page, ") → (");
+                    telescope(&mut page, binders);
+                    for premise in premises {
+                        antt(&mut page, premise, STATEMENT);
+                        say(&mut page, " → ");
+                    }
+                    say(&mut page, "(");
+                    put(&mut page.text, &binders[*place].name);
+                    say(&mut page, " ≡ the-one)) → ⊥");
+                }
+                Owed::Needs(binders, premises, statement, _) => {
+                    say(&mut page, "(");
+                    telescope(&mut page, binders);
+                    for premise in premises {
+                        antt(&mut page, premise, STATEMENT);
+                        say(&mut page, " → ");
+                    }
+                    antt(&mut page, statement, STATEMENT);
+                    say(&mut page, ") → ⊥");
+                }
                 Owed::Opens(binders, premises, taken) => {
                     say(&mut page, "(");
                     telescope(&mut page, binders);

@@ -5,7 +5,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 home="${EVOLVE_HOME:-$root/.evolve}"
 work="$home/work"
 engine="$home/bin/engine"
-declare -A built=() proved=() closures=()
+declare -A built=() packaged=() proved=() closures=()
 declare -a closure=()
 
 source "$root/framework/toolchain/rattle.sh"
@@ -69,6 +69,10 @@ reserved() {
   toolchain_reserved "$1"
 }
 
+withheld() {
+  reserved "$1" || grep -qx -- "$1" "$root"/framework/objectives/*/name
+}
+
 package_dir() {
   local place
   case "$1" in
@@ -113,7 +117,7 @@ check_libraries() {
   twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
   [ -z "$twice" ] || fail "the package $twice is in more than one library"
   while IFS= read -r twice; do
-    [ "$twice" = evolve ] || ! reserved "$twice" || fail "the package name $twice is reserved"
+    [ "$twice" = evolve ] || ! withheld "$twice" || fail "the package name $twice is reserved"
   done < <(package_names)
 }
 
@@ -137,7 +141,7 @@ stamp_of() {
 crate() {
   local kind="$1" name="$2" source="$3" stamp
   shift 3
-  [ -z "${built[$name]:-}" ] || return 0
+  [ "${built[$name]:-}" != "$source" ] || return 0
   stamp="$(stamp_of "$source" "$@")"
   toolchain_place "$work" "$name" "$source"
   if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
@@ -147,7 +151,7 @@ crate() {
     toolchain_crate "$kind" "$name" "$source" "$@"
     printf '%s\n' "$stamp" > "$home/stamps/$name"
   fi
-  built[$name]=1
+  built[$name]="$source"
 }
 
 adopted_finder() {
@@ -166,7 +170,16 @@ adopted_finder() {
   [ "${finder[-1]:-}" = chosen ] || fail "$from does not realize a function named chosen"
 }
 
+hold_home() {
+  [ -z "${held:-}" ] || return 0
+  mkdir -p "$home"
+  exec 9> "$home/lock"
+  flock 9
+  held=1
+}
+
 build_engine() {
+  hold_home
   [ -z "${engine_ready:-}" ] || return 0
   mkdir -p "$work" "$home/bin" "$home/stamps"
   local stamp
@@ -282,22 +295,31 @@ stage_package() {
   printf '%s\n' "$staged"
 }
 
+attest() {
+  local name="$1" source="$2"
+  shift
+  [ -s "$work/$toolchain_out/$name/$name.theorem" ] \
+    && [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" = "$(stamp_of "$@")" ] \
+    || fail "no proof of the crate $name from $source is at hand, so nothing is claimed about it"
+}
+
 package_crate() {
   local name="$1" used
-  [ -z "${built[$name]:-}" ] || return 0
+  [ -z "${packaged[$name]:-}" ] || return 0
   closure_of "$name"
   local -a below=("${closure[@]:0:${#closure[@]}-1}")
   for used in "${below[@]}"; do
     package_crate "$used"
   done
   crate lib "$name" "$(stage_package "$name")" "${below[@]}"
+  packaged[$name]=1
 }
 
 screen_package() {
   local name="$1" dir reply
   [[ ! "$name" =~ ^call[1-9][0-9]*$ ]] || return 0
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
-  ! reserved "$name" || fail "the package name $name is reserved"
+  ! withheld "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
   reply="$(ask_engine canon "$name")"
@@ -360,6 +382,7 @@ prove_gains() {
   ask_engine owes "$@" > "$dir/specs/Lib.antt"
   cp "$(package_dir "$name")/gains/Lib.antt" "$dir/specs/Given.antt"
   crate lib "${name}_gain" "$dir" "${packages[@]}"
+  attest "${name}_gain" "$dir" "${packages[@]}"
 }
 
 verify_package() {
@@ -372,6 +395,8 @@ verify_package() {
   crate bin witness "$root/framework/witness" cli
   open_toolchain
   toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
+  attest "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
+  attest "${name}_bound" "$home/bound/${name}_bound" "${crates[@]}"
 }
 
 keep() {
@@ -386,8 +411,7 @@ keep() {
 realize() {
   local name="$1" out="$2" reply package linked
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
-  [ "$name" = chosen ] || ! reserved "$name" || fail "the name $name is reserved"
-  [ ! -e "$(package_dir "$name")" ] || fail "$name is the name of a package"
+  [ "$name" != evolve ] && { [ "$name" = chosen ] || ! reserved "$name"; } || fail "the name $name is reserved"
   [ ! -e "$out" ] || fail "$out already exists"
   reply="$(ask_engine realize "$name")"
   if refused "$reply"; then
@@ -396,6 +420,10 @@ realize() {
   fi
   local -a packages=() deps=() below=()
   mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
+  for package in "${packages[@]}"; do
+    closure_of "$package"
+    [[ " ${closure[*]} " != *" $name "* ]] || fail "$name is the name of a package that this rests on"
+  done
   mkdir -p "$out/crates"
   : > "$out/order"
   for package in "${packages[@]}"; do
@@ -424,6 +452,9 @@ realize() {
     linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
     install -m 0755 "$linked" "$out/$name.run"
   fi
+  while read -r -a below; do
+    attest "${below[1]}" "$out/crates/${below[1]}" "${below[@]:2}"
+  done < "$out/order"
   cp "$problem_file" "$out/problem"
   [ -z "$log_file" ] || cp "$log_file" "$out/log"
   library_text > "$out/library"
@@ -434,6 +465,7 @@ realize() {
 }
 
 rebuild() {
+  hold_home
   local out dest="$2" kind name deps last="" linked
   out="$(cd "$1" && pwd -P)"
   [ ! -e "$dest" ] || fail "$dest already exists"
@@ -444,6 +476,7 @@ rebuild() {
   while read -r kind name deps; do
     [[ "$kind $name $deps" =~ ^(lib|bin)\ [a-z0-9_\ ]+$ ]] || fail "$out/order is malformed"
     crate "$kind" "$name" "$out/crates/$name" $deps
+    attest "$name" "$out/crates/$name" $deps
     [ "$kind" != bin ] || last="$name $deps"
   done < "$out/order"
   if [ -n "$last" ]; then
@@ -512,21 +545,23 @@ recall() {
 }
 
 elapsed() {
-  local before after
+  local before after late=0
   before="$(date +%s%N)"
-  "$@"
+  timeout 120 "$@" || late=1
   after="$(date +%s%N)"
   printf '%s\n' "$(((after - before) / 1000))" > "$measured"
+  return "$late"
 }
 
 faster() {
-  local package="$1" reply name aim objective case function rounds=5 round side won
-  local -a rivals=() times=()
+  local package="$1" reply name aim objective function rounds=5 round side place turn best worst won late
+  local -a rivals=() times=() others=() sides=()
   local measured="$home/measure/time"
   gained=""
   reply="$(ask_engine admit "$package" "${@:2}")"
   mapfile -t rivals < <(sed -n 's/^  (gain [A-Za-z0-9_]* faster \([A-Za-z0-9_]* [A-Za-z0-9_]*\) (owes 0))$/\1/p' <<< "$reply")
   [ "${#rivals[@]}" -eq "$(grep -c '^  (gain [^ ]* faster ' <<< "$reply")" ] || fail "$package claims a speed that cannot be measured"
+  mapfile -t others < <(ask_engine rivals "$package" "${@:2}" | words_of rivals)
   for name in "${rivals[@]}"; do
     aim="${name#* }"
     name="${name%% *}"
@@ -537,35 +572,60 @@ faster() {
       problem_file="$objective/problem"
       rm -rf "$home/measure"
       mkdir -p "$home/measure"
-      printf '(log (pick %s %s.%s))\n' "$(cat "$objective/site")" "$package" "$name" > "$home/measure/log"
-      log_file="$home/measure/log"
-      ! refused "$(ask_engine check)" || continue
-      for side in rival used; do
-        [ "$side" = rival ] || log_file=""
+      sides=()
+      for side in "$package.$name" default "${others[@]}"; do
+        log_file=""
+        if [ "$side" != default ]; then
+          log_file="$home/measure/log"
+          printf '(log (pick %s %s))\n' "$(cat "$objective/site")" "$side" > "$log_file"
+          if refused "$(ask_engine check)" || refused "$(ask_engine plan)"; then
+            [ "$side" != "$package.$name" ] || break
+            continue
+          fi
+        fi
+        place="${#sides[@]}"
+        sides+=("$side")
         built=()
-        realize "$function" "$home/measure/$side" > /dev/null
-        mkdir -p "$home/measure/$side.work"
-        bash "$objective/trial" prepare "$home/measure/$side" "$function" "$home/measure/$side.work" > /dev/null
+        realize "$function" "$home/measure/$place" > /dev/null
+        mkdir -p "$home/measure/$place.work"
+        bash "$objective/trial" prepare "$home/measure/$place" "$function" "$home/measure/$place.work" > /dev/null
       done
+      [ "${#sides[@]}" -gt 0 ] || continue
       for ((round = 0; round < rounds; round++)); do
-        for side in rival used; do
-          elapsed bash "$objective/trial" run "$home/measure/$side" "$function" "$home/measure/$side.work" \
-            > "$home/measure/$side.reply"
-          cat "$measured" >> "$home/measure/$side.times"
+        for ((turn = 0; turn < ${#sides[@]}; turn++)); do
+          place=$(((turn + round) % ${#sides[@]}))
+          late=""
+          elapsed bash "$objective/trial" run "$home/measure/$place" "$function" "$home/measure/$place.work" \
+            > "$home/measure/$place.reply" || late=1
+          cat "$measured" >> "$home/measure/$place.times"
+          if [ -n "$late" ]; then
+            : > "$home/measure/$place.reply"
+            [ "$place" -ne 0 ] || { printf '(no gain shown %s.%s)\n' "$package" "$name"; return 0; }
+            continue
+          fi
+          [ -s "$home/measure/$place.reply" ] || fail "$(basename "$objective") measured nothing"
         done
-        [ -s "$home/measure/used.reply" ] || fail "$(basename "$objective") measured nothing"
-        cmp -s "$home/measure/rival.reply" "$home/measure/used.reply" \
-          || fail "$package.$name answers $(basename "$objective") differently"
+        for place in "${!sides[@]}"; do
+          [ ! -s "$home/measure/$place.reply" ] || cmp -s "$home/measure/0.reply" "$home/measure/$place.reply" \
+            || fail "$package.$name answers $(basename "$objective") differently"
+        done
       done
-      mapfile -t times < <(for side in rival used; do sort -n "$home/measure/$side.times"; done)
-      printf '(measured %s.%s %s (rival %s %s %s) (used %s %s %s))\n' "$package" "$name" "$(basename "$objective")" \
-        "${times[0]}" "${times[2]}" "${times[4]}" "${times[5]}" "${times[7]}" "${times[9]}"
-      if [ "${times[4]}" -lt "${times[5]}" ]; then
-        [ "$(basename "$objective")" != "$aim" ] || won=1
-      elif [ "${times[0]}" -gt "${times[9]}" ]; then
-        printf '(slower %s.%s)\n' "$package" "$name"
-        return 0
-      fi
+      mapfile -t times < <(sort -n "$home/measure/0.times")
+      best="${times[0]}" worst="${times[4]}"
+      printf '(measured %s.%s %s %s %s %s)\n' "$package" "$name" "$(basename "$objective")" "$best" "${times[2]}" "$worst"
+      [ "$(basename "$objective")" != "$aim" ] || won=1
+      for place in "${!sides[@]}"; do
+        [ "$place" -ne 0 ] || continue
+        mapfile -t times < <(sort -n "$home/measure/$place.times")
+        printf '(against %s %s %s %s)\n' "${sides[$place]}" "${times[0]}" "${times[2]}" "${times[4]}"
+        if [ "$best" -gt "${times[4]}" ]; then
+          printf '(slower %s.%s)\n' "$package" "$name"
+          return 0
+        fi
+        if [ "$(basename "$objective")" = "$aim" ] && [ "$((worst * 10))" -gt "$((times[0] * 9))" ]; then
+          won=0
+        fi
+      done
     done
     if [ "$won" -ne 1 ]; then
       printf '(no gain shown %s.%s)\n' "$package" "$name"
@@ -658,7 +718,7 @@ lane() {
     package="${BASH_REMATCH[1]}"
     [[ "$path" != library/*/specs/Lemmas/* ]] \
       || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
-    if [ "$package" = evolve ] || reserved "$package"; then
+    if [ "$package" = evolve ] || withheld "$package"; then
       printf 'review the package name %s is reserved\n' "$package"
       return 0
     fi
@@ -679,6 +739,7 @@ lane() {
     git -C "$root" cat-file -e "$head:library/$package/package.evolve" 2>/dev/null \
       || { printf 'review the package %s has no package.evolve\n' "$package"; return 0; }
   done
+  [ "${#packages[@]}" -eq 1 ] || { printf 'review the change adds more than one package\n'; return 0; }
   printf 'machine %s\n' "${packages[*]}"
 }
 
@@ -730,7 +791,9 @@ case "${args[0]}" in
   session)
     [ "${#args[@]}" -eq 1 ] || fail "session takes its forms from standard input"
     build_engine
-    { opening; cat; } | "$engine"
+    beginning="$(opening; printf x)"
+    flock -u 9
+    { printf '%s' "${beginning%x}"; cat; } | "$engine"
     ;;
   format)
     [ "${#args[@]}" -eq 2 ] || fail "format needs a package"
@@ -747,6 +810,10 @@ case "${args[0]}" in
       ! refused "$reply" || fail "$name: $reply"
       replies+="$reply"$'\n'
     done
+    if [ -n "$eligible" ] && [ "${#args[@]}" -ne 2 ]; then
+      printf '%s(more than one package is left for a person)\n' "$replies"
+      exit 3
+    fi
     if [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
       printf '%s' "$replies"
       exit 3
@@ -839,7 +906,7 @@ case "${args[0]}" in
     ;;
   adopt)
     [ "${#args[@]}" -eq 2 ] || fail "adopt needs OUT or none"
-    mkdir -p "$home"
+    hold_home
     if [ "${args[1]}" != none ]; then
       [ -f "${args[1]}/crates/chosen/src/lib.rt" ] || fail "${args[1]} does not realize a function named chosen"
       permitted "${args[1]}/entries"

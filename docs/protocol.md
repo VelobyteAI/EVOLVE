@@ -192,7 +192,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
-| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (decided by KIND...\|nothing) (verdict eligible\|measure\|review))` |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (decided by KIND...\|nothing) (verdict eligible\|measure\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
 
