@@ -5,9 +5,9 @@ improving inside your own repository.**
 
 Forward-deployed software (FDS) is not a finished product that you install, nor a
 dependency that changes under you. It moves into your repository, fills in a contract
-that you own, and goes on improving there. Pull requests with better implementations
-arrive, are proved against your contract and are merged without anyone having to review
-whether they are right.
+that you own, and goes on improving there. The goal is that better implementations arrive
+as pull requests, are proved against your contract and are merged without anyone having to
+review whether they are right. The table below says how much of that works today.
 
 EVOLVE is a setup for that. You state in [Rattle](https://github.com/anthropics/rattle)
 what comes in, what has to come out and what must always hold. EVOLVE stands between the
@@ -23,8 +23,8 @@ two ends with a library of implementations that meet the contract.
   win by a tenth.
 
 **Alone or with others.** You can keep all of it to yourself. If you take part in the
-community, an optimization that somebody finds for a contract that you share becomes a
-choice in your code as well, and what you find can become one in theirs. That needs a
+community, an optimization that somebody finds for a contract that you share is to become
+a choice in your code as well, and what you find one in theirs. That needs a
 standard that nobody has to take on faith: each contribution is to be checked by an
 independent runner that signs what it checked, so that a proof cannot be claimed without
 having been run.
@@ -32,8 +32,8 @@ having been run.
 | | Today |
 | --- | --- |
 | Prove and merge contributions by machine in this repository | Works, also for pull requests from outside |
-| Search the library for a contract, and build what you select | Works |
-| Bring EVOLVE into your own repository with one command | Built and tested, [not merged yet](https://github.com/VelobyteAI/EVOLVE/pull/30) |
+| Search the library for a contract, and build what you select | Works, also for parts with memory that are joined into a whole |
+| Bring EVOLVE into your own repository with one command | Works in our trial. The first repository is moving to it |
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | The receiving side is live. No signed run has arrived yet |
 | A second independent check that contributed code is not hostile | Planned |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE and select |
