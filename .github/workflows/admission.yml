@@ -7,6 +7,10 @@ on:
         description: The number of the pull request to decide.
         type: string
         required: true
+      home:
+        description: The branch that pull requests are admitted to.
+        type: string
+        default: main
       round:
         description: How often this pull request was decided again because something moved.
         type: string
@@ -46,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.home }}
           fetch-depth: 0
           persist-credentials: false
       - name: Provide the sandbox
@@ -63,7 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
           PULL: ${{ inputs.pull }}
-          HOME_BRANCH: ${{ github.event.repository.default_branch }}
+          HOME_BRANCH: ${{ inputs.home }}
         run: |
           bash framework/admission/admit.sh decide "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$PULL"
           printf 'decision=%s\n' "$(base64 -w0 "$RUNNER_TEMP/decision")" >> "$GITHUB_OUTPUT"
@@ -79,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.home }}
           fetch-depth: 0
           persist-credentials: false
       - name: Publish what was decided
@@ -88,7 +92,7 @@ jobs:
           EVOLVE_ADMISSION_PAUSED: ${{ inputs.paused }}
           ROUND: ${{ inputs.round }}
           DECISION: ${{ needs.decide.outputs.decision }}
-          HOME_BRANCH: ${{ github.event.repository.default_branch }}
+          HOME_BRANCH: ${{ inputs.home }}
         run: |
           printf '%s' "$DECISION" | base64 -d > "$RUNNER_TEMP/decision"
           bash framework/admission/admit.sh publish "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$ROUND"
