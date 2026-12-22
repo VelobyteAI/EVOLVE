@@ -25,7 +25,8 @@ change takes.
 ## Change the framework
 
 Everything outside `library/` is reviewed by a person. Before you ask for that
-review, run all three:
+review, run all three. `run.sh` takes the names of scenario groups and `trial.sh`
+takes `lanes` or `measured`, so that parts can run side by side in homes of their own:
 
 ```sh
 ./evolve check
@@ -40,6 +41,9 @@ bash framework/admission/trial.sh
 - Each module hides one decision. The modules of `framework/engine` whose
   functions have twins in `specs/` are specified by them: change both together,
   and keep the default tactic proving them equal.
+- The laws in `framework/engine/specs/Laws.antt` and `framework/board/specs/Laws.antt`
+  say what discovery promises. Change the functions under them and the laws have to
+  hold again. Do not weaken one to pass.
 - The engine proves nothing. Whatever it writes, Rattle has to check. Do not add
   a path by which a program or a statement is trusted because the engine said so.
 - A scenario's reply changes only when the behavior is meant to change. Record

@@ -366,7 +366,7 @@ pin() {
   mapfile -t packages < <(printf '%s\n' "$reply" | words_of cites)
   mkdir -p "$dest"
   cp "$problem_file" "$dest/problem"
-  if [ -n "$log_file" ]; then cp "$log_file" "$dest/log"; else printf '(log)\n' > "$dest/log"; fi
+  ask_engine log > "$dest/log"
   for package in "${packages[@]}"; do
     printf '%s %s\n' "$(digest_of "$package")" "$package"
   done > "$dest/packages"
@@ -409,7 +409,7 @@ faster() {
   local -a rivals=() times=()
   local measured="$home/measure/time"
   gained=""
-  reply="$(ask_engine admit "$package")"
+  reply="$(ask_engine admit "$package" "${@:2}")"
   mapfile -t rivals < <(sed -n 's/^  (impl \([A-Za-z0-9_]*\) covered)$/\1/p' <<< "$reply")
   for name in "${rivals[@]}"; do
     won=0
@@ -583,7 +583,7 @@ case "${args[0]}" in
     replies=""
     for name in "${args[@]:1}"; do
       screen_package "$name"
-      reply="$(ask_engine admit "$name")"
+      reply="$(ask_engine admit "$name" "${args[@]:1}")"
       ! refused "$reply" || fail "$name: $reply"
       replies+="$reply"$'\n'
     done
@@ -597,8 +597,8 @@ case "${args[0]}" in
     printf '%s' "$replies"
     if [ -n "$eligible" ]; then
       for name in "${args[@]:1}"; do
-        if [[ "$(ask_engine admit "$name")" == *"(verdict measure)"* ]]; then
-          faster "$name"
+        if [[ "$(ask_engine admit "$name" "${args[@]:1}")" == *"(verdict measure)"* ]]; then
+          faster "$name" "${args[@]:1}"
           [ -n "$gained" ] || exit 3
         fi
       done

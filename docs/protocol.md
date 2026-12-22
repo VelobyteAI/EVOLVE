@@ -1,19 +1,33 @@
 # Talk to the engine
 
-The engine is one executable. It reads a request on standard input, writes one
-reply on standard output and keeps nothing. `./evolve build` prints its path, and
-`./evolve ask` writes the request for you from `library/`, a problem file and a
-log file.
-
-A request is a sequence of forms. Order does not matter.
+The engine is one executable. It reads forms on standard input and answers each
+one when its last parenthesis arrives, so the same program serves a file and a
+conversation. It keeps the open program in memory and nothing anywhere else.
+`./evolve build` prints its path, `./evolve session` starts it with the library
+and an optional problem and log, and `./evolve ask` asks one question.
 
 ```
-(package NAME (use NAME...) DECLARATION...)   any number: the library
-(problem FIELD...)                            at most one
-(log STEP...)                                 at most one, and it needs a problem
-(limits (depth N) (budget N) (forms N))       optional
-(ask WORD ARGUMENT...)                        exactly one
+(package NAME (use NAME...) DECLARATION...)   adopt a package
+(limits (depth N) (budget N) (forms N))
+(problem FIELD...)                            open a program, in place of any other
+(log STEP...)                                 take steps silently
+(do STEP...)                                  take steps and report each
+(undo) (undo N)
+(instead K STEP...)                           replace step K by these steps, or by none
+(mark NAME) (back NAME)
+(assume ATOM) (withdraw ATOM)
+(ask WORD ARGUMENT...)
 ```
+
+Packages that arrive one after another are adopted together at the next form of
+another kind, so their order does not matter among themselves.
+
+`do` answers `(done N (scanned S of T))` for each step, where `N` counts the
+steps so far, `T` the sites of the program and `S` the ones that were matched
+again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
+`instead`, `assume` and `withdraw` replay the steps after the change and add
+`(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
+is refused closes the program, and every later question gets that refusal.
 
 Text is made of names, numbers and parentheses. A name is letters, digits and
 underscores. A dot joins a package to one of its names, as in `text.fold`.
@@ -68,6 +82,8 @@ name of another package is written in full and needs the package under `use`.
 (bind PARAMETER TERM)
 (restrict ATOM)
 (pick SITE IMPL)
+(share NAME SITE)
+(slice STEP...)
 ```
 
 A site is `(WIRE)`, `(WIRE PATH)`, `(yield)` or `(yield PATH)`. A path is a run of
@@ -88,6 +104,13 @@ Binders that the site determines cannot be given. For each other binder:
 A premise that mentions no parameter has to be proved at once. One that mentions
 a parameter is kept, and has to be proved once the parameter is bound.
 
+`share` names the value at a site as a new wire and uses it for every equal term
+of that wire, the later wires and the yield. It changes no meaning.
+
+`slice` takes each pair of its steps in both orders. If the two programs differ,
+or one order is refused, it answers `(not-independent I J)`. It also refuses a
+slice whose premises leave no joint choice of the open parameters.
+
 The reply to any question about a log that cannot be replayed is
 `(refused N REASON)`, where `N` is the step, counted from 1.
 
@@ -98,14 +121,23 @@ The reply to any question about a log that cannot be replayed is
 | `(ask state)` | `(state (inputs ...) (params ...) (wires ...) (yield ...) (moves N))` |
 | `(ask sites)` | `(sites (site SITE TERM)...)` |
 | `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
-| `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (needs NEED...))...)` |
+| `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
+| `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
+| `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
+| `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
+| `(ask general)` | `(general (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
+| `(ask apart STEP...)` | `(apart (compete I J)...)` |
+| `(ask uses NAME)` | `(uses NAME (know RULE (needs\|gives INDEX ATOM)...)... (impl ...)...)` |
+| `(ask history)`, `(ask log)` | `(history (step K STEP)...)`, `(log STEP...)` |
+| `(ask audit)` | `(audit same\|differs N)` |
+| `(ask cites)` | `(cites PACKAGE...)`: what the selection rests on |
 | `(ask check)` | `(check (params ...) (needs NEED...))` |
-| `(ask domain)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (shown N of M))` |
+| `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (shown N of M) ELIGIBLE)` |
 | `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (result NAME) (unfolded N))` |
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
-| `(ask admit PACKAGE)` | `(admit PACKAGE (mean\|know\|impl NAME new\|known\|covered)... (verdict eligible\|review))` |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl NAME new\|known\|name\|covered\|vacuous)... (verdict eligible\|measure\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
 
@@ -124,6 +156,29 @@ An offer names what applies and where.
 `finds` appears when the engine found values for them that prove every premise.
 A `fact` is a statement one of whose conclusions speaks of the term at the site.
 It changes nothing and tells a searcher what is known there.
+
+`ELIGIBLE` is `(eligible K of N WORD)`: `K` of the `N` choices that remain are
+proved to satisfy the atoms.
+
+| Word | Means |
+| --- | --- |
+| `guaranteed`, `possible`, `excluded` | All of the choices satisfy them, some do, or none can. |
+| `unproved` | None is proved to, and a later contribution may change that. |
+| `listed` | The count is over the choices listed, and the statements under `more` may give others. |
+
+It is `(eligible symbolic)` when the choices cannot be listed or an atom speaks of
+a parameter that nothing limits. `domain` has a `(more RULE...)` when statements
+with binders could give further values.
+
+An equation with a bare name on one side fits every site from that side. `offers`
+lists those once, under `(everywhere WAY...)`, and `enable` answers for one of
+them at a site. `class` follows equations through at most `forms` forms.
+`(exhausted yes)` says that there are no others, and `(exhausted no)` that there
+may be.
+
+`(ask log)` writes the steps so far as a `log`, with the values that the engine
+chose spelled out, so that a later library cannot choose others. An `assume` or a
+`withdraw` speaks of the inputs, and belongs to the branch it was made on.
 
 `domain` solves the premises that wait on parameters, jointly. `symbolic` lists
 conditions it could not use to enumerate, and `loose` lists parameters that no

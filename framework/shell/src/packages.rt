@@ -4,9 +4,11 @@ use crate::desk::{error, Desk};
 use crate::emit::{bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package};
 use crate::syntax::{contains, Decl, Package};
-use evolve::novelty::{covered, redundant};
+use evolve::course::sides;
+use evolve::novelty::{covered, redundant, witnessed};
 use evolve::roles::{of_impl, of_know};
-use evolve::{Library, Role};
+use evolve::terms::{fill, fit};
+use evolve::{Know, Library, Role, Term};
 use std::rc::Rc;
 
 pub fn library_with(base: &Library, packages: &[Package]) -> Library {
@@ -77,12 +79,14 @@ pub fn ordered(packages: &[Package], needed: &[Vec<u8>]) -> Vec<Vec<u8>> {
     placed
 }
 
-pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
+pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     let mut later = Vec::new();
     for other in &desk.packages {
         let mut wanted = Vec::new();
         wanted.push(other.name.clone());
-        if contains(&ordered(&desk.packages, &wanted), &package.name) {
+        if (other.name == package.name || !contains(beside, &other.name))
+            && contains(&ordered(&desk.packages, &wanted), &package.name)
+        {
             later.push(other.name.clone());
         }
     }
@@ -95,6 +99,14 @@ pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
     for decl in &package.decls {
         if let Decl::Mean(mean) = decl {
             base.means.push(mean.clone());
+        }
+    }
+    let mut names = Vec::new();
+    for decl in &package.decls {
+        if let Decl::Know(know) = decl {
+            if let Some(pair) = naming(package, know) {
+                names.push(pair);
+            }
         }
     }
     let mut marks: Vec<u8> = Vec::new();
@@ -121,14 +133,21 @@ pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
         match decl {
             Decl::Mean(_) => marks.push(0),
             Decl::Know(know) => {
-                if redundant(&known, know, desk.depth, desk.forms) {
+                let plain = unfolded(&names, know);
+                if !witnessed(&know.binders, &know.premises) {
+                    marks.push(3);
+                } else if naming(package, know).is_some() {
+                    marks.push(4);
+                } else if redundant(&known, &plain, desk.depth, desk.forms) {
                     marks.push(1);
                 } else {
                     marks.push(0);
                 }
             }
             Decl::Impl(choice) => {
-                if covered(&known, choice, desk.depth, desk.forms) {
+                if !witnessed(&choice.binders, &choice.premises) {
+                    marks.push(3);
+                } else if covered(&known, choice, desk.depth, desk.forms) {
                     marks.push(2);
                 } else {
                     marks.push(0);
@@ -166,6 +185,11 @@ pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
         } else if marks[index] == 2 {
             put(&mut out, b" covered)");
             rivals = true;
+        } else if marks[index] == 3 {
+            put(&mut out, b" vacuous)");
+            repeats = true;
+        } else if marks[index] == 4 {
+            put(&mut out, b" name)");
         } else {
             put(&mut out, b" new)");
             if let Decl::Mean(_) = decl {
@@ -212,7 +236,73 @@ fn named<'a>(packages: &'a [Package], name: &[u8]) -> Option<&'a Package> {
     None
 }
 
-pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8]) -> Vec<u8> {
+fn naming(package: &Package, know: &Know) -> Option<(Term, Term)> {
+    if know.premises.len() > 0 || know.conclusions.len() != 1 {
+        return None;
+    }
+    let (left, right) = sides(&know.conclusions[0])?;
+    if names_own(package, know, &left) {
+        return Some((left, right));
+    }
+    if names_own(package, know, &right) {
+        return Some((right, left));
+    }
+    None
+}
+
+fn names_own(package: &Package, know: &Know, side: &Term) -> bool {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut rest = side;
+    while let Term::App(f, a) = rest {
+        match &**a {
+            Term::Hole(name) => {
+                if contains(&seen, name) {
+                    return false;
+                }
+                seen.push(name.clone());
+            }
+            _ => return false,
+        }
+        rest = f;
+    }
+    match rest {
+        Term::Sym(name) => {
+            evolve::lower::package_of(name).as_slice() == package.name.as_slice()
+                && seen.len() == know.binders.len()
+        }
+        _ => false,
+    }
+}
+
+fn plain(names: &[(Term, Term)], term: &Term, fuel: u64) -> Term {
+    if fuel == 0 {
+        return term.clone();
+    }
+    for name in names {
+        if let Some(bindings) = fit(&name.0, term, Vec::new()) {
+            return plain(names, &fill(&bindings, &name.1), fuel - 1);
+        }
+    }
+    match term {
+        Term::App(f, a) => Term::App(Box::new(plain(names, f, fuel)), Box::new(plain(names, a, fuel))),
+        _ => term.clone(),
+    }
+}
+
+fn unfolded(names: &[(Term, Term)], know: &Know) -> Know {
+    let mut changed = know.clone();
+    changed.premises = Vec::new();
+    for premise in &know.premises {
+        changed.premises.push(plain(names, premise, 8));
+    }
+    changed.conclusions = Vec::new();
+    for conclusion in &know.conclusions {
+        changed.conclusions.push(plain(names, conclusion, 8));
+    }
+    changed
+}
+
+pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8], beside: &[Vec<u8>]) -> Vec<u8> {
     let package = match named(&desk.packages, name) {
         Some(found) => found,
         None => return error(b"this package is not in the request"),
@@ -223,7 +313,7 @@ pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8]) -> Vec<u8> {
         return out;
     }
     if word == b"admit" {
-        return admit(desk, package);
+        return admit(desk, package, beside);
     }
     if word == b"closure" {
         return closure(desk, package);

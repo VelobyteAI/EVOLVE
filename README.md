@@ -112,38 +112,77 @@ yield, with a path of `0` for the function side and `1` for the argument side of
 an application: `(w)`, `(yield)`, `(yield 01)`. A step at `(w)` changes the shared
 value for every use. A step at a use, such as `(yield 1)`, changes that use alone.
 
+## How discovery works
+
+Every transformation is data. When a package is adopted, the engine writes down
+the **roles** it plays: which term each side of a rewrite, each fact and each
+implementation is about. The **index** lists, for each class of terms, the roles
+that class takes part in.
+
+1. The program is scanned once. Each site looks its class up and tries the roles
+   listed there, and no others.
+2. What fits is kept on the **board**, a tree with the shape of the program.
+3. A step replaces terms. The board keeps every site whose term did not change,
+   and scans the new nodes and the ones above them.
+4. A package that arrives later adds its own matches to the board that is there.
+
+Three theorems say that this loses nothing. `find_is_every`: looking a term up
+in its class finds exactly what trying every role finds. `refresh_is_scan`: the
+board after any change is the board of a fresh scan. `grow_is_scan`: the board
+after adopting packages is the board of the larger library. Rattle proves that
+the running functions compute what these theorems are about.
+
+## Keep a program open
+
+```sh
+./evolve session -p framework/scenarios/tuning/problem
+```
+
+A session reads forms from standard input and answers each as it arrives. A
+program, an agent or a person can hold it open.
+
+| Form | Does |
+| --- | --- |
+| `(do STEP...)` | Takes steps, and says how many sites each one scanned. |
+| `(undo N)` | Takes back the last steps. |
+| `(instead K STEP...)` | Replaces step `K`, or drops it, and replays the rest. Steps that no longer hold are reported as lost. |
+| `(mark NAME)`, `(back NAME)` | Keeps a branch and returns to it. |
+| `(assume ATOM)`, `(withdraw ATOM)` | Changes what the caller promises. Steps that relied on it are lost. |
+| `(package ...)` | Adopts a package into the open program. |
+| `(ask QUESTION)` | Asks. |
+
 ## Ask
 
 | Question | Answer |
 | --- | --- |
-| `sites` | Every site and the term at it. |
-| `offers [SITE]` | Every rewrite, fact and implementation that fits a site, with what it binds, what it leaves open and what each premise needs. |
-| `sufficient ATOM` | Each statement that would give this fact, and what it needs in turn. |
-| `check` | The premises that the steps so far rely on. |
-| `domain` | The joint values that the open parameters may still take. |
-| `plan` | The implementations that would run now, in order. |
-| `state` | The program after the steps. |
+| `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
+| `changes` | The offers that the last step lost and gained. |
+| `enable SITE RULE INDEX WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
+| `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. |
+| `domain [ATOM...]` | The joint values that the open parameters may still take, and how many also satisfy the atoms. |
+| `class SITE` | The equal forms of a term and which of them can run. |
+| `general` | For each step taken, the wider families that contain its result, and the parameters at which they do. |
+| `apart STEP STEP...` | Which of these steps compete. |
+| `uses NAME` | Every statement and implementation that a name takes part in. |
+| `state`, `sites`, `check`, `plan`, `history` | The program, its sites, the premises relied on, what would run, the steps so far. |
+| `audit` | Whether the board and the verdicts agree with starting over. |
 
 A premise is `proved`, `refuted`, `unproved` or `waiting`. `unproved` means that no
 derivation was found within the depth of the request, so a later contribution may
-prove it. `waiting` means that it depends on a parameter nobody has chosen. An
-offer is `ready` when it can be taken now, `blocked` when a premise is refuted,
-`unproved` or `waiting` otherwise.
+prove it. `waiting` means that it depends on a parameter nobody has chosen.
+
+An answer that may be incomplete says so: `domain` names the statements that could
+give more values, `class` says whether it is exhausted, and `offers` lists apart the
+equations that fit everywhere.
 
 ## Select
 
-A selection is a list of steps. The engine replays the whole list on every
-request and keeps nothing between requests, so undoing a step means sending the
-list without it, and two branches are two lists.
-
 ```
-(log
-  (rewrite (yield) blocks.tune 0 forth (x bx) (y by))
-  (restrict (le 16 bx))
-  (rewrite (yield) blocks.widen 0 forth)
-  (bind bx 16)
-  (bind by 2)
-  (pick (yield) blocks.fold_wide_loop))
+(do (rewrite (yield) blocks.tune 0 forth (x bx) (y by)))
+(ask enable (yield) blocks.widen 0 forth)
+(do (restrict (le 16 bx)))
+(do (rewrite (yield) blocks.widen 0 forth))
+(do (bind bx 16) (bind by 2))
 ```
 
 | Step | Does |
@@ -152,12 +191,49 @@ list without it, and two branches are two lists.
 | `(bind PARAMETER TERM)` | Gives a parameter its value. |
 | `(restrict ATOM)` | Adds a condition on the parameters. |
 | `(pick SITE IMPL)` | Chooses the implementation for a site. |
+| `(share NAME SITE)` | Names the value at a site, so that every equal term uses it and it is computed once. |
+| `(slice STEP...)` | Takes steps together, and refuses them if any two give different programs in different orders. |
 
-A step is refused when a premise it needs is refuted or cannot be proved, and the
-refusal says which. After the first step above, `domain` lists the six pairs that
-satisfy `Size`, `Lanes` and the product together. The restriction leaves three, and
-`widen` leaves `(16, 2)`. Binding `bx` to 8 before `widen` gets
-`(refused 3 (refuted (le 16 8)))`.
+After the first step above, `domain` lists the six pairs that satisfy `Size`,
+`Lanes` and the product together. `enable` says that `(le 16 bx)` keeps three of
+them, `(le 2 by)` three, and both together one. A restriction narrows the choice
+and nothing else: it proves no premise about the inputs.
+
+A rewrite of several terms into several others is a statement with several `same`
+conclusions, taken as a slice. In `framework/scenarios/joint` two passes over
+the same input become one pass whose result both use.
+
+## Ask for a property instead of a term
+
+A program can be asked for by what it has to satisfy. The value is a parameter,
+and the caller's obligation is a condition on it:
+
+```
+(problem
+  (inputs (input Bytes))
+  (params (r Bytes))
+  (require (text_facts.Tight r))
+  (yield r Bytes)
+  (ensure (text_facts.Tight result)))
+```
+
+`sufficient (text_facts.Tight r)` lists every way the library knows to meet it,
+whoever contributed it. Any of them can take the place of another, though they
+compute different things.
+
+## Go on from an earlier search
+
+```sh
+./evolve pin -p PROBLEM -l LOG SAVED
+./evolve recall SAVED
+```
+
+`recall` replays the exact selection, says whether anything under it changed, and
+asks `general`. When a fixed implementation has since become one point of a
+family, `general` gives the rewrite into the family and the bindings that give
+back the old choice. `(instead K ...)` puts them in its place. Dropping one
+binding then opens that parameter and keeps every other decision. `identity` and
+`locate` turn a declaration into a hash and back.
 
 ## Realize and run
 
@@ -176,21 +252,34 @@ bytes to bytes also becomes the executable `OUT/NAME.run`, which reads standard
 input and writes standard output. `evolve run OUT NAME` checks the record and
 starts it.
 
-## Search from outside
+## Operate
 
-`./evolve build` prints the path of the engine. The engine is a filter: it reads
-the library's entries, a problem, a list of steps and one question, and writes the
-answer. A searcher can call it directly, as often as it likes, on as many
-branches as it likes. [The protocol](docs/protocol.md) describes every form.
+| Command | Does |
+| --- | --- |
+| `rebuild OUT DEST` | Proves and builds a realized program again from the sources it carries, without the library or a network. |
+| `activate OUT NAME SLOT` | Makes a realized program the live one of a slot. A program that is already running keeps its own executable. |
+| `rollback SLOT`, `live SLOT` | Return to the program before, and run the live one. |
 
-## Improve the engine through the library
+## Improve EVOLVE through the library
 
-The engine's own discovery is a term of the library, `evolve.find`, whose meaning
-is the specification in `framework/engine/specs`. `library/finder_idle` is a
-contributed implementation of it. Realizing `evolve.find` with a pick builds a
-proved finder, and `EVOLVE_FINDER=OUT EVOLVE_HOME=elsewhere ./evolve build`
-builds an engine around it. Admission always runs the engine of the protected
-checkout, so a contribution never judges itself.
+The engine's own discovery is a term of the library. `evolve.find` means what the
+specification in `framework/engine/specs` says, and `evolve.find_opens` takes it
+apart into the lookup of a class and the trying of its roles, each of which can
+be implemented by itself.
+
+`library/finder_in_place` is a contributed implementation of `evolve.find`. It is
+proved to give the same matches, and `./evolve faster finder_in_place` measures it
+against the default on the objective in `framework/objectives/find`.
+
+```sh
+S=framework/scenarios/self
+./evolve realize -p $S/problem -l $S/in_place.log chosen FOUND
+./evolve adopt FOUND
+```
+
+The engine is then built around it. `./evolve adopt none` returns to the default.
+Admission always runs the default engine of the protected checkout, so a
+contribution never judges itself.
 
 ## Contribute
 
@@ -209,8 +298,10 @@ what the engine does not do yet and what has never been exercised.
 | --- | --- |
 | `evolve` | The command. |
 | `library/` | The packages. Contributions add to it. |
-| `framework/engine` | Terms, matching, the solver, discovery, selection, lowering and novelty, as the Rattle crate `evolve`. |
-| `framework/shell` | The request language, the replies and the Rattle and AnTT that realization writes. |
+| `framework/engine` | Terms, matching, the index, the solver, selection, lowering and novelty, as the Rattle crate `evolve`, with the laws of the index. |
+| `framework/board` | The matches of a program, how they follow a change, and the laws of that. |
+| `framework/shell` | The session, the language of its forms and replies, and the Rattle and AnTT that realization writes. |
+| `framework/objectives` | What a claim of speed is measured on. |
 | `framework/chosen` | The finder that the engine is built with by default. |
 | `framework/filter` | Reading standard input and writing standard output, from Rattle's examples. |
 | `framework/main`, `framework/witness` | The engine's program, and the program that admission links a package with. |

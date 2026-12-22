@@ -83,36 +83,52 @@ reach a verdict on a program linked with all of them.
   (verdict eligible))
 (admit text_fused
   (mean squeeze_fold new)
-  (know fuse new)
+  (know fuse name)
   (impl squeeze_fold_pass covered)
-  (verdict review))
+  (verdict measure))
 ```
 
 - `known` marks a `know` that the library already gives: the engine derives it
   from what is there, or it is an equation whose two sides the library's rewrites
   already join. Restating, flipping, specializing or chaining known statements
   adds nothing.
+- `name` marks an equation that only gives a name of the package to something. It
+  adds nothing by itself, and everything else in the package is judged with the
+  name taken away.
+- `vacuous` marks a declaration whose conditions on numbers no value was found to
+  meet. The search is small, so a person may know better.
 - `covered` marks an `impl` of something the library can already compute: its
   term, or a form of it that the library's rewrites reach. A second way to compute
-  a term is a claim of improvement, and nothing in the machine lane measures
-  that. `squeeze_fold_pass` is covered because `fuse` says that its term is
-  `text.fold (text.squeeze x)`, which `text` already computes.
+  a term is a claim of improvement, and has to show it. `squeeze_fold_pass` is
+  covered because `fuse` says that its term is `text.fold (text.squeeze x)`, which
+  `text` already computes.
 - `eligible` means that every `know` and `impl` is new and that there is at least
-  one. Anything else is `review`.
+  one. `measure` means that some `impl` is covered and nothing is known or vacuous. Anything
+  else is `review`.
 
-A package is judged against the packages that do not use it.
+`./evolve faster <name>` settles `measure`. Each covered `impl` is realized in the
+place of the one in use for every objective under `framework/objectives` that
+its term fits, and each side runs five times in turn. It passes if the outputs are
+the same, its slowest run is faster than the fastest of the one in use on at least
+one objective, and it is not slower in the same sense on any. Objectives belong to
+the framework. If none fits, open an issue or a reviewed change that adds one.
+
+A package is judged against the packages that do not use it, and packages that are
+proposed together are judged together. Two packages in turn can give a term a second
+implementation: one computes a meaning nobody knew, and a later one proves it equal
+to a known one. That is new knowledge, and the default stays what it was.
 
 ## What a pull request may contain
 
 A pull request that only adds new packages, with only `package.evolve`,
 `src/lib.rt`, `specs/**.antt`, `proofs/**.antt` and `lemmas/**.antt` as plain
-files, is verified and merged by machine when each package is `eligible`, within
-ten minutes. A package whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells you which way a change goes before
+files, is verified and merged by machine when each package is `eligible`, or is
+`measure` and shows its gain, within ten minutes. A package whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells you which way a change goes before
 you open it.
 
 Everything else waits for a maintainer: a change to an existing package, to
-`framework/`, to the workflows or to this file, a package that is `known` or
-`covered`, and a pull request that mixes the two kinds. A failed check blocks the
+`framework/`, to the workflows or to this file, a package that is `known`, one that
+is `covered` without a measured gain, and a pull request that mixes the two kinds. A failed check blocks the
 machine path and never widens it.
 
 Source files carry no comments.

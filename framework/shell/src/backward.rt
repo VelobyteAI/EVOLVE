@@ -84,6 +84,17 @@ pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
             chosen = Some(offer.found.clone());
         }
     }
+    if chosen.is_none() {
+        if let Some(subject) = subject_at(&desk.now().state, &site) {
+            for bare in &crate::answers::everywhere(&desk.library) {
+                if is_way(desk, bare, &name, conclusion, &way) {
+                    let mut known = bare.clone();
+                    known.bindings[0].1 = subject.clone();
+                    chosen = Some(known);
+                }
+            }
+        }
+    }
     let found = match chosen {
         Some(known) => known,
         None => return Err(word(b"this does not fit the site whatever holds")),
@@ -141,7 +152,7 @@ pub fn class(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
         Some(found) => replace(&setting.flat, &found),
         None => return Err(word(b"there is no such site")),
     };
-    let forms = forms_of(&desk.library, &at(state, &term), &term, desk.depth, desk.forms);
+    let (forms, whole) = forms_of(&desk.library, &at(state, &term), &term, desk.depth, desk.forms);
     let mut out = Vec::new();
     put(&mut out, b"(class");
     for form in &forms {
@@ -170,7 +181,7 @@ pub fn class(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
             put(&mut out, b" (runs no))");
         }
     }
-    if (forms.len() as u64) < desk.forms {
+    if whole {
         put(&mut out, b"\n  (exhausted yes))\n");
     } else {
         put(&mut out, b"\n  (exhausted no))\n");
@@ -181,7 +192,7 @@ pub fn class(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
 fn families(desk: &Desk, place: usize, site: &Site, rule: &Vec<u8>, index: u64, made: &Term, out: &mut Vec<u8>) {
     let before = &desk.frames[place - 1];
     let setting = setting_of(&desk.library, &before.state, desk.depth);
-    let forms = forms_of(&desk.library, &at(&before.state, made), made, desk.depth, NEAR);
+    let forms = forms_of(&desk.library, &at(&before.state, made), made, desk.depth, NEAR).0;
     for offer in &offers_in(before, &Some(site.clone())) {
         let found = &offer.found;
         if offer.site.path.len() != site.path.len() || !crate::answers::is_rewrite(&desk.library, found) {

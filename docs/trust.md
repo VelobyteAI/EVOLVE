@@ -20,6 +20,20 @@ everything it uses and that wrapper. A library alone can pass Rattle's checks wi
 a false contract, for example through a function that it declares and never
 defines. Only the verdict rules that out.
 
+**Of discovery.** The functions that index the library, match a site and keep the
+board are proved equal to their specifications, and about those specifications
+these theorems hold for every library and program:
+
+| Theorem | Says |
+| --- | --- |
+| `find_is_every` | Looking a term up in its class finds what trying every role of the library finds. |
+| `refresh_is_scan` | Refreshing the board of one program for another gives the scan of the other. |
+| `grow_is_scan` | Adding the matches of new roles gives the scan of the larger library. |
+
+They cover which roles fit which site and with what bindings. Whether a premise is
+proved is computed by the solver, whose twin specifies it, and remembered by the
+session, which has no proof. `(ask audit)` compares both with starting over.
+
 **Of every realized function.** `evolve realize` writes a Rattle function that
 calls the selected implementations, and a proof that it returns the term of the
 problem, or meets the problem's own `ensure` clauses, under the problem's
@@ -48,8 +62,12 @@ against drift, and not against someone who can rewrite the record.
 - **That a program ends or stays within memory.** A contract holds if the function
   returns. A realized program may stop on an overflow of the stack or the heap, or
   never end. No package has yet been asked to promise more.
-- **That a program is fast.** The engine ranks nothing and measures nothing.
-- **That the engine found everything.** `unproved` means that no derivation was
+- **That a program is fast.** The engine ranks nothing. `evolve faster` compares two
+  implementations on one objective, on one machine, and says nothing beyond that.
+- **That the session keeps its books right.** Replaying, sharing, slices, backward
+  questions and the memory of verdicts are Rattle without a specification. A
+  fault there can show a wrong offer, and Rattle still refuses to build from it.
+- **That a premise has no proof.** `unproved` means that no derivation was
   found within the depth of the request. It never means that none exists.
 - **That a realized contract says what the problem said.** The engine writes the
   contract from the problem. Rattle proves the contract that was written, and it
@@ -79,7 +97,10 @@ else. Keep the machine lane to contributors you would let open a pull request.
   on closed numbers. It is not derived up to the library's equations, so a fact
   known of `f x` is not known of an equal `g x` until a statement says so, or the
   step that needs it is taken before the rewrite.
-- **It does not check sorts.** An entry that applies a function to the wrong sort
+- **A one-way refinement needs an obligation.** Inside a term only a proved equality
+  replaces anything. Where the caller asked for a property, any value that has it
+  will do.
+- **It checks the sort of a value given for a parameter, and no other.** An entry that applies a function to the wrong sort
   is refused by AnTT at admission, with AnTT's message.
 - **A program is a pure function.** Its inputs and its result are values. Input
   and output happen only in the adapter around a realized program. State that
@@ -91,8 +112,12 @@ else. Keep the machine lane to contributors you would let open a pull request.
   implementation's argument.
 - **Only a problem with one input of bytes, a result of bytes and no assumption
   becomes an executable.** Every other problem is realized as a proved function.
-- **A second implementation of a term waits for review.** Nothing measures an
-  implementation, so the machine lane cannot tell an improvement from a copy.
+- **A second implementation needs an objective.** Without one that uses its term, an
+  improvement waits for review, and what counts as an objective is the
+  framework's to say.
+- **The form of the index is fixed.** A contribution can replace how a class is
+  looked up, how its roles are tried, or both. Another form of index is a change
+  to the framework.
 - **A default can move.** A step that leaves a binder open takes the first value
   the library offers, in the order of the library. `ask state` shows what was
   taken. Write the value into the step to keep it.
@@ -102,14 +127,9 @@ else. Keep the machine lane to contributors you would let open a pull request.
 
 ## What has not been exercised
 
-- The admission workflow has not run on GitHub. Its script has run against a
-  local Git remote with a stand-in for GitHub's merge call, on the development
-  machine and on the Graphide runner, including a base that moved during
-  verification. The trigger, the real merge call and the branch protection it
-  relies on are untried, and the protection has not been inspected.
-- Nothing has been realized from a library of more than a dozen packages, so the
-  engine's speed on a large library is unknown.
-
-`verify` has run on the Graphide runner: it fetched the toolchain, started the
-sandbox, verified every package, replayed every scenario and ran the admission
-trial in under four minutes.
+- The admission workflow has not run on GitHub from this revision. Its script has
+  run against a local Git remote with a stand-in for GitHub's merge call,
+  including a base that moved during verification, a measured improvement of
+  discovery that was admitted, and a copy of the default that was not.
+- No other project has been moved onto this revision.
+- The largest library tried has 800 generated packages.

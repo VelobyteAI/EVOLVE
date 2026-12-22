@@ -2,11 +2,13 @@
 
 use std::rc::Rc;
 
-use crate::course::{facts_of, indexed, rewrite, roles_in, rule_named, scene_of, setting_of, sides};
+use crate::course::{facts_of, indexed, is_test, others, rewrite, roles_in, rule_named, scene_of, setting_of, sides};
+use crate::numbers::decide;
+use crate::roles::is_hole;
 use crate::sites::{part, walk};
-use crate::solve::judge;
-use crate::terms::{fill, fit, has_term, lookup};
-use crate::{Binder, Impl, Index, Know, Library, Setting, Site, State, Term, Verdict};
+use crate::solve::{all, judge};
+use crate::terms::{fill, fit, has_term, is_ground, lookup};
+use crate::{Binder, Impl, Index, Know, Library, Match, Setting, Site, State, Term, Verdict};
 
 fn case_of(binders: &[Binder], premises: &[Term], subject: &Term, sort: &Term) -> State {
     let mut rigid = Vec::new();
@@ -45,7 +47,7 @@ pub fn at(case: &State, term: &Term) -> State {
     state
 }
 
-fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64) -> Vec<Term> {
+fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, whole: &mut bool) -> Vec<Term> {
     let scene = scene_of(index, state);
     let mut found = Vec::new();
     for path in walk(&state.out, &Vec::new()) {
@@ -55,11 +57,8 @@ fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64) -> Vec
         };
         let site = Site { wire: 0, path };
         for way in &crate::find_here(&scene, &subject) {
-            if way.kind != 0 {
-                continue;
-            }
-            if let Some(next) = reached(library, state, &site, &way.rule, way.conclusion, way.anchor == 0, depth) {
-                found.push(next);
+            if way.kind == 0 {
+                reached(library, state, &site, way, depth, &mut found, whole);
             }
         }
     }
@@ -70,49 +69,87 @@ fn reached(
     library: &Library,
     state: &State,
     site: &Site,
-    name: &Vec<u8>,
-    conclusion: u64,
-    forth: bool,
+    way: &Match,
     depth: u64,
-) -> Option<Term> {
-    let rule = rule_named(&library.knows, name)?;
-    if conclusion >= rule.conclusions.len() as u64 || sides(&rule.conclusions[conclusion as usize]).is_none() {
-        return None;
+    found: &mut Vec<Term>,
+    whole: &mut bool,
+) {
+    let rule = match rule_named(&library.knows, &way.rule) {
+        Some(known) => known,
+        None => return,
+    };
+    if way.conclusion >= rule.conclusions.len() as u64 || sides(&rule.conclusions[way.conclusion as usize]).is_none() {
+        return;
     }
-    match rewrite(library, state, site, name, conclusion, forth, &[], depth) {
-        Ok(next) => {
-            if next.params.len() == state.params.len() {
-                Some(next.out)
-            } else {
-                None
+    let setting = setting_of(library, state, depth);
+    let mut choices = Vec::new();
+    if way.bindings.len() == rule.binders.len() {
+        choices.push(way.bindings.clone());
+    } else {
+        for premise in &rule.premises {
+            let goal = fill(&way.bindings, premise);
+            if !is_ground(&goal) && !is_test(&goal) {
+                let mut more = Vec::new();
+                others(&library.knows, &goal, &mut more);
+                if more.len() > 0 {
+                    *whole = false;
+                }
             }
         }
-        Err(_) => None,
+        choices = all(depth, &setting.knows, &setting.facts, &rule.premises, way.bindings.clone());
+    }
+    for choice in &choices {
+        if choice.len() < rule.binders.len() {
+            *whole = false;
+            continue;
+        }
+        let given = &choice[way.bindings.len()..];
+        if let Ok(next) = rewrite(library, state, site, &way.rule, way.conclusion, way.anchor == 0, given, depth) {
+            found.push(next.out);
+        }
     }
 }
 
-pub fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms: u64) -> Vec<Term> {
+pub fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms: u64) -> (Vec<Term>, bool) {
     let index = indexed(&roles_in(library));
+    let mut whole = unbounded(library);
     let mut seen: Vec<Term> = Vec::new();
     seen.push(start.clone());
     let mut next = 0;
-    while next < seen.len() && (seen.len() as u64) < forms {
-        for term in steps(library, &index, &at(case, &seen[next]), depth) {
-            if (seen.len() as u64) < forms && !has_term(&seen, &term) {
-                seen.push(term);
+    while next < seen.len() {
+        for term in steps(library, &index, &at(case, &seen[next]), depth, &mut whole) {
+            if !has_term(&seen, &term) {
+                if (seen.len() as u64) < forms {
+                    seen.push(term);
+                } else {
+                    return (seen, false);
+                }
             }
         }
         next += 1;
     }
-    seen
+    (seen, whole)
+}
+
+fn unbounded(library: &Library) -> bool {
+    for rule in library.knows.as_ref() {
+        for conclusion in &rule.conclusions {
+            if let Some((left, right)) = sides(conclusion) {
+                if is_hole(&left) || is_hole(&right) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 fn joined(library: &Library, case: &State, left: &Term, right: &Term, depth: u64, forms: u64) -> bool {
-    let from_left = forms_of(library, case, left, depth, forms);
+    let from_left = forms_of(library, case, left, depth, forms).0;
     if has_term(&from_left, right) {
         return true;
     }
-    for term in &forms_of(library, case, right, depth, forms) {
+    for term in &forms_of(library, case, right, depth, forms).0 {
         if has_term(&from_left, term) {
             return true;
         }
@@ -124,7 +161,7 @@ pub fn redundant(library: &Library, rule: &Know, depth: u64, forms: u64) -> bool
     let truth = Term::Op(crate::PROP);
     for conclusion in &rule.conclusions {
         let case = case_of(&rule.binders, &rule.premises, conclusion, &truth);
-        let facts = facts_of(&case.hyps, &library.knows);
+        let facts = facts_of(&case.hyps, &library.knows, depth);
         if let Verdict::Proved(_) = judge(depth, &library.knows, &facts, &case.out) {
             continue;
         }
@@ -186,10 +223,93 @@ pub fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) ->
 pub fn covered(library: &Library, choice: &Impl, depth: u64, forms: u64) -> bool {
     let case = case_of(&choice.binders, &choice.premises, &choice.pattern, &choice.sort);
     let setting = setting_of(library, &case, depth);
-    for term in &forms_of(library, &case, &case.out, depth, forms) {
+    for term in &forms_of(library, &case, &case.out, depth, forms).0 {
         if computed(library, &setting, term, 64) {
             return true;
         }
+    }
+    false
+}
+
+pub fn witnessed(binders: &[Binder], premises: &[Term]) -> bool {
+    let mut tests = Vec::new();
+    let mut values: Vec<u64> = vec![0, 1];
+    for premise in premises {
+        if is_test(premise) && pure(premise) {
+            tests.push(premise.clone());
+            constants(premise, &mut values);
+        }
+    }
+    if tests.len() == 0 {
+        return true;
+    }
+    let mut names = Vec::new();
+    for binder in binders {
+        let mut used = false;
+        for test in &tests {
+            let mut found = Vec::new();
+            crate::unify::holes(test, &mut found);
+            used = used || crate::terms::has_name(&found, &binder.name);
+        }
+        if used {
+            names.push(binder.name.clone());
+        }
+    }
+    let mut fuel: u64 = 200000;
+    assigned(&names, &tests, &values, &mut Vec::new(), &mut fuel)
+}
+
+fn pure(term: &Term) -> bool {
+    match term {
+        Term::Sym(_) => false,
+        Term::App(f, a) => pure(f) && pure(a),
+        _ => true,
+    }
+}
+
+fn constants(term: &Term, values: &mut Vec<u64>) {
+    match term {
+        Term::Num(value) => {
+            for near in [value.saturating_sub(1), *value, value.saturating_add(1)] {
+                if !values.contains(&near) {
+                    values.push(near);
+                }
+            }
+        }
+        Term::App(f, a) => {
+            constants(f, values);
+            constants(a, values);
+        }
+        _ => {}
+    }
+}
+
+fn assigned(
+    names: &[Vec<u8>],
+    tests: &[Term],
+    values: &[u64],
+    chosen: &mut Vec<(Vec<u8>, Term)>,
+    fuel: &mut u64,
+) -> bool {
+    if *fuel == 0 {
+        return false;
+    }
+    *fuel -= 1;
+    for test in tests {
+        let atom = fill(chosen, test);
+        if is_ground(&atom) && decide(&atom) != Some(true) {
+            return false;
+        }
+    }
+    if chosen.len() == names.len() {
+        return true;
+    }
+    for value in values {
+        chosen.push((names[chosen.len()].clone(), Term::Num(*value)));
+        if assigned(names, tests, values, chosen, fuel) {
+            return true;
+        }
+        chosen.pop();
     }
     false
 }

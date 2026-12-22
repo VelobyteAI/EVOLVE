@@ -10,12 +10,14 @@ use crate::syntax::{
 use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, indexed, scene_of, setting_of, settle, start};
 use evolve::solve::{first, judge};
-use evolve::terms::{is_ground, lookup, mentions, same_name, same_term};
+use evolve::terms::{has_name, is_ground, lookup, mentions, replace, same_name, same_term};
+use evolve::wires::flatten;
 use evolve::{Index, Library, Need, Problem, Refusal, Role, Scene, Setting, State, Term, Verdict};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub struct Frame {
+    pub problem: Rc<Problem>,
     pub state: State,
     pub boards: Vec<Rc<Board>>,
     pub step: Option<Rc<Sexp>>,
@@ -24,6 +26,7 @@ pub struct Frame {
 }
 
 pub struct Memo {
+    hyps: Vec<Term>,
     verdicts: BTreeMap<Vec<u8>, Verdict>,
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
     pub judged: u64,
@@ -38,7 +41,6 @@ pub struct Desk {
     pub library: Library,
     roles: Vec<Role>,
     pub index: Rc<Index>,
-    problem: Option<Problem>,
     pub frames: Vec<Rc<Frame>>,
     marks: Vec<(Vec<u8>, Vec<Rc<Frame>>)>,
     stopped: Option<(u64, Refusal)>,
@@ -49,7 +51,7 @@ pub struct Desk {
 }
 
 pub fn blank() -> Memo {
-    Memo { verdicts: BTreeMap::new(), solutions: BTreeMap::new(), judged: 0 }
+    Memo { hyps: Vec::new(), verdicts: BTreeMap::new(), solutions: BTreeMap::new(), judged: 0 }
 }
 
 pub fn open() -> Desk {
@@ -62,7 +64,6 @@ pub fn open() -> Desk {
         library: Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) },
         roles: Vec::new(),
         index: indexed(&[]),
-        problem: None,
         frames: Vec::new(),
         marks: Vec::new(),
         stopped: None,
@@ -140,7 +141,13 @@ fn earlier(old: &Frame, new: &State, place: usize) -> Option<(Term, Rc<Board>)> 
     None
 }
 
-pub fn framed(index: &Rc<Index>, old: Option<&Frame>, state: State, step: Option<Rc<Sexp>>) -> Frame {
+pub fn framed(
+    index: &Rc<Index>,
+    problem: &Rc<Problem>,
+    old: Option<&Frame>,
+    state: State,
+    step: Option<Rc<Sexp>>,
+) -> Frame {
     let scene = scene_of(index, &state);
     let (names, before) = match old {
         Some(frame) => (stirred(&frame.state, &state), scene_of(index, &frame.state)),
@@ -169,7 +176,7 @@ pub fn framed(index: &Rc<Index>, old: Option<&Frame>, state: State, step: Option
         sites += size(term);
         place += 1;
     }
-    Frame { state, boards, step, scanned, sites }
+    Frame { problem: problem.clone(), state, boards, step, scanned, sites }
 }
 
 fn grown(frame: &Frame, extra: &Rc<Index>) -> Frame {
@@ -181,6 +188,7 @@ fn grown(frame: &Frame, extra: &Rc<Index>) -> Frame {
         place += 1;
     }
     Frame {
+        problem: frame.problem.clone(),
         state: frame.state.clone(),
         boards,
         step: frame.step.clone(),
@@ -209,10 +217,34 @@ impl Memo {
         self.solutions = BTreeMap::new();
     }
 
+    fn align(&mut self, setting: &Setting) {
+        let mut hyps = Vec::new();
+        for fact in &setting.facts {
+            if let Term::App(op, _) = &fact.1 {
+                if let Term::Op(code) = &**op {
+                    if *code == evolve::GIVEN {
+                        hyps.push(fact.0.clone());
+                    }
+                }
+            }
+        }
+        let mut same = hyps.len() == self.hyps.len();
+        let mut index = 0;
+        while same && index < hyps.len() {
+            same = same_term(&hyps[index], &self.hyps[index]);
+            index += 1;
+        }
+        if !same {
+            self.keep(holds_anyway);
+            self.hyps = hyps;
+        }
+    }
+
     pub fn verdict(&mut self, setting: &Setting, atom: &Term) -> Verdict {
         if !is_ground(atom) || mentions(atom, &setting.free) {
             return Verdict::Waiting;
         }
+        self.align(setting);
         let mut key = Vec::new();
         put_term(&mut key, atom, b"");
         if let Some(known) = self.verdicts.get(&key) {
@@ -239,8 +271,11 @@ impl Memo {
         premises: &[Term],
         bindings: &[(Vec<u8>, Term)],
     ) -> Option<Vec<(Vec<u8>, Term)>> {
+        self.align(setting);
         let mut key = rule.to_vec();
         for entry in bindings {
+            key.push(b' ');
+            put(&mut key, &entry.0);
             key.push(b' ');
             put_term(&mut key, &entry.1, b"");
         }
@@ -272,10 +307,11 @@ fn proved_or_refuted(verdict: &Verdict) -> bool {
     }
 }
 
-fn free_of_given(verdict: &Verdict) -> bool {
+fn holds_anyway(verdict: &Verdict) -> bool {
     match verdict {
         Verdict::Proved(proof) => !cites_given(proof),
-        _ => true,
+        Verdict::Refuted => true,
+        _ => false,
     }
 }
 
@@ -333,65 +369,62 @@ impl Desk {
 
     fn begin(&mut self, problem: Problem) {
         self.marks = Vec::new();
-        self.stopped = None;
+        self.frames = Vec::new();
         self.memo = blank();
-        self.replay(problem, &[], None);
+        self.stopped = match self.replayed(Rc::new(problem), &[], None) {
+            Ok((frames, _)) => {
+                self.frames = frames;
+                None
+            }
+            Err(refusal) => Some((0, refusal)),
+        };
     }
 
-    fn attempt(&self, sexp: &Rc<Sexp>, reuse: Option<&Frame>) -> Result<Result<Frame, Refusal>, Vec<u8>> {
-        let state = &self.now().state;
-        let step = step_of(sexp, state)?;
-        let next = match apply(&self.library, state, &step, self.depth) {
+    fn attempt(&self, from: &Frame, sexp: &Sexp, near: &Frame) -> Result<Result<Frame, Refusal>, Vec<u8>> {
+        let step = step_of(sexp, &from.state)?;
+        let next = match apply(&self.library, &from.state, &step, self.depth) {
             Ok(found) => found,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let near = match reuse {
-            Some(frame) => frame,
-            None => self.now(),
-        };
-        Ok(Ok(framed(&self.index, Some(near), next, Some(sexp.clone()))))
+        let mut made = from.state.moves.len();
+        let full = explicit(sexp, &next, &mut made);
+        Ok(Ok(framed(&self.index, &from.problem, Some(near), next, Some(Rc::new(full)))))
     }
 
-    fn replay(&mut self, problem: Problem, frames: &[Rc<Frame>], swapped: Option<(usize, &[Sexp])>) -> Vec<u8> {
+    fn replayed(
+        &self,
+        problem: Rc<Problem>,
+        frames: &[Rc<Frame>],
+        swapped: Option<(usize, &[Sexp])>,
+    ) -> Result<(Vec<Rc<Frame>>, Vec<u8>), Refusal> {
         let mut lost = Vec::new();
-        let begun = match start(&problem) {
-            Ok(state) => state,
-            Err(refusal) => {
-                self.stopped = Some((0, refusal));
-                self.problem = Some(problem);
-                return lost;
-            }
-        };
-        self.problem = Some(problem);
-        if let Err(refusal) = settle(&self.library, &begun, self.depth) {
-            self.stopped = Some((0, refusal));
-            return lost;
-        }
+        let begun = start(&problem)?;
+        settle(&self.library, &begun, self.depth)?;
         let old = if frames.len() > 0 { Some(&*frames[0]) } else { None };
-        let base = framed(&self.index, old, begun, None);
-        self.frames = Vec::new();
-        self.frames.push(Rc::new(base));
+        let mut made = Vec::new();
+        made.push(Rc::new(framed(&self.index, &problem, old, begun, None)));
         let mut position = 1;
         while position < frames.len() {
-            let mut steps: Vec<Rc<Sexp>> = Vec::new();
+            let mut steps: Vec<Sexp> = Vec::new();
             let mut given = false;
             if let Some((place, instead)) = swapped {
                 if place == position {
                     given = true;
                     for step in instead {
-                        steps.push(Rc::new(copy(step)));
+                        steps.push(copy(step));
                     }
                 }
             }
             if !given {
                 if let Some(step) = &frames[position].step {
-                    steps.push(step.clone());
+                    steps.push(copy(step));
                 }
             }
             for step in &steps {
-                let reason = match self.attempt(step, Some(&*frames[position])) {
+                let from = made[made.len() - 1].clone();
+                let reason = match self.attempt(&from, step, &frames[position]) {
                     Ok(Ok(frame)) => {
-                        self.frames.push(Rc::new(frame));
+                        made.push(Rc::new(frame));
                         continue;
                     }
                     Ok(Err(refusal)) => {
@@ -414,7 +447,21 @@ impl Desk {
             }
             position += 1;
         }
-        lost
+        Ok((made, lost))
+    }
+
+    fn follow(&mut self, problem: Rc<Problem>, swapped: Option<(usize, &[Sexp])>) -> Vec<u8> {
+        match self.replayed(problem, &self.frames, swapped) {
+            Ok((frames, lost)) => {
+                self.frames = frames;
+                let mut scanned = 0;
+                for frame in &self.frames {
+                    scanned += frame.scanned;
+                }
+                self.done(scanned, &lost)
+            }
+            Err(refusal) => refused(0, &refusal),
+        }
     }
 
     fn done(&self, scanned: u64, lost: &[u8]) -> Vec<u8> {
@@ -434,8 +481,7 @@ impl Desk {
     fn take(&mut self, steps: &[Sexp], quiet: bool) -> Result<Vec<u8>, Vec<u8>> {
         let mut out = Vec::new();
         for step in steps {
-            let sexp = Rc::new(copy(step));
-            match self.attempt(&sexp, None)? {
+            match self.attempt(self.now(), step, self.now())? {
                 Ok(frame) => {
                     let scanned = frame.scanned;
                     self.frames.push(Rc::new(frame));
@@ -488,41 +534,34 @@ impl Desk {
     }
 
     fn assumed(&mut self, sexp: &Sexp, holds: bool) -> Result<Vec<u8>, Vec<u8>> {
-        let atom = term_of(sexp, &open_scope(&self.now().state))?;
-        let mut problem = match &self.problem {
-            Some(known) => known.clone(),
-            None => return Err(word(b"this needs a problem")),
-        };
+        let state = &self.now().state;
+        let atom = replace(&flatten(&state.wires), &term_of(sexp, &open_scope(state))?);
+        let mut allowed = Vec::new();
+        for binder in &state.inputs {
+            allowed.push(binder.name.clone());
+        }
+        if !only_mentions(&atom, &allowed) {
+            return Err(word(b"an assumption speaks of the inputs"));
+        }
+        let mut problem = (*self.now().problem).clone();
         if holds {
             problem.assume.push(atom);
-            self.memo.keep(proved_or_refuted);
         } else {
             let mut rest = Vec::new();
-            for known in &problem.assume {
-                if !same_term(known, &atom) {
-                    rest.push(known.clone());
+            let start = &self.frames[0].state.hyps;
+            let mut index = 0;
+            while index < problem.assume.len() {
+                if !same_term(&start[index], &atom) {
+                    rest.push(problem.assume[index].clone());
                 }
+                index += 1;
             }
             if rest.len() == problem.assume.len() {
                 return Err(word(b"this is not among the assumptions"));
             }
             problem.assume = rest;
-            self.memo.keep(free_of_given);
         }
-        let frames = self.frames.clone();
-        let lost = self.replay(problem, &frames, None);
-        Ok(self.after_replay(&lost))
-    }
-
-    fn after_replay(&self, lost: &[u8]) -> Vec<u8> {
-        if let Some((position, refusal)) = &self.stopped {
-            return refused(*position, refusal);
-        }
-        let mut scanned = 0;
-        for frame in &self.frames {
-            scanned += frame.scanned;
-        }
-        self.done(scanned, lost)
+        Ok(self.follow(Rc::new(problem), None))
     }
 
     fn command(&mut self, form: &Sexp) -> Result<Vec<u8>, Vec<u8>> {
@@ -541,7 +580,6 @@ impl Desk {
             self.packages.push(package);
             return Ok(Vec::new());
         }
-        self.adopt()?;
         if kind.as_slice() == b"limits" {
             return self.limits(items);
         }
@@ -552,17 +590,17 @@ impl Desk {
         }
         if kind.as_slice() == b"ask" {
             if let Some((position, refusal)) = &self.stopped {
-                if self.problem.is_some() && !crate::answers::is_of_library(&items[1..]) {
+                if !crate::answers::is_of_library(&items[1..]) {
                     return Ok(refused(*position, refusal));
                 }
             }
             return answer(self, &items[1..]);
         }
-        if self.problem.is_none() {
-            return Err(word(b"this needs a problem"));
-        }
         if let Some((position, refusal)) = &self.stopped {
             return Ok(refused(*position, refusal));
+        }
+        if self.frames.len() == 0 {
+            return Err(word(b"this needs a problem"));
         }
         if kind.as_slice() == b"log" {
             return self.take(&items[1..], true);
@@ -583,13 +621,8 @@ impl Desk {
         }
         if kind.as_slice() == b"instead" && items.len() > 1 {
             let place = self.placed(&items[1])?;
-            let frames = self.frames.clone();
-            let problem = match &self.problem {
-                Some(known) => known.clone(),
-                None => return Err(word(b"this needs a problem")),
-            };
-            let lost = self.replay(problem, &frames, Some((place, &items[2..])));
-            return Ok(self.after_replay(&lost));
+            let problem = self.now().problem.clone();
+            return Ok(self.follow(problem, Some((place, &items[2..]))));
         }
         if kind.as_slice() == b"mark" && items.len() == 2 {
             let name = atom_of(&items[1], b"a mark is a name")?;
@@ -629,6 +662,11 @@ impl Desk {
         };
         let mut out = Vec::new();
         for form in &forms {
+            if !head_is(form, b"package") {
+                if let Err(message) = self.adopt() {
+                    put(&mut out, &error(&message));
+                }
+            }
             match self.command(form) {
                 Ok(reply) => put(&mut out, &reply),
                 Err(message) => put(&mut out, &error(&message)),
@@ -672,8 +710,62 @@ impl Desk {
     }
 
     pub fn anew(&self) -> Frame {
-        framed(&self.index, None, self.now().state.clone(), None)
+        framed(&self.index, &self.now().problem, None, self.now().state.clone(), None)
     }
+}
+
+fn only_mentions(term: &Term, names: &[Vec<u8>]) -> bool {
+    match term {
+        Term::Var(name) => has_name(names, name),
+        Term::App(f, a) => only_mentions(f, names) && only_mentions(a, names),
+        _ => true,
+    }
+}
+
+fn written(term: &Term) -> Sexp {
+    match term {
+        Term::App(_, _) => {
+            let mut items = Vec::new();
+            let mut rest = term.clone();
+            while let Term::App(f, a) = rest {
+                items.push(written(&a));
+                rest = *f;
+            }
+            items.push(written(&rest));
+            items.reverse();
+            Sexp::List(items)
+        }
+        _ => {
+            let mut name = Vec::new();
+            put_term(&mut name, term, b"");
+            Sexp::Atom(name)
+        }
+    }
+}
+
+fn explicit(step: &Sexp, next: &State, made: &mut usize) -> Sexp {
+    let mut full = copy(step);
+    if head_is(step, b"slice") {
+        if let Sexp::List(items) = step {
+            let mut parts = Vec::new();
+            parts.push(copy(&items[0]));
+            for item in &items[1..] {
+                parts.push(explicit(item, next, made));
+            }
+            full = Sexp::List(parts);
+        }
+    } else if head_is(step, b"rewrite") {
+        if let Sexp::List(items) = &mut full {
+            for entry in &next.moves[*made].found {
+                let mut pair = Vec::new();
+                pair.push(Sexp::Atom(entry.0.clone()));
+                pair.push(written(&entry.1));
+                items.push(Sexp::List(pair));
+            }
+        }
+        *made += 1;
+    }
+    full
 }
 
 pub fn out_step(out: &mut Vec<u8>, step: &Sexp) {

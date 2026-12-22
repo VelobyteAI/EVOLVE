@@ -41,13 +41,14 @@ below.
    branched. Those are exactly the files that the prover reads. Anything else is
    left for review, with the reason in a comment.
 2. **Screen and judge.** The engine checks that each entry is in canonical form
-   and says what it adds. A package with nothing new, or with an implementation
-   of a term that the library can already compute, is left for review before any
-   proof runs.
+   and says what it adds. A package with nothing new, or that restates something
+   known, is left for review before any proof runs.
 3. **Prove.** Rattle builds each package on the packages it uses, proves the
    generated binding crate, and reaches a verdict on a program linked with all of
    them. This runs in a sandbox with no network, no credentials and a read-only
-   view of the checkout.
+   view of the checkout. An implementation of a term that the library can already
+   compute is then measured against the one in use, in the same sandbox, and is
+   left for review unless it wins.
 4. **Publish.** The job merges the pull request by squash at the head commit
    that it verified, only if the launcher confirmed every package, `main` has not
    moved since step 1 and the pull request still targets it. Afterwards it checks
