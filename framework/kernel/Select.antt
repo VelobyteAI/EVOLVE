@@ -1,7 +1,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌
 from Rattle.laws.specs.Closure use Evidence, Scope, close, focus, missing, permits, trim
 from Rattle.laws.specs.Cut use Conditions, Legal, assess, cut, every
-from Rattle.laws.specs.Input use checkable, ready, schedule
+from Rattle.laws.specs.Finite use head, present, walk
+from Rattle.laws.specs.Input use checkable, ready
 from Rattle.laws.specs.Logic use Bindings, has, identity, read, rows, same, transitive
 from Rattle.laws.specs.Match use Instance, concatMap, first, keep, offers, singleton
 from Rattle.laws.specs.Model use
@@ -11,7 +12,7 @@ from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Option use Option, get_or, none, some
 from std.Path use refl, ◌≡◌
 
 pub record Search (w : World) : Type 0 where
@@ -38,13 +39,12 @@ abbrev pub decision : (w : World) (q : Search w) → Graph → Option Graph
 decision w q g = first (permitted w q) (schedules g)
 
 abbrev pub solvable : (w : World) (q : Search w) → Graph → Bool
-solvable w q g = elim (decision w q g) [ none ↦ false | some _ ↦ true ]
+solvable w q g = present (decision w q g)
 
 abbrev pub arrange : (w : World) (q : Search w) → Graph → Graph
-arrange w q g = elim (decision w q g) [
-  | some order ↦ order
-  | none ↦ elim (first q.permitsRun (schedules g)) [ none ↦ schedule g | some order ↦ order ]
-]
+arrange w q g =
+    let plans = schedules g in
+    get_or (decision w q g) (get_or (first q.permitsRun plans) (get_or (head plans) []))
 
 abbrev pub automatic : {w : World} → Search w → ℕ
 automatic q = suc (length q.root) * suc (length q.lib.rules)
@@ -178,8 +178,7 @@ abbrev pub advance : (w : World) (q : Search w) → Plan w q → Request → Lis
 advance w q src req = concatMap (λ o. singleton o.selected) (discover w q src req)
 
 abbrev pub replay : (w : World) (q : Search w) → List Request → Plan w q → List (Plan w q)
-replay w q [] src = [ src ]
-replay w q (req ∷ rest) src = concatMap (replay w q rest) (advance w q src req)
+replay w q = walk (advance w q)
 
 abbrev pub admissible : (w : World) (q : Search w) → Bool
 admissible w q =

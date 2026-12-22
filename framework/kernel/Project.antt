@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, suc
-from Rattle.laws.specs.Assignments use filtered
+from Rattle.laws.specs.Finite use filtered
 from Rattle.laws.specs.Encoding use Problem
 from Rattle.laws.specs.Coverage use Allowed, In, completeParams, passing, succeeds, supported
 from Rattle.laws.specs.Cut use every
@@ -14,7 +14,7 @@ from native.List use length
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use Option, get_or, none, some
 from std.Path use ap, refl, ◌≡◌
 
 pub record Project (w : World) : Type 0 where
@@ -61,10 +61,7 @@ abbrev pub choose : (w : World) → Project w → Option Nums
 choose w p = first (works w p) (points p)
 
 abbrev pub prefer : List Nums → Option Nums → Nums
-prefer xs found = elim found [
-  | some point ↦ point
-  | none ↦ elim (head xs) [ some point ↦ point | none ↦ [] ]
-]
+prefer xs found = get_or found (get_or (head xs) [])
 
 abbrev pub preferred : (w : World) → Project w → Nums
 preferred w p = prefer (points p) (choose w p)
@@ -128,7 +125,7 @@ configured w p vs ok =
     let q = p.subject vs in let i = request p vs in
     let path = (supported w q i).0 ok in
     let test : Plan w q → Bool = λ t. i.accepts (map (λ s. s.choice.p) t.steps) in
-    let accepted = filtered test (combinations w q i.actions) path.0 path.1 in grind_qf
+    let accepted = (filtered test (combinations w q i.actions) path.0 path.1).1 in grind_qf
 
 pub exhaustive : (w : World) (p : Project w)
     → closed p.axes p.fixed 0 ≡ true

@@ -1,9 +1,10 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Closure use
-    Scope, available, complete, existsHere, outside, publicRows, permits, satisfied, settled, witnesses
+    Scope, available, complete, outside, publicRows, permits, satisfied, settled, witnesses
 from Rattle.laws.specs.Coverage use
     Allowed, FitsAll, In, completeMatch, completeParams, enter, image, kept, registered, correctMatch
-from Rattle.laws.specs.Cut use every, wires
+pub from Rattle.laws.specs.Finite use each
+from Rattle.laws.specs.Finite use witness
 from Rattle.laws.specs.Logic use Bindings, covers, read, rows, same
 from Rattle.laws.specs.Match use
     Instance, Match, allocate, concatMap, domains, empty, extendLinks, ground, instances, locked, matches,
@@ -12,21 +13,11 @@ from Rattle.laws.specs.Model use Entry, Graph, Nums, Sound, World, member
 from Rattle.laws.specs.Select use Plan, Request, Search, discover, inspect, wanted
 from native.Bool use eqb
 from native.List use length
-from std.Bool use Bool, not, true, ◌||◌
-from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Bool use not, true, ◌||◌
+from std.List use [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
-from std.Path use refl, subst, sym, ◌≡◌
-
-pub each : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
-    → every test xs ≡ true
-    → In x xs
-    → test x ≡ true
-each test [] x h here = absurd here
-each test (a ∷ xs) x h here = elim here [
-  | inl eq ↦ grind_qf
-  | inr rest ↦ each test xs x grind_qf rest
-]
+from std.Path use subst, sym, ◌≡◌
 
 abbrev pub Linked : Nums → Nums → Bindings → Bindings → Type 0
 Linked wires [] bs result = result ≡ bs
@@ -123,7 +114,3 @@ recovered scope facts e m u closed granted fit solved enabled =
     let match = witness (witnesses scope facts e.rule u) grind_qf in
     (grind_qf, (match.0, correctMatch scope.index facts (map (complete u.p) e.rule.before)
         (outside e.rule u) match.0 match.1))
-  where
-    witness : (ms : List Match) → existsHere ms ≡ true → (m : Match) × In m ms
-    witness [] h = absurd grind_qf
-    witness (m ∷ ms) h = (m, inl refl)

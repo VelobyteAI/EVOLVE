@@ -17,10 +17,10 @@ from Rattle.laws.specs.Select use
 from native.Bool use eqb
 from native.List use length, replicate
 from std.Bool use Bool, false, not, true, ◌||◌, ◌&&◌
-from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.List use List, [], map, map-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
-from std.Path use ap, refl, ◌≡◌
+from std.Path use refl, ◌≡◌
 
 abbrev required : Entry → Instance → Graph
 required e u = rows u.bs u.p e.rule.needs
@@ -91,11 +91,6 @@ accept false b make bad ok = absurd grind_qf
 accept true false make good bad = absurd grind_qf
 accept true true make good ok = (refl, refl)
 
-extend : {A : Type 0} (f : A → Nums) (xs : List A) (a : A) →
-    map f (xs ++ [ a ]) ≡ map f xs ++ [ f a ]
-extend f [] a = refl
-extend f (x ∷ xs) a = ap (λ rest. f x ∷ rest) (extend f xs a)
-
 pub step : (w : World) (q : Search w) (p : Plan w q) (r : Request)
     (c : Change w q p.graph p.next r)
     → (next : Plan w q) × In next (advance w q p r)
@@ -115,7 +110,7 @@ step w q p r c =
         c.entry.rule c.instanceOf.p c.instanceOf.bs) make
         (grind_qf (c.connected, c.granted)) (grind_qf c.contextual) in
     (make ok.0, selectable w q p r o (make ok.0) result.1 ok.1,
-      refl, refl, extend (λ s. s.choice.p) p.steps o.step)
+      refl, refl, map-append (λ s. s.choice.p) p.steps [ o.step ])
 
 pub follows : (w : World) (q : Search w) (end : Graph → ℕ → List Nums → Type 0)
     (rs : List Request) (p : Plan w q)

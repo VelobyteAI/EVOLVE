@@ -1,6 +1,7 @@
 from Prim.Native.Nat use max, suc, zero, ℕ
 from Rattle.laws.specs.Closure use Scope, permits
 from Rattle.laws.specs.Cut use every, wires
+from Rattle.laws.specs.Finite use head, present
 from Rattle.laws.specs.Logic use has, rows
 from Rattle.laws.specs.Match use Instance, concatMap, first, keep
 from Rattle.laws.specs.Model use Atom, Graph, Library, Nums, Operation, Rule, at, atom, member
@@ -43,19 +44,6 @@ orders (suc n) seen (x ∷ xs) =
 abbrev pub schedules : Graph → List Graph
 schedules g = orders (length g) [ 0 ] g
 
-abbrev pub order : ℕ → Nums → Graph → Option Graph
-order _ _ [] = some []
-order zero seen (_ ∷ _) = none
-order (suc n) seen (x ∷ xs) =
-    let g = x ∷ xs in
-    elim (first (ready seen) g) [
-      | none ↦ none
-      | some a ↦ elim (order n (output a ∷ seen) (remove g [ a ])) [
-        | none ↦ none
-        | some rest ↦ some (a ∷ rest)
-      ]
-    ]
-
 abbrev pub symbol : Library → ℕ → Option Operation
 symbol lib k = first (λ op. eqb op.key k) lib.operations
 
@@ -96,7 +84,7 @@ analyze lib visible g =
       unique = distinct labels;
       exported = contains labels visible;
       typed = every (wellFormed lib) g;
-      ordered = elim (order (length g) [ 0 ] g) [ none ↦ false | some _ ↦ true ];
+      ordered = present (head (schedules g));
     }
 
 abbrev pub valid : Library → Nums → Graph → Bool

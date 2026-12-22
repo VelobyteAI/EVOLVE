@@ -1,14 +1,12 @@
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.laws.specs.Coverage use In, split
+from Rattle.laws.specs.Finite use In, filtered
 from Rattle.laws.specs.Input use arguments
 from Rattle.laws.specs.Logic use same, same-iff
-from Rattle.laws.specs.Match use keep
 from Rattle.laws.specs.Model use Nums, World
 from Rattle.laws.specs.Release use Intent, family, head, present, selected
 from Rattle.laws.specs.Select use Plan, Request, Search, combinations
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
 from std.Path use refl, ◌≡◌
 
 abbrev pub Assignment : Type 0
@@ -49,24 +47,12 @@ legal w q i ps = present (head (family w q (specialize i ps)))
 abbrev pub runnable : (w : World) (q : Search w) → Intent → Assignment → Bool
 runnable w q i ps = present (selected w q (specialize i ps))
 
-pub filtered :
-    {A : Type 0} (test : A → Bool) (xs : List A) (x : A) → In x (keep test xs) → test x ≡ true
-filtered test [] x found = absurd found
-filtered test (a ∷ xs) x found = elim (split x (cond (test a) [ a ] []) (keep test xs) found) [
-  | inl h ↦ single (test a) refl h
-  | inr more ↦ filtered test xs x more
-]
-  where
-    single : (b : Bool) → test a ≡ b → In x (cond b [ a ] []) → test x ≡ true
-    single false eq h = absurd h
-    single true eq h = elim h [ inl same ↦ grind_qf | inr impossible ↦ absurd impossible ]
-
 pub respects : (w : World) (q : Search w) (i : Intent) (ps : Assignment) (p : Plan w q)
     → In p (family w q (specialize i ps))
     → (i.accepts ps ≡ true) × (map (λ s. s.choice.p) p.steps ≡ ps)
 respects w q i ps p found =
     let goal = specialize i ps in
     let test : Plan w q → Bool = λ x. goal.accepts (map (λ s. s.choice.p) x.steps) in
-    let ok = filtered test (combinations w q goal.actions) p found in
+    let ok = (filtered test (combinations w q goal.actions) p found).1 in
     let actual = map (λ s. s.choice.p) p.steps in
     let eq = agrees actual ps grind_qf in (grind_qf, eq)

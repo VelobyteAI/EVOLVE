@@ -1,12 +1,13 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Cut use same-values
+pub from Rattle.laws.specs.Finite use head, present, extract
 from Rattle.laws.specs.Match use Match, keep
 from Rattle.laws.specs.Model use All, Graph, Nums, Pattern, State, Value, World, member
 from Rattle.laws.specs.Select use Plan, Request, Search, combinations, complete, realize
 from native.Bool use eqb
-from std.Bool use Bool, cond, false, false≢true, true
-from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Bool use Bool, cond, true
+from std.List use List, map, ◌++◌, ◌∷◌
+from std.Option use Option
 from std.Path use ◌∙◌, ◌≡◌
 
 pub record Intent : Type 0 where
@@ -24,18 +25,6 @@ abbrev pub family : (w : World) (q : Search w) → Intent → List (Plan w q)
 family w q intent =
     keep (λ plan. intent.accepts (map (λ s. s.choice.p) plan.steps))
       (combinations w q intent.actions)
-
-abbrev pub head {ℓ} : {A : Type ℓ} → List A → Option A
-head [] = none
-head (x ∷ _) = some x
-
-abbrev pub present {ℓ} : {A : Type ℓ} → Option A → Bool
-present none = false
-present (some _) = true
-
-abbrev pub extract {ℓ} : {A : Type ℓ} (o : Option A) → present o ≡ true → A
-extract none h = absurd (false≢true h)
-extract (some a) _ = a
 
 abbrev pub selected : (w : World) (q : Search w) → Intent → Option (Plan w q)
 selected w q intent = realize w q intent.depth (family w q intent)

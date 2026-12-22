@@ -1,110 +1,33 @@
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.laws.specs.Index use Filter
+pub from Rattle.laws.specs.Finite use In, split, left, right, enter, exit, image, kept, found, passing, succeeds
+use Rattle.laws.specs.Finite as F
+from Rattle.laws.specs.Index use Filter, all
 from Rattle.laws.specs.Logic use Bindings, read
 from Rattle.laws.specs.Match use
-    Instance, Match, candidates, concatMap, exact, first, fit, indexed, keep, matches, product, singleton
-from Rattle.laws.specs.Model use Atom, Domain, Entry, Graph, Nums, Pattern, Sound, Verified, World
-from Rattle.laws.specs.Release use Intent, extract, family, head, present, selected
+    Instance, Match, candidates, extend, first, independent, matches, product, singleton
+from Rattle.laws.specs.Model use Domain, Entry, Graph, Nums, Pattern, Sound, Verified, World
+from Rattle.laws.specs.Release use Intent, extract, family, present, selected
 from Rattle.laws.specs.Select use
     Opportunity, Plan, Request, Search, admissible, advance, any, combinations, complete, discover,
     initial, inspect, layer, propose, realize, replay, scan
-from std.Bool use Bool, cond, false, true
+from std.Bool use true
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-abbrev pub In : {A : Type 0} → A → List A → Type 0
-In x [] = ⊥
-In x (y ∷ ys) = (x ≡ y) ⊎ In x ys
-
-mod _ {A : Type 0} where
-  pub left : (x : A) (xs bs : List A) → In x xs → In x (xs ++ bs)
-  left x [] bs h = absurd h
-  left x (y ∷ ys) bs h = elim h [ inl here ↦ inl here | inr later ↦ inr (left x ys bs later) ]
-
-  pub right : (x : A) (xs bs : List A) → In x bs → In x (xs ++ bs)
-  right x [] bs h = h
-  right x (y ∷ ys) bs h = inr (right x ys bs h)
-
-  pub split : (x : A) (xs bs : List A) → In x (xs ++ bs) → In x xs ⊎ In x bs
-  split x [] bs h = inr h
-  split x (y ∷ ys) bs h = elim h [
-    | inl here ↦ inl (inl here)
-    | inr later ↦ elim (split x ys bs later) [ inl l ↦ inl (inr l) | inr r ↦ inr r ]
-  ]
-
-mod _ {A : Type 0} where
-  pub image : {B : Type 0} (f : A → B) (xs : List A) (a : A) → In a xs → In (f a) (map f xs)
-  image f [] a h = absurd h
-  image f (x ∷ xs) a h = elim h [ inl p ↦ inl (ap f p) | inr later ↦ inr (image f xs a later) ]
-
-  pub enter : {B : Type 0} (f : A → List B) (xs : List A) (a : A) (b : B)
-      → In a xs
-      → In b (f a)
-      → In b (concatMap f xs)
-  enter f [] a b h k = absurd h
-  enter f (x ∷ xs) a b h k = elim h [
-    | inl here ↦ left b (f x) (concatMap f xs) (subst (λ v. In b (f v)) here k)
-    | inr later ↦ right b (f x) (concatMap f xs) (enter f xs a b later k)
-  ]
-
-  pub exit : {B : Type 0} (f : A → List B) (xs : List A) (b : B)
-      → In b (concatMap f xs)
-      → (a : A) × In a xs × In b (f a)
-  exit f [] b h = absurd h
-  exit f (x ∷ xs) b h = elim (split b (f x) (concatMap f xs) h) [
-    | inl here ↦ (x, inl refl, here)
-    | inr later ↦ let rest = exit f xs b later in (rest.0, inr rest.1, rest.2)
-  ]
-
-  pub kept : (test : A → Bool) (xs : List A) (a : A) → In a xs → test a ≡ true → In a (keep test xs)
-  kept test [] a h ok = absurd h
-  kept test (x ∷ xs) a h ok = elim h [
-    | inl here ↦
-        let hx = sym (ap test here) ∙ ok in
-        left a (cond (test x) [ x ] []) (keep test xs) (rw hx (inl here))
-    | inr later ↦ right a (cond (test x) [ x ] []) (keep test xs) (kept test xs a later ok)
-  ]
-
-  pub found : (xs : List A) (a : A) → In a xs → present (head xs) ≡ true
-  found [] a h = absurd h
-  found (x ∷ xs) a h = refl
+from std.Path use refl, subst, sym, ◌≡◌
 
 abbrev pub FitsAll : Graph → List Pattern → Match → Match → Type 0
-FitsAll g [] m result = result ≡ m
-FitsAll g (p ∷ ps) m result =
-    (a : Atom) × (next : Match) × In a g × (fit p a m ≡ some next) × FitsAll g ps next result
-
-abbrev tail : Filter → Graph → List Pattern → Option Match → List Match
-tail index g ps none = []
-tail index g ps (some m) = matches index g ps m
+FitsAll g = F.Path (extend all g)
 
 pub completeMatch : (index : Filter) (g : Graph) (ps : List Pattern) (m result : Match)
-    → FitsAll g ps m result
-    → In result (matches index g ps m)
-completeMatch index g [] m result h = inl h
-completeMatch index g (p ∷ ps) m result h =
-    let f = λ (a : Atom). tail index g ps (indexed index p a m) in
-    let eq = exact index p h.0 m ∙ h.3 in
-    enter f g h.0 result h.2 (rw eq (completeMatch index g ps h.1 result h.4))
+    → FitsAll g ps m result → In result (matches index g ps m)
+completeMatch index g ps m result h =
+    rw (independent index all g ps m) ((F.paths (extend all g) ps m result).1 h)
 
 pub correctMatch : (index : Filter) (g : Graph) (ps : List Pattern) (m result : Match)
-    → In result (matches index g ps m)
-    → FitsAll g ps m result
-correctMatch index g [] m result h = elim h [ inl hit ↦ hit | inr miss ↦ absurd miss ]
-correctMatch index g (p ∷ ps) m result h =
-    let f = λ (a : Atom). tail index g ps (indexed index p a m) in
-    let hit = exit f g result h in
-    let next = unpack (indexed index p hit.0 m) hit.2 in
-    (hit.0, next.0, hit.1, sym (exact index p hit.0 m) ∙ next.1,
-      correctMatch index g ps next.0 result next.2)
-  where
-    unpack : (o : Option Match)
-        → In result (tail index g ps o)
-        → (next : Match) × (o ≡ some next) × In result (matches index g ps next)
-    unpack none impossible = absurd impossible
-    unpack (some next) ok = (next, refl, ok)
+    → In result (matches index g ps m) → FitsAll g ps m result
+correctMatch index g ps m result h =
+    (F.paths (extend all g) ps m result).0 (rw (independent all index g ps m) h)
 
 abbrev pub Allowed : List Domain → Bindings → Nums → Nums → ℕ → Nums → Type 0
 Allowed [] bs hints active i [] = Unit {0}
@@ -166,31 +89,18 @@ selectable w q src req o dst h selected =
     enter (λ x. singleton x.selected) (discover w q src req) o dst h (rw selected (inl refl))
 
 abbrev pub Path : (w : World) (q : Search w) → List Request → Plan w q → Plan w q → Type 0
-Path w q [] src dst = src ≡ dst
-Path w q (req ∷ reqs) src dst =
-    (step : Plan w q) × In step (advance w q src req) × Path w q reqs step dst
+Path w q = F.Path (advance w q)
 
 pub replayed : (w : World) (q : Search w) (rs : List Request) (src dst : Plan w q)
     → Path w q rs src dst
     → In dst (replay w q rs src)
-replayed w q [] src dst path = inl (sym path)
-replayed w q (req ∷ reqs) src dst path =
-    enter (replay w q reqs) (advance w q src req) path.0 dst
-      path.1 (replayed w q reqs path.0 dst path.2)
+replayed w q rs src dst = (F.paths (advance w q) rs src dst).1
 
 abbrev pub Reaches : (w : World) (q : Search w) → ℕ → Plan w q → Type 0
 Reaches w q zero src = complete w q src ≡ true
 Reaches w q (suc n) src =
     (complete w q src ≡ true)
     ⊎ ((step : Plan w q) × In step (advance w q src any) × Reaches w q n step)
-
-pub succeeds : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
-    → In x xs → test x ≡ true → present (first test xs) ≡ true
-succeeds test [] x found ok = absurd found
-succeeds test (a ∷ xs) x found ok = elim found [
-  | inl here ↦ rw (sym (ap test here) ∙ ok) refl
-  | inr later ↦ grind_qf (succeeds test xs x later ok)
-]
 
 pub lowered : (w : World) (q : Search w) (n : ℕ) (xs : List (Plan w q)) (src : Plan w q)
     → In src xs → Reaches w q n src → present (realize w q n xs) ≡ true
@@ -216,27 +126,10 @@ defaultExists w q i p validGraph path allowed reaches =
         allowed in
     lowered w q i.depth (family w q i) p choice reaches
 
-pub passing : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
-    → first test xs ≡ some x → In x xs × (test x ≡ true)
-passing test [] x h = absurd grind_qf
-passing test (a ∷ xs) x h =
-    let cases : (test a ≡ true) ⊎ (test a ≡ false) = grind_qf in
-    elim cases [
-      | inl hit ↦ (inl grind_qf, grind_qf)
-      | inr miss ↦ let t = passing test xs x grind_qf in (inr t.0, t.1)
-    ]
-
-fromStep : {A : Type 0} (x : A) (o : Option A) → In x (singleton o) → o ≡ some x
-fromStep x none impossible = absurd impossible
-fromStep x (some y) found = elim found [ inl eq ↦ grind_qf | inr bot ↦ absurd bot ]
-
 pub alternatives : (w : World) (q : Search w) (src : Plan w q) (req : Request) (next : Plan w q) →
     In next (advance w q src req) ↔
         ((o : Opportunity w q) × In o (discover w q src req) × (o.selected ≡ some next))
-alternatives w q src req next =
-    (λ here. let prior = exit (λ o. singleton o.selected) (discover w q src req) next here in
-        (prior.0, prior.1, fromStep next prior.0.selected prior.2),
-     λ o. selectable w q src req o.0 next o.1 o.2)
+alternatives w q src req next = F.alternatives (λ o. o.selected) (discover w q src req) next
 
 pub origin : (w : World) (q : Search w) (n : ℕ) (xs : List (Plan w q)) (dest : Plan w q)
     → realize w q n xs ≡ some dest

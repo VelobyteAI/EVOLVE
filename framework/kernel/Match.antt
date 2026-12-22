@@ -1,4 +1,6 @@
 from Prim.Native.Nat use suc, ℕ
+from Rattle.laws.specs.Finite use walk
+pub from Rattle.laws.specs.Finite use concatMap, first, keep, singleton
 from Rattle.laws.specs.Index use Filter, column
 from Rattle.laws.specs.Logic use Bindings, read
 from Rattle.laws.specs.Model use
@@ -9,25 +11,9 @@ from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-abbrev pub concatMap {ℓ} : {A B : Type ℓ} → (A → List B) → List A → List B
-concatMap f [] = []
-concatMap f (x ∷ xs) = f x ++ concatMap f xs
-
-abbrev pub keep {ℓ} : {A : Type ℓ} → (A → Bool) → List A → List A
-keep f [] = []
-keep f (x ∷ xs) = cond (f x) [ x ] [] ++ keep f xs
-
 abbrev pub unique : Nums → Nums
 unique [] = []
 unique (x ∷ xs) = cond (member x xs) [] [ x ] ++ unique xs
-
-abbrev pub first {ℓ} : {A : Type ℓ} → (A → Bool) → List A → Option A
-first test [] = none
-first test (x ∷ xs) = cond (test x) (some x) (first test xs)
-
-abbrev pub singleton {ℓ} : {A : Type ℓ} → Option A → List A
-singleton none = []
-singleton (some x) = [ x ]
 
 abbrev pub bind : Bindings → ℕ → ℕ → Option Bindings
 bind env i v = elim (read env i) [
@@ -74,11 +60,11 @@ exact index p a m = by-head p.head refl
     by-head (var i) h = grind_qf (index.wildcard a.key)
     by-head (lit k) h = grind_qf (index.includes k)
 
+abbrev pub extend : Filter → Graph → Match → Pattern → List Match
+extend index g m p = concatMap (λ a. singleton (indexed index p a m)) g
+
 abbrev pub matches : Filter → Graph → List Pattern → Match → List Match
-matches index g [] m = [ m ]
-matches index g (p ∷ ps) m =
-    concatMap (λ a. elim (indexed index p a m) [ none ↦ [] | some next ↦ matches index g ps next ])
-      g
+matches index g = walk (extend index g)
 
 abbrev pub fits : Domain → ℕ → Bool
 fits inferred _ = true
@@ -155,12 +141,10 @@ instances index e g goals hints =
 
 pub independent : (l r : Filter) (g : Graph) (ps : List Pattern) (m : Match) →
     matches l g ps m ≡ matches r g ps m
-independent l r g [] m = refl
-independent l r g (p ∷ ps) m =
-    let rest : matches l g ps ≡ matches r g ps = λ i a. independent l r g ps a i in
-    let at : (a : Atom) → indexed l p a m ≡ indexed r p a m = λ a.
-      exact l p a m ∙ sym (exact r p a m) in
-    λ i. concatMap (λ a. elim (at a i) [ none ↦ [] | some next ↦ rest i next ]) g
+independent l r g ps m =
+    let result : (a : Atom) (p : Pattern) (s : Match)
+        → indexed l p a s ≡ indexed r p a s = λ a p s. exact l p a s ∙ sym (exact r p a s) in
+    λ i. walk (λ s p. concatMap (λ a. singleton (result a p s i)) g) ps m
 
 pub sameOffers : (l r : Filter) (e : Entry) (g : Graph) (hints : Nums) (n : ℕ) (locks : Bindings) →
     offers l e g hints n locks ≡ offers r e g hints n locks

@@ -1,5 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.laws.specs.Cut use every
+from Rattle.laws.specs.Finite use walk
 from Rattle.laws.specs.Index use all
 from Rattle.laws.specs.Logic use resolve, same
 from Rattle.laws.specs.Match use
@@ -102,14 +103,10 @@ expand w q b req e =
 abbrev pub next : (w : World) → Search w → Branch → Request → List Branch
 next w q b req = concatMap (expand w q b req) q.lib.rules
 
-abbrev follow : (w : World) → Search w → List Request → Branch → List Branch
-follow w q [] b = [ b ]
-follow w q (r ∷ rs) b = concatMap (follow w q rs) (next w q b r)
-
 abbrev pub outlines : (w : World) → Search w → Intent → List Branch
 outlines w q i =
     cond (admissible w q)
-      (follow w q i.actions record {
+      (walk (next w q) i.actions record {
         graph = map original q.root;
         changes = [];
         wire = largest q.root;

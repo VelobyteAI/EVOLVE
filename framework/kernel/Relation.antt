@@ -1,5 +1,6 @@
 from Prim.Native.Nat use ℕ
 from Rattle.laws.specs.Coverage use FitsAll, In, completeMatch, correctMatch
+from Rattle.laws.specs.Finite use alternatives
 from Rattle.laws.specs.Index use Filter
 from Rattle.laws.specs.Logic use Bindings, read
 from Rattle.laws.specs.Match use Match, fit, matchArg, matches, unify
@@ -9,7 +10,7 @@ from std.Bool use cond, true, false
 from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Path use refl, sym, ◌≡◌
 
 abbrev pub Env : Type 0
 Env = ℕ → ℕ
@@ -132,11 +133,12 @@ row f g p a m =
 
 pub sound : (f g : Env) (graph : Graph) (ps : List Pattern) (m out : Match)
     → FitsAll graph ps m out → Extends f g out → Extends f g m × Occurs f g graph ps
-sound f g graph [] m out path ok = (rw path at ok, tt)
+sound f g graph [] m out path ok = (rw (sym path) at ok, tt)
 sound f g graph (p ∷ ps) m out path ok =
-    let rest = sound f g graph ps path.1 out path.4 ok in
-    let head = (row f g p path.0 m).0 (path.1, path.3, rest.0) in
-    (head.0, (path.0, path.2, head.1, rest.1))
+    let rest = sound f g graph ps path.0 out path.2 ok in
+    let hit = (alternatives (λ a. fit p a m) graph path.0).0 path.1 in
+    let head = (row f g p hit.0 m).0 (path.0, hit.2, rest.0) in
+    (head.0, (hit.0, hit.1, head.1, rest.1))
 
 pub complete : (f g : Env) (graph : Graph) (ps : List Pattern) (m : Match)
     → Extends f g m → Occurs f g graph ps
@@ -145,7 +147,8 @@ complete f g graph [] m ok here = (m, refl, ok)
 complete f g graph (p ∷ ps) m ok here =
     let head = (row f g p here.0 m).1 (ok, here.2) in
     let rest = complete f g graph ps head.0 head.2 here.3 in
-    (rest.0, (here.0, head.0, here.1, head.1, rest.1), rest.2)
+    let step = (alternatives (λ a. fit p a m) graph head.0).1 (here.0, here.1, head.1) in
+    (rest.0, (head.0, step, rest.1), rest.2)
 
 pub answers : (index : Filter) (f g : Env) (graph : Graph) (ps : List Pattern) (m : Match)
     → ((out : Match) × In out (matches index graph ps m) × Extends f g out)

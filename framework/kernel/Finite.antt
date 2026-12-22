@@ -1,0 +1,159 @@
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], foldr, map, ◌++◌, ◌∷◌
+pub from std.List use head? as head
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+abbrev pub concatMap {ℓ κ} : {A : Type ℓ} {B : Type κ} → (A → List B) → List A → List B
+concatMap f = foldr (λ x rest. f x ++ rest) []
+
+abbrev pub keep {ℓ} : {A : Type ℓ} → (A → Bool) → List A → List A
+keep f = concatMap (λ x. cond (f x) [ x ] [])
+
+abbrev pub first {ℓ} : {A : Type ℓ} → (A → Bool) → List A → Option A
+first test xs = head (keep test xs)
+
+abbrev pub singleton {ℓ} : {A : Type ℓ} → Option A → List A
+singleton none = []
+singleton (some x) = [ x ]
+
+abbrev pub every {ℓ} : {A : Type ℓ} → (A → Bool) → List A → Bool
+every test [] = true
+every test (x ∷ xs) = test x && every test xs
+
+abbrev pub present {ℓ} : {A : Type ℓ} → Option A → Bool
+present none = false
+present (some _) = true
+
+abbrev pub extract {ℓ} : {A : Type ℓ} (o : Option A) → present o ≡ true → A
+extract none h = absurd (false≢true h)
+extract (some a) _ = a
+
+abbrev pub In : {A : Type 0} → A → List A → Type 0
+In x [] = ⊥
+In x (y ∷ ys) = (x ≡ y) ⊎ In x ys
+
+mod _ {A : Type 0} where
+  pub left : (x : A) (xs bs : List A) → In x xs → In x (xs ++ bs)
+  left x [] bs h = absurd h
+  left x (y ∷ ys) bs h = elim h [ inl here ↦ inl here | inr later ↦ inr (left x ys bs later) ]
+
+  pub right : (x : A) (xs bs : List A) → In x bs → In x (xs ++ bs)
+  right x [] bs h = h
+  right x (y ∷ ys) bs h = inr (right x ys bs h)
+
+  pub split : (x : A) (xs bs : List A) → In x (xs ++ bs) → In x xs ⊎ In x bs
+  split x [] bs h = inr h
+  split x (y ∷ ys) bs h = elim h [
+    | inl here ↦ inl (inl here)
+    | inr later ↦ elim (split x ys bs later) [ inl l ↦ inl (inr l) | inr r ↦ inr r ]
+  ]
+
+mod _ {A : Type 0} where
+  pub image : {B : Type 0} (f : A → B) (xs : List A) (a : A) → In a xs → In (f a) (map f xs)
+  image f [] a h = absurd h
+  image f (x ∷ xs) a h = elim h [ inl p ↦ inl (ap f p) | inr later ↦ inr (image f xs a later) ]
+
+  pub enter : {B : Type 0} (f : A → List B) (xs : List A) (a : A) (b : B)
+      → In a xs
+      → In b (f a)
+      → In b (concatMap f xs)
+  enter f [] a b h k = absurd h
+  enter f (x ∷ xs) a b h k = elim h [
+    | inl here ↦ left b (f x) (concatMap f xs) (subst (λ v. In b (f v)) here k)
+    | inr later ↦ right b (f x) (concatMap f xs) (enter f xs a b later k)
+  ]
+
+  pub exit : {B : Type 0} (f : A → List B) (xs : List A) (b : B)
+      → In b (concatMap f xs)
+      → (a : A) × In a xs × In b (f a)
+  exit f [] b h = absurd h
+  exit f (x ∷ xs) b h = elim (split b (f x) (concatMap f xs) h) [
+    | inl here ↦ (x, inl refl, here)
+    | inr later ↦ let rest = exit f xs b later in (rest.0, inr rest.1, rest.2)
+  ]
+
+  pub preimage : {B : Type 0} (f : A → B) (xs : List A) (b : B)
+      → In b (map f xs) → (a : A) × In a xs × (b ≡ f a)
+  preimage f [] b h = absurd h
+  preimage f (x ∷ xs) b h = elim h [
+    | inl hit ↦ (x, inl refl, hit)
+    | inr rest ↦ let next = preimage f xs b rest in (next.0, inr next.1, next.2)
+  ]
+
+  pub only : (x y : A) → In x [ y ] → x ≡ y
+  only x y h = elim h [ inl same ↦ same | inr fail ↦ absurd fail ]
+
+  pub kept : (test : A → Bool) (xs : List A) (a : A) → In a xs → test a ≡ true → In a (keep test xs)
+  kept test xs a h ok = enter (λ x. cond (test x) [ x ] []) xs a a h (rw ok (inl refl))
+
+  pub taken : (b : Bool) (xs : List A) (x : A) → In x (cond b xs []) → (b ≡ true) × In x xs
+  taken false xs x h = absurd h
+  taken true xs x h = (refl, h)
+
+  pub filtered : (test : A → Bool) (xs : List A) (a : A)
+      → In a (keep test xs) → In a xs × (test a ≡ true)
+  filtered test xs a h =
+      let hit = exit (λ x. cond (test x) [ x ] []) xs a h in
+      let ok = taken (test hit.0) [ hit.0 ] a hit.2 in
+      rw (only a hit.0 ok.1) (hit.1, ok.0)
+
+  pub found : (xs : List A) (a : A) → In a xs → present (head xs) ≡ true
+  found [] a h = absurd h
+  found (x ∷ xs) a h = refl
+
+  pub witness : (xs : List A) → present (head xs) ≡ true → (a : A) × In a xs
+  witness [] h = absurd grind_qf
+  witness (x ∷ xs) h = (x, inl refl)
+
+  pub succeeds : (test : A → Bool) (xs : List A) (x : A)
+      → In x xs → test x ≡ true → present (first test xs) ≡ true
+  succeeds test xs x h ok = found (keep test xs) x (kept test xs x h ok)
+
+  pub atHead : (xs : List A) (x : A) → head xs ≡ some x → In x xs
+  atHead [] x h = absurd grind_qf
+  atHead (y ∷ ys) x h = inl grind_qf
+
+  pub passing : (test : A → Bool) (xs : List A) (x : A)
+      → first test xs ≡ some x → In x xs × (test x ≡ true)
+  passing test xs x h = filtered test xs x (atHead (keep test xs) x h)
+
+  pub fromStep : (x : A) (o : Option A) → In x (singleton o) → o ≡ some x
+  fromStep x none impossible = absurd impossible
+  fromStep x (some y) found = ap some (sym (only x y found))
+
+mod _ {A : Type 0} where
+  pub alternatives : {B : Type 0} (step : A → Option B) (xs : List A) (next : B)
+      → In next (concatMap (λ x. singleton (step x)) xs)
+          ↔ ((x : A) × In x xs × (step x ≡ some next))
+  alternatives step xs next =
+      (λ here. let prior = exit (λ x. singleton (step x)) xs next here in
+          (prior.0, prior.1, fromStep next (step prior.0) prior.2),
+       λ hit. enter (λ x. singleton (step x)) xs hit.0 next hit.1 (rw hit.2 (inl refl)))
+
+pub each : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
+    → every test xs ≡ true
+    → In x xs
+    → test x ≡ true
+each test [] x h here = absurd here
+each test (a ∷ xs) x h here = elim here [
+  | inl eq ↦ grind_qf
+  | inr rest ↦ each test xs x grind_qf rest
+]
+
+mod _ {A R : Type 0} (step : A → R → List A) where
+  abbrev pub walk : List R → A → List A
+  walk [] src = [ src ]
+  walk (r ∷ rs) src = concatMap (walk rs) (step src r)
+
+  abbrev pub Path : List R → A → A → Type 0
+  Path [] src dst = src ≡ dst
+  Path (r ∷ rs) src dst = (next : A) × In next (step src r) × Path rs next dst
+
+  pub paths : (rs : List R) (src dst : A) → In dst (walk rs src) ↔ Path rs src dst
+  paths [] src dst = (λ h. sym (only dst src h), λ eq. inl (sym eq))
+  paths (r ∷ rs) src dst =
+      (λ h. let hop = exit (walk rs) (step src r) dst h in
+          (hop.0, hop.1, (paths rs hop.0 dst).0 hop.2),
+        λ h. enter (walk rs) (step src r) h.0 dst h.1 ((paths rs h.0 dst).1 h.2))
