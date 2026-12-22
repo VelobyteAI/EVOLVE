@@ -27,7 +27,7 @@ while IFS= read -r file; do
 done < <(ours -name '*.sh'; printf 'evolve\n')
 while IFS= read -r file; do
   case "$file" in
-    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | */problem | framework/objectives/*) ;;
+    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | */problem | framework/admission/accepts | framework/objectives/*) ;;
     *) refuse "$file is of no known kind" ;;
   esac
 done < <(ours)

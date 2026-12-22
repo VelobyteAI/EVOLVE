@@ -40,9 +40,9 @@ deleted, and a retired entry can still be used by name.
 judged with. `beyond` is exact: a statement that fails under a reading in which all
 earlier statements hold follows from them by no derivation. It treats meanings as
 names, so it says nothing about what unfolding their definitions would give.
-`distinct` compares a meaning with each earlier one of the same sort. It does not rule
-out that a combination of earlier ones equals it, and if no earlier meaning has its
-sort it says only that. These proofs are checked at admission and not afterwards,
+`distinct` compares a meaning with constants, with its own arguments and with each
+earlier one of the same sort. It does not rule out that a combination of earlier ones
+equals it, which is why it never decides an admission by itself. These proofs are checked at admission and not afterwards,
 since a larger library changes what they are about.
 
 **Of discovery.** The functions that index the library, match a site and keep the

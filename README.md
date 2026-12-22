@@ -135,16 +135,17 @@ a function with the old contract. Rattle proves it, and it stays in the library.
   the old entry to the replacement that serves it:
 
   ```
-  (recast fold_run text.fold_loop () (quiet.fold_quiet loud.fold_loud which_scan which_low which_loud which_two)
-    ((cases (whole.which x) ((pick (yield) quiet.fold_quiet)) ((pick (yield) loud.fold_loud)))))
+  (recast fold_run text.fold_loop () (snug.fold_snug gappy.fold_gappy which_scan which_snug which_gappy which_two)
+    ((cases (whole.which x) ((pick (yield) snug.fold_snug)) ((pick (yield) gappy.fold_gappy)))))
   ```
 
-  `quiet` and `loud` were written by people who did not know of each other. `whole`
+  `snug` and `gappy` are separate packages, and neither mentions the other. `whole`
   proves that `which x` is always 0 or 1 and that each answer brings the condition of
   one of them. For an implementation the choice is computed when the program runs.
   If a case is missing, the bound has no proof and the old entry stays.
 - A recast is an entry too. It can be picked, taken as a step, and listed under what
-  another recast rests on.
+  another recast rests on. What is recast is always the entry itself, and a recast
+  that only renames another is `known`.
 - One entry can have several recasts, and the entries it was recast by can be
   recast in turn.
 - If what a recast rests on is revoked, the old entry is a choice again.

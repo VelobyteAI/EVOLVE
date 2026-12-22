@@ -96,15 +96,26 @@ is never taken as a sign that something is new.
 
 | Gain | Claims | You prove in `gains/Lib.antt` |
 | --- | --- | --- |
-| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME distinct MEAN)` | The meaning is none of the earlier meanings of its sort. | For each of those, that the two are not the same. |
-| `(gain NAME first IMPL)` | Nothing computed this meaning. | Nothing. No earlier `impl` has it, and no earlier equation has it as the head of a side. |
+| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It speaks only in words the library had before. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
+| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. | Nothing. No earlier `impl` has it, and no earlier equation has it as the head of a side. |
 | `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
+| `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
 
-`./evolve owes <name>` prints the exact statements. A `know` is grounded by its own
-`beyond`, or by speaking of a meaning shown `distinct`. An `impl` is grounded by
-computing such a meaning, or by its own `first` or `faster`. A `recast` is its own
-claim. If the library moves before your package is admitted, you may owe more.
+A `recast` that shows something new claims it by itself: it `retires` an entry, or
+`covers` part of one.
+
+New vocabulary is not yet a gain. Anyone can define a word, and `distinct` cannot
+rule out that it is an old one in disguise. So `distinct` supports what the package
+says in its own words, and something else has to decide: a package is `eligible` only
+if at least one of its gains is of a kind listed in `framework/admission/accepts`,
+which are `beyond`, `first`, `faster`, `retires` and `covers`. A package that brings
+only new vocabulary goes to a person. The list is the owner's to change.
+
+`./evolve owes <name>` prints the exact statements. A `know` stands on its own
+`beyond`, or on meanings shown `distinct` that each of its conclusions speaks of, or,
+if only its premises speak of them, on being used by a recast of the package. An
+`impl` stands on computing such a meaning, or on its own `first` or `faster`. If the
+library moves before your package is admitted, you may owe more.
 
 ```
 (package text_parts
@@ -162,7 +173,8 @@ reach a verdict on a program linked with all of them.
 - `unclaimed` marks a `know` or `impl` that no gain grounds. A gain whose claim is
   false on its face is `refused`, and `(owes N)` counts the proofs that the others need.
 - `eligible` means that every `know`, `impl` and `recast` is new and that there is at
-  least one. The proofs of the gains have to hold as well. `measure` means that some `impl` claims to be faster and nothing else stands against
+  least one, and `(decided by KIND...)` names an accepted gain. The proofs of the gains
+  have to hold as well. `measure` means that some `impl` claims to be faster and nothing else stands against
   it. Anything
   else is `review`.
 

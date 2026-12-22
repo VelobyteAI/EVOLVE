@@ -89,7 +89,7 @@ A binder is `(NAME SORT)`. Inside a declaration a binder's name stands for any
 term. A bare name that the package gives a `mean` is that package's own, and a
 name of another package is written in full and needs the package under `use`.
 `result`, `yield`, `hole`, `known`, a builtin's name and a name that starts with
-`e_` cannot be declared or bound.
+`e`, digits or none, and `_` cannot be declared or bound.
 
 ## Problems
 
@@ -191,7 +191,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
-| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (verdict eligible\|measure\|review))` |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (decided by KIND...\|nothing) (verdict eligible\|measure\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
 

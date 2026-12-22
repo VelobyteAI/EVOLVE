@@ -124,7 +124,7 @@ fn lookup_name(reads: &[(Vec<u8>, Vec<u8>)], name: &Vec<u8>) -> Option<Vec<u8>> 
 fn symbol(page: &mut Page, name: &Vec<u8>, mode: u8) {
     let otherwise = lookup_name(&page.reads, name);
     if let Some(local) = otherwise {
-        say(page, "given.");
+        say(page, "the-given.");
         put(&mut page.text, &local);
         return;
     }
@@ -941,10 +941,25 @@ fn ensured(state: &State) -> Vec<Term> {
     atoms
 }
 
-fn child(name: &[u8], variable: &[u8]) -> Vec<u8> {
-    let mut full = name.to_vec();
+fn child(name: &[u8], part: &[u8]) -> Vec<u8> {
+    let mut depth: u64 = 1;
+    let mut rest = name;
+    if name[0] == b'e' && name.len() > 1 && name[1] >= b'0' && name[1] <= b'9' {
+        let mut place = 1;
+        depth = 0;
+        while name[place] != b'_' {
+            depth = depth * 10 + (name[place] - b'0') as u64;
+            place += 1;
+        }
+        depth += 1;
+        rest = &name[place + 1..];
+    }
+    let mut full = b"e".to_vec();
+    put_number(&mut full, depth);
     full.push(b'_');
-    full.extend_from_slice(variable);
+    full.extend_from_slice(rest);
+    full.push(b'_');
+    full.extend_from_slice(part);
     full
 }
 
@@ -1691,13 +1706,31 @@ fn applied_to(name: &Vec<u8>, binders: &[Binder]) -> Term {
     term
 }
 
+fn equal_or_both(page: &mut Page, left: &Term, right: &Term, is_prop: bool) {
+    if !is_prop {
+        antt(page, left, STATEMENT);
+        say(page, " ≡ ");
+        antt(page, right, STATEMENT);
+        return;
+    }
+    say(page, "(");
+    antt(page, left, STATEMENT);
+    say(page, " → ");
+    antt(page, right, STATEMENT);
+    say(page, ") × (");
+    antt(page, right, STATEMENT);
+    say(page, " → ");
+    antt(page, left, STATEMENT);
+    say(page, ")");
+}
+
 pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
     let mut page = blank();
     say(&mut page, "pub mod Given\n\n");
     prelude(&mut page);
     say(&mut page, "use Rattle.");
     put(&mut page.text, &package.name);
-    say(&mut page, "_gain.specs.Given as given\n");
+    say(&mut page, "_gain.specs.Given as the-given\n");
     for ground in grounds {
         for owed in &ground.owes {
             let local = owed_name(ground, owed);
@@ -1705,27 +1738,34 @@ pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
             put(&mut page.text, &local);
             say(&mut page, "-owed : ");
             match owed {
+                Owed::Varies(mean) => {
+                    let (binders, to) = arguments_of(mean);
+                    let is_prop = if let Term::Op(evolve::PROP) = to { true } else { false };
+                    say(&mut page, "(c : ");
+                    antt(&mut page, &to, STATEMENT);
+                    say(&mut page, ") → (");
+                    telescope(&mut page, &binders);
+                    let term = applied_to(&mean.name, &binders);
+                    equal_or_both(&mut page, &term, &Term::Hole(b"c".to_vec()), is_prop);
+                    say(&mut page, ") → ⊥");
+                }
+                Owed::Moves(mean, place) => {
+                    let (binders, to) = arguments_of(mean);
+                    let is_prop = if let Term::Op(evolve::PROP) = to { true } else { false };
+                    say(&mut page, "(");
+                    telescope(&mut page, &binders);
+                    let term = applied_to(&mean.name, &binders);
+                    equal_or_both(&mut page, &term, &Term::Hole(binders[*place].name.clone()), is_prop);
+                    say(&mut page, ") → ⊥");
+                }
                 Owed::Apart(mean, other) => {
                     let (binders, to) = arguments_of(mean);
                     say(&mut page, "(");
                     telescope(&mut page, &binders);
                     let left = applied_to(&mean.name, &binders);
                     let right = applied_to(&other.name, &binders);
-                    if let Term::Op(evolve::PROP) = to {
-                        say(&mut page, "(");
-                        antt(&mut page, &left, STATEMENT);
-                        say(&mut page, " → ");
-                        antt(&mut page, &right, STATEMENT);
-                        say(&mut page, ") × (");
-                        antt(&mut page, &right, STATEMENT);
-                        say(&mut page, " → ");
-                        antt(&mut page, &left, STATEMENT);
-                        say(&mut page, ")");
-                    } else {
-                        antt(&mut page, &left, STATEMENT);
-                        say(&mut page, " ≡ ");
-                        antt(&mut page, &right, STATEMENT);
-                    }
+                    let is_prop = if let Term::Op(evolve::PROP) = to { true } else { false };
+                    equal_or_both(&mut page, &left, &right, is_prop);
                     say(&mut page, ") → ⊥");
                 }
                 Owed::Reads(mean) => {
@@ -1742,7 +1782,7 @@ pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
             }
             say(&mut page, "\n");
             put(&mut page.text, &local);
-            say(&mut page, "-owed = given.");
+            say(&mut page, "-owed = the-given.");
             put(&mut page.text, &local);
             say(&mut page, "\n");
         }

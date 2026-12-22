@@ -258,8 +258,14 @@ pub fn is_plain_name(name: &[u8]) -> bool {
     if name[0] >= b'0' && name[0] <= b'9' {
         return false;
     }
-    if name.len() >= 2 && name[0] == b'e' && name[1] == b'_' {
-        return false;
+    if name[0] == b'e' {
+        let mut place = 1;
+        while place < name.len() && name[place] >= b'0' && name[place] <= b'9' {
+            place += 1;
+        }
+        if place < name.len() && name[place] == b'_' {
+            return false;
+        }
     }
     builtin(name).is_none() && !is_keyword(name)
 }
@@ -468,7 +474,11 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
                 rest.push(entry_name(item, package)?);
             }
         } else if claim.as_slice() == b"faster" && items.len() == 5 {
-            rest.push(atom_of(&items[4], b"an objective is a name")?.clone());
+            let objective = atom_of(&items[4], b"an objective is a name")?;
+            if !is_plain_name(objective) {
+                return Err(fault(b"an objective is a plain name, not", objective));
+            }
+            rest.push(objective.clone());
         } else if items.len() == 5 || (claim.as_slice() != b"distinct" && claim.as_slice() != b"first") {
             return Err(fault(
                 b"a gain is distinct MEAN, beyond KNOW (MEANS), first IMPL or faster IMPL OBJECTIVE, not",
@@ -897,9 +907,11 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
             }
         }
     }
+    let mut named_recasts: Vec<Vec<u8>> = Vec::new();
     for package in packages {
         for decl in &package.decls {
             if let Decl::Recast(recast) = decl {
+                named_recasts.push(recast.name.clone());
                 let mut place = 0;
                 while place < entries.len() && entries[place].0 != recast.entry {
                     place += 1;
@@ -916,6 +928,15 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
             if !contains(&names, used) {
                 return Err(fault(b"this used package is not in the library:", used));
             }
+            if let Some(arity) = crate::callers::arity_named(used) {
+                let wanted = package.decls.iter().any(|decl| match decl {
+                    Decl::Impl(choice) => choice.binders.iter().any(|binder| evolve::lower::arity(&binder.sort) == arity),
+                    _ => false,
+                });
+                if !wanted {
+                    return Err(fault(b"no impl of the package takes a function of so many arguments:", used));
+                }
+            }
         }
         for decl in &package.decls {
             match decl {
@@ -930,6 +951,9 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                 }
                 Decl::Gain(_) => {}
                 Decl::Recast(recast) => {
+                    if named_recasts.contains(&recast.entry) {
+                        return Err(fault(b"recast the entry itself, not a recast of it:", &recast.entry));
+                    }
                     all_known(&recast.conditions, package, &means)?;
                     for known in &entries {
                         if known.0 == recast.entry {

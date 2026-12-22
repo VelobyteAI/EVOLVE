@@ -50,6 +50,7 @@ main() {
   command -v bwrap > /dev/null || stop "the runner has no bubblewrap to isolate verification in"
   sdk="$(cd "${EVOLVE_SDK_DIR:?}" && pwd -P)"
   scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/evolve-admission.XXXXXX")"
+  trap 'rm -rf "$scratch" || true' EXIT
   mkdir -p "$scratch/tmp"
   sandbox true || stop "bubblewrap cannot start a namespace on this runner, so nothing can be verified in isolation"
   for attempt in 1 2 3 4 5 6; do

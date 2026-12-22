@@ -111,6 +111,9 @@ check_libraries() {
   local twice
   twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
   [ -z "$twice" ] || fail "the package $twice is in more than one library"
+  while IFS= read -r twice; do
+    [ "$twice" = evolve ] || ! reserved "$twice" || fail "the package name $twice is reserved"
+  done < <(package_names)
 }
 
 open_toolchain() {
@@ -201,6 +204,7 @@ library_text() {
 
 opening() {
   printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
+  printf '(accepts %s)\n' "$(tr '\n' ' ' < "$root/framework/admission/accepts")"
   library_text
   [ ! -s "$home/revoked" ] || sed 's/.*/(revoke &)/' "$home/revoked"
   [ -z "${problem_file:-}" ] || cat "$problem_file"
@@ -491,6 +495,7 @@ faster() {
   gained=""
   reply="$(ask_engine admit "$package" "${@:2}")"
   mapfile -t rivals < <(sed -n 's/^  (gain [A-Za-z0-9_]* faster \([A-Za-z0-9_]* [A-Za-z0-9_]*\) (owes 0))$/\1/p' <<< "$reply")
+  [ "${#rivals[@]}" -eq "$(grep -c '^  (gain [^ ]* faster ' <<< "$reply")" ] || fail "$package claims a speed that cannot be measured"
   for name in "${rivals[@]}"; do
     aim="${name#* }"
     name="${name%% *}"

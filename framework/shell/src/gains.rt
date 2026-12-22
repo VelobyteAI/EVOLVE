@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::emit::gains_specs;
-use crate::packages::{bare, later_than, library_with, naming, ordered};
+use crate::packages::{bare, later_than, library_with, names_in, ordered};
 use crate::print::{name_at, put};
 use crate::syntax::{contains, Decl, Gain, Package};
 use evolve::course::sides;
@@ -10,6 +10,8 @@ use evolve::roles::{is_hole, spine};
 use evolve::{Binder, Impl, Know, Library, Mean, Term};
 
 pub enum Owed {
+    Varies(Mean),
+    Moves(Mean, usize),
     Apart(Mean, Mean),
     Reads(Mean),
     Keeps(Know),
@@ -18,7 +20,7 @@ pub enum Owed {
 
 pub struct Ground {
     pub name: Vec<u8>,
-    kind: Vec<u8>,
+    pub kind: Vec<u8>,
     subject: Vec<u8>,
     pub trouble: Vec<u8>,
     pub owes: Vec<Owed>,
@@ -37,7 +39,7 @@ pub fn put_gain(out: &mut Vec<u8>, gain: &Gain, home: &[u8]) {
     }
 }
 
-fn speaks_of(term: &Term, names: &[Vec<u8>]) -> bool {
+pub fn speaks_of(term: &Term, names: &[Vec<u8>]) -> bool {
     match term {
         Term::Sym(name) => contains(names, name),
         Term::App(f, a) => speaks_of(f, names) || speaks_of(a, names),
@@ -70,11 +72,18 @@ fn distinct(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground
             }
             for other in &package.decls {
                 if let Decl::Know(know) = other {
-                    if let Some((name, _)) = naming(package, know) {
-                        if head_mean(&name).as_ref() == Some(&mean.name) {
+                    for pair in &names_in(package, know) {
+                        if head_mean(&pair.0).as_ref() == Some(&mean.name) {
                             return Err(b"the package itself says that this meaning is a name for another term".to_vec());
                         }
                     }
+                }
+            }
+            ground.owes.push(Owed::Varies(mean.clone()));
+            let (binders, to) = arguments_of(mean);
+            for (place, binder) in binders.iter().enumerate() {
+                if evolve::terms::same_term(&binder.sort, &to) {
+                    ground.owes.push(Owed::Moves(mean.clone(), place));
                 }
             }
             for other in &prior.means {
@@ -101,6 +110,14 @@ fn beyond(prior: &Library, package: &Package, gain: &Gain, ground: &mut Ground) 
         Some(found) => found,
         None => return Err(b"this is not a know of the package".to_vec()),
     };
+    if know_speaks_of(&know, &own_means(package, true)) {
+        return Err(b"only a statement in the words that the library had before can go beyond it".to_vec());
+    }
+    for (place, name) in gain.rest.iter().enumerate() {
+        if contains(&gain.rest[..place], name) {
+            return Err(b"a meaning is read otherwise only once".to_vec());
+        }
+    }
     if gain.rest.len() == 0 {
         return Err(b"name the meanings of the library that are read otherwise".to_vec());
     }
@@ -136,6 +153,9 @@ fn first(prior: &Library, package: &Package, gain: &Gain) -> Result<(), Vec<u8>>
                 Some(found) => found,
                 None => return Err(b"the term of this impl starts with no meaning".to_vec()),
             };
+            if package_of(&head) == package.name {
+                return Err(b"the first impl of a meaning of the package itself adds nothing to what was there".to_vec());
+            }
             for other in prior.impls.iter() {
                 let same = head_mean(&other.pattern).as_ref() == Some(&head);
                 if (same || is_hole(&spine(&other.pattern))) && (other.total || !choice.total) {
@@ -205,14 +225,35 @@ fn stand(grounds: &[Ground], kind: &[u8], subject: &[u8]) -> bool {
     })
 }
 
-pub fn speaks(grounds: &[Ground], know: &Know) -> bool {
-    let mut means = Vec::new();
-    for known in grounds {
-        if stand(grounds, b"distinct", &known.subject) {
-            means.push(known.subject.clone());
+fn own_means(package: &Package, types: bool) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for decl in &package.decls {
+        if let Decl::Mean(mean) = decl {
+            if types || !is_type(&mean.sort) {
+                found.push(mean.name.clone());
+            }
         }
     }
-    stand(grounds, b"beyond", &know.name) || know_speaks_of(know, &means)
+    found
+}
+
+fn stands_on_own(grounds: &[Ground], package: &Package, know: &Know) -> bool {
+    let own = own_means(package, false);
+    know_speaks_of(know, &own)
+        && own.iter().all(|name| {
+            !know_speaks_of(know, std::slice::from_ref(name)) || stand(grounds, b"distinct", name)
+        })
+}
+
+pub fn speaks(grounds: &[Ground], package: &Package, know: &Know) -> bool {
+    let own = own_means(package, false);
+    stand(grounds, b"beyond", &know.name)
+        || (stands_on_own(grounds, package, know) && know.conclusions.iter().all(|atom| speaks_of(atom, &own)))
+}
+
+pub fn bridges(grounds: &[Ground], package: &Package, know: &Know) -> bool {
+    let own = own_means(package, false);
+    stands_on_own(grounds, package, know) && know.premises.iter().any(|atom| speaks_of(atom, &own))
 }
 
 pub fn grounded(grounds: &[Ground], choice: &Impl) -> bool {
@@ -260,6 +301,15 @@ pub fn gains_page(desk: &crate::desk::Desk, package: &Package, word: &[u8], besi
 pub fn owed_name(ground: &Ground, owed: &Owed) -> Vec<u8> {
     let mut name = crate::print::local_name(&ground.name);
     let subject = match owed {
+        Owed::Varies(_) => {
+            put(&mut name, b"-varies");
+            return name;
+        }
+        Owed::Moves(_, place) => {
+            put(&mut name, b"-moves-");
+            crate::print::put_number(&mut name, *place as u64);
+            return name;
+        }
         Owed::Apart(_, other) => {
             put(&mut name, b"-apart");
             &other.name
