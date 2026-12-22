@@ -67,7 +67,10 @@ session, which has no proof. `(ask audit)` compares both with starting over.
 calls the selected implementations, and a proof that it returns the term of the
 problem, or meets the problem's own `ensure` clauses, under the problem's
 assumptions. The proof cites the library's statements for each rewrite and each
-premise. Rattle checks it.
+premise. Rattle checks it. The function, and every crate under it, also states and
+proves that it does nothing but compute and allocate, so a caller that limits effects
+can use it. That statement is left out where an implementation takes a function, since
+the caller's function may do anything, and for packages that use `evolve` itself.
 
 **Of every realized program.** A problem from bytes to bytes with no assumption
 also gets an executable, with a verdict that covers the whole of it:
@@ -186,10 +189,9 @@ nothing in the framework has to change.
 
 ## What has not been exercised
 
-- The admission workflow has not run on GitHub from this revision. Its script has
-  run against a local Git remote with a stand-in for GitHub's merge call,
-  including a base that moved during verification, a measured improvement of
-  discovery that was admitted, and a copy of the default that was not.
+- A pull request from a fork has not been through admission. On GitHub the machine
+  admitted a package, then one that builds on it from a branch that was behind, and
+  refused a false proof, a missing proof of a gain and a condition that never holds.
 - No other project has been moved onto this revision. The HTTP reply of EVOLVE-LLM,
   with its definitions, was verified as an outside library and combined with a
   rewrite from this one. Its server was not changed or started.

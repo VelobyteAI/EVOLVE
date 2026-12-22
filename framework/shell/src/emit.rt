@@ -1605,11 +1605,31 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
     }
     goal(page, name, None, "-returns");
     let mut roots = Vec::new();
-    if state.ensure.len() == 0 || state.ensure.iter().any(|atom| speaks_of_result(atom)) {
+    let last = replace(&flatten(&state.wires), &state.out);
+    let carried = state.ensure.iter().any(|atom| speaks_of_result(atom));
+    if state.ensure.len() == 0 || carried {
         roots.push(lowered.result.clone());
     }
-    rewritten(page, &cone(&lowered.lines, &roots));
-    let last = replace(&flatten(&state.wires), &state.out);
+    let equations = cone(&lowered.lines, &roots);
+    if carried && equations.len() > 0 {
+        say(page, "let at-last : known.");
+        put(&mut page.text, &equations[0]);
+        say(page, ".result ≡ ");
+        antt(page, &last, PROOF);
+        say(page, " = ");
+        rewritten(page, &equations);
+        say(page, "refl in\n    subst (λ hole. ");
+        let mut at_hole = Vec::new();
+        at_hole.push((result_name(), Term::Var(hole_name())));
+        let mut turned = Vec::new();
+        for atom in &state.ensure {
+            turned.push(replace(&at_hole, atom));
+        }
+        product(page, &turned, PROOF);
+        say(page, ") (sym at-last) ");
+    } else {
+        rewritten(page, &equations);
+    }
     say(page, "(");
     let mut first = true;
     if state.ensure.len() == 0 {
