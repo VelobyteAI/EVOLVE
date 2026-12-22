@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 trial="$(mktemp -d "${TMPDIR:-/tmp}/evolve-trial.XXXXXX")"
 failed=0
+part="${1:-all}"
 export GIT_AUTHOR_NAME=trial GIT_AUTHOR_EMAIL=trial@example.invalid
 export GIT_COMMITTER_NAME=trial GIT_COMMITTER_EMAIL=trial@example.invalid
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
@@ -53,6 +54,7 @@ expect() {
 
 mkdir -p "$trial/seed" "$trial/bin"
 cp -R "$root/evolve" "$root/framework" "$root/library" "$root/.github" "$trial/seed/"
+rm -rf "$trial/seed/library/finder_in_place"
 cd "$trial/seed"
 git init -q -b main .
 git add -A
@@ -88,6 +90,29 @@ lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x'
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
+gains() { cp -R "$root/library/finder_in_place" library/; }
+copies() {
+  mkdir -p library/finder_copy/src library/finder_copy/proofs
+  printf '(package finder_copy\n  (use evolve)\n  (impl find_again ((scene evolve.Scene) (subject evolve.Term)) () (evolve.find scene subject) evolve.Matches))\n' > library/finder_copy/package.evolve
+  {
+    printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.evolve.specs as of_evolve };\n\n'
+    printf 'pub fn find_again(scene: &evolve::Scene, subject: &evolve::Term) -> evolve::Matches\n'
+    printf '    ensures { result ≡ of_evolve.find scene.now subject.now }\n{\n    evolve::find_here(scene, subject)\n}\n'
+  } > library/finder_copy/src/lib.rt
+  printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > library/finder_copy/proofs/Lib.antt
+}
+if [ "$part" = all ] || [ "$part" = measured ]; then
+  propose copied copies
+  propose gained gains
+  expect copied false 0 'no gain shown finder_copy.find_again'
+  expect gained false 0 'admitted as'
+  git -C "$trial/origin.git" cat-file -e main:library/finder_in_place/package.evolve \
+    || { printf 'DIFFERS  the measured improvement is not on main\n'; failed=1; }
+fi
+if [ "$part" = measured ]; then
+  rm -rf "$trial"
+  exit "$failed"
+fi
 propose mixed mixes
 propose repeated repeats
 propose false lies

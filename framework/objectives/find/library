@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+packages="$1" steps="$2" rounds="$3"
+printf '(package base (use) (mean Good () (fn Bytes Prop)) (mean f () (fn Bytes Bytes)) (mean g () (fn Bytes Bytes))'
+printf ' (know turn ((x Bytes)) () ((same (f x) (g x)))) (know good ((x Bytes)) () ((Good (g x)))))\n'
+for ((i = 0; i < packages; i++)); do
+  printf '(package p%d (use base) (mean a () (fn Bytes Bytes)) (mean b () (fn Bytes Bytes))' "$i"
+  printf ' (know split ((x Bytes)) () ((same (a x) (b (base.g x)))))'
+  printf ' (know meet ((x Bytes)) ((base.Good x)) ((same (base.g (a x)) (b (a x)))))'
+  printf ' (impl a_loop ((x Bytes)) () (a x) Bytes) (impl b_loop ((x Bytes)) () (b x) Bytes))\n'
+done
+term=input
+for ((i = 0; i < steps; i++)); do term="(p$((i * 7 % packages)).a (base.f $term))"; done
+printf '(problem (inputs (input Bytes)) (yield %s Bytes))\n' "$term"
+for ((r = 0; r < rounds; r++)); do
+  path=""
+  for ((i = 0; i < steps; i++)); do
+    printf '(do (rewrite (yield %s1) base.turn 0 forth))\n' "$path"
+    path+=11
+  done
+  [ "$r" -eq "$((rounds - 1))" ] || printf '(undo %d)\n' "$steps"
+done
+printf '(ask audit)\n(ask state)\n'

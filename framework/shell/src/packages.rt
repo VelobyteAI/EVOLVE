@@ -142,6 +142,7 @@ pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
     put(&mut out, &package.name);
     let mut adds = false;
     let mut repeats = false;
+    let mut rivals = false;
     index = 0;
     for decl in &package.decls {
         put(&mut out, b"\n  (");
@@ -164,7 +165,7 @@ pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
             repeats = true;
         } else if marks[index] == 2 {
             put(&mut out, b" covered)");
-            repeats = true;
+            rivals = true;
         } else {
             put(&mut out, b" new)");
             if let Decl::Mean(_) = decl {
@@ -174,7 +175,9 @@ pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
         }
         index += 1;
     }
-    if adds && !repeats {
+    if rivals && !repeats {
+        put(&mut out, b"\n  (verdict measure))\n");
+    } else if adds && !repeats {
         put(&mut out, b"\n  (verdict eligible))\n");
     } else {
         put(&mut out, b"\n  (verdict review))\n");

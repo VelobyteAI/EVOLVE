@@ -26,6 +26,16 @@ usage:
   evolve check                                    verify every package of the library
   evolve realize -p PROBLEM [-l LOG] NAME OUT     verify and build the selected program into OUT
   evolve run OUT NAME                             run a realized program on standard input
+  evolve rebuild OUT DEST                         prove and build a realized program again from its own sources
+  evolve pin -p PROBLEM [-l LOG] DEST             save a selection with the identity of all it rests on
+  evolve recall PIN                               replay a saved selection and say what has changed under it
+  evolve identity NAME                            print the identity of a declaration, as PACKAGE.NAME
+  evolve locate IDENTITY                          find the declaration with this identity
+  evolve faster PACKAGE                           measure its implementations against the ones in use
+  evolve adopt OUT|none                           build this home's engine around a realized `chosen`, or the default
+  evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
+  evolve rollback SLOT                            return a slot to the program that was live before
+  evolve live SLOT                                run the live program of a slot on standard input
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
 
@@ -101,18 +111,19 @@ crate() {
 }
 
 adopted_finder() {
-  local kind name deps
-  [ -f "$EVOLVE_FINDER/order" ] || fail "$EVOLVE_FINDER is not a realized program"
+  local from="$1" kind name deps
+  [ -f "$from/order" ] || fail "$from is not a realized program"
+  (cd "$from" && sha256sum -c --quiet record) || fail "$from differs from its record"
   rm -rf "$home/finder"
   mkdir -p "$home/finder"
-  cp -R "$EVOLVE_FINDER/crates" "$home/finder/crates"
+  cp -R "$from/crates" "$home/finder/crates"
   while read -r kind name deps; do
-    [[ "$kind $name $deps" =~ ^[a-z0-9_\ ]+$ ]] || fail "$EVOLVE_FINDER/order is malformed"
+    [[ "$kind $name $deps" =~ ^[a-z0-9_\ ]+$ ]] || fail "$from/order is malformed"
     [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != cli ] || continue
     crate lib "$name" "$home/finder/crates/$name" $deps
     finder+=("$name")
-  done < "$EVOLVE_FINDER/order"
-  [ "${finder[-1]:-}" = chosen ] || fail "$EVOLVE_FINDER does not realize a function named chosen"
+  done < "$from/order"
+  [ "${finder[-1]:-}" = chosen ] || fail "$from does not realize a function named chosen"
 }
 
 build_engine() {
@@ -122,7 +133,9 @@ build_engine() {
   local -a finder=()
   crate lib evolve "$root/framework/engine"
   if [ -n "${EVOLVE_FINDER:-}" ]; then
-    adopted_finder
+    adopted_finder "$EVOLVE_FINDER"
+  elif [ -d "$home/adopted" ]; then
+    adopted_finder "$home/adopted"
   else
     crate lib chosen "$root/framework/chosen" evolve
     finder=(chosen)
@@ -307,6 +320,178 @@ realize() {
   printf '%s\n' "$reply"
 }
 
+rebuild() {
+  local out dest="$2" kind name deps last=""
+  out="$(cd "$1" && pwd -P)"
+  [ ! -e "$dest" ] || fail "$dest already exists"
+  (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
+  mkdir -p "$work" "$home/stamps" "$dest"
+  open_toolchain
+  while read -r kind name deps; do
+    [[ "$kind $name $deps" =~ ^(lib|bin)\ [a-z0-9_\ ]+$ ]] || fail "$out/order is malformed"
+    crate "$kind" "$name" "$out/crates/$name" $deps
+    [ "$kind" != bin ] || last="$name $deps"
+  done < "$out/order"
+  if [ -n "$last" ]; then
+    read -r name deps <<< "$last"
+    install -m 0755 "$(toolchain_link "$name" $deps "$name")" "$dest/${name%_program}.run"
+    if cmp -s "$dest/${name%_program}.run" "$out/${name%_program}.run"; then
+      printf '(rebuilt %s same)\n' "${name%_program}"
+    else
+      printf '(rebuilt %s differs)\n' "${name%_program}"
+    fi
+  else
+    printf '(proved again)\n'
+  fi
+}
+
+digest_of() {
+  (cd "$(package_dir "$1")" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+}
+
+declared() {
+  sed -n 's/^  (\(mean\|know\|impl\) \([A-Za-z0-9_]*\) .*/\2/p' "$(package_dir "$1")/package.evolve"
+}
+
+identity_of() {
+  printf '%s %s.%s\n' "$(digest_of "$1")" "$1" "$2" | sha256sum | cut -d' ' -f1
+}
+
+pin() {
+  local dest="$1" reply package
+  local -a packages=()
+  [ ! -e "$dest" ] || fail "$dest already exists"
+  reply="$(ask_engine cites)"
+  ! refused "$reply" || { printf '%s\n' "$reply"; exit 1; }
+  mapfile -t packages < <(printf '%s\n' "$reply" | words_of cites)
+  mkdir -p "$dest"
+  cp "$problem_file" "$dest/problem"
+  if [ -n "$log_file" ]; then cp "$log_file" "$dest/log"; else printf '(log)\n' > "$dest/log"; fi
+  for package in "${packages[@]}"; do
+    printf '%s %s\n' "$(digest_of "$package")" "$package"
+  done > "$dest/packages"
+  ask_engine state > "$dest/state"
+  printf '(pin %s)\n' "$(cat "$dest/problem" "$dest/log" "$dest/packages" "$dest/state" | sha256sum | cut -d' ' -f1)"
+}
+
+recall() {
+  local sha package
+  [ -f "$1/packages" ] && [ -f "$1/state" ] || fail "$1 is not a saved selection"
+  while read -r sha package; do
+    [[ "$package" =~ ^[a-z][a-z0-9_]*$ ]] || fail "$1/packages is malformed"
+    if [ ! -f "$(package_dir "$package")/package.evolve" ]; then
+      printf '(missing %s)\n' "$package"
+    elif [ "$(digest_of "$package")" != "$sha" ]; then
+      printf '(changed %s)\n' "$package"
+    fi
+  done < "$1/packages"
+  problem_file="$1/problem"
+  log_file="$1/log"
+  if ask_engine state | cmp -s - "$1/state"; then
+    printf '(selection same)\n'
+  else
+    printf '(selection differs)\n'
+  fi
+  ask_engine state
+  ask_engine general
+}
+
+elapsed() {
+  local before after
+  before="$(date +%s%N)"
+  "$@"
+  after="$(date +%s%N)"
+  printf '%s\n' "$(((after - before) / 1000))" > "$measured"
+}
+
+faster() {
+  local package="$1" reply name objective case function rounds=5 round side won
+  local -a rivals=() times=()
+  local measured="$home/measure/time"
+  gained=""
+  reply="$(ask_engine admit "$package")"
+  mapfile -t rivals < <(sed -n 's/^  (impl \([A-Za-z0-9_]*\) covered)$/\1/p' <<< "$reply")
+  for name in "${rivals[@]}"; do
+    won=0
+    for objective in "$root"/framework/objectives/*/; do
+      function="$(cat "$objective/name")"
+      problem_file="$objective/problem"
+      rm -rf "$home/measure"
+      mkdir -p "$home/measure"
+      printf '(log (pick %s %s.%s))\n' "$(cat "$objective/site")" "$package" "$name" > "$home/measure/log"
+      log_file="$home/measure/log"
+      ! refused "$(ask_engine check)" || continue
+      for side in rival used; do
+        [ "$side" = rival ] || log_file=""
+        built=()
+        realize "$function" "$home/measure/$side" > /dev/null
+        mkdir -p "$home/measure/$side.work"
+        bash "$objective/trial" prepare "$home/measure/$side" "$function" "$home/measure/$side.work" > /dev/null
+      done
+      for ((round = 0; round < rounds; round++)); do
+        for side in rival used; do
+          elapsed bash "$objective/trial" run "$home/measure/$side" "$function" "$home/measure/$side.work" \
+            > "$home/measure/$side.reply"
+          cat "$measured" >> "$home/measure/$side.times"
+        done
+        [ -s "$home/measure/used.reply" ] || fail "$(basename "$objective") measured nothing"
+        cmp -s "$home/measure/rival.reply" "$home/measure/used.reply" \
+          || fail "$package.$name answers $(basename "$objective") differently"
+      done
+      mapfile -t times < <(for side in rival used; do sort -n "$home/measure/$side.times"; done)
+      printf '(measured %s.%s %s (rival %s %s %s) (used %s %s %s))\n' "$package" "$name" "$(basename "$objective")" \
+        "${times[0]}" "${times[2]}" "${times[4]}" "${times[5]}" "${times[7]}" "${times[9]}"
+      if [ "${times[4]}" -lt "${times[5]}" ]; then
+        won=1
+      elif [ "${times[0]}" -gt "${times[9]}" ]; then
+        printf '(slower %s.%s)\n' "$package" "$name"
+        return 0
+      fi
+    done
+    if [ "$won" -ne 1 ]; then
+      printf '(no gain shown %s.%s)\n' "$package" "$name"
+      return 0
+    fi
+    printf '(faster %s.%s)\n' "$package" "$name"
+  done
+  [ "${#rivals[@]}" -eq 0 ] || gained=1
+}
+
+slot_of() {
+  [[ "$1" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a slot is named in lowercase letters, digits and underscores"
+  printf '%s\n' "$home/slots/$1"
+}
+
+point() {
+  ln -sfn "$2.run" "$1/next"
+  mv -Tf "$1/next" "$1/live"
+}
+
+activate() {
+  local out="$1" name="$2" slot sha
+  slot="$(slot_of "$3")"
+  (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
+  [ -x "$out/$name.run" ] || fail "$out holds no executable $name"
+  sha="$(sha256sum "$out/$name.run" | cut -d' ' -f1)"
+  mkdir -p "$slot"
+  install -m 0555 "$out/$name.run" "$slot/$sha.next"
+  mv -f "$slot/$sha.next" "$slot/$sha.run"
+  printf '%s\n' "$sha" >> "$slot/history"
+  point "$slot" "$sha"
+  printf '(live %s %s)\n' "$3" "$sha"
+}
+
+rollback() {
+  local slot sha
+  slot="$(slot_of "$1")"
+  [ -f "$slot/history" ] && [ "$(wc -l < "$slot/history")" -ge 2 ] || fail "$1 has no earlier program"
+  sed '$d' "$slot/history" > "$slot/history.next"
+  mv -f "$slot/history.next" "$slot/history"
+  sha="$(tail -n 1 "$slot/history")"
+  point "$slot" "$sha"
+  printf '(live %s %s)\n' "$1" "$sha"
+}
+
 lane() {
   local base="$1" head="$2" fork status path package mode size
   local -a packages=()
@@ -402,7 +587,7 @@ case "${args[0]}" in
       ! refused "$reply" || fail "$name: $reply"
       replies+="$reply"$'\n'
     done
-    if [ -n "$eligible" ] && [ "$(grep -c '^  (verdict eligible))$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
+    if [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
       printf '%s' "$replies"
       exit 3
     fi
@@ -410,6 +595,14 @@ case "${args[0]}" in
       verify_package "$name"
     done
     printf '%s' "$replies"
+    if [ -n "$eligible" ]; then
+      for name in "${args[@]:1}"; do
+        if [[ "$(ask_engine admit "$name")" == *"(verdict measure)"* ]]; then
+          faster "$name"
+          [ -n "$gained" ] || exit 3
+        fi
+      done
+    fi
     printf '(verified %s)\n' "${args[@]:1}"
     ;;
   check)
@@ -429,6 +622,68 @@ case "${args[0]}" in
     (cd "${args[1]}" && sha256sum -c --quiet record) || fail "${args[1]} differs from its record"
     [ -x "${args[1]}/${args[2]}.run" ] || fail "${args[1]} holds no executable ${args[2]}: only a problem from bytes to bytes gets one"
     exec "${args[1]}/${args[2]}.run"
+    ;;
+  rebuild)
+    [ "${#args[@]}" -eq 3 ] || fail "rebuild needs OUT DEST"
+    rebuild "${args[1]}" "${args[2]}"
+    ;;
+  pin)
+    [ "${#args[@]}" -eq 2 ] && [ -n "$problem_file" ] || fail "pin needs -p PROBLEM DEST"
+    build_engine
+    pin "${args[1]}"
+    ;;
+  recall)
+    [ "${#args[@]}" -eq 2 ] || fail "recall needs a saved selection"
+    build_engine
+    recall "${args[1]}"
+    ;;
+  identity)
+    [ "${#args[@]}" -eq 2 ] && [[ "${args[1]}" =~ ^([a-z][a-z0-9_]*)\.([A-Za-z0-9_]+)$ ]] || fail "identity needs PACKAGE.NAME"
+    [ -f "$(package_dir "${BASH_REMATCH[1]}")/package.evolve" ] || fail "no package ${BASH_REMATCH[1]}"
+    declared "${BASH_REMATCH[1]}" | grep -qx "${BASH_REMATCH[2]}" || fail "no declaration ${args[1]}"
+    identity_of "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    ;;
+  locate)
+    [ "${#args[@]}" -eq 2 ] && [[ "${args[1]}" =~ ^[0-9a-f]{64}$ ]] || fail "locate needs an identity"
+    while IFS= read -r package; do
+      while IFS= read -r name; do
+        [ "$(identity_of "$package" "$name")" != "${args[1]}" ] || { printf '%s.%s\n' "$package" "$name"; exit 0; }
+      done < <(declared "$package")
+    done < <(package_names)
+    fail "no declaration has this identity"
+    ;;
+  faster)
+    [ "${#args[@]}" -eq 2 ] || fail "faster needs a package"
+    build_engine
+    faster "${args[1]}"
+    [ -n "$gained" ] || exit 3
+    ;;
+  adopt)
+    [ "${#args[@]}" -eq 2 ] || fail "adopt needs OUT or none"
+    mkdir -p "$home"
+    if [ "${args[1]}" != none ]; then
+      [ -f "${args[1]}/crates/chosen/src/lib.rt" ] || fail "${args[1]} does not realize a function named chosen"
+      rm -rf "$home/adopted.next"
+      cp -R "${args[1]}" "$home/adopted.next"
+    fi
+    rm -rf "$home/adopted"
+    [ "${args[1]}" = none ] || mv -T "$home/adopted.next" "$home/adopted"
+    build_engine
+    printf '(engine %s)\n' "$(sha256sum "$engine" | cut -d' ' -f1)"
+    ;;
+  activate)
+    [ "${#args[@]}" -eq 4 ] || fail "activate needs OUT NAME SLOT"
+    activate "${args[1]}" "${args[2]}" "${args[3]}"
+    ;;
+  rollback)
+    [ "${#args[@]}" -eq 2 ] || fail "rollback needs a slot"
+    rollback "${args[1]}"
+    ;;
+  live)
+    [ "${#args[@]}" -eq 2 ] || fail "live needs a slot"
+    slot="$(slot_of "${args[1]}")"
+    [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
+    exec "$slot/live"
     ;;
   lane)
     [ "${#args[@]}" -eq 3 ] || fail "lane needs BASE HEAD"
