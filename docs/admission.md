@@ -102,15 +102,15 @@ which is why there is a file to commit.
 | Line of `evolve.host` | Says |
 | --- | --- |
 | `library DIR` | Where your packages live. One line. |
-| `contract PROBLEM` | A problem with parameters that packages have to serve. Any number of lines. |
+| `contract PROBLEM [DEPTH]` | A problem with parameters that packages have to serve. `DEPTH` is how many statements may rest on each other to meet it, 3 if it is left out, so a contract for a whole is served by a package with a part. Any number of lines. |
 | `author LOGIN` | Someone whose pull requests are decided unasked, beside everyone with write access. `author *` means anyone. |
 
 **The contract is the judge.** The question is not what a package adds to EVOLVE's
 library. A pull request is merged if every package in it is proved, if at least one
 contract has a [candidate](guide.md) that it did not have, if every package in it is
-needed for one, and if no contract lost a candidate. For each statement that brings
-new candidates, the first of them is realized, so Rattle has proved a whole program
-that uses it. New meanings, many entries and several packages at once are fine. Nothing
+needed for one, and if no contract lost a candidate. For each package, a candidate that
+needs it is realized, so Rattle has proved a whole program with every package in it.
+New meanings, many entries and several packages at once are fine. Nothing
 is asked about speed: a package that was merged changes nothing until you select from it.
 A renamed copy counts as new. A contract without parameters gets no candidates, so
 implementations for it wait for a person.
