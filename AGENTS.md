@@ -1,7 +1,8 @@
 # Work on EVOLVE
 
 EVOLVE is a library of proved knowledge about Rattle programs and an engine that
-answers questions about it. Read [the README](README.md) for the model and
+answers questions about it. Read [the README](README.md) for the purpose,
+[the guide](docs/guide.md) for the model and
 [what it proves](docs/trust.md) for what the proofs cover.
 
 ## Add to the library
