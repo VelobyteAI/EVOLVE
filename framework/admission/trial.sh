@@ -153,6 +153,13 @@ case "$*" in
 esac
 EOF
 chmod +x "$trial/bin/gh"
+cat > "$trial/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+address="${!#}"
+[ -e "$TRIAL/certified" ] || exit 22
+printf '{"pass":%s,"commit":"%s"}\n' "$(cat "$TRIAL/certified")" "${address##*/}"
+EOF
+chmod +x "$trial/bin/curl"
 
 adds() {
   package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'
@@ -264,6 +271,12 @@ if [ "$part" = hosted ]; then
   expect served false 0 'nothing was run'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
   asked=asked
+  export EVOLVE_CERTIFIER=https://example.invalid/certified
+  expect served false 0 'has no certificate yet'
+  printf 'false\n' > "$trial/certified"
+  expect served false 0 'has no certificate yet'
+  [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a certificate\n'; failed=1; }
+  printf 'true\n' > "$trial/certified"
   expect served false 0 'admitted as'
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
   rm -rf "$trial"

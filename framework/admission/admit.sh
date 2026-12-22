@@ -166,6 +166,13 @@ tree_of() {
   git rev-parse "$1^{tree}"
 }
 
+certified() {
+  local reply
+  [ -n "${EVOLVE_CERTIFIER:-}" ] || return 0
+  reply="$(curl -fsS --max-time 30 "$EVOLVE_CERTIFIER/$GITHUB_REPOSITORY/$1")" || return 1
+  jq -e --arg head "$1" '.pass == true and .commit == $head' <<< "$reply" > /dev/null
+}
+
 publish() {
   local head base tree now merged attempt name
   pull="$(field pull)" head="$(field head)" base="$(field base)" tree="$(field tree)" branch="$(field branch)"
@@ -207,6 +214,10 @@ publish() {
     return 0
   fi
   aimed || { report "refused, since the pull request no longer targets $branch"; return 1; }
+  if ! certified "$now"; then
+    printf 'verified, and %s has no certificate yet, so a later round decides it again\n' "$now"
+    return 0
+  fi
   for name in report framework; do
     gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f name="$name" -f head_sha="$now" -f status=completed \
       -f conclusion=success -f "output[title]=Verified by admission" \

@@ -119,6 +119,11 @@ implementations for it wait for a person.
 has it starts the workflow with the number of the pull request. EVOLVE's own repository
 takes anyone.
 
+**A certificate can be required.** Set the repository variable `EVOLVE_CERTIFIER` to an
+address, and nothing is merged until `ADDRESS/OWNER/REPOSITORY/COMMIT` answers that this
+exact head passed. No answer counts as no. It comes on top of the decision here and
+never replaces it. It is off unless you set it.
+
 **The base decides.** `evolve.host`, the contracts, the workflow and the commit of the
 submodule are read from your default branch. A pull request that touches any of them is
 left for a person.
