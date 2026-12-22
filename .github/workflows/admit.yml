@@ -1,14 +1,17 @@
 name: admit
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_run:
+    workflows: [verify]
+    types: [requested]
   workflow_dispatch:
     inputs:
       pull:
-        description: The number of the pull request to decide.
+        description: The number of one pull request to decide. Leave it empty to take those that wait.
         type: string
-        required: true
+        default: ''
       round:
         description: How often this pull request was decided again because something moved.
         type: string
@@ -17,16 +20,46 @@ on:
 permissions: {}
 
 concurrency:
-  group: admit-${{ github.event.pull_request.number || inputs.pull }}
+  group: admit-${{ inputs.pull || 'waiting' }}
   cancel-in-progress: false
 
 jobs:
+  pick:
+    if: github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE'
+    runs-on: graphide
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      home: ${{ steps.pick.outputs.home }}
+      pulls: ${{ steps.pick.outputs.pulls }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Take a few pull requests that nobody has decided at this head
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ inputs.pull }}
+        run: |
+          home="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+          test "$GITHUB_REF" = "refs/heads/$home"
+          if [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
+            printf '["%s"]\n' "$PULL" > "$RUNNER_TEMP/pulls"
+          else
+            bash framework/admission/admit.sh pick "$RUNNER_TEMP/pulls" "$home" 4
+          fi
+          printf 'home=%s\n' "$home" >> "$GITHUB_OUTPUT"
+          printf 'pulls=%s\n' "$(cat "$RUNNER_TEMP/pulls")" >> "$GITHUB_OUTPUT"
   library:
-    if: >-
-      github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.pull_request.draft == false &&
-        github.event.pull_request.base.ref == github.event.repository.default_branch))
+    needs: pick
+    if: needs.pick.outputs.pulls != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        pull: ${{ fromJSON(needs.pick.outputs.pulls) }}
     permissions:
       actions: write
       checks: write
@@ -34,7 +67,8 @@ jobs:
       pull-requests: write
     uses: ./.github/workflows/admission.yml
     with:
-      pull: ${{ format('{0}', github.event.pull_request.number || inputs.pull) }}
+      pull: ${{ matrix.pull }}
+      home: ${{ needs.pick.outputs.home }}
       round: ${{ inputs.round || '1' }}
       toolchain: ${{ vars.EVOLVE_SDK_DIR }}
       paused: ${{ vars.EVOLVE_ADMISSION_PAUSED == 'true' }}
