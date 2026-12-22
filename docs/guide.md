@@ -143,6 +143,33 @@ State works the same way. `process.serve` runs a turn function over a list of
 events and carries the state, and `framework/scenarios/service` builds a small
 service from a contributed turn.
 
+## Ask for something with memory
+
+A program can be a thing that lives on: it has a state, takes events one by one and
+answers each. The caller says what it has to keep to and never what it remembers:
+
+```
+(problem
+  (inputs)
+  (params (m machine.Machine))
+  (require (machine.Small m))
+  (yield m machine.Machine)
+  (ensure (machine.Small result))
+  (promise total))
+```
+
+`evolve realize` writes a crate whose function makes such a machine. Your program calls it
+once and steps the result for as long as it runs. A machine can be made of others: with a
+statement that a join keeps a promise if its parts keep theirs, EVOLVE proves the whole
+from the parts. `framework/scenarios/held` does this with three machines.
+
+A machine can also be an input, so that your program supplies a part of its own and EVOLVE
+finds what goes around it. Say what your part keeps to under `assume`.
+`framework/scenarios/supplied` does that.
+
+A machine is given away when it is used, so it cannot be used twice: such a selection is
+refused as `given-away-twice`. A function that takes one has to return one.
+
 ## How discovery works
 
 Every transformation is data. When a package is adopted, the engine writes down
@@ -192,6 +219,7 @@ program, an agent or a person can hold it open.
 | `enable SITE RULE INDEX WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
 | `candidates` | For a problem with parameters: every complete selection that the library lists values for and that meets the problem, one log each. |
+| `candidates DEPTH (PARAMETER TERM)...` | The same with parts combined: up to that many statements may rest on each other. Hold one part fixed by naming it and leaving the other as a new name. |
 | `turned ATOM` | The same fact across every equation that fits it. |
 | `within SITE (NAMES) QUESTION` | Any question, asked inside the body of a function. |
 | `domain [ATOM...]` | The joint values that the open parameters may still take, and how many also satisfy the atoms. |

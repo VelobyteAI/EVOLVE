@@ -137,7 +137,20 @@ library has, if it is proved and adds something. Everything else is proved too, 
 person decides. [Contributing](CONTRIBUTING.md) says how, and
 [Admission](docs/admission.md) how the machine works.
 
-A library can also be your own. `-L DIR` adds packages that live somewhere else, and
+**Bring it into your repository.** With EVOLVE as a submodule, your repository gets the
+same machine for a library and a contract of its own:
+
+```sh
+git submodule add https://github.com/VelobyteAI/EVOLVE evolve
+evolve/evolve init library/programs contract/plan
+```
+
+Your problems are the contract. A pull request whose packages are proved and give one of
+them a new way to be met is merged.
+[Admission](docs/admission.md#use-it-in-another-repository) has the details and the
+settings that an owner has to change.
+
+A library can also stay out of any repository. `-L DIR` adds packages that live somewhere else, and
 nothing about them leaves your machine.
 
 ## What is checked, and when

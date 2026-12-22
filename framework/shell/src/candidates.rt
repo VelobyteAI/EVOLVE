@@ -26,7 +26,7 @@ fn inner(name: &[u8]) -> Vec<u8> {
     hidden
 }
 
-fn out_bind(out: &mut Vec<u8>, step: &Step) {
+pub fn out_bind(out: &mut Vec<u8>, step: &Step) {
     if let Step::Bind(name, value) = step {
         put(out, b" (bind ");
         put(out, name);
@@ -44,7 +44,7 @@ fn speaks(term: &Term, params: &[Binder]) -> bool {
     }
 }
 
-fn asked(state: &State) -> Vec<Term> {
+pub fn asked(state: &State) -> Vec<Term> {
     let flat = flatten(&state.wires);
     let mut result = Vec::new();
     result.push((result_name(), state.out.clone()));
@@ -58,7 +58,7 @@ fn asked(state: &State) -> Vec<Term> {
     found
 }
 
-fn meets(desk: &Desk, steps: &[Step]) -> bool {
+pub fn meets(desk: &Desk, steps: &[Step]) -> bool {
     let mut state = desk.now().state.clone();
     let promised = asked(&state);
     let mut values = Vec::new();
@@ -76,6 +76,9 @@ fn meets(desk: &Desk, steps: &[Step]) -> bool {
             Verdict::Proved(_) => {}
             _ => return false,
         }
+    }
+    if evolve::lower::lower(&desk.library, &state, desk.depth).is_err() {
+        return false;
     }
     let setting = setting_of(&desk.library, &state, desk.depth);
     promised.iter().all(|atom| match judge(desk.depth, &setting.knows, &setting.facts, &replace(&values, atom)) {

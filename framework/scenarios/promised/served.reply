@@ -1,0 +1,41 @@
+(plan
+  (let e_1 7)
+  (let e_2 (table.lookup_open t e_1))
+  (result e_2)
+  (unfolded 0))
+#![targets("x86_64-linux")]
+
+ghost { use Rattle.table.specs as of_table };
+ghost { use Rattle.terms.specs as of_terms };
+
+#[total]
+pub fn promised_served<level l>(t: table::Table) -> impl machine::Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ghost m: { of_terms.Terms }
+    requires { (of_table.Good t) }
+    ensures { (of_table.Serves m t (result-Machine.meaning result)) }
+{
+    let e_1: u64 = 7;
+    let e_2 = table_bound::lookup_open(t, e_1);
+    e_2
+}
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.promised_served.crate.needs as needs
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from RattleGenerated.Prelude use List, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub promised_served-lookup_open-e_2-requires {(𝓁 ≥ 1)} : needs.promised_served-lookup_open-e_2-requires-goal {𝓁}
+promised_served-lookup_open-e_2-requires ghosts known =
+    (known.requires)
+
+pub promised_served-returns {(𝓁 ≥ 1)} : needs.promised_served-returns-goal {𝓁}
+promised_served-returns ghosts known =
+    subst (λ hole. (Rattle.table.specs.Serves ghosts.m known.args.t hole)) (sym (known.lookup_open-e_2.ensures.value)) ((Rattle.table_bound.specs.lookup_serves-law ghosts.m known.args.t 7 known.requires))
+(realize promised_served
+  (packages machine terms table)
+  (program no))

@@ -403,7 +403,7 @@ fn node_at(
     let mut places = Vec::new();
     place(state, &choice.pattern, site, &mut places);
     let mut arguments = Vec::new();
-    for binder in &choice.binders {
+    for binder in &crate::carry::passed(library, &choice) {
         let spot = match placed(&places, &binder.name) {
             Some(found) => found,
             None => return Err(Refusal::Unbound(binder.name.clone())),
@@ -435,6 +435,9 @@ fn plan(library: &Library, state: &State, depth: u64, level: u64) -> Result<(Vec
     let result = value_at(library, &setting, state, &mut work, &top)?;
     if is_input(state, &result) {
         return Err(Refusal::BareInput);
+    }
+    if let Some(name) = crate::carry::spent(library, &state.inputs, &work.lines) {
+        return Err(Refusal::Spent(name));
     }
     let mut idle = Vec::new();
     for pick in &state.picks {

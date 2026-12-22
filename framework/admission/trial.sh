@@ -5,9 +5,18 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 trial="$(mktemp -d "${TMPDIR:-/tmp}/evolve-trial.XXXXXX")"
 failed=0
 part="${1:-all}"
+gate=.
+if [ "$part" = all ]; then
+  for part in lanes measured hosted; do
+    bash "${BASH_SOURCE[0]}" "$part" || failed=1
+  done
+  rm -rf "$trial"
+  exit "$failed"
+fi
 export GIT_AUTHOR_NAME=trial GIT_AUTHOR_EMAIL=trial@example.invalid
 export GIT_COMMITTER_NAME=trial GIT_COMMITTER_EMAIL=trial@example.invalid
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
 
 package() {
   mkdir -p "library/$1/specs"
@@ -34,7 +43,7 @@ expect() {
   local branch="$1" paused="$2" status="$3" words="$4" target="${5:-main}" moves="${6:-}" head log
   head="$(git -C "$trial/origin.git" rev-parse "$branch")"
   rm -rf "$trial/work"
-  git clone -q "$trial/origin.git" "$trial/work"
+  git clone -q --recurse-submodules "$trial/origin.git" "$trial/work"
   log="$trial/$branch.log"
   rm -f "$trial/decision"
   (
@@ -46,10 +55,10 @@ expect() {
     printf '%s\n' "$head" > "$TRIAL_PULL"
     while :; do
       rm -f "$trial/again"
-      bash framework/admission/admit.sh decide "$trial/decision" main 7
+      bash "$gate/framework/admission/admit.sh" decide "$trial/decision" main 7 "${asked:-}"
       [ -z "$moves" ] || { git -C "$trial/origin.git" update-ref refs/heads/main "$moves"; moves=""; }
       git checkout -q --force --detach origin/main
-      bash framework/admission/admit.sh publish "$trial/decision" main 1 || exit 1
+      bash "$gate/framework/admission/admit.sh" publish "$trial/decision" main 1 || exit 1
       [ -e "$trial/again" ] || break
     done
   ) > "$log" 2>&1 && got=0 || got=$?
@@ -69,6 +78,22 @@ cd "$trial/seed"
 git init -q -b main .
 git add -A
 git commit -q -m base
+if [ "$part" = hosted ]; then
+  gate=tools/evolve
+  mkdir -p "$trial/host"
+  cd "$trial/host"
+  git init -q -b main .
+  git submodule --quiet add "$trial/seed" tools/evolve
+  mkdir -p packages contract
+  cp -R "$root/framework/scenarios/candidates/library/plans" packages/
+  cp "$root/framework/scenarios/candidates/problem" contract/plan
+  git remote add origin git@github.com:trial/host.git
+  tools/evolve/evolve init packages contract/plan > "$trial/init"
+  git remote remove origin
+  grep -q "lane.yml@$(git -C "$trial/seed" rev-parse HEAD)" .github/workflows/evolve.yml || { printf 'DIFFERS  init does not pin the workflow\n'; failed=1; }
+  git add -A
+  git commit -q -m base
+fi
 git clone -q --bare . "$trial/origin.git"
 git clone -q "$trial/origin.git" "$trial/merge"
 
@@ -78,6 +103,12 @@ set -euo pipefail
 case "$*" in
   *"--jq .base.ref")
     if [ -e "$TRIAL/decision" ]; then printf '%s\n' "$TRIAL_TARGET"; else printf 'main\n'; fi
+    ;;
+  *"--jq .user.login")
+    cat "$TRIAL/author"
+    ;;
+  *"/permission "*)
+    if grep -qx stranger "$TRIAL/author"; then printf 'read\n'; else printf 'write\n'; fi
     ;;
   *"--jq .head.sha")
     cat "$TRIAL_PULL"
@@ -122,6 +153,13 @@ case "$*" in
 esac
 EOF
 chmod +x "$trial/bin/gh"
+cat > "$trial/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+address="${!#}"
+[ -e "$TRIAL/certified" ] || exit 22
+printf '{"pass":%s,"commit":"%s"}\n' "$(cat "$TRIAL/certified")" "${address##*/}"
+EOF
+chmod +x "$trial/bin/curl"
 
 adds() {
   package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'
@@ -182,7 +220,69 @@ copies() {
   } > library/finder_copy/src/lib.rt
   printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > library/finder_copy/proofs/Lib.antt
 }
-if [ "$part" = all ] || [ "$part" = measured ]; then
+steady() {
+  mkdir -p packages/steady/specs packages/steady/proofs packages/steady/src packages/limits_more/specs
+  printf '(package limits_more\n  (use plans)\n  (mean Even () (fn Nat Prop))\n  (know even_6 () () ((Even 6))))\n' > packages/limits_more/package.evolve
+  {
+    printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\n'
+    printf 'abbrev pub Even : ℕ → Type 0\nEven n = n ≡ 6\n\n'
+    printf 'pub even_6 : Even 6\neven_6 = refl\n'
+  } > packages/limits_more/specs/Lib.antt
+  printf '(package steady\n  (use limits_more plans)\n  (mean keep () (fn Nat (fn Nat Nat)))\n  (know answers ((n Nat) (v Nat)) ((limits_more.Even n)) ((plans.Fits v (keep n v))))\n  (impl keep_pass ((n Nat) (v Nat)) ((limits_more.Even n)) (keep n v) Nat total))\n' > packages/steady/package.evolve
+  {
+    printf 'from Rattle.limits_more.specs use Even\nfrom Rattle.plans.specs use Fits\nfrom RattleGenerated.Prelude use ℕ\n\n'
+    printf 'abbrev pub keep : ℕ → ℕ → ℕ\nkeep n v = n\n\n'
+    printf 'pub answers : (n : ℕ) → (v : ℕ) → Even n → Fits v (keep n v)\nanswers n v even = grind (even)\n'
+  } > packages/steady/specs/Lib.antt
+  {
+    printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.limits_more.specs as of_limits };\n\n'
+    printf '#[total]\npub fn keep_pass(n: &u64, v: &u64) -> u64\n    requires { of_limits.Even n.now }\n    ensures { result ≡ specs.keep n.now v.now }\n{\n    *n\n}\n'
+  } > packages/steady/src/lib.rt
+  cp packages/plans/proofs/Lib.antt packages/steady/proofs/
+}
+idle() {
+  mkdir -p packages/idle/specs
+  printf '(package idle\n  (use plans)\n  (mean Odd () (fn Nat Prop))\n  (know odd_5 () () ((Odd 5))))\n' > packages/idle/package.evolve
+  printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Odd : ℕ → Type 0\nOdd n = n ≡ 5\n\npub odd_5 : Odd 5\nodd_5 = refl\n' > packages/idle/specs/Lib.antt
+}
+rides() { steady; idle; }
+overflows() {
+  steady
+  sed -i 's/(Even 6)/(Even 12)/' packages/limits_more/package.evolve
+  sed -i 's/≡ 6/≡ 12/; s/Even 6/Even 12/' packages/limits_more/specs/Lib.antt
+}
+rewrites() { printf '(problem\n  (inputs (view Nat))\n  (yield view Nat))\n' > contract/plan; }
+bumps() { git -C tools/evolve commit -q --allow-empty -m moved; }
+if [ "$part" = hosted ]; then
+  printf 'friend\n' > "$trial/author"
+  before="$(git -C "$trial/origin.git" rev-parse main)"
+  propose ridden rides
+  propose idled idle
+  propose false overflows
+  propose rewritten rewrites
+  propose served steady
+  propose bumped bumps
+  expect ridden false 0 'no contract needs idle'
+  expect idled false 0 'no contract gains a candidate'
+  expect false false 1 'refused'
+  expect rewritten false 0 'contract/plan is changed, not added'
+  expect bumped false 0 'tools/evolve is changed, not added'
+  printf 'stranger\n' > "$trial/author"
+  expect served false 0 'nothing was run'
+  [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
+  asked=asked
+  export EVOLVE_CERTIFIER=https://example.invalid/certified
+  expect served false 0 'has no certificate yet'
+  printf 'false\n' > "$trial/certified"
+  expect served false 0 'has no certificate yet'
+  [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a certificate\n'; failed=1; }
+  printf 'true\n' > "$trial/certified"
+  expect served false 0 'admitted as'
+  git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
+  rm -rf "$trial"
+  exit "$failed"
+fi
+if [ "$part" = measured ]; then
   propose copied copies
   propose gained gains
   propose again copies_again
@@ -193,8 +293,6 @@ if [ "$part" = all ] || [ "$part" = measured ]; then
   expect again false 0 'no gain shown finder_again.find_again'
   git -C "$trial/origin.git" cat-file -e main:library/finder_in_place/package.evolve \
     || { printf 'DIFFERS  the measured improvement is not on main\n'; failed=1; }
-fi
-if [ "$part" = measured ]; then
   rm -rf "$trial"
   exit "$failed"
 fi

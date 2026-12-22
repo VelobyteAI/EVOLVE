@@ -41,6 +41,8 @@ A term is a name, a number below 2⁶⁴ or an application `(f a b)`, which mean
 | Name | Means |
 | --- | --- |
 | `Type`, `Prop` | The sort of sorts and the sort of statements |
+| `Held` | The sort of sorts whose values keep a state of their own that nobody else sees |
+| `Ghost` | The sort of sorts whose values exist in statements only and are never passed |
 | `Nat`, `Bytes` | Natural numbers and strings of bytes |
 | `(fn A B)` | Functions from `A` to `B` |
 | `(same a b)` | Equality |
@@ -173,7 +175,8 @@ The reply to any question about a log that cannot be replayed is
 | `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
 | `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
-| `(ask candidates)` | `(candidates (family RULE INDEX (count N) (open BINDER...)? (log STEP...)...)...)`: for each statement whose conclusion is the problem's first `ensure` about a parameter, every selection whose values the library lists and which meets all of the problem. `open` names binders without a listed value. Nothing is ranked, and statements are not chained |
+| `(ask candidates)` | `(candidates (family RULE INDEX (count N) (open BINDER...)? (log STEP...)...)...)`: for each statement whose conclusion is the problem's first `ensure` about a parameter, every selection whose values the library lists, which meets all of the problem and which can be built. `open` names binders without a listed value. Nothing is ranked, and statements are not chained |
+| `(ask candidates DEPTH (PARAMETER TERM)...)` | `(candidates (depth N) (log STEP...)... (shape (PARAMETER TERM)... (opens NAME...) (needs ATOM...)?)... (stopped depth\|budget\|goals)...)`: selections made by letting up to `DEPTH` statements rest on each other, so that parts are combined into wholes. A `log` is complete. A `shape` leaves the names under `opens` to the caller, and what they still have to satisfy is under `needs`. `(PARAMETER TERM)` holds a part of the choice fixed; a new name in it stands for what is looked for. `stopped` says that there may be more beyond the depth, beyond the number of choices given by `--budget`, or beyond the goals that were tried |
 | `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
 | `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
