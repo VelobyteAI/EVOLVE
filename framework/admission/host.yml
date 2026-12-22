@@ -1,0 +1,34 @@
+name: evolve
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: The number of one pull request to decide. Leave it empty to take those that wait.
+        type: string
+        default: ''
+      round:
+        description: How often this pull request was decided again because something moved.
+        type: string
+        default: '1'
+
+permissions: {}
+
+jobs:
+  lane:
+    if: github.repository == 'PROJECT'
+    permissions:
+      actions: write
+      checks: write
+      contents: write
+      pull-requests: write
+    uses: VelobyteAI/EVOLVE/.github/workflows/lane.yml@COMMIT
+    with:
+      engine: PLACE
+      pull: ${{ inputs.pull }}
+      round: ${{ inputs.round || '1' }}
+      runner: graphide
+      publisher: graphide
+      paused: ${{ vars.EVOLVE_ADMISSION_PAUSED == 'true' }}

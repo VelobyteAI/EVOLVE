@@ -6,6 +6,9 @@ stop() {
   exit 1
 }
 
+gate="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+[ "$gate" = "$(pwd -P)" ] || export EVOLVE_HOST="$PWD"
+
 origin() {
   if [ -n "${GH_TOKEN:-}" ]; then
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
@@ -27,6 +30,7 @@ sandbox() {
     --ro-bind "$PWD" "$PWD" --ro-bind "$sdk" "$sdk" --bind "$scratch" "$scratch" --chdir "$PWD" \
     --setenv PATH /usr/local/bin:/usr/bin --setenv HOME "$scratch" --setenv LC_ALL C.UTF-8 \
     --setenv EVOLVE_SDK_DIR "$sdk" --setenv EVOLVE_HOME "$scratch/home" --setenv TMPDIR "$scratch/tmp" \
+    --setenv EVOLVE_HOST "${EVOLVE_HOST:-}" \
     "$@"
 }
 
@@ -71,8 +75,18 @@ report() {
   gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$(field pull)/comments" -f body="$body" > /dev/null || true
 }
 
+trusted() {
+  local login authors
+  authors="$("$gate/evolve" host author)"
+  ! grep -qxF '*' <<< "$authors" || return 0
+  login="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .user.login)"
+  [[ "$login" =~ ^[A-Za-z0-9-]+$ ]] || return 1
+  ! grep -qixF -e "$login" <<< "$authors" || return 0
+  [[ "$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .permission)" =~ ^(admin|write)$ ]]
+}
+
 decide() {
-  local head base="" tree="" lane reply status=0 package
+  local head base="" tree="" lane reply status=0 package shelf
   local -a packages=()
   pull="$1"
   [[ "$pull" =~ ^[1-9][0-9]*$ ]] || stop "malformed request"
@@ -81,6 +95,10 @@ decide() {
   [[ "$head" =~ ^[0-9a-f]{40}$ && "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || stop "malformed pull request"
   if [ "$branch" != "$home" ]; then
     settle review "the pull request does not target $home"
+    return 0
+  fi
+  if [ "${2:-}" != asked ] && ! trusted; then
+    settle review "nothing was run: the author has no write access here, so someone who has starts admission with the number of this pull request"
     return 0
   fi
   command -v bwrap > /dev/null || stop "the runner has no bubblewrap to isolate verification in"
@@ -93,7 +111,10 @@ decide() {
   [[ "$base" =~ ^[0-9a-f]{40}$ ]] || stop "no branch $branch"
   origin fetch -q --no-tags origin "$base" "$head"
   git checkout -q --force --detach "$base"
-  lane="$(./evolve lane "$base" "$head")"
+  [ "$gate" = "$(pwd -P)" ] || [ "$(git rev-parse "HEAD:$(realpath --relative-to "$PWD" "$gate")")" = "$(git -C "$gate" rev-parse HEAD)" ] \
+    || stop "$branch moved to another EVOLVE meanwhile"
+  shelf="$("$gate/evolve" host library)"
+  lane="$("$gate/evolve" lane "$base" "$head")"
   if [[ "$lane" != machine\ * ]]; then
     settle review "${lane#review }"
     return 0
@@ -101,14 +122,14 @@ decide() {
   read -r -a packages <<< "${lane#machine }"
   for package in "${packages[@]}"; do
     [[ "$package" =~ ^[a-z][a-z0-9_]*$ ]] || stop "malformed package name"
-    git checkout -q "$head" -- "library/$package"
+    git checkout -q "$head" -- "$shelf/$package"
   done
   tree="$(git write-tree)"
-  if ! reply="$(sandbox ./evolve lint 2>&1)"; then
+  if ! reply="$(sandbox "$gate/evolve" lint 2>&1)"; then
     settle refused "$reply"
     return 0
   fi
-  reply="$(sandbox ./evolve admit --eligible "${packages[@]}" 2>&1)" || status=$?
+  reply="$(sandbox "$gate/evolve" admit --eligible "${packages[@]}" 2>&1)" || status=$?
   if [ "$status" -eq 3 ]; then
     settle review "$reply"
     return 0
@@ -217,12 +238,12 @@ publish() {
 }
 
 [ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"
-[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL | admit.sh publish DECISION HOME ROUND | admit.sh pick LIST HOME MOST"
+[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL [asked] | admit.sh publish DECISION HOME ROUND | admit.sh pick LIST HOME MOST"
 decision="$2"
 home="$3"
 pace="${EVOLVE_ADMISSION_PACE:-10}"
 case "$1" in
-  decide) decide "$4" ;;
+  decide) decide "$4" "${5:-}" ;;
   pick) pick "$4" ;;
   publish)
     round="$4"
