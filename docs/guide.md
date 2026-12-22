@@ -12,7 +12,6 @@ A package under `library/` declares five kinds of thing.
 | `(know NAME (BINDERS) (PREMISES) (CONCLUSIONS))` | For every value of the binders, the premises give every conclusion. |
 | `(impl NAME (BINDERS) (PREMISES) TERM SORT)` | The Rattle function `NAME` computes `TERM` whenever the premises hold. |
 | `(recast NAME ENTRY (CONDITIONS) (BY) (STEPS)...)` | An entry that is already there follows from the entries `BY`. |
-| `(gain NAME KIND ENTRY ...)` | What the package adds to the library that is there, in a form that can be checked. |
 
 Nothing in the engine knows what a byte string, a fold or a block size is. A
 `mean` can be a function, a property, a relation or a class of functions. A `know`

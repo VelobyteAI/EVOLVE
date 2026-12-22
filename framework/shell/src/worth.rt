@@ -1,0 +1,125 @@
+#![dialect(Rust)]
+
+use crate::syntax::{contains, Decl, Package};
+use evolve::course::sides;
+use evolve::lower::parts_of;
+use evolve::roles::spine;
+use evolve::terms::same_term;
+use evolve::{Know, Mean, Term};
+
+pub fn speaks_of(term: &Term, names: &[Vec<u8>]) -> bool {
+    match term {
+        Term::Sym(name) => contains(names, name),
+        Term::App(f, a) => speaks_of(f, names) || speaks_of(a, names),
+        _ => false,
+    }
+}
+
+fn is_type(sort: &Term) -> bool {
+    let mut from = Vec::new();
+    match parts_of(sort, &mut from) {
+        Term::Op(code) => code == evolve::TYPE,
+        _ => false,
+    }
+}
+
+fn means_of(package: &Package) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for decl in &package.decls {
+        if let Decl::Mean(mean) = decl {
+            found.push(mean.name.clone());
+        }
+    }
+    found
+}
+
+fn pieces(term: &Term, found: &mut Vec<Vec<u8>>) {
+    match term {
+        Term::Sym(name) => {
+            if !contains(found, name) {
+                found.push(name.clone());
+            }
+        }
+        Term::App(f, a) => {
+            pieces(f, found);
+            pieces(a, found);
+        }
+        _ => {}
+    }
+}
+
+fn holds_term(whole: &Term, part: &Term) -> bool {
+    same_term(whole, part)
+        || match whole {
+            Term::App(f, a) => holds_term(f, part) || holds_term(a, part),
+            _ => false,
+        }
+}
+
+fn runs(package: &Package, name: &Vec<u8>) -> bool {
+    package.decls.iter().any(|decl| match decl {
+        Decl::Impl(choice) => match spine(&choice.pattern) {
+            Term::Sym(head) => &head == name,
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
+fn split_by(package: &Package, own: &[Vec<u8>], old: &Term, new: &Term) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    pieces(new, &mut found);
+    if found.len() < 2 || holds_term(new, old) {
+        return Vec::new();
+    }
+    found.retain(|name| contains(own, name));
+    if found.iter().all(|name| runs(package, name)) {
+        found
+    } else {
+        Vec::new()
+    }
+}
+
+fn equations(know: &Know) -> Vec<(Term, Term)> {
+    let mut found = Vec::new();
+    if know.premises.len() > 0 || know.binders.len() == 0 {
+        return found;
+    }
+    for conclusion in &know.conclusions {
+        if let Some(pair) = sides(conclusion) {
+            found.push(pair);
+        }
+    }
+    found
+}
+
+fn brought_by(package: &Package, know: &Know) -> Vec<Vec<u8>> {
+    let own = means_of(package);
+    let mut found = Vec::new();
+    for (left, right) in &equations(know) {
+        if !speaks_of(left, &own) {
+            found.append(&mut split_by(package, &own, left, right));
+        } else if !speaks_of(right, &own) {
+            found.append(&mut split_by(package, &own, right, left));
+        }
+    }
+    found
+}
+
+pub fn joins(package: &Package, know: &Know) -> bool {
+    let own = means_of(package);
+    equations(know).iter().any(|pair| !speaks_of(&pair.0, &own) && !speaks_of(&pair.1, &own))
+}
+
+pub fn splits(package: &Package, know: &Know) -> bool {
+    brought_by(package, know).len() > 0
+}
+
+pub fn is_piece(package: &Package, mean: &Mean) -> bool {
+    let name = std::slice::from_ref(&mean.name);
+    package.decls.iter().any(|decl| match decl {
+        Decl::Know(know) => contains(&brought_by(package, know), &mean.name),
+        Decl::Mean(other) => is_type(&mean.sort) && speaks_of(&other.sort, name) && is_piece(package, other),
+        _ => false,
+    })
+}

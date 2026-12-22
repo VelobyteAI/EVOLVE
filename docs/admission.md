@@ -42,21 +42,23 @@ again once that one has landed, or have a maintainer start `admit` with the numb
 
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
-   `package.evolve`, the `src/lib.rt` or a `specs`, `proofs`, `lemmas` or `gains` `**.antt`
+   `package.evolve`, the `src/lib.rt`, a `specs`, `proofs` or `lemmas` `**.antt`, `case/problem` or `case/log`
    of one package that `main` does not have and did not have where the pull request
-   branched. Those are exactly the files that the prover reads. Anything else is
+   branched. A change to `evolve.config` alone
+   takes [a lane of its own](#the-configuration-that-evolve-runs-on). Anything else is
    left for review, with the reason in a comment.
 2. **Screen and judge.** `evolve lint` checks the form of the sources in under a
    second: no comments, nothing left unproved, no framework file that names a
    package. The engine checks that each entry is in canonical form
-   and says what it adds. A package with nothing new, whose entries no claimed gain grounds, or that restates something
-   known, is left for review before any proof runs.
+   and says what it adds. A package that restates something known, that
+   is another one under other names, or that neither shows by itself nor by a case what it
+   is [good for](../CONTRIBUTING.md#show-what-it-is-good-for), is left for review before
+   any proof runs.
 3. **Prove.** Rattle builds each package on the packages it uses, proves the
    generated binding crate, and reaches a verdict on a program linked with all of
-   them, and proves the gains that the package claims against the library of the base. This runs in a sandbox with no network, no credentials and a read-only
-   view of the checkout. An implementation of a term that the library can already
-   compute is then measured against the one in use, in the same sandbox, and is
-   left for review unless it wins.
+   them, then tries the case that the package brings, if it needs one. This runs in a
+   sandbox with no network, no credentials and a read-only view of the checkout, and ends
+   after twenty minutes. A case that does not hold leaves the package for review.
 4. **Publish.** A second job, which runs nothing from the pull request, takes the
    decision. If the branch is behind `main` it asks GitHub to update it. It goes on
    only if `main` is still the one verified against and the head's tree is the tree
@@ -166,19 +168,16 @@ left for a person.
 
 ## What waits for a person on purpose
 
-A machine merges a pull request that adds one package with one entry, and never one
-that brings a new `mean`, even if all of it is proved. In a repository with a contract of
-its own the contract decides instead, as above. Here, this is a restriction and costs
-something: work in several steps takes several pull requests, and the first step of a
-decomposition into parts that the library has no words for waits for someone to look.
-It waits once for each meaning. When the meaning is on `main`, implementations of it,
-facts about it and restructurings that use it are admitted without anyone.
+A machine merges what is proved and says for itself what it is good for: it joins two
+things that turn out equal, splits one into pieces, retires an old entry, or brings a case
+that holds. It never searches for a use. In a repository with a contract of its own the
+contract decides instead, as above.
 
-The reason is that a machine cannot tell a new word from an old one in disguise, nor
-what an unrelated gain carries along. Independent reviewers passed off copies of old
-functions and facts through each wider rule that was tried: proving a meaning distinct
-from each old one, asking that a gain be stated in old words beside it, and weighing
-what a package takes away against what it brings.
+What a machine cannot tell is whether something will matter. A split into pieces that
+nobody ever uses is merged, and so is an old thing in a new form that the cheap check for
+repeats does not recognize. Neither takes anything away: nothing that could be built
+before is lost, no default changes, and a later contribution can join the two. A
+replacement that may be slower than what it replaces is left for a person.
 
 Whatever is left for a person is still verified, and both required checks say so.
 
