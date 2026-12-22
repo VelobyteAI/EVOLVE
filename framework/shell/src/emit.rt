@@ -250,6 +250,8 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
                 } else {
                     say(page, "result");
                 }
+            } else if mode == PROOF && contains(&page.bare, name) {
+                put(&mut page.text, name);
             } else if mode != STATEMENT && mode != PROGRAM && meaning_of(page, name, mode) {
             } else if mode == MEANING {
                 if contains(&page.bare, name) {
@@ -1666,7 +1668,7 @@ fn goal(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
     say(page, "\npub ");
     goal_name(page, name, step, last);
     let open = is_open(page);
-    say(page, " {𝓁} : needs.");
+    say(page, if page.gives { " {(𝓁 ≥ 1)} : needs." } else { " {𝓁} : needs." });
     goal_name(page, name, step, last);
     say(page, "-goal {𝓁}\n");
     goal_name(page, name, step, last);
@@ -1703,6 +1705,134 @@ fn speaks_of_result(term: &Term) -> bool {
         Term::App(f, a) => speaks_of_result(f) || speaks_of_result(a),
         Term::Var(name) => name == &result_name(),
         _ => false,
+    }
+}
+
+fn held_call(page: &Page, lines: &[Line], variable: &[u8]) -> Option<(Line, evolve::Impl, Vec<(Binder, Vec<u8>)>)> {
+    for line in lines {
+        if let Line::Call(made, name, arguments, _, _) = line {
+            if made.as_slice() == variable {
+                let choice = impl_of(&page.library, name)?;
+                let mut parts = Vec::new();
+                for (binder, argument) in taken(&choice).iter().zip(arguments.iter()) {
+                    if is_held(&page.library, &binder.sort) {
+                        parts.push((binder.clone(), argument.clone()));
+                    }
+                }
+                return Some((line.clone(), choice, parts));
+            }
+        }
+    }
+    None
+}
+
+fn part_name(index: usize) -> Vec<u8> {
+    let mut name = b"part-".to_vec();
+    put_number(&mut name, index as u64);
+    name
+}
+
+fn held_steps(page: &mut Page, lines: &[Line], variable: &[u8], term: &Term) -> Result<(), Refusal> {
+    let (_, choice, parts) = match held_call(page, lines, variable) {
+        Some(found) => found,
+        None => return Err(Refusal::Unreadable(b"a held input is not passed on yet".to_vec())),
+    };
+    if parts.is_empty() {
+        return Ok(());
+    }
+    let bindings = match evolve::terms::fit(&choice.pattern, term, Vec::new()) {
+        Some(found) => found,
+        None => return Err(Refusal::NoFit),
+    };
+    let mut values = Vec::new();
+    for (binder, argument) in &parts {
+        let value = match evolve::terms::lookup(&bindings, &binder.name) {
+            Some(found) => found,
+            None => return Err(Refusal::Unbound(binder.name.clone())),
+        };
+        held_steps(page, lines, argument, &value)?;
+        values.push(value);
+    }
+    let shape = |done: usize, hole: Option<usize>| {
+        let mut filled = bindings.clone();
+        for (index, (binder, _)) in parts.iter().enumerate() {
+            for entry in &mut filled {
+                if entry.0 == binder.name {
+                    if hole == Some(index) {
+                        entry.1 = Term::Var(hole_name());
+                    } else if index >= done {
+                        entry.1 = Term::Var(part_name(index));
+                    }
+                }
+            }
+        }
+        evolve::terms::fill(&filled, &choice.pattern)
+    };
+    page.bare = Vec::new();
+    for index in 0..parts.len() {
+        page.bare.push(part_name(index));
+    }
+    say(page, "let whole-");
+    put(&mut page.text, variable);
+    say(page, " : ");
+    for (index, (binder, _)) in parts.iter().enumerate() {
+        say(page, "(");
+        put(&mut page.text, &part_name(index));
+        say(page, " : ");
+        antt(page, &evolve::terms::fill(&bindings, &binder.sort), PROOF);
+        say(page, ") → ");
+    }
+    for (index, value) in values.iter().enumerate() {
+        put(&mut page.text, &part_name(index));
+        say(page, " ≡ ");
+        antt(page, value, PROOF);
+        say(page, " → ");
+    }
+    antt(page, &shape(0, None), PROOF);
+    say(page, " ≡ ");
+    antt(page, &shape(parts.len(), None), PROOF);
+    say(page, " =\n        λ");
+    for index in 0..parts.len() {
+        say(page, " ");
+        put(&mut page.text, &part_name(index));
+    }
+    for index in 0..parts.len() {
+        say(page, " is-");
+        put_number(&mut page.text, index as u64);
+    }
+    say(page, ". ");
+    for index in 0..parts.len() {
+        if index > 0 {
+            say(page, " ∙ ");
+        }
+        say(page, "ap (λ hole. ");
+        antt(page, &shape(index, Some(index)), PROOF);
+        say(page, ") is-");
+        put_number(&mut page.text, index as u64);
+    }
+    say(page, " in\n    ");
+    page.bare = Vec::new();
+    Ok(())
+}
+
+fn held_equation(page: &mut Page, lines: &[Line], variable: &[u8]) {
+    if let Some((line, _, parts)) = held_call(page, lines, variable) {
+        say(page, "known.");
+        step_name(page, &line);
+        say(page, ".ensures.value");
+        if parts.is_empty() {
+            return;
+        }
+        say(page, " ∙ whole-");
+        put(&mut page.text, variable);
+        for _ in &parts {
+            say(page, " _");
+        }
+        for (_, argument) in &parts {
+            say(page, " (");
+            held_equation(page, lines, argument);
+            say(page, ")");
+        }
     }
 }
 
@@ -1755,20 +1885,19 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
     }
     let equations = cone(page, &lowered.lines, &roots);
     let gives = is_held(library, &state.sort);
-    if gives && equations.len() != 1 {
-        return Err(Refusal::Unreadable(b"a component made of other components is not realized yet".to_vec()));
+    if gives {
+        held_steps(page, &lowered.lines, &lowered.result, &last)?;
     }
     if gives && (carried || state.ensure.len() == 0) {
         if state.ensure.len() == 0 {
-            say(page, "known.");
-            put(&mut page.text, &equations[0]);
-            say(page, ".ensures.value ∙ ");
+            held_equation(page, &lowered.lines, &lowered.result);
+            say(page, " ∙ ");
         } else {
             say(page, "subst (λ hole. ");
             held_goals(page, state);
-            say(page, ") (sym known.");
-            put(&mut page.text, &equations[0]);
-            say(page, ".ensures.value) ");
+            say(page, ") (sym (");
+            held_equation(page, &lowered.lines, &lowered.result);
+            say(page, ")) ");
         }
     } else if carried && equations.len() > 0 {
         say(page, "let at-last : known.");
