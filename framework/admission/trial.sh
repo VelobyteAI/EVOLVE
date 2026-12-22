@@ -221,7 +221,8 @@ mine="$(git -C "$trial/origin.git" rev-parse mixed)"
 printf '7 %s\n' "$mine" > "$trial/waiting"
 [ "$(chosen 4)" = '[]' ] || { printf 'DIFFERS  a decided head is taken again\n'; failed=1; }
 printf '7 %040d\n8 %040d\n9 %040d\n' 1 2 3 > "$trial/waiting"
-[[ "$(chosen 2)" =~ ^\["[789]","[789]"\]$ ]] || { printf 'DIFFERS  a round does not take two of three\n'; failed=1; }
+two='^\["[789]","[789]"\]$'
+[[ "$(chosen 2)" =~ $two ]] || { printf 'DIFFERS  a round does not take two of three\n'; failed=1; }
 printf 'same     picked\n'
 expect commented false 1 'has a comment'
 expect repeated false 0 'twice_twice known'

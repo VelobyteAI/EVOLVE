@@ -36,7 +36,9 @@ gets the same treatment and none of its workflow files count. It wakes every ten
 minutes and whenever `verify` is requested, takes up to four open pull requests
 against the default branch that nobody has decided at their present head, in no
 particular order, and runs the workflow and the framework of `main` on them. Its
-comment records the head, so a new push is what starts a new decision.
+comment records the head, so a new push is what starts a new decision. That also holds when
+`main` moves: if a package was left or refused because another was missing, push
+again once that one has landed, or have a maintainer start `admit` with the number.
 
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
