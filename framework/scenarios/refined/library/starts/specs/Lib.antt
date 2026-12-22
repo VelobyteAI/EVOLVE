@@ -1,0 +1,31 @@
+from Rattle.text.specs use fold
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ⊤, ◌∷◌, ◌≡◌
+from std.Path use refl
+
+abbrev pub Starts : List ℕ → List ℕ → Type 0
+Starts [] b = ⊤
+Starts (x ∷ a) [] = ⊥
+Starts (x ∷ a) (y ∷ b) = (x ≡ y) × Starts a b
+
+abbrev pub Grows : (List ℕ → List ℕ) → Type 0
+Grows f = (a b : List ℕ) → Starts a b → Starts (f a) (f b)
+
+abbrev pub first_line : List ℕ → List ℕ
+first_line [] = []
+first_line (b ∷ r) = cond (eqb b 10) [] (b ∷ first_line r)
+
+pub carried : (f : List ℕ → List ℕ) → (a : List ℕ) → (b : List ℕ) → Grows f → Starts a b → Starts (f a) (f b)
+carried f a b grows starts = grows a b starts
+
+pub folding : Grows fold
+folding [] b starts = tt
+folding (x ∷ a) [] starts = starts
+folding (x ∷ a) (y ∷ b) (same, later) = (rw same refl, folding a b later)
+
+either : (b : ℕ) → (kept r : List ℕ) → Starts kept r → (stop : Bool) → Starts (cond stop [] (b ∷ kept)) (b ∷ r)
+either b kept r starts true = tt
+either b kept r starts false = (refl, starts)
+
+pub line_starts : (x : List ℕ) → Starts (first_line x) x
+line_starts [] = tt
+line_starts (b ∷ r) = either b (first_line r) r (line_starts r) (eqb b 10)

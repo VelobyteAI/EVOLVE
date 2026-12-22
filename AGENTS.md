@@ -25,10 +25,11 @@ change takes.
 ## Change the framework
 
 Everything outside `library/` is reviewed by a person. Before you ask for that
-review, run all three. `run.sh` takes the names of scenario groups and `trial.sh`
+review, run all four. `run.sh` takes the names of scenario groups and `trial.sh`
 takes `lanes` or `measured`, so that parts can run side by side in homes of their own:
 
 ```sh
+./evolve lint
 ./evolve check
 bash framework/scenarios/run.sh
 bash framework/admission/trial.sh

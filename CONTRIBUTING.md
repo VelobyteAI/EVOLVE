@@ -32,8 +32,8 @@ library/<name>/
 
 A term is a name, a number or an application `(f a b)`. Names of other packages
 are written `package.name` and need the package in `(use ...)`. The built-in
-names are `Type`, `Prop`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `add`, `mul`,
-`sub`, `div` and `mod`. `(fn A B)` is the sort of functions, `(same a b)` is
+names are `Type`, `Prop`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `not`, `add`,
+`mul`, `sub`, `div` and `mod`. `(fn A B)` is the sort of functions, `(same a b)` is
 equality, and a conclusion `(same L R)` makes the statement a rewrite that can be
 applied in either direction at any site that `L` or `R` fits.
 
@@ -59,6 +59,19 @@ pub fn squeeze_fold_pass(x: &Vec<u8>) -> Vec<u8>
     ensures { result ≡ specs.squeeze_fold x.now }
 ```
 
+A binder of sort `(fn A R)` is a type parameter in that place, bounded by the
+trait `call::Call1<A, R>`, with `Call2` and `Call3` for more arguments. Put `call`
+under `use`, call it with `f.call(x)`, and write its meaning in the contract:
+
+```rattle
+#[total]
+pub fn each_loop<F: call::Call1<Vec<u8>, Vec<u8>>>(f: &F, x: &Rows) -> Rows
+    ensures { result ≡ specs.each (F-Call1.meaning f.now) x.now }
+```
+
+End the declaration with `total` and mark the function `#[total]` if it always ends
+without a panic. Programs that promise to end can use no other.
+
 Premises go in one `requires` clause, joined by `×`. An implementation does no
 input or output, and declares no function that it does not define.
 
@@ -69,6 +82,7 @@ differently from what you wrote cannot be admitted.
 ## Verify
 
 ```sh
+./evolve lint
 ./evolve admit <name>
 ```
 

@@ -59,14 +59,16 @@ against drift, and not against someone who can rewrite the record.
 - **That a meaning is the one you want.** `text.clean` means its AnTT definition
   in `library/text/specs`. A proof is about that definition and not about the
   name. Read the `specs/` of what you rely on.
-- **That a program ends or stays within memory.** A contract holds if the function
-  returns. A realized program may stop on an overflow of the stack or the heap, or
-  never end. No package has yet been asked to promise more.
+- **That a program ends, unless it was promised.** Without `(promise total)` a
+  contract holds if the function returns. With it, Rattle proves that the function
+  ends and does not panic. Neither rules out running out of stack or memory.
 - **That a program is fast.** The engine ranks nothing. `evolve faster` compares two
   implementations on one objective, on one machine, and says nothing beyond that.
 - **That the session keeps its books right.** Replaying, sharing, slices, backward
   questions and the memory of verdicts are Rattle without a specification. A
   fault there can show a wrong offer, and Rattle still refuses to build from it.
+- **That a revoked entry is out of reach.** `revoke` binds the commands of one
+  home. Someone with the executable can start it without them.
 - **That a premise has no proof.** `unproved` means that no derivation was
   found within the depth of the request. It never means that none exists.
 - **That a realized contract says what the problem said.** The engine writes the
@@ -92,24 +94,20 @@ else. Keep the machine lane to contributors you would let open a pull request.
 
 ## What the engine does not do yet
 
-- **It reasons with equations only at sites.** A premise is derived from the
-  library's statements by matching, to the depth of the request, with arithmetic
-  on closed numbers. It is not derived up to the library's equations, so a fact
-  known of `f x` is not known of an equal `g x` until a statement says so, or the
-  step that needs it is taken before the rewrite.
-- **A one-way refinement needs an obligation.** Inside a term only a proved equality
-  replaces anything. Where the caller asked for a property, any value that has it
-  will do.
-- **It checks the sort of a value given for a parameter, and no other.** An entry that applies a function to the wrong sort
-  is refused by AnTT at admission, with AnTT's message.
-- **A program is a pure function.** Its inputs and its result are values. Input
-  and output happen only in the adapter around a realized program. State that
-  outlives a call, effects in the middle of a program and ownership of resources
-  have no form in the library yet.
-- **It runs only first-order values.** An implementation takes and returns
-  numbers, byte strings and a package's own Rattle types. A binder of function
-  sort can appear in knowledge, as in `algebra.swap`, and not as an
-  implementation's argument.
+- **It does not try equations by itself when it proves a premise.** `enable` and
+  `sufficient` name the equations that would carry a proved fact to the premise, and
+  `derive` takes one. A chain of them is one `derive` each.
+- **The sort of a term is checked where it can be computed.** A term under a sort
+  parameter is left to AnTT, which refuses a wrong one at admission or realization.
+- **A program is a function of its inputs.** State, histories and turns are values
+  that library entries pass along, as in `library/process`. Input and output happen
+  only in the adapter around a realized program. An effect in the middle of a
+  program, a system resource and a deadline have no form in the library yet, so a
+  long-lived server is realized as the function it computes and not as the
+  process that holds the sockets.
+- **A function has one to three arguments, and returns a value.** An implementation
+  cannot return a function. A body can be opened only in a problem that has no
+  `assume`.
 - **Only a problem with one input of bytes, a result of bytes and no assumption
   becomes an executable.** Every other problem is realized as a proved function.
 - **A second implementation needs an objective.** Without one that uses its term, an
@@ -131,5 +129,8 @@ else. Keep the machine lane to contributors you would let open a pull request.
   run against a local Git remote with a stand-in for GitHub's merge call,
   including a base that moved during verification, a measured improvement of
   discovery that was admitted, and a copy of the default that was not.
-- No other project has been moved onto this revision.
+- No other project has been moved onto this revision. The HTTP reply of EVOLVE-LLM,
+  with its definitions, was verified as an outside library and combined with a
+  rewrite from this one. Its server was not changed or started.
+- Nobody but the authors has contributed a package.
 - The largest library tried has 800 generated packages.

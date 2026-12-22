@@ -16,6 +16,7 @@ and an optional problem and log, and `./evolve ask` asks one question.
 (instead K STEP...)                           replace step K by these steps, or by none
 (mark NAME) (back NAME)
 (assume ATOM) (withdraw ATOM)
+(revoke NAME) (restore NAME)                  a package, or an entry as PACKAGE.NAME
 (ask WORD ARGUMENT...)
 ```
 
@@ -25,7 +26,7 @@ another kind, so their order does not matter among themselves.
 `do` answers `(done N (scanned S of T))` for each step, where `N` counts the
 steps so far, `T` the sites of the program and `S` the ones that were matched
 again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
-`instead`, `assume` and `withdraw` replay the steps after the change and add
+`instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
 `(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
 is refused closes the program, and every later question gets that refusal.
 
@@ -44,10 +45,12 @@ A term is a name, a number below 2⁶⁴ or an application `(f a b)`, which mean
 | `(fn A B)` | Functions from `A` to `B` |
 | `(same a b)` | Equality |
 | `(le a b)`, `(lt a b)` | Order on numbers |
+| `(not A)` | That `A` is false |
 | `add`, `mul`, `sub`, `div`, `mod` | Arithmetic on numbers. `sub` stops at zero |
 
 The engine computes with these on closed numbers only, to decide a premise such
-as `(le (mul 16 2) 32)`.
+as `(le (mul 16 2) 32)`. Anything else about order or negation comes from
+statements. A premise is refuted when `(not PREMISE)` has a derivation.
 
 ## Packages
 
@@ -55,7 +58,11 @@ as `(le (mul 16 2) 32)`.
 (mean NAME (BINDER...) SORT)
 (know NAME (BINDER...) (PREMISE...) (CONCLUSION...))
 (impl NAME (BINDER...) (PREMISE...) TERM SORT)
+(impl NAME (BINDER...) (PREMISE...) TERM SORT total)
 ```
+
+`total` says that the function ends without a panic for every argument that meets
+the premises, given that its function arguments do.
 
 A binder is `(NAME SORT)`. Inside a declaration a binder's name stands for any
 term. A bare name that the package gives a `mean` is that package's own, and a
@@ -74,6 +81,7 @@ name of another package is written in full and needs the package under `use`.
 | `(wires (NAME TERM)...)` | Shared values, each of which may use the wires before it. |
 | `(yield TERM SORT)` | What the program computes. |
 | `(ensure ATOM...)` | What to prove of `result`, in place of `result` being the yield. |
+| `(promise total)` | The program ends without a panic for every input. |
 
 ## Steps
 
@@ -83,6 +91,8 @@ name of another package is written in full and needs the package under `use`.
 (restrict ATOM)
 (pick SITE IMPL)
 (share NAME SITE)
+(within SITE (NAME...) STEP)
+(derive ATOM PATH RULE INDEX forth|back (BINDER TERM)...)
 (slice STEP...)
 ```
 
@@ -107,6 +117,17 @@ a parameter is kept, and has to be proved once the parameter is bound.
 `share` names the value at a site as a new wire and uses it for every equal term
 of that wire, the later wires and the yield. It changes no meaning.
 
+`within` takes a step in the body of the function at `SITE`, which has one to three
+arguments, named by `NAME...`. In there `(yield)` is the function applied to those
+names. The same names have to be used for a body each time. A parameter opened in a
+body belongs to the whole program, and `bind` binds it everywhere. A rewrite at or
+above the site replaces the function and drops what was done in its body. The
+problem must have no `assume`.
+
+`derive` adds a fact that later steps and premises can use. `PATH` is a path in
+`ATOM`, or `here` for all of it. The equation at that path turns `ATOM` into another
+statement, which has to be proved. `ATOM` cannot speak of a parameter.
+
 `slice` takes each pair of its steps in both orders. If the two programs differ,
 or one order is refused, it answers `(not-independent I J)`. It also refuses a
 slice whose premises leave no joint choice of the open parameters.
@@ -124,6 +145,8 @@ The reply to any question about a log that cannot be replayed is
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
 | `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
 | `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
+| `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
+| `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
 | `(ask general)` | `(general (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
 | `(ask apart STEP...)` | `(apart (compete I J)...)` |
@@ -131,9 +154,11 @@ The reply to any question about a log that cannot be replayed is
 | `(ask history)`, `(ask log)` | `(history (step K STEP)...)`, `(log STEP...)` |
 | `(ask audit)` | `(audit same\|differs N)` |
 | `(ask cites)` | `(cites PACKAGE...)`: what the selection rests on |
+| `(ask entries)` | `(entries NAME...)`: every entry that the plan or its proof uses |
+| `(ask revoked)` | `(revoked NAME...)` |
 | `(ask check)` | `(check (params ...) (needs NEED...))` |
 | `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (shown N of M) ELIGIBLE)` |
-| `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (result NAME) (unfolded N))` |
+| `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
@@ -166,12 +191,15 @@ proved to satisfy the atoms.
 | `unproved` | None is proved to, and a later contribution may change that. |
 | `listed` | The count is over the choices listed, and the statements under `more` may give others. |
 
-It is `(eligible symbolic)` when the choices cannot be listed or an atom speaks of
-a parameter that nothing limits. `domain` has a `(more RULE...)` when statements
+When the choices cannot be listed, or an atom speaks of a parameter that nothing
+limits, it is `(eligible symbolic WORD)`. `guaranteed` means that the atoms follow
+from the conditions that are there, `excluded` that together with them they are
+contradictory, `empty` that the conditions already contradict each other, and
+`unresolved` that no derivation of any of these was found. `domain` has a `(more RULE...)` when statements
 with binders could give further values.
 
-An equation with a bare name on one side fits every site from that side. `offers`
-lists those once, under `(everywhere WAY...)`, and `enable` answers for one of
+An equation with a bare name on one side fits every site from that side, and a
+statement about bare names alone speaks of every term. `offers` lists those once, under `(everywhere WAY...)`, and `enable` answers for one of
 them at a site. `class` follows equations through at most `forms` forms.
 `(exhausted yes)` says that there are no others, and `(exhausted no)` that there
 may be.

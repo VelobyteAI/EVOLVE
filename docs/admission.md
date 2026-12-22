@@ -40,7 +40,9 @@ below.
    of a package that `main` does not have and did not have where the pull request
    branched. Those are exactly the files that the prover reads. Anything else is
    left for review, with the reason in a comment.
-2. **Screen and judge.** The engine checks that each entry is in canonical form
+2. **Screen and judge.** `evolve lint` checks the form of the sources in under a
+   second: no comments, nothing left unproved, no framework file that names a
+   package. The engine checks that each entry is in canonical form
    and says what it adds. A package with nothing new, or that restates something
    known, is left for review before any proof runs.
 3. **Prove.** Rattle builds each package on the packages it uses, proves the

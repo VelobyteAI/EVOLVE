@@ -81,6 +81,17 @@ derived from. A binder that no site determines is a parameter of the step.
 
 Only a proved equality replaces a term, and only where its premises are proved.
 A one-way statement is a fact: it can satisfy a premise, and it never rewrites.
+A value that only refines another takes its place where the caller asked for the
+relation, and a statement that a function preserves the relation carries it through
+that function. `framework/scenarios/refined` does this with a contributed relation.
+
+A binder can be a function or a property, so one statement speaks of every member
+of a class. `rows.each_fuse` holds for any two functions, and
+`process.kept_through` says that whatever each turn of a process preserves, the
+whole run preserves, for any property and any process.
+
+Knowledge needs no use to be found. A statement with no implementation behind it is
+offered at every term it speaks of from the moment its package is there.
 
 ```
 (package blocks
@@ -111,6 +122,36 @@ A wire is computed once and used wherever it is named. A site is a wire or the
 yield, with a path of `0` for the function side and `1` for the argument side of
 an application: `(w)`, `(yield)`, `(yield 01)`. A step at `(w)` changes the shared
 value for every use. A step at a use, such as `(yield 1)`, changes that use alone.
+
+## Pass functions
+
+An input, an argument of an implementation and a parameter can be a function. A
+sort `(fn Bytes Bytes)` is realized through a trait of `framework/call`, so a
+program can take a caller's computation and a library loop can take any function
+the program can build:
+
+```
+(problem
+  (inputs (input Bytes))
+  (yield (rows.joined (rows.each text.fold (rows.each text.squeeze (rows.rows input)))) Bytes)
+  (promise total))
+```
+
+`within` opens the body of a function and takes a step there. Its argument gets
+the name you give it, and every question can be asked inside:
+
+```
+(do (rewrite (yield 1) rows.each_fuse 0 forth))
+(ask within (yield 101) (row) offers)
+(do (within (yield 101) (row) (rewrite (yield) functions.compose_is 0 forth)))
+```
+
+Parameters belong to the whole program. One that a body opens can be restricted or
+bound anywhere, and `domain` gives the same joint choices inside and outside.
+
+State works the same way. `process.serve` runs a turn function over a list of
+events and carries the state, and `framework/scenarios/service` builds a small
+service from a contributed turn.
 
 ## How discovery works
 
@@ -149,6 +190,7 @@ program, an agent or a person can hold it open.
 | `(mark NAME)`, `(back NAME)` | Keeps a branch and returns to it. |
 | `(assume ATOM)`, `(withdraw ATOM)` | Changes what the caller promises. Steps that relied on it are lost. |
 | `(package ...)` | Adopts a package into the open program. |
+| `(revoke NAME)`, `(restore NAME)` | Forbids a package or an entry, or allows it again. Steps that used it are lost. |
 | `(ask QUESTION)` | Asks. |
 
 ## Ask
@@ -158,18 +200,25 @@ program, an agent or a person can hold it open.
 | `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
 | `changes` | The offers that the last step lost and gained. |
 | `enable SITE RULE INDEX WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
-| `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. |
+| `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
+| `turned ATOM` | The same fact across every equation that fits it. |
+| `within SITE (NAMES) QUESTION` | Any question, asked inside the body of a function. |
 | `domain [ATOM...]` | The joint values that the open parameters may still take, and how many also satisfy the atoms. |
 | `class SITE` | The equal forms of a term and which of them can run. |
 | `general` | For each step taken, the wider families that contain its result, and the parameters at which they do. |
 | `apart STEP STEP...` | Which of these steps compete. |
 | `uses NAME` | Every statement and implementation that a name takes part in. |
-| `state`, `sites`, `check`, `plan`, `history` | The program, its sites, the premises relied on, what would run, the steps so far. |
+| `state`, `sites`, `check`, `plan`, `history`, `entries` | The program, its sites, the premises relied on, what would run, the steps so far, every library entry that the result rests on. |
 | `audit` | Whether the board and the verdicts agree with starting over. |
 
 A premise is `proved`, `refuted`, `unproved` or `waiting`. `unproved` means that no
 derivation was found within the depth of the request, so a later contribution may
 prove it. `waiting` means that it depends on a parameter nobody has chosen.
+
+Parameters whose values cannot be listed are judged as a whole. `(ask domain (le
+room 32))` says whether every remaining value satisfies the atom, whether none
+does, or that it is unresolved. The statements that decide it are the library's:
+`library/order` gives the ones about numbers.
 
 An answer that may be incomplete says so: `domain` names the statements that could
 give more values, `class` says whether it is exhausted, and `offers` lists apart the
@@ -192,6 +241,8 @@ equations that fit everywhere.
 | `(restrict ATOM)` | Adds a condition on the parameters. |
 | `(pick SITE IMPL)` | Chooses the implementation for a site. |
 | `(share NAME SITE)` | Names the value at a site, so that every equal term uses it and it is computed once. |
+| `(within SITE (NAMES) STEP)` | Takes a step in the body of a function. |
+| `(derive ATOM PATH RULE INDEX forth\|back (BINDER TERM)...)` | Proves a fact by rewriting it into one that is proved. Later steps can rely on it. |
 | `(slice STEP...)` | Takes steps together, and refuses them if any two give different programs in different orders. |
 
 After the first step above, `domain` lists the six pairs that satisfy `Size`,
@@ -242,7 +293,11 @@ package owning the term declares and whose premises are proved, and unfolds by
 that package's first defining rewrite when it has none. The order is the owning
 package's own, so adding a package never reorders it. Picks and rewrites replace
 the default site by site. When no default exists, `plan` names the site and the
-term that nothing computes.
+term that nothing computes. It also names every pick inside a term that the plan
+never reaches, as `idle`.
+
+With `(promise total)` the program has to end without a panic for every input. Only
+implementations declared `total` are used, and Rattle proves the promise.
 
 `evolve realize -p PROBLEM [-l LOG] NAME OUT` writes the selected program as a
 Rattle function with its proof, has Rattle verify it, and keeps in `OUT` the
@@ -259,6 +314,22 @@ starts it.
 | `rebuild OUT DEST` | Proves and builds a realized program again from the sources it carries, without the library or a network. |
 | `activate OUT NAME SLOT` | Makes a realized program the live one of a slot. A program that is already running keeps its own executable. |
 | `rollback SLOT`, `live SLOT` | Return to the program before, and run the live one. |
+
+| `revoke NAME`, `restore NAME` | Forbid a package or an entry in this home. Nothing that rests on it can be selected, realized, run, activated or rolled back to until it is restored. |
+
+Permission is separate from proof. Revoking an entry changes no statement, and the
+programs that rest on it are kept.
+
+## Keep a library of your own
+
+`-L DIR`, or `EVOLVE_LIBRARY`, adds a directory of packages that lives somewhere
+else. Its packages use the ones here, are found by the same questions and verified
+by the same `admit`, and nothing about them leaves your machine.
+
+```sh
+./evolve -L ~/private admit tally
+./evolve -L ~/private ask -p PROBLEM offers
+```
 
 ## Improve EVOLVE through the library
 
@@ -307,6 +378,8 @@ what the engine does not do yet and what has never been exercised.
 | `framework/main`, `framework/witness` | The engine's program, and the program that admission links a package with. |
 | `framework/toolchain` | The pinned Rattle release and the steps that build a crate with it. |
 | `framework/admission` | What decides a pull request. |
+| `framework/call` | The traits through which a function is passed to an implementation. |
+| `framework/lint.sh` | The form that sources have to have, checked in under a second. |
 | `framework/scenarios` | Problems, selections and the answers they have to get. |
 
 EVOLVE is under the [Apache License 2.0](LICENSE.md). [NOTICE](NOTICE.md) lists
