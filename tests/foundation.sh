@@ -5,7 +5,7 @@ mkdir -p "$root/src/laws"
 printf 'pub mod laws\n' > "$root/src/Lib.antt"
 printf 'pub mod specs\n' > "$root/src/laws/Lib.antt"
 theorems=(
-  Relation.answers Match.sameInstances Match.sameOffers Cut.cut Closure.project Closure.witnessesFor
+  Relation.answers Inquiry.advertised Match.sameInstances Match.sameOffers Cut.cut Closure.project Closure.witnessesFor
   Closure.wellFormed Enumeration.recovered Saturation.fixed Saturation.established Saturation.provided Release.observe
   Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive Project.sameDefault
@@ -23,7 +23,13 @@ else
   cp -r "$1/evolve/specs" "$root/src/evolve/specs"
   printf 'pub mod evolve\n' >> "$root/src/Lib.antt"
   printf 'pub mod specs\n' > "$root/src/evolve/Lib.antt"
-  for name in Answer.agrees Checked.checked Run.certify Run.exactSchedule Run.legalOrder Run.original; do
+  generated=(Answer.agrees Checked.checked Run.certify Run.exactSchedule Run.legalOrder Run.original)
+  if [[ -f "$1/evolve/specs/Resolver.antt" ]]; then generated+=(Resolver.correct); fi
+  if [[ -f "$1/evolve/specs/Earlier.antt" ]]; then generated+=(Run.previousCaller Run.previousExports); fi
+  if grep -q '^pub sameDefault ' "$1/evolve/specs/Session.antt"; then
+    generated+=(Session.submitted Session.resolved Session.sameDefault)
+  fi
+  for name in "${generated[@]}"; do
     show+=(--show "Rattle.evolve.specs.$name")
   done
 fi

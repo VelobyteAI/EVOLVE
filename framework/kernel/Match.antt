@@ -128,15 +128,18 @@ domains g bs hints i (d ∷ ds) =
       | openFrom x ↦ openFrom x
     ] in actual ∷ domains g bs hints (suc i) ds
 
-abbrev pub ground : Entry → Graph → Nums → Bindings → Match → List Instance
-ground e g hints extra m =
+abbrev pub groundOn : Nums → Entry → Graph → Nums → Bindings → Match → List Instance
+groundOn anchors e g hints extra m =
     let all = e.rule.before ++ e.rule.after ++ e.rule.needs in
     let ports = concatMap (λ a. a.ports) all in
-    let wires = unique (0 ∷ concatMap (λ a. a.ports) g) in
+    let wires = unique (0 ∷ (anchors ++ concatMap (λ a. a.ports) g)) in
     let args = concatMap (λ a. a.args) g in
     let links = extendLinks wires ports (extra ++ m.links) in
     let params = product (domains g m.params hints 0 e.rule.params) m.params hints args 0 in
     concatMap (λ bs. map (λ p. record { id = e.id; p = p; bs = bs }) params) links
+
+abbrev pub ground : Entry → Graph → Nums → Bindings → Match → List Instance
+ground = groundOn []
 
 abbrev pub locked : Bindings → Match
 locked locks = record empty { params = locks }

@@ -158,7 +158,7 @@ const plan = ([
   linkable,
 });
 
-const knowledge = ([given, known, saturated, evidence, goals, implications, finite, hits]) => ({
+const knowledge = ([given, known, saturated, evidence, goals, implications, finite, hits, providers]) => ({
   given,
   known,
   saturated,
@@ -168,6 +168,9 @@ const knowledge = ([given, known, saturated, evidence, goals, implications, fini
   finite,
   matches: hits.map(([parameters, wires, rows, trace, witnesses]) => ({
     parameters, wires, rows, proof: trace.map(use), ...(witnesses.length ? { witnesses } : {}),
+  })),
+  providers: providers.map(([choice, parameters, wires, rows, needs, missing, guard, granted, typed]) => ({
+    ...use(choice), parameters, wires, rows, needs, missing, guard, granted, typed,
   })),
 });
 

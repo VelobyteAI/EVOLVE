@@ -39,6 +39,13 @@ test("a requested point and wire guide instantiation but do not become facts", (
   assert.deepEqual(result.given, []);
   assert.equal(result.goals[1].reasons[0].guard, false);
   assert.equal(theory.derive({ ...ask, rounds: 0 }).goals[0].established, false);
+  const anchored = (p) => theory.derive({ match: { rows: [["Slot", [31, p], [0]]], bind: { 0: 17 } } });
+  const direct = anchored(33);
+  assert.deepEqual(direct.matches[0].rows, [ask.goals[0]]);
+  assert.equal(direct.providers[0].rule, "Capacity");
+  const invalid = anchored(3);
+  assert.deepEqual(invalid.matches, []);
+  assert.equal(invalid.providers[0].guard, false);
 });
 
 test("derive joint consequences without conferring an input assumption", () => {
@@ -130,9 +137,18 @@ test("growing the vocabulary preserves previous higher-order questions and reope
   verify(operations, [scope]);
   const before = open({ extra: base });
   assert.throws(() => before.plan(program), /No runnable/);
+  const demand = { match: { rows: [["EqualSize", [], [0, 1, 2]]], bind: { 0: 2, 1: 1, 2: 0 } } };
+  const asked = before.derive(demand);
+  assert.deepEqual(asked.matches, []);
+  const choice = asked.providers.find((p) => p.rule === "Swap");
+  assert.deepEqual(choice.needs[0], ["EqualSize", [], [2, 0, 1]]);
+  assert.equal(choice.needs[1][0], "Commutative");
+  assert.deepEqual(choice.missing, choice.needs);
   assert.deepEqual(before.derive(ask).goals, prior.goals);
   const checked = verify(lemmas, base);
   const after = open({ extra: [...base, lemmas] });
+  const suggestion = after.derive(demand).providers.find((p) => p.rule === "Swap");
+  assert.deepEqual(suggestion.missing, [choice.needs[0]]);
   assert.equal(checked.state.version, after.state.version);
   const dir = join(mkdtempSync(join(tmpdir(), "scope-")), "proof");
   assert.deepEqual(after.derive(ask, dir).goals, prior.goals);
