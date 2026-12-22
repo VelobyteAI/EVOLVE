@@ -67,8 +67,8 @@ test("renaming a proof does not add a second capability", () => {
 
 test("a declaration cannot change its meaning by inspecting the installed registry", () => {
   const library = collect(["library"]);
-  library.files.Swap.rule = "from Rattle.laws.specs.Meanings use height\n" +
-    library.files.Swap.rule.replace("params = [ inferred ]", "params = [ inferred ]; rights = [ height ]");
+  library.files.Swap.rule = "from Rattle.laws.specs.Meanings use definitions\nfrom native.List use length\n" +
+    library.files.Swap.rule.replace("params = [ inferred ]", "params = [ inferred ]; rights = [ length definitions.keys ]");
   assert.throws(() => temporary((dir) => workspace(dir, library, true)), /Meanings/);
 });
 

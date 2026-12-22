@@ -133,7 +133,6 @@ export function workspace(parent, library, declarationsOnly = false) {
   for (const n of guarded) module("Pre" + n, files[n].requires, laws);
   for (const n of rules) module("Rule" + n, files[n].rule);
   if (declarationsOnly) return invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], root);
-  const rank = (n) => (files[n].property ? "suc Op" + n + ".level" : "0");
   const meaning = (n) => files[n].property
     ? `property Op${n}.level Op${n}.references Op${n}.law`
     : `base Op${n}.law`;
@@ -158,9 +157,7 @@ export function workspace(parent, library, declarationsOnly = false) {
         fallback,
       );
     return `from Rattle.laws.specs.Model use World
-from Rattle.laws.specs.Hierarchy use Definitions, layer, base, property, blank, signed
-from Rattle.laws.specs.Network use high
-from Prim.Native.Nat use ℕ, suc
+from Rattle.laws.specs.Hierarchy use Definitions, view, base, property, blank, signed
 from native.Bool use eqb
 from std.Bool use cond
 from std.List use [], ◌∷◌
@@ -172,16 +169,13 @@ definitions = record {
     get = λ key. ${dispatch(meaning, "blank")}
 }
 
-abbrev pub height : ℕ
-height = suc (high ${list(keys.map(rank))})
-
 abbrev pub world : World
-world = signed (layer definitions height)`;
+world = signed (view definitions)`;
   }
   module("Meanings", view(operations), laws);
   module(
     "Catalog",
-    `pub from Rattle.laws.specs.Meanings use world, height, definitions
+    `pub from Rattle.laws.specs.Meanings use world, definitions
 from Rattle.laws.specs.Model use Library
 ${operations.some((n) => files[n].property) ? `from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Hierarchy use layer
@@ -211,14 +205,14 @@ jobs = array (map (λ p. array [ k p.0, nums p.1 ]) (tasks library))`,
     "Checked",
     `from Rattle.laws.specs.Model use Verified
 from Rattle.evolve.specs.Catalog use world, library
-from Rattle.laws.specs.Meanings use definitions, height
-from Rattle.laws.specs.Hierarchy use layer
+from Rattle.laws.specs.Meanings use definitions
+from Rattle.laws.specs.Hierarchy use view
 from Rattle.laws.specs.Shape use aligned
 from std.Path use refl, ◌≡◌
 from std.Bool use true, false
 ${modules(rules.map((n) => "Proof" + n))}
 
-pub reserved : (layer definitions height).defined 0 ≡ false
+pub reserved : (view definitions).defined 0 ≡ false
 reserved = refl
 
 pub wellFormed : aligned library ≡ true

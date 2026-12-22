@@ -12,7 +12,7 @@ theorems=(
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive Project.sameDefault
   History.lift History.progress Encoding.compose
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual
-  Hierarchy.contrary Hierarchy.isolated Hierarchy.extends Gain.noSpecialization Gain.noReindexing
+  Hierarchy.contrary Hierarchy.interpreted Hierarchy.isolated Hierarchy.extends Gain.noSpecialization Gain.noReindexing
 )
 show=()
 for name in "${theorems[@]}"; do show+=(--show "Rattle.laws.specs.$name"); done

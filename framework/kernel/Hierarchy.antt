@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.laws.specs.Cut use every, under
 from Rattle.laws.specs.Match use keep
 from Rattle.laws.specs.Model use Atom, Holds, Law, Nums, State, Value, World, atom, denial, member, opposite
@@ -91,47 +91,34 @@ layer d (suc n) =
             (cond (atLevel key) (local key) λ _ _. ⊥);
     }
 
-pub stillKnown : (d : Definitions) (n m k : ℕ)
-    → n ≤ m
-    → (layer d n).defined k ≡ true
-    → (layer d m).defined k ≡ true
-stillKnown d n zero k le h = let is : n ≡ 0 = omega in rw is at h
-stillKnown d n (suc m) k le h =
-    let cases : (n ≡ suc m) ⊎ (n ≤ m) = omega in
-    elim cases [ inl eq ↦ rw eq at h | inr small ↦ grind_qf (stillKnown d n m k small h) ]
+abbrev pub view : Definitions → View
+view d = record {
+    defined = λ k. member k d.keys;
+    meaning = λ k p. (d.get k).body (layer (restrict d ((d.get k).uses p)) (d.get k).rank) p;
+}
 
-pub preserves : (d : Definitions) (n m k : ℕ)
-    → n ≤ m
-    → (layer d n).defined k ≡ true
-    → (layer d m).meaning k ≡ (layer d n).meaning k
-preserves d n zero k le h = let is : n ≡ 0 = omega in rw is refl
-preserves d n (suc m) k le h =
-    let cases : (n ≡ suc m) ⊎ (n ≤ m) = omega in
-    elim cases [
-      | inl eq ↦ rw eq refl
-      | inr small ↦
-          let km = stillKnown d n m k small h in
-          let step : (layer d (suc m)).meaning k ≡ (layer d m).meaning k = rw km refl in
-          step ∙ preserves d n m k small h
+pub interpreted : (d : Definitions) (n k : ℕ)
+    → (layer d n).defined k ≡ true → signed (view d) k ≡ (layer d n).meaning k
+interpreted d zero k h = absurd grind_qf
+interpreted d (suc n) k h =
+    let earlier : ((layer d n).defined k ≡ true) ⊎ ((layer d n).defined k ≡ false) = grind_qf in
+    elim earlier [
+      | inl early ↦ rw early (interpreted d n k early)
+      | inr later ↦
+          let known : member k d.keys ≡ true = grind_qf in
+          let rank : (d.get k).rank ≡ n = grind_qf in
+          let hit : eqb (d.get k).rank n ≡ true = grind_qf in
+          rw (later, known, hit, rank) refl
     ]
 
-pub interpreted : (d : Definitions) (n m k : ℕ)
-    → n ≤ m
-    → (layer d n).defined k ≡ true
-    → signed (layer d m) k ≡ (layer d n).meaning k
-interpreted d n m k le h =
-    let visible = stillKnown d n m k le h in
-    let eq : signed (layer d m) k ≡ (layer d m).meaning k = rw visible refl in
-    eq ∙ preserves d n m k le h
-
-pub direct : (d : Definitions) (m k : ℕ)
-    → 1 ≤ m → (layer (restrict d [ k ]) 1).defined k ≡ true
-    → signed (layer d m) k ≡ (layer (restrict d [ k ]) 1).meaning k
-direct d m k enough ok =
+pub direct : (d : Definitions) (k : ℕ)
+    → (layer (restrict d [ k ]) 1).defined k ≡ true
+    → signed (view d) k ≡ (layer (restrict d [ k ]) 1).meaning k
+direct d k ok =
     let contains : member k d.keys ≡ true = grind_qf in
     let allowed : (layer d 1).defined k ≡ true = grind_qf in
     let e : (layer d 1).meaning k ≡ (layer (restrict d [ k ]) 1).meaning k = grind_qf in
-    interpreted d 1 m k enough allowed ∙ e
+    interpreted d 1 k allowed ∙ e
 
 abbrev pub Unchanged : Definitions → Definitions → Nums → Type 1
 Unchanged old new [] = Unit {1}
@@ -175,47 +162,12 @@ isolated old new ext ks ok =
         ] in
     λ i. record { keys = both i; get = λ k. equal k i }
 
-pub declared : (d : Definitions) (n k : ℕ)
-    → (layer d n).defined k ≡ true → member k d.keys ≡ true
-declared d zero k bad = absurd grind_qf
-declared d (suc n) k ok = grind_qf (declared d n k)
-
-pub sameLevel : (old new : Definitions) (ext : Extension old new) (n k : ℕ)
-    → member k old.keys ≡ true → (layer old n).defined k ≡ (layer new n).defined k
-sameLevel old new ext zero k ok = refl
-sameLevel old new ext (suc n) k ok =
-    let present = under (λ j. member j new.keys) old.keys ext.retains k ok in
-    let same = lookup old new old.keys k ext.unchanged ok in
-    rw (sameLevel old new ext n k ok, present, ok, same) refl
-
-pub identical : (old new : Definitions) (ext : Extension old new) (n k : ℕ) (p : Nums)
-    → member k old.keys ≡ true → every (λ j. member j old.keys) ((old.get k).uses p) ≡ true
-    → (layer old n).meaning k p ≡ (layer new n).meaning k p
-identical old new ext zero k p ok deps = refl
-identical old new ext (suc n) k p ok deps =
-    let same = lookup old new old.keys k ext.unchanged ok in
-    let here = under (λ j. member j new.keys) old.keys ext.retains k ok in
-    let level = sameLevel old new ext n k ok in
-    let rec = identical old new ext n k p ok deps in
-    let limited = isolated old new ext ((old.get k).uses p) deps in
-    let prior : ((layer old n).defined k ≡ true) ⊎ ((layer old n).defined k ≡ false) = grind_qf in
-    elim prior [
-      | inl early ↦ rw (← level, early) rec
-      | inr later ↦
-          let at : (eqb (old.get k).rank n ≡ true) ⊎ (eqb (old.get k).rank n ≡ false) = grind_qf in
-          elim at [
-            | inl hit ↦ rw (← level, later, ok, here, ← same, hit, limited) refl
-            | inr absent ↦ rw (← level, later, ok, here, ← same, absent) refl
-          ]
-    ]
-
-pub extends : (old new : Definitions) (ext : Extension old new) (n m k : ℕ) (p : Nums)
-    → n ≤ m → (layer old n).defined k ≡ true
+pub extends : (old new : Definitions) (ext : Extension old new) (k : ℕ) (p : Nums)
+    → (view old).defined k ≡ true
     → every (λ j. member j old.keys) ((old.get k).uses p) ≡ true
-    → signed (layer old n) k p ≡ signed (layer new m) k p
-extends old new ext n m k p le ok deps =
-    let listed = declared old n k ok in
-    let known : (layer new n).defined k ≡ true = sym (sameLevel old new ext n k listed) ∙ ok in
-    let current = interpreted new n m k le known in
-    let before : signed (layer old n) k p ≡ (layer old n).meaning k p = rw ok refl in
-    before ∙ identical old new ext n k p listed deps ∙ ap (λ f. f p) (sym current)
+    → signed (view old) k p ≡ signed (view new) k p
+extends old new ext k p known deps =
+    let same = lookup old new old.keys k ext.unchanged known in
+    let present = under (λ j. member j new.keys) old.keys ext.retains k known in
+    let scope = isolated old new ext ((old.get k).uses p) deps in
+    rw (known, present, ← same, scope) refl

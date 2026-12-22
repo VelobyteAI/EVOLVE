@@ -39,9 +39,9 @@ ${label}${n} = Gain${n}.${label}`);
   const gains = [...types].filter((t) => t !== "Equivalent");
   module(
     "Admission",
-    `from Rattle.evolve.specs.Catalog use world, library, definitions, height
+    `from Rattle.evolve.specs.Catalog use world, library, definitions
 use Rattle.evolve.specs.Prior as Prior
-from Rattle.laws.specs.Hierarchy use Extension, extends, layer
+from Rattle.laws.specs.Hierarchy use Extension, extends, view
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Model use member, Nums
 from Prim.Native.Nat use ℕ
@@ -55,10 +55,10 @@ ${names.map((n) => "use Rattle.evolve.specs.Gain" + n + " as Gain" + n).join("\n
 pub addition : Extension Prior.definitions definitions
 addition = record { retains = refl; unchanged = ${"(refl, ".repeat(prior.length)}tt${")".repeat(prior.length)} }
 
-pub preserves : (k : ℕ) (p : Nums) → (layer Prior.definitions Prior.height).defined k ≡ true
+pub preserves : (k : ℕ) (p : Nums) → (view Prior.definitions).defined k ≡ true
     → every (λ j. member j Prior.definitions.keys) ((Prior.definitions.get k).uses p) ≡ true
     → Prior.world k p ≡ world k p
-preserves k p = extends Prior.definitions definitions addition Prior.height height k p omega
+preserves k p = extends Prior.definitions definitions addition k p
 
 ${checks.join("\n\n")}`,
   );
