@@ -362,6 +362,26 @@ pub fn settle(library: &Library, state: &State, depth: u64) -> Result<(), Refusa
     Ok(())
 }
 
+fn inlined_along(state: &State, term: &Term, path: &[u8]) -> Term {
+    if path.len() == 0 {
+        return term.clone();
+    }
+    match term {
+        Term::App(f, a) => {
+            if path[0] == 0 {
+                Term::App(Box::new(inlined_along(state, f, &path[1..])), a.clone())
+            } else {
+                Term::App(f.clone(), Box::new(inlined_along(state, a, &path[1..])))
+            }
+        }
+        Term::Var(name) => match lookup(&state.wires, name) {
+            Some(held) => inlined_along(state, &held, path),
+            None => term.clone(),
+        },
+        _ => term.clone(),
+    }
+}
+
 pub fn rewrite(
     library: &Library,
     state: &State,
@@ -386,7 +406,7 @@ pub fn rewrite(
     let (pattern, target) = if forth { (left, right) } else { (right, left) };
     let setting = setting_of(library, state, depth);
     let held = match holder(state, site.wire) {
-        Some(term) => term,
+        Some(term) => inlined_along(state, &term, &site.path),
         None => return Err(Refusal::NoSite),
     };
     let subject = match part(&held, &site.path) {
@@ -592,6 +612,10 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
             found: made.found.clone(),
         });
     }
+    next.derived = Vec::new();
+    for fact in &state.derived {
+        next.derived.push((replace(&change, &fact.0), replace(&change, &fact.1)));
+    }
     next.bodies = Vec::new();
     for body in &state.bodies {
         let mut changed = body.clone();
@@ -624,6 +648,14 @@ pub fn with_value(step: &Step, change: &[(Vec<u8>, Term)]) -> Step {
         }
         Step::Within(site, names, inner) => {
             Step::Within(site.clone(), names.clone(), Box::new(with_value(inner, change)))
+        }
+        Step::Derive(atom, turn) => {
+            let mut next = turn.clone();
+            next.given = Vec::new();
+            for entry in &turn.given {
+                next.given.push((entry.0.clone(), replace(change, &entry.1)));
+            }
+            Step::Derive(replace(change, atom), next)
         }
         _ => step.clone(),
     }
@@ -710,9 +742,6 @@ pub fn turned(
             return Err(Refusal::Unbound(name));
         }
         let value = replace(&setting.flat, &entry.1);
-        if mentions(&value, &state.params) {
-            return Err(Refusal::OpenFact);
-        }
         bindings.push((entry.0.clone(), value));
     }
     if let Some(name) = misplaced(library, state, &rule.binders, &bindings) {
@@ -952,9 +981,6 @@ fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64
         return Err(Refusal::Unbound(name));
     }
     let goal = replace(&setting.flat, atom);
-    if mentions(&goal, &state.params) {
-        return Err(Refusal::OpenFact);
-    }
     let (enough, step) = turned(library, state, &setting, &goal, turn)?;
     match judge(depth, &setting.knows, &setting.facts, &enough) {
         Verdict::Proved(proof) => {

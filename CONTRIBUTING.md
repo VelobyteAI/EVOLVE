@@ -119,11 +119,12 @@ reach a verdict on a program linked with all of them.
   name taken away.
 - `vacuous` marks a declaration whose conditions on numbers no value was found to
   meet. The search is small, so a person may know better.
-- `merges` marks an entry that would be `known` or `covered`, and that this package
-  uses to recast more entries than it repeats, so that the library ends with fewer
-  independent choices. It counts as new.
+- `merges` marks an entry that would be `known` or `covered`, in a package that uses
+  such entries to recast a larger number of entries of other packages, so that the
+  library ends with fewer independent choices. It counts as new.
 - `unshown` marks a `recast` whose steps do not get to the old entry, with the
-  reason. `circular` marks one that rests on the entry itself through other recasts.
+  reason. `circular` marks one that rests on the entry itself, or whose admission would
+  undo a recast that is there. A recast that shows no more than another is `known`.
 - `covered` marks an `impl` of something the library can already compute: its
   term, or a form of it that the library's rewrites reach. A second way to compute
   a term is a claim of improvement, and has to show it. `squeeze_fold_pass` is

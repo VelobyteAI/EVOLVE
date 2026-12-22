@@ -837,17 +837,34 @@ fn binders_known(binders: &[Binder], package: &Package, means: &[Vec<u8>]) -> Re
     Ok(())
 }
 
+fn binders_only(term: &Term, binders: &[Binder]) -> Result<(), Vec<u8>> {
+    match term {
+        Term::Var(name) => {
+            if evolve::course::has_binder(binders, name) {
+                Ok(())
+            } else {
+                Err(fault(b"a condition of a recast speaks of the binders of its entry, not of", name))
+            }
+        }
+        Term::App(f, a) => {
+            binders_only(f, binders)?;
+            binders_only(a, binders)
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut means: Vec<Vec<u8>> = Vec::new();
-    let mut entries: Vec<Vec<u8>> = Vec::new();
+    let mut entries: Vec<(Vec<u8>, Vec<Binder>)> = Vec::new();
     for package in packages {
         names.push(package.name.clone());
         for decl in &package.decls {
             match decl {
                 Decl::Mean(mean) => means.push(mean.name.clone()),
-                Decl::Know(know) => entries.push(know.name.clone()),
-                Decl::Impl(choice) => entries.push(choice.name.clone()),
+                Decl::Know(know) => entries.push((know.name.clone(), know.binders.clone())),
+                Decl::Impl(choice) => entries.push((choice.name.clone(), choice.binders.clone())),
                 Decl::Recast(_) => {}
             }
         }
@@ -871,8 +888,15 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                 }
                 Decl::Recast(recast) => {
                     all_known(&recast.conditions, package, &means)?;
+                    for known in &entries {
+                        if known.0 == recast.entry {
+                            for condition in &recast.conditions {
+                                binders_only(condition, &known.1)?;
+                            }
+                        }
+                    }
                     for name in std::iter::once(&recast.entry).chain(recast.by.iter()) {
-                        if !contains(&entries, name) {
+                        if !entries.iter().any(|known| &known.0 == name) {
                             return Err(fault(b"a recast speaks of an entry that is not in the library:", name));
                         }
                         let home = evolve::lower::package_of(name);

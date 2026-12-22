@@ -3,13 +3,14 @@
 use crate::desk::{error, Desk};
 use crate::emit::{bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package, put_refusal};
-use crate::recasts::{is_circular, old_of, promised, recasts_of, retired_by, shown};
+use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, shown};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::sides;
 use evolve::novelty::{consistent, covered, redundant, witnessed};
 use evolve::roles::{of_impl, of_know};
 use evolve::terms::{fill, fit, same_term};
 use evolve::{Binder, Know, Library, Role, Term};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub fn is_revoked(revoked: &[Vec<u8>], name: &Vec<u8>) -> bool {
@@ -166,9 +167,12 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
     }
     let whole = library_with(&base, std::slice::from_ref(package));
-    let earlier = retired_by(&before, &[]);
-    let now = retired_by(&present, &[]);
-    let known_recasts = recasts_of(&before);
+    let mut tried = BTreeMap::new();
+    let earlier = retired_by(&whole, &before, &[], desk.depth, &mut tried);
+    let now = retired_by(&whole, &present, &[], desk.depth, &mut tried);
+    let undone = earlier.iter().any(|old| !is_retired(&now, &old.entry));
+    let mut known_recasts = recasts_of(&before);
+    let mut fresh: Vec<Recast> = Vec::new();
     let mut resting: Vec<Vec<u8>> = Vec::new();
     let mut reasons = Vec::new();
     let mut marks: Vec<u8> = Vec::new();
@@ -204,15 +208,21 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 };
                 if !held {
                     marks.push(3);
-                } else if is_circular(&now, recast) {
+                } else if contains(&recast.by, &recast.entry) {
                     marks.push(5);
                 } else if let Err(refusal) = shown(&whole, recast, desk.depth) {
                     reasons.push((index, refusal));
                     marks.push(6);
-                } else if known_recasts.iter().any(|other| repeats_recast(other, recast)) {
+                } else if recast.conditions.len() == 0 && (undone || !is_retired(&now, &recast.entry)) {
+                    marks.push(5);
+                } else if (recast.by.len() == 0 && recast.conditions.len() > 0)
+                    || known_recasts.iter().any(|other| repeats_recast(other, recast))
+                {
                     marks.push(1);
                 } else {
                     resting.extend_from_slice(&recast.by);
+                    known_recasts.push(recast.clone());
+                    fresh.push(recast.clone());
                     marks.push(0);
                 }
             }
@@ -253,7 +263,26 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         index += 1;
     }
-    if now.len() - earlier.len() > again.len() {
+    let mut repeated = Vec::new();
+    for place in &again {
+        match &package.decls[*place] {
+            Decl::Know(know) => repeated.push(know.name.clone()),
+            Decl::Impl(choice) => repeated.push(choice.name.clone()),
+            _ => {}
+        }
+    }
+    let mut merged: Vec<Vec<u8>> = Vec::new();
+    for recast in &fresh {
+        if recast.conditions.len() == 0
+            && !is_retired(&earlier, &recast.entry)
+            && evolve::lower::package_of(&recast.entry) != package.name
+            && recast.by.iter().any(|name| contains(&repeated, name))
+            && !contains(&merged, &recast.entry)
+        {
+            merged.push(recast.entry.clone());
+        }
+    }
+    if merged.len() > again.len() {
         for place in &again {
             marks[*place] = 7;
         }
@@ -332,10 +361,8 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
 
 fn repeats_recast(other: &Recast, recast: &Recast) -> bool {
     other.entry == recast.entry
-        && other.by.len() == recast.by.len()
         && other.by.iter().all(|name| contains(&recast.by, name))
-        && other.conditions.len() == recast.conditions.len()
-        && other.conditions.iter().zip(recast.conditions.iter()).all(|pair| same_term(pair.0, pair.1))
+        && other.conditions.iter().all(|one| recast.conditions.iter().any(|two| same_term(one, two)))
 }
 
 pub fn closure(desk: &Desk, package: &Package) -> Vec<u8> {

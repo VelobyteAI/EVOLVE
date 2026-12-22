@@ -67,7 +67,8 @@ end at the right side, with one list of steps for each conclusion. For any other
 conclusion its steps are `derive`s, after which the conclusion has to be proved. For
 an `impl` they start from its term, and what they reach has to run. The binders and
 premises are those of the entry, and conditions speak of its binders. Steps write
-every name in full. They can use the listed entries and no others.
+every name in full. They can use the listed entries and no others, and every listed entry
+has to be used.
 
 `total` says that the function ends without a panic for every argument that meets
 the premises, given that its function arguments do.
@@ -119,6 +120,9 @@ Binders that the site determines cannot be given. For each other binder:
   premises.
 - If it finds none, the binder becomes a parameter under its own name.
 
+A path can lead through a shared value. The rewrite then changes that use alone, and
+the wire and its other uses stay as they were.
+
 A premise that mentions no parameter has to be proved at once. One that mentions
 a parameter is kept, and has to be proved once the parameter is bound.
 
@@ -129,12 +133,16 @@ of that wire, the later wires and the yield. It changes no meaning.
 arguments, named by `NAME...`. In there `(yield)` is the function applied to those
 names. The same names have to be used for a body each time. A parameter opened in a
 body belongs to the whole program, and `bind` binds it everywhere. A rewrite at or
-above the site replaces the function and drops what was done in its body. The
-problem must have no `assume`.
+above the site replaces the function and drops what was done in its body, which the
+reply reports as `(closed SITE)`. A body
+does not see what the caller assumes. The steps of a body are taken again after
+every change around it, and a change that they cannot follow is refused with
+`(in-a-body REASON)`.
 
 `derive` adds a fact that later steps and premises can use. `PATH` is a path in
 `ATOM`, or `here` for all of it. The equation at that path turns `ATOM` into another
-statement, which has to be proved. `ATOM` cannot speak of a parameter.
+statement, which has to be proved. If `ATOM` speaks of a parameter, it is proved for
+every value, and binding the parameter keeps it.
 
 `slice` takes each pair of its steps in both orders. If the two programs differ,
 or one order is refused, it answers `(not-independent I J)`. It also refuses a
@@ -183,10 +191,12 @@ An offer names what applies and where.
   (opens BINDER...)
   (needs (proved|refuted|unproved|waiting ATOM)...)
   (finds (BINDER TERM)...)
+  (not-known-to-end)
   (status ready|blocked|unproved|waiting))
 ```
 
 `binds` is what the site determines. `opens` lists the binders it leaves free.
+`not-known-to-end` appears on an implementation that a total program cannot use.
 `finds` appears when the engine found values for them that prove every premise.
 A `fact` is a statement one of whose conclusions speaks of the term at the site.
 It changes nothing and tells a searcher what is known there.

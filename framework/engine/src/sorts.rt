@@ -97,3 +97,19 @@ pub fn misplaced(
     }
     None
 }
+
+pub fn well_sorted(library: &Library, state: &State, term: &Term) -> bool {
+    match term {
+        Term::App(f, a) => {
+            if let Some(Term::App(from, _)) = sort_of(library, state, f) {
+                if let Term::App(_, wanted) = *from {
+                    if clashes(library, state, a, &wanted) {
+                        return false;
+                    }
+                }
+            }
+            well_sorted(library, state, f) && well_sorted(library, state, a)
+        }
+        _ => true,
+    }
+}

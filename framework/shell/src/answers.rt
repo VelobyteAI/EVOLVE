@@ -179,13 +179,13 @@ fn show_plan(lowered: &Lowered, before: usize) -> Vec<u8> {
     out
 }
 
-fn add_entry(found: &mut Vec<Vec<u8>>, name: &Vec<u8>) {
+pub fn add_entry(found: &mut Vec<Vec<u8>>, name: &Vec<u8>) {
     if !contains(found, name) {
         found.push(name.clone());
     }
 }
 
-fn entries_in(proof: &Term, found: &mut Vec<Vec<u8>>) {
+pub fn entries_in(proof: &Term, found: &mut Vec<Vec<u8>>) {
     if let Term::App(f, a) = proof {
         if let (Term::Op(code), Term::Sym(name)) = (&**f, &**a) {
             if *code == evolve::BY {
@@ -198,9 +198,9 @@ fn entries_in(proof: &Term, found: &mut Vec<Vec<u8>>) {
     }
 }
 
-fn entries_of(desk: &Desk, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
+pub fn entries_of(library: &Library, depth: u64, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
     let state = &lowered.state;
-    let setting = setting_of(&desk.library, state, desk.depth);
+    let setting = setting_of(library, state, depth);
     let mut atoms = state.duties.clone();
     for made in &state.moves {
         add_entry(found, &made.rule);
@@ -216,7 +216,7 @@ fn entries_of(desk: &Desk, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
     }
     for atom in &atoms {
         if let Verdict::Proved(proof) =
-            evolve::solve::judge(desk.depth, &setting.knows, &setting.facts, atom)
+            evolve::solve::judge(depth, &setting.knows, &setting.facts, atom)
         {
             entries_in(&proof, found);
         }
@@ -229,7 +229,7 @@ fn entries_of(desk: &Desk, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
                     entries_in(proof, found);
                 }
             }
-            Line::Function(_, _, inner) => entries_of(desk, inner, found),
+            Line::Function(_, _, inner) => entries_of(library, depth, inner, found),
             _ => {}
         }
     }
@@ -237,7 +237,7 @@ fn entries_of(desk: &Desk, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
 
 fn show_entries(desk: &Desk, lowered: &Lowered) -> Vec<u8> {
     let mut found = Vec::new();
-    entries_of(desk, lowered, &mut found);
+    entries_of(&desk.library, desk.depth, lowered, &mut found);
     let mut out = Vec::new();
     put(&mut out, b"(entries");
     for name in &found {
@@ -473,7 +473,7 @@ fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
         put(&mut out, text);
     }
     put_restructured(&mut out, desk, scope);
-    let bare = everywhere(desk);
+    let bare = everywhere(desk, false);
     if bare.len() > 0 {
         put(&mut out, b"\n  (everywhere");
         for found in &bare {
@@ -533,25 +533,35 @@ fn put_restructured(out: &mut Vec<u8>, desk: &Desk, scope: &Option<Site>) {
                     put_site(out, &site, state);
                     out.push(b' ');
                     put_way(out, &desk.library, found);
-                    for other in &recasts {
-                        if other.entry == recast.entry {
-                            put(out, b" (by ");
-                            put(out, &other.name);
-                            out.push(b')');
-                        }
-                    }
+                    put_names(out, &recasts, &recast.entry);
                     out.push(b')');
                 }
             }
             wire += 1;
         }
     }
+    for found in &everywhere(desk, true) {
+        put(out, b"\n  (restructured everywhere ");
+        put_way(out, &desk.library, found);
+        put_names(out, &recasts, &found.rule);
+        out.push(b')');
+    }
 }
 
-pub fn everywhere(desk: &Desk) -> Vec<Match> {
+fn put_names(out: &mut Vec<u8>, recasts: &[crate::syntax::Recast], entry: &Vec<u8>) {
+    for other in recasts {
+        if &other.entry == entry {
+            put(out, b" (by ");
+            put(out, &other.name);
+            out.push(b')');
+        }
+    }
+}
+
+pub fn everywhere(desk: &Desk, retired: bool) -> Vec<Match> {
     let mut found = Vec::new();
     for rule in desk.library.knows.iter() {
-        if desk.is_retired(&rule.name) {
+        if desk.is_retired(&rule.name) != retired {
             continue;
         }
         let mut conclusion: u64 = 0;

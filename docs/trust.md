@@ -24,7 +24,9 @@ defines. Only the verdict rules that out.
 statement and a proof of it that cites only the entries the recast lists, or a
 function with the old implementation's contract that calls only those. Rattle checks
 it. That an entry without conditions then leaves the list of independent offers is
-the session's doing and has no proof. Nothing is deleted, and the entry can still be
+the session's doing and has no proof. It retires an entry only if the steps replay and
+some chain of recasts ends in entries that do not lead back to it, whatever the order
+of the packages. Nothing is deleted, and the entry can still be
 used by name.
 
 **Of discovery.** The functions that index the library, match a site and keep the
@@ -113,8 +115,8 @@ else. Keep the machine lane to contributors you would let open a pull request.
   long-lived server is realized as the function it computes and not as the
   process that holds the sockets.
 - **A function has one to three arguments, and returns a value.** An implementation
-  cannot return a function. A body can be opened only in a problem that has no
-  `assume`.
+  cannot return a function. The body of a function does not see what the caller
+  assumes, so a step there cannot rely on it.
 - **Only a problem with one input of bytes, a result of bytes and no assumption
   becomes an executable.** Every other problem is realized as a proved function.
 - **A second implementation needs an objective.** Without one that uses its term, an
@@ -124,7 +126,7 @@ else. Keep the machine lane to contributors you would let open a pull request.
   argument outside them, such as an induction, goes into a `know` that the recast
   cites. Coverage by cases is not added up: several conditional recasts leave the
   entry active even if their conditions together leave nothing out. `through` does
-  not spell a slice, or a recast that shares a value.
+  not spell a recast that shares a value.
 - **The form of the index is fixed.** A contribution can replace how a class is
   looked up, how its roles are tried, or both. Another form of index is a change
   to the framework.

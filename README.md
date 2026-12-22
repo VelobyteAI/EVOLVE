@@ -349,7 +349,7 @@ starts it.
 | `activate OUT NAME SLOT` | Makes a realized program the live one of a slot. A program that is already running keeps its own executable. |
 | `rollback SLOT`, `live SLOT` | Return to the program before, and run the live one. |
 
-| `revoke NAME`, `restore NAME` | Forbid a package or an entry in this home. Nothing that rests on it can be selected, realized, run, activated or rolled back to until it is restored. |
+| `revoke NAME`, `restore NAME` | Forbid a package or an entry in this home. Nothing that rests on it can be selected, realized, run, rebuilt, adopted, activated or rolled back to until it is restored. |
 
 Permission is separate from proof. Revoking an entry changes no statement, and the
 programs that rest on it are kept.
