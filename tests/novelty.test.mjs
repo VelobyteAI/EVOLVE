@@ -15,7 +15,9 @@ test("a gratuitous extra setting of a property is provably unable to distinguish
     const work = workspace(dir, collect(["library", "tests/fixtures/reindex"]));
     work.module("NoAlias", `from Rattle.evolve.specs.Catalog use world, library
 from Rattle.evolve.specs.Keys use Shifted, Commutative
-from Rattle.laws.specs.Gain use Distinguishes, noReindexing
+from Rattle.laws.specs.Gain use Distinguishes, noReindexing, Subjects
+from Prim.Native.Nat use ℕ
+from std.List use [], ◌∷◌
 from Rattle.laws.specs.Network use symbol
 from Rattle.laws.specs.Release use extract
 from Rattle.laws.specs.Model use Operation
@@ -30,7 +32,10 @@ alias = extract (symbol library Shifted) refl
 
 pub duplicate : ¬ Distinguishes world alias original
 duplicate = noReindexing world alias original λ p ok.
-    (drop 1 p, ok, refl, λ xs sample. (λ h. h, λ h. h))`);
+    (drop 1 p, ok, λ _. refl, λ xs sample. (λ h. h, λ h. h))
+
+pub reorder : (x y : ℕ) → Subjects [ x, y ] [ y, x, y ]
+reorder x y k = grind_qf`);
     invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], work.root);
   });
 });

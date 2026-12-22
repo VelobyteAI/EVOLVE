@@ -1,8 +1,8 @@
-from Rattle.laws.specs.Gain use Apart, point
-from Rattle.laws.specs.Model use Nums, Operation, Value, World
+from Rattle.laws.specs.Gain use Accessible, Advantage, Offers, noSpecialization, point
+from Rattle.laws.specs.Model use Library, Nums, Operation, Value, World
 from std.Bool use Bool, true, ◌&&◌
 from std.List use List
-from std.Logic use inl, inr, ◌↔◌
+from std.Logic use ◌↔◌
 from std.Path use ◌≡◌, ◌∙◌, sym
 
 abbrev pub Same : World → Operation → Operation → Nums → Nums → Type 0
@@ -32,18 +32,15 @@ chain w a b c s t x y = record {
     (λ before. r.0 (l.0 before), λ after. l.1 (r.1 after));
 }
 
-pub record Strict (w : World) (a b : Operation) : Type 0 where
+pub record Strict (w : World) (lib : Library) (a b : Operation) : Type 0 where
   pub earlier : Includes w a b (λ _. true)
   pub extra : Nums
   pub valid : point b extra ≡ true
-  pub different : Apart w b extra a
+  pub realized : (xs : List Value) × Accessible w lib b extra xs × w b.key extra xs
+  pub different : Advantage w lib b extra a
 
-pub additional : (w : World) (a b : Operation) (e : Strict w a b)
-    → (p : Nums) → point a p ≡ true → ¬ Same w a b p e.extra
-additional w a b e p ok same =
-    let witness = e.different (sym e.earlier.width) p grind_qf ok in
-    let equiv = same witness.0 in
-    elim witness.2 [
-      | inl newer ↦ newer.1 (equiv.1 newer.0)
-      | inr older ↦ older.1 (equiv.0 older.0)
-    ]
+pub additional : (w : World) (lib : Library) (a b : Operation) (e : Strict w lib a b)
+    → (p : Nums) → point a p ≡ true
+    → ¬ ((xs : List Value) → Accessible w lib b e.extra xs → (w b.key e.extra xs ↔ Offers w b a p xs))
+additional w lib a b e p ok same =
+    noSpecialization w lib b a e.extra p (sym e.earlier.width) ok same e.different

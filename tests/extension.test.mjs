@@ -5,7 +5,7 @@ import { cpSync, writeFileSync } from "node:fs";
 import { obligations, verify } from "../framework/host/admit.mjs";
 import { temporary } from "../framework/host/artifacts.mjs";
 import { open, pin } from "../framework/host/engine.mjs";
-import { collect, text, workspace } from "../framework/host/package.mjs";
+import { collect, invoke, text, workspace } from "../framework/host/package.mjs";
 
 const family = "examples/separator/family";
 const recover = "examples/separator/recover";
@@ -46,5 +46,31 @@ test("the old setting cannot be the claimed extra point", () => {
     const lib = collect(["library", folder]);
     assert.throws(() => temporary((dir) => obligations(workspace(dir, lib), ["Separated"])),
       /ProofSeparated.antt:.*(?:Mismatch|refl|Path)/);
+  });
+});
+
+test("an unreachable extra point is provably unable to establish strictness", () => {
+  const lib = collect(["library", family]);
+  lib.files.Separated.requires = `from Rattle.laws.specs.Model use Graph, Nums, atom, at, denial
+from Rattle.laws.specs.Symbols use Concatenate
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use [], ◌∷◌
+
+abbrev pub needs : Nums → Graph
+needs p = let a = atom Concatenate [] [ 0, 0, 0 ] in
+    cond (eqb (at p 0) 7) [ a, denial a ] []`;
+  lib.files.Separated.proof = "from Rattle.laws.specs.Gain use Accessible\n" +
+    lib.files.Separated.proof.replace(/abbrev pub strict[^]*?pub sound/, `pub impossible :
+    ¬ ((growth : Strict world library old new) × (growth.extra ≡ [ 7 ]))
+impossible h =
+    let point = h.0.realized in
+    let access : Accessible world library new [ 7 ] point.0 = rw h.1 at point.1 in
+    access.3.1.0.1 access.3.0
+
+pub sound`);
+  temporary((dir) => {
+    const project = workspace(dir, lib);
+    invoke(process.env.ANTT, ["check", "--no-cache", "-j", "4", "src"], project.root);
   });
 });
