@@ -1,0 +1,197 @@
+# What EVOLVE proves, and what it takes on trust
+
+EVOLVE's engine finds, selects and writes programs. It proves nothing itself.
+Rattle and AnTT check every statement the library holds and every program built
+from it, so a fault in the engine can stop you from getting a program, and cannot
+get you a wrong one that passes.
+
+## What is proved
+
+**Of every statement in the library.** A `know` is an AnTT proof of exactly the
+statement that its entry declares. Admission generates the statement from the
+entry, as the engine reads it, and has AnTT check the contributor's proof against
+it. A proof can use no axiom and no hole.
+
+**Of every implementation in the library.** An `impl` is a Rattle function proved
+to return the declared term whenever its premises hold, and to do no input or
+output. Admission proves a generated wrapper that has exactly the declared
+contract, and then has Rattle reach a verdict on a program linked with the package,
+everything it uses and that wrapper. A library alone can pass Rattle's checks with
+a false contract, for example through a function that it declares and never
+defines. Only the verdict rules that out.
+
+**Of every restructuring.** For a `recast` admission generates the old entry's own
+statement and a proof of it that cites only the entries the recast lists, or a
+function with the old implementation's contract that calls only those. Rattle checks
+it. A recast by cases has a proof that its cases leave nothing out, and one for each
+case. For an implementation the generated function computes the case, so it keeps the
+whole of the old promise for every input.
+
+**Of what leaves the offers.** `nothing_is_lost` says of the function that retires
+entries: whatever holds of every entry that is still offered, and passes from what a
+recast rests on to the entry it recasts, holds of every retired entry. So a retired
+entry always goes back, through recasts, to entries that are offered.
+`rest_is_offered` says that no other role leaves the index. Rattle proves that the
+running functions compute what these theorems are about. That the recasts handed to
+them are the ones that were shown is the session's doing and has no proof. Nothing is
+deleted, and a retired entry can still be used by name.
+
+**Of what a contribution adds.** The proofs of its gains, against the library it was
+judged with. `beyond` is exact: a statement that fails under a reading in which all
+earlier statements hold follows from them by no derivation. It treats meanings as
+names, so it says nothing about what unfolding their definitions would give.
+`covers` is exact too: its proof says that not every setting under the recast's
+conditions lies under those of an earlier recast of the same entry. So an impossible
+condition, a narrower one and an old one in other words have no such proof, whether
+or not the engine recognizes them. A `first` implementation with premises proves in
+the same way that they can hold. `distinct` compares a meaning with constants, with its own arguments and with each
+earlier one of the same sort. It does not rule out that a combination of earlier ones
+equals it, which is why it never decides an admission by itself. These proofs are checked at admission and not afterwards,
+since a larger library changes what they are about.
+
+**Of discovery.** The functions that index the library, match a site and keep the
+board are proved equal to their specifications, and about those specifications
+these theorems hold for every library and program:
+
+| Theorem | Says |
+| --- | --- |
+| `find_is_every` | Looking a term up in its class finds what trying every role of the library finds. |
+| `refresh_is_scan` | Refreshing the board of one program for another gives the scan of the other. |
+| `grow_is_scan` | Adding the matches of new roles gives the scan of the larger library. |
+
+They cover which roles fit which site and with what bindings. Whether a premise is
+proved is computed by the solver, whose twin specifies it, and remembered by the
+session, which has no proof. `(ask audit)` compares both with starting over.
+
+**Of every realized function.** `evolve realize` writes a Rattle function that
+calls the selected implementations, and a proof that it returns the term of the
+problem, or meets the problem's own `ensure` clauses, under the problem's
+assumptions. The proof cites the library's statements for each rewrite and each
+premise. Rattle checks it.
+
+**Of every realized program.** A problem from bytes to bytes with no assumption
+also gets an executable, with a verdict that covers the whole of it:
+
+- It only reads standard input and writes standard output.
+- If no call fails, it reads all of the input, and what it writes stands in the
+  realized relation to what it read.
+- If a call fails, it exits with status 1.
+- It has no undefined behavior.
+
+`evolve run` checks the realization against its record before it starts the
+executable. The record covers the problem, the selection, the plan, the library
+entries, the source of every crate that was proved and the executable. It guards
+against drift, and not against someone who can rewrite the record.
+
+## What is not proved
+
+- **That a meaning is the one you want.** `text.clean` means its AnTT definition
+  in `library/text/specs`. A proof is about that definition and not about the
+  name. Read the `specs/` of what you rely on.
+- **That a program ends, unless it was promised.** Without `(promise total)` a
+  contract holds if the function returns. With it, Rattle proves that the function
+  ends and does not panic. Neither rules out running out of stack or memory.
+- **That a program is fast.** The engine ranks nothing. `evolve faster` compares two
+  implementations on one objective, on one machine, and says nothing beyond that.
+- **That the session keeps its books right.** Replaying, sharing, slices, backward
+  questions and the memory of verdicts are Rattle without a specification. A
+  fault there can show a wrong offer, and Rattle still refuses to build from it.
+- **That a revoked entry is out of reach.** `revoke` binds the commands of one
+  home. Someone with the executable can start it without them.
+- **That a premise has no proof.** `unproved` means that no derivation was
+  found within the depth of the request. It never means that none exists.
+- **That a realized contract says what the problem said.** The engine writes the
+  contract from the problem. Rattle proves the contract that was written, and it
+  is in `OUT/crates/NAME/src/lib.rt` to read. Parsing, printing and emission have
+  no proofs of their own.
+
+## What is trusted
+
+| Part | What a fault there could do |
+| --- | --- |
+| Rattle and AnTT at the pinned release, every file of which is checked against the pinned manifest before a build, and all that [their threat model](https://github.com/anthropics/rattle) trusts | Accept a false proof, or build a program other than the one proved |
+| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed | Report a package or a program as verified when a step was skipped |
+| `framework/filter`, whose statement says what reading and writing a stream means | Make the claim about a program's output mean less than it reads |
+| The engine, for what it alone decides: whether an entry is canonical, whether a contribution is new, the order and names of crates | Send a contribution down the wrong lane. It cannot make a statement true |
+| `framework/admission/admit.sh`, the workflow that calls it, the runner and GitHub | Merge something other than what was verified |
+
+Rattle's authors say that it has had no security audit and should not verify code
+from an adversary. The machine lane runs the prover on a contribution in a
+sandbox with no network, no credentials and a read-only view of the checkout, so
+a contribution that broke the prover could forge its own verdict and nothing
+else. One that broke the prover and Bubblewrap could forge the decision that the
+publisher acts on. Keep the machine lane to contributors you would let open a pull request.
+
+## Limits, by kind
+
+**Limits that no change here removes.**
+
+- **Not finding a proof is not a refutation.** Whether a statement follows from
+  others is undecidable in general, so `unproved` and `unclaimed` mean only that no
+  grounds were given or found. That is why a gain is proved by who claims it.
+- **Whether two meanings are the same is undecidable too.** `distinct` is evidence
+  about a meaning and never decides an admission.
+- **A measurement speaks for one machine and one objective.**
+
+**Boundaries that are trusted.** A fault here hides an offer or misroutes a pull
+request, and cannot make a statement or a program pass Rattle.
+
+- **The session's bookkeeping.** Matching, refreshing after a step and growing by a
+  package are proved equal to starting over (`refresh_is_scan`, `grow_is_scan`), so
+  neither loses an offer. Undoing, sharing, slicing, assuming, revoking and
+  remembering verdicts are built from those and have no theorem of their own.
+  `(ask audit)` recomputes the board and every verdict and compares.
+- **Which recasts count as shown**, which is the session's to compute, before the
+  proved `retire` runs on them.
+- **Parsing, printing and emission**, as said above.
+
+**What is left to contributions.** The library's own form can express these, and
+nothing in the framework has to change.
+
+- **A correspondence that needs an argument**, such as an induction, goes into a
+  `know` that a recast cites.
+- **Coverage is never put together by itself.** Someone contributes the recast.
+- **Equations are not tried by themselves for a premise.** `enable` and
+  `sufficient` name those that would carry a proved fact there, and `derive` takes
+  one.
+- **State, histories and turns** are values that entries pass along, as in
+  `library/process`.
+
+**What the framework cannot express yet.** These need a change to it.
+
+- An effect in the middle of a program, a system resource or a deadline. A
+  long-lived server is realized as the function it computes and not as the process
+  that holds the sockets.
+- An implementation that returns a function, and a step in a function's body that
+  relies on what the caller assumes.
+- An executable for a problem other than one input of bytes, a result of bytes and
+  no assumption. Every other problem is realized as a proved function.
+- An objective that comes with the library. What counts as one is the framework's
+  to say.
+
+**Choices worth knowing.**
+
+- **Shared values.** A recast may share a value, and then its generated function
+  computes it once. `through` offers such a recast by its own name and does not spell
+  its steps, since the name of the shared value could be taken at the site.
+- **The form of the index is fixed.** A contribution can replace how a class is
+  looked up and how its roles are tried.
+- **A default can move.** A step that leaves a binder open takes the first value the
+  library offers, in the order of the library. Write the value into the step to keep
+  it.
+- **The sort of a term is checked where it can be computed.** A term under a sort
+  parameter is left to AnTT, which refuses a wrong one.
+- **Retiring is not ranking.** An entry leaves the offers because others serve all of
+  its domain, whether or not they are faster. It stays usable by name.
+
+## What has not been exercised
+
+- The admission workflow has not run on GitHub from this revision. Its script has
+  run against a local Git remote with a stand-in for GitHub's merge call,
+  including a base that moved during verification, a measured improvement of
+  discovery that was admitted, and a copy of the default that was not.
+- No other project has been moved onto this revision. The HTTP reply of EVOLVE-LLM,
+  with its definitions, was verified as an outside library and combined with a
+  rewrite from this one. Its server was not changed or started.
+- Nobody but the authors has contributed a package.
+- The largest library tried has 800 generated packages.

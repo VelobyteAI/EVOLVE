@@ -2,108 +2,73 @@ name: verify
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  merge_group:
-  workflow_dispatch:
   push:
     branches: [main]
-
-env:
-  PYTHONPATH: ${{ github.workspace }}/framework
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  group: verify-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   report:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: graphide
+    timeout-minutes: 10
     outputs:
-      lane: ${{ steps.classify.outputs.lane }}
-    runs-on: graphide
-    timeout-minutes: 120
-    env:
-      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-      CANDIDATE: ${{ github.sha }}
+      commands: ${{ steps.lane.outputs.commands }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ env.BASE }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Fetch candidate objects without checking out the candidate
+      - name: Check the form of the sources
+        run: ./evolve lint
+      - name: Say what has to be verified
+        id: lane
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          set -euo pipefail
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$CANDIDATE"
-          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-      - name: Reject invalid packages before installing any toolchains
-        id: classify
-        run: |
-          set -euo pipefail
-          if [[ ! -f framework/tools/architecture/routing.py ]]; then
-            echo "The protected base has no scope classifier. Require full framework review."
-            echo "lane=framework" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          lane=$(python3 -m tools.architecture.routing "$BASE" "$CANDIDATE")
-          case "$lane" in
-            library)
-              python3 -m evolve.gate --preflight --base "$BASE" --candidate "$CANDIDATE"
-              ;;
-            framework)
-              python3 -m tools.lint --tree "$CANDIDATE" --base "$BASE"
-              ;;
-            *) exit 1 ;;
-          esac
-          echo "lane=$lane" >> "$GITHUB_OUTPUT"
-      - name: Download the pinned compiler with read-only access
-        if: steps.classify.outputs.lane == 'library' && vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash framework/tools/fetch-compiler.sh
-      - name: Prepare Rattle and AnTT on the protected base
-        if: steps.classify.outputs.lane == 'library'
-        env:
-          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
-          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
-        run: bash framework/tools/ci-native.sh
-      - name: Install the pinned proof checker
-        if: steps.classify.outputs.lane == 'library'
-        run: bash framework/tools/lean.sh
-      - name: Verify the exact candidate and exercise the new bindings
-        if: steps.classify.outputs.lane == 'library'
-        run: python3 -m tools.isolation "$BASE" "$CANDIDATE"
-  framework:
+          lane=review
+          if [ -n "$BASE" ]; then lane="$(./evolve lane "$BASE" "$HEAD")"; fi
+          printf '%s\n' "$lane"
+          commands='["./evolve check","bash framework/scenarios/run.sh","bash framework/admission/trial.sh lanes","bash framework/admission/trial.sh measured"]'
+          if [[ "$lane" == machine\ * ]]; then commands="[\"./evolve admit ${lane#machine }\"]"; fi
+          printf 'commands=%s\n' "$commands" >> "$GITHUB_OUTPUT"
+  part:
     needs: report
-    if: >-
-      always() && !cancelled() &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-       (needs.report.result == 'success' && needs.report.outputs.lane == 'framework'))
     runs-on: graphide
-    timeout-minutes: 120
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        command: ${{ fromJSON(needs.report.outputs.commands) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Enforce source and package policy before building
-        run: python3 -m tools.lint --tree "$GITHUB_SHA"
-      - name: Download the pinned compiler with read-only access
-        if: vars.EVOLVE_KIT_DIR == '' && vars.EVOLVE_KIT_ID == ''
+      - name: Provide the sandbox
+        run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
+      - name: Fetch the pinned toolchain
+        if: vars.EVOLVE_SDK_DIR == ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash framework/tools/fetch-compiler.sh
-      - name: Build and validate the native proof tools
+        run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$GITHUB_REPOSITORY"
+      - name: Verify
         env:
-          EVOLVE_KIT_DIR: ${{ vars.EVOLVE_KIT_DIR }}
-          EVOLVE_KIT_ID: ${{ vars.EVOLVE_KIT_ID }}
-        run: bash framework/tools/ci-native.sh
-      - name: Install the pinned proof checker
-        run: bash framework/tools/lean.sh
-      - name: Verify shipped formal statements and reference implementations
-        run: make check-framework
+          EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
+          EVOLVE_HOME: ${{ runner.temp }}/evolve
+        run: ${{ matrix.command }}
+  framework:
+    needs: [report, part]
+    if: always()
+    runs-on: graphide
+    timeout-minutes: 5
+    steps:
+      - name: Require every part
+        env:
+          PARTS: ${{ needs.part.result }}
+        run: test "$PARTS" = success

@@ -1,0 +1,33 @@
+from Rattle.process.specs use Keeps, Turn, turn
+from Rattle.text.specs use join, stamp
+from RattleGenerated.Prelude use Bool, List, [], eqb, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use refl
+
+abbrev pub none : List ℕ
+none = []
+
+abbrev pub star : List ℕ
+star = [ 42 ]
+
+abbrev pub step : List ℕ → List ℕ → Turn
+step state event = turn (join state star) (stamp (join event state))
+
+abbrev pub starry : List ℕ → Bool
+starry [] = true
+starry (b ∷ r) = eqb b 42 && starry r
+
+abbrev pub Starry : List ℕ → Type 0
+Starry state = starry state ≡ true
+
+pub step_is : (state : List ℕ) → (event : List ℕ) → step state event ≡ turn (join state star) (stamp (join event state))
+step_is _ _ = refl
+
+one_more : (state : List ℕ) → starry state ≡ true → starry (state ++ [ 42 ]) ≡ true
+one_more [] now = refl
+one_more (b ∷ r) now = grind (one_more r (grind only (now)))
+
+pub starry_step : Keeps Starry step
+starry_step state event now = one_more state now
+
+pub starry_none : Starry none
+starry_none = refl

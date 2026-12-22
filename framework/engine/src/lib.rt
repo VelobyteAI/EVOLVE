@@ -1,0 +1,300 @@
+#![targets("x86_64-linux")]
+
+use std::rc::Rc;
+
+pub mod course;
+pub mod lower;
+pub mod needs;
+pub mod novelty;
+pub mod numbers;
+pub mod retire;
+pub mod roles;
+pub mod sites;
+pub mod solve;
+pub mod sorts;
+pub mod terms;
+pub mod unify;
+pub mod wires;
+
+pub const TYPE: u8 = 0;
+pub const PROP: u8 = 1;
+pub const NAT: u8 = 2;
+pub const BYTES: u8 = 3;
+pub const FN: u8 = 4;
+pub const SAME: u8 = 5;
+pub const LE: u8 = 6;
+pub const LT: u8 = 7;
+pub const ADD: u8 = 8;
+pub const MUL: u8 = 9;
+pub const SUB: u8 = 10;
+pub const DIV: u8 = 11;
+pub const MOD: u8 = 12;
+pub const NOT: u8 = 13;
+pub const COMPUTED: u8 = 100;
+pub const GIVEN: u8 = 101;
+pub const BY: u8 = 102;
+pub const REFLEXIVE: u8 = 103;
+pub const TURNED: u8 = 104;
+
+#[derive(Clone, Drop)]
+pub enum Term {
+    Hole(Vec<u8>),
+    Var(Vec<u8>),
+    Num(u64),
+    Sym(Vec<u8>),
+    Op(u8),
+    App(Box<Term>, Box<Term>),
+}
+
+#[derive(Clone, Drop)]
+pub enum Reading {
+    Whole(u64),
+    Waits(u8),
+    Holds(u8, u64),
+    Truth(bool),
+    Stuck,
+}
+
+#[derive(Clone, Drop)]
+pub struct Binder {
+    pub name: Vec<u8>,
+    pub sort: Term,
+}
+
+#[derive(Clone, Drop)]
+pub struct Mean {
+    pub name: Vec<u8>,
+    pub binders: Vec<Binder>,
+    pub sort: Term,
+}
+
+#[derive(Clone, Drop)]
+pub struct Know {
+    pub name: Vec<u8>,
+    pub binders: Vec<Binder>,
+    pub premises: Vec<Term>,
+    pub conclusions: Vec<Term>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Impl {
+    pub name: Vec<u8>,
+    pub binders: Vec<Binder>,
+    pub premises: Vec<Term>,
+    pub pattern: Term,
+    pub sort: Term,
+    pub total: bool,
+}
+
+#[derive(Clone, Drop)]
+pub enum Verdict {
+    Proved(Term),
+    Refuted,
+    Unknown,
+    Waiting,
+}
+
+#[derive(Clone, Drop)]
+pub struct Need {
+    pub atom: Term,
+    pub verdict: Verdict,
+}
+
+#[derive(Clone, Drop)]
+pub struct Role {
+    pub kind: u8,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub anchor: u64,
+    pub pattern: Term,
+}
+
+#[derive(Clone, Drop)]
+pub struct Class {
+    pub key: Term,
+    pub roles: Vec<Role>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Index {
+    pub classes: Vec<Class>,
+    pub loose: Vec<Role>,
+    pub every: Vec<Role>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Match {
+    pub kind: u8,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub anchor: u64,
+    pub bindings: Vec<(Vec<u8>, Term)>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Scene {
+    pub index: Rc<Index>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub flat: Vec<(Vec<u8>, Term)>,
+    pub reach: u64,
+}
+
+#[derive(Clone, Drop)]
+pub struct Setting {
+    pub knows: Rc<Vec<Know>>,
+    pub impls: Rc<Vec<Impl>>,
+    pub facts: Vec<(Term, Term)>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub flat: Vec<(Vec<u8>, Term)>,
+    pub free: Vec<Vec<u8>>,
+    pub reach: u64,
+    pub depth: u64,
+}
+
+#[derive(Clone, Drop)]
+pub struct Library {
+    pub means: Vec<Mean>,
+    pub knows: Rc<Vec<Know>>,
+    pub impls: Rc<Vec<Impl>>,
+    pub said: Rc<Vec<Know>>,
+    pub ran: Rc<Vec<Impl>>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Rest {
+    pub entry: Vec<u8>,
+    pub by: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Site {
+    pub wire: u64,
+    pub path: Vec<u8>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Problem {
+    pub inputs: Vec<Binder>,
+    pub params: Vec<Binder>,
+    pub assume: Vec<Term>,
+    pub require: Vec<Term>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub out: Term,
+    pub sort: Term,
+    pub ensure: Vec<Term>,
+    pub total: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct Turn {
+    pub path: Vec<u8>,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub forth: bool,
+    pub given: Vec<(Vec<u8>, Term)>,
+}
+
+#[derive(Clone, Drop)]
+pub enum Step {
+    Rewrite(Site, Vec<u8>, u64, bool, Vec<(Vec<u8>, Term)>),
+    Bind(Vec<u8>, Term),
+    Restrict(Term),
+    Pick(Site, Vec<u8>),
+    Share(Vec<u8>, Site),
+    Slice(Vec<Step>),
+    Derive(Term, Turn),
+    Within(Site, Vec<Vec<u8>>, Box<Step>),
+}
+
+#[derive(Clone, Drop)]
+pub struct Move {
+    pub frame: Term,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub forth: bool,
+    pub arguments: Vec<(Vec<u8>, Term)>,
+    pub premises: Vec<Term>,
+    pub found: Vec<(Vec<u8>, Term)>,
+}
+
+#[derive(Clone, Drop)]
+pub struct State {
+    pub inputs: Vec<Binder>,
+    pub params: Vec<Binder>,
+    pub hyps: Vec<Term>,
+    pub duties: Vec<Term>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub out: Term,
+    pub goal: Term,
+    pub sort: Term,
+    pub ensure: Vec<Term>,
+    pub moves: Vec<Move>,
+    pub picks: Vec<(Site, Vec<u8>)>,
+    pub derived: Vec<(Term, Term)>,
+    pub total: bool,
+    pub bodies: Vec<Body>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Body {
+    pub site: Site,
+    pub names: Vec<Vec<u8>>,
+    pub steps: Vec<Step>,
+    pub opens: Vec<Vec<u8>>,
+    pub state: State,
+}
+
+#[derive(Clone, Drop)]
+pub enum Refusal {
+    NameTaken(Vec<u8>),
+    NoSite,
+    NoRule(Vec<u8>),
+    NoConclusion,
+    NotEquation,
+    NoFit,
+    NotBinder(Vec<u8>),
+    Unproved(Term),
+    Refuted(Term),
+    NoParam(Vec<u8>),
+    NoImpl(Vec<u8>),
+    Unbound(Vec<u8>),
+    NoCover(Site, Term),
+    Endless(Site),
+    BareInput,
+    Conflict(u64, u64),
+    NoChoice,
+    Circular(Vec<u8>),
+    WrongSort(Vec<u8>),
+    TwoPicks(Vec<u8>, Vec<u8>),
+    NotTotal(Vec<u8>),
+    NoFunction(Term),
+    OtherNames,
+    InBody(Box<Refusal>),
+    EndsAt(Term),
+    Idle(Vec<u8>),
+    IllSorted(Term),
+    Unreadable(Vec<u8>),
+    OuterParam(Vec<u8>),
+}
+
+pub type Roles = Vec<Role>;
+pub type Matches = Vec<Match>;
+
+pub fn candidates_here(scene: &Scene, subject: &Term) -> Vec<Role>
+    ensures { result ≡ specs.candidates scene.now subject.now }
+{
+    roles::candidates(scene, subject)
+}
+
+pub fn play_here(scene: &Scene, subject: &Term, found: &Vec<Role>) -> Vec<Match>
+    ensures { result ≡ specs.play scene.now subject.now found.now }
+{
+    roles::play_all(scene, subject, found)
+}
+
+pub fn find_here(scene: &Scene, subject: &Term) -> Vec<Match>
+    ensures { result ≡ specs.find scene.now subject.now }
+{
+    let found = candidates_here(scene, subject);
+    play_here(scene, subject, &found)
+}

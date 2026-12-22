@@ -1,0 +1,247 @@
+use crate::terms::{copy_bindings, has_term, same_term};
+use crate::wires::{expose, fit_in, is_wire};
+use crate::{Class, Impl, Index, Know, Match, Role, Scene, Term};
+
+ghost { use Rattle.evolve.specs.Roles as twin };
+
+pub fn arguments(term: &Term) -> Vec<Term>
+    ensures { result ≡ twin.arguments term.now }
+{
+    match term {
+        Term::App(f, a) => {
+            let mut found = arguments(f);
+            let argument: &Term = a;
+            found.push(argument.clone());
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub fn is_hole(term: &Term) -> bool
+    ensures { result ≡ twin.is_hole term.now }
+{
+    match term {
+        Term::Hole(_) => true,
+        _ => false,
+    }
+}
+
+pub fn is_var(term: &Term) -> bool
+    ensures { result ≡ twin.is_var term.now }
+{
+    match term {
+        Term::Var(_) => true,
+        _ => false,
+    }
+}
+
+pub fn spine(term: &Term) -> Term
+    ensures { result ≡ twin.spine term.now }
+{
+    match term {
+        Term::App(f, _) => spine(f),
+        _ => term.clone(),
+    }
+}
+
+pub fn admits(key: &Term, role: &Role) -> bool
+    ensures { result ≡ twin.admits key.now role.now }
+{
+    let head = spine(&role.pattern);
+    is_hole(&head) || same_term(&head, key)
+}
+
+pub fn kept(key: &Term, roles: &[Role]) -> Vec<Role>
+    ensures { result ≡ twin.kept key.now roles.now }
+{
+    let mut found = Vec::new();
+    for role in roles {
+        if admits(key, role) {
+            found.push(role.clone());
+        }
+    }
+    found
+}
+
+pub fn opened(roles: &[Role]) -> Vec<Role>
+    ensures { result ≡ twin.opened roles.now }
+{
+    let mut found = Vec::new();
+    for role in roles {
+        if is_hole(&spine(&role.pattern)) {
+            found.push(role.clone());
+        }
+    }
+    found
+}
+
+pub fn keys(roles: &[Role]) -> Vec<Term>
+    ensures { result ≡ twin.keys [] roles.now }
+{
+    let mut seen = Vec::new();
+    for role in roles {
+        let head = spine(&role.pattern);
+        if !(is_hole(&head) || has_term(&seen, &head)) {
+            seen.push(head);
+        }
+    }
+    seen
+}
+
+pub fn index_of(roles: &[Role]) -> Index
+    ensures { result ≡ twin.index_of roles.now }
+{
+    let named = keys(roles);
+    let mut classes = Vec::new();
+    for key in &named {
+        let members = kept(key, roles);
+        classes.push(Class { key: key.clone(), roles: members });
+    }
+    let every = copy_roles(roles);
+    Index { classes, loose: opened(roles), every }
+}
+
+pub fn copy_roles(roles: &[Role]) -> Vec<Role>
+    ensures { result ≡ roles.now }
+{
+    let mut copy = Vec::new();
+    for role in roles {
+        copy.push(role.clone());
+    }
+    copy
+}
+
+pub fn look(index: &Index, key: &Term) -> Vec<Role>
+    ensures { result ≡ twin.look index.now key.now }
+{
+    for class in &index.classes {
+        if same_term(&class.key, key) {
+            return copy_roles(&class.roles);
+        }
+    }
+    copy_roles(&index.loose)
+}
+
+pub fn key_of(scene: &Scene, subject: &Term) -> Term
+    ensures { result ≡ twin.key_of scene.now subject.now }
+{
+    spine(&expose(scene.reach, &scene.wires, &spine(subject)))
+}
+
+pub fn candidates(scene: &Scene, subject: &Term) -> Vec<Role>
+    ensures { result ≡ twin.candidates scene.now subject.now }
+{
+    let key = key_of(scene, subject);
+    if is_wire(&scene.wires, &key) {
+        copy_roles(&scene.index.every)
+    } else {
+        look(&scene.index, &key)
+    }
+}
+
+pub fn play(scene: &Scene, subject: &Term, role: &Role) -> Vec<Match>
+    ensures { result ≡ twin.play scene.now subject.now role.now }
+{
+    let mut found = Vec::new();
+    if role.kind == 1 && is_var(subject) {
+        return found;
+    }
+    match fit_in(&scene.wires, &scene.flat, scene.reach, &role.pattern, subject, Vec::new()) {
+        None => {}
+        Some(bindings) => {
+            found.push(Match {
+                kind: role.kind,
+                rule: role.rule.clone(),
+                conclusion: role.conclusion,
+                anchor: role.anchor,
+                bindings,
+            });
+        }
+    }
+    found
+}
+
+pub fn play_all(scene: &Scene, subject: &Term, roles: &[Role]) -> Vec<Match>
+    ensures { result ≡ twin.play_all scene.now subject.now roles.now }
+{
+    let mut found = Vec::new();
+    for role in roles {
+        let mut more = play(scene, subject, role);
+        found.append(&mut more);
+    }
+    found
+}
+
+fn anchored(rule: &Know, conclusion: u64, anchor: u64, patterns: &[Term]) -> Vec<Role>
+    ensures { result ≡ twin.anchored rule.now conclusion anchor patterns.now }
+{
+    match patterns {
+        [] => Vec::new(),
+        [pattern, later @ ..] => {
+            let mut found = Vec::new();
+            if !is_hole(pattern) {
+                found.push(Role { kind: 0, rule: rule.name.clone(), conclusion, anchor, pattern: pattern.clone() });
+            }
+            let mut more = anchored(rule, conclusion, anchor.saturating_add(1), later);
+            found.append(&mut more);
+            found
+        }
+    }
+}
+
+fn concluded(rule: &Know, conclusion: u64, atoms: &[Term]) -> Vec<Role>
+    ensures { result ≡ twin.concluded rule.now conclusion atoms.now }
+{
+    match atoms {
+        [] => Vec::new(),
+        [atom, later @ ..] => {
+            let patterns = arguments(atom);
+            let mut found = anchored(rule, conclusion, 0, &patterns);
+            let mut more = concluded(rule, conclusion.saturating_add(1), later);
+            found.append(&mut more);
+            found
+        }
+    }
+}
+
+pub fn of_know(rule: &Know) -> Vec<Role>
+    ensures { result ≡ twin.of_know rule.now }
+{
+    concluded(rule, 0, &rule.conclusions)
+}
+
+pub fn of_impl(choice: &Impl) -> Vec<Role>
+    ensures { result ≡ twin.of_impl choice.now }
+{
+    let mut found = Vec::new();
+    if !is_hole(&choice.pattern) {
+        found.push(Role { kind: 1, rule: choice.name.clone(), conclusion: 0, anchor: 0, pattern: choice.pattern.clone() });
+    }
+    found
+}
+
+fn copy_match(found: &Match) -> Match
+    ensures { result ≡ found.now }
+{
+    Match {
+        kind: found.kind,
+        rule: found.rule.clone(),
+        conclusion: found.conclusion,
+        anchor: found.anchor,
+        bindings: copy_bindings(&found.bindings),
+    }
+}
+
+pub fn join(left: &[Match], right: &[Match]) -> Vec<Match>
+    ensures { result ≡ left.now ++ right.now }
+{
+    let mut both = Vec::new();
+    for old in left {
+        both.push(copy_match(old));
+    }
+    for new in right {
+        both.push(copy_match(new));
+    }
+    both
+}

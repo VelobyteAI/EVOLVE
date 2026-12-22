@@ -1,6 +1,12 @@
 EVOLVE
 Copyright 2026 Velobyte, Inc.
 
-EVOLVE is distributed under the Apache License, Version 2.0. Model checkpoints, third-party software and their names remain subject to their own terms.
+EVOLVE is distributed under the Apache License, Version 2.0.
 
-The optional model and kernel adapters interoperate with PyTorch, Hugging Face Transformers, vLLM, SGLang and FlashAttention. The proof tools use Rattle, AnTT and Lean. The optional search integration uses egglog. Those projects remain the work of their respective authors and contributors. Keep the upstream licenses and notices with any third-party packages or compiler artifacts you redistribute.
+EVOLVE is built with Rattle and AnTT. The directory `framework/filter` is the
+standard input and output adapter from the Rattle repository
+(`rattle/examples/zlib/cli` at revision 3237c1496bb7566637d2bacf51c67d8c984d4e56),
+Copyright 2026 Anthropic PBC, under the Apache License, Version 2.0. Its files keep
+their original notices. EVOLVE added `read_some` and `send`, with their proofs, and
+changed nothing else in them. Retain the upstream licenses and notices with any toolchain,
+source or binary that you redistribute.

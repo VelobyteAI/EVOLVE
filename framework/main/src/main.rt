@@ -1,0 +1,22 @@
+ghost { from Rattle.cli.specs.Filter use OnlyTransfers };
+ghost { from Rattle.std.specs.System.Io use Own, all_calls };
+
+fn main() -> u8
+    always io { Own OnlyTransfers io.log }
+    ensures io { OnlyTransfers (all_calls io.log) }
+{
+    let mut desk = shell::desk::open();
+    'serve: loop {
+        let Some(chunk) = cli::read_some() else {
+            return cli::CALL_FAILED;
+        };
+        let ended = chunk.len() == 0;
+        let reply = if ended { desk.close() } else { desk.feed(&chunk) };
+        if !cli::send(&reply) {
+            return cli::CALL_FAILED;
+        }
+        if ended {
+            return 0;
+        }
+    }
+}

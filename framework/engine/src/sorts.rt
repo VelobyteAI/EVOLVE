@@ -1,0 +1,115 @@
+#![dialect(Rust)]
+
+use crate::terms::{fill, lookup, same_term};
+use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SUB};
+
+fn arrow(from: Term, to: Term) -> Term {
+    Term::App(Box::new(Term::App(Box::new(Term::Op(FN)), Box::new(from))), Box::new(to))
+}
+
+fn of_name(binders: &[Binder], name: &Vec<u8>) -> Option<Term> {
+    for binder in binders {
+        if binder.name.as_slice() == name.as_slice() {
+            return Some(binder.sort.clone());
+        }
+    }
+    None
+}
+
+pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
+    match term {
+        Term::Num(_) => Some(Term::Op(NAT)),
+        Term::Var(name) => match of_name(&state.inputs, name) {
+            Some(sort) => Some(sort),
+            None => match of_name(&state.params, name) {
+                Some(sort) => Some(sort),
+                None => sort_of(library, state, &lookup(&state.wires, name)?),
+            },
+        },
+        Term::Sym(name) => {
+            for mean in &library.means {
+                if mean.name.as_slice() == name.as_slice() && mean.binders.len() == 0 {
+                    return Some(mean.sort.clone());
+                }
+            }
+            None
+        }
+        Term::Op(code) => {
+            let nat = Term::Op(NAT);
+            if *code == ADD || *code == MUL || *code == SUB || *code == DIV || *code == MOD {
+                Some(arrow(nat.clone(), arrow(nat.clone(), nat)))
+            } else if *code == LE || *code == LT {
+                Some(arrow(nat.clone(), arrow(nat, Term::Op(PROP))))
+            } else if *code == NOT {
+                Some(arrow(Term::Op(PROP), Term::Op(PROP)))
+            } else {
+                None
+            }
+        }
+        Term::App(f, _) => match sort_of(library, state, f)? {
+            Term::App(from, to) => match *from {
+                Term::App(op, _) => match *op {
+                    Term::Op(code) => {
+                        if code == FN {
+                            Some(*to)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        Term::Hole(_) => None,
+    }
+}
+
+fn settled(sort: &Term) -> bool {
+    match sort {
+        Term::Op(code) => *code == NAT || *code == BYTES || *code == FN || *code == PROP,
+        Term::Sym(_) => true,
+        Term::App(f, a) => settled(f) && settled(a),
+        _ => false,
+    }
+}
+
+pub fn clashes(library: &Library, state: &State, value: &Term, wanted: &Term) -> bool {
+    match sort_of(library, state, value) {
+        Some(found) => settled(&found) && settled(wanted) && !same_term(&found, wanted),
+        None => false,
+    }
+}
+
+pub fn misplaced(
+    library: &Library,
+    state: &State,
+    binders: &[Binder],
+    bindings: &[(Vec<u8>, Term)],
+) -> Option<Vec<u8>> {
+    for binder in binders {
+        if let Some(value) = lookup(bindings, &binder.name) {
+            if clashes(library, state, &value, &fill(bindings, &binder.sort)) {
+                return Some(binder.name.clone());
+            }
+        }
+    }
+    None
+}
+
+pub fn well_sorted(library: &Library, state: &State, term: &Term) -> bool {
+    match term {
+        Term::App(f, a) => {
+            if let Some(Term::App(from, _)) = sort_of(library, state, f) {
+                if let Term::App(_, wanted) = *from {
+                    if clashes(library, state, a, &wanted) {
+                        return false;
+                    }
+                }
+            }
+            well_sorted(library, state, f) && well_sorted(library, state, a)
+        }
+        _ => true,
+    }
+}

@@ -1,0 +1,259 @@
+# Talk to the engine
+
+The engine is one executable. It reads forms on standard input and answers each
+one when its last parenthesis arrives, so the same program serves a file and a
+conversation. It keeps the open program in memory and nothing anywhere else.
+`./evolve build` prints its path, `./evolve session` starts it with the library
+and an optional problem and log, and `./evolve ask` asks one question.
+
+```
+(package NAME (use NAME...) DECLARATION...)   adopt a package
+(limits (depth N) (budget N) (forms N))
+(problem FIELD...)                            open a program, in place of any other
+(log STEP...)                                 take steps silently
+(do STEP...)                                  take steps and report each
+(undo) (undo N)
+(instead K STEP...)                           replace step K by these steps, or by none
+(mark NAME) (back NAME)
+(assume ATOM) (withdraw ATOM)
+(revoke NAME) (restore NAME)                  a package, or an entry as PACKAGE.NAME
+(ask WORD ARGUMENT...)
+```
+
+Packages that arrive one after another are adopted together at the next form of
+another kind, so their order does not matter among themselves.
+
+`do` answers `(done N (scanned S of T))` for each step, where `N` counts the
+steps so far, `T` the sites of the program and `S` the ones that were matched
+again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
+`instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
+`(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
+is refused closes the program, and every later question gets that refusal.
+
+Text is made of names, numbers and parentheses. A name is letters, digits and
+underscores. A dot joins a package to one of its names, as in `text.fold`.
+
+## Terms
+
+A term is a name, a number below 2⁶⁴ or an application `(f a b)`, which means
+`((f a) b)`. These names are built in:
+
+| Name | Means |
+| --- | --- |
+| `Type`, `Prop` | The sort of sorts and the sort of statements |
+| `Nat`, `Bytes` | Natural numbers and strings of bytes |
+| `(fn A B)` | Functions from `A` to `B` |
+| `(same a b)` | Equality |
+| `(le a b)`, `(lt a b)` | Order on numbers |
+| `(not A)` | That `A` is false |
+| `add`, `mul`, `sub`, `div`, `mod` | Arithmetic on numbers. `sub` stops at zero |
+
+The engine computes with these on closed numbers only, to decide a premise such
+as `(le (mul 16 2) 32)`. Anything else about order or negation comes from
+statements. A premise is refuted when `(not PREMISE)` has a derivation.
+
+## Packages
+
+```
+(mean NAME (BINDER...) SORT)
+(know NAME (BINDER...) (PREMISE...) (CONCLUSION...))
+(impl NAME (BINDER...) (PREMISE...) TERM SORT)
+(impl NAME (BINDER...) (PREMISE...) TERM SORT total)
+(recast NAME ENTRY (CONDITION...) (ENTRY...) (STEP...)...)
+(gain NAME distinct MEAN)
+(gain NAME beyond KNOW (MEAN...))
+(gain NAME first IMPL)
+(gain NAME faster IMPL OBJECTIVE)
+(gain NAME covers RECAST)
+```
+
+A `recast` starts from the left side of a `same` conclusion and its steps have to
+end at the right side, with one list of steps for each conclusion. For any other
+conclusion its steps are `derive`s, after which the conclusion has to be proved. For
+an `impl` they start from its term, and what they reach has to run. The binders and
+premises are those of the entry, and conditions speak of its binders. Steps write
+every name in full. They can use the listed entries and no others, and every listed entry
+has to be used.
+
+The last step of a list can be `(cases TERM (STEP...) (STEP...)...)`. `TERM` is a
+number, and with *n* lists `(lt TERM n)` has to be proved. List *k* goes on from there
+with `(same TERM k)` as one more premise, and each list has to arrive. For an `impl`,
+`TERM` has to run too. Cases can be nested.
+
+A recast that is shown is an entry of its own name, with the conditions as further
+premises.
+
+`total` says that the function ends without a panic for every argument that meets
+the premises, given that its function arguments do.
+
+A binder is `(NAME SORT)`. Inside a declaration a binder's name stands for any
+term. A bare name that the package gives a `mean` is that package's own, and a
+name of another package is written in full and needs the package under `use`.
+`result`, `yield`, `hole`, `known`, a builtin's name and a name that starts with
+`e`, digits or none, and `_` cannot be declared or bound.
+
+## Problems
+
+| Field | Holds |
+| --- | --- |
+| `(inputs BINDER...)` | What the program is given. |
+| `(params BINDER...)` | Values to be chosen before the program can run. |
+| `(assume ATOM...)` | What the caller promises of the inputs. |
+| `(require ATOM...)` | Conditions on the parameters. |
+| `(wires (NAME TERM)...)` | Shared values, each of which may use the wires before it. |
+| `(yield TERM SORT)` | What the program computes. |
+| `(ensure ATOM...)` | What to prove of `result`, in place of `result` being the yield. |
+| `(promise total)` | The program ends without a panic for every input. |
+
+## Steps
+
+```
+(rewrite SITE RULE INDEX forth|back (BINDER TERM)...)
+(bind PARAMETER TERM)
+(restrict ATOM)
+(pick SITE IMPL)
+(share NAME SITE)
+(within SITE (NAME...) STEP)
+(derive ATOM PATH RULE INDEX forth|back (BINDER TERM)...)
+(slice STEP...)
+```
+
+A site is `(WIRE)`, `(WIRE PATH)`, `(yield)` or `(yield PATH)`. A path is a run of
+`0` and `1` that walks down from the term: `0` to the function side of an
+application and `1` to its argument. In `(text.join (text.stamp w) w)` the site
+`(yield 01)` is `(text.stamp w)` and `(yield 1)` is the second `w`.
+
+`rewrite` uses conclusion `INDEX` of `RULE`, counted from 0, which has to be a
+`same`. `forth` replaces its left side by its right, and `back` the reverse.
+Binders that the site determines cannot be given. For each other binder:
+
+- A value given as a name that the problem does not have makes a parameter of
+  that name.
+- With no value, the engine takes the first value for which it can prove the
+  premises.
+- If it finds none, the binder becomes a parameter under its own name.
+
+A path can lead through a shared value. The rewrite then changes that use alone, and
+the wire and its other uses stay as they were.
+
+A premise that mentions no parameter has to be proved at once. One that mentions
+a parameter is kept, and has to be proved once the parameter is bound.
+
+`share` names the value at a site as a new wire and uses it for every equal term
+of that wire, the later wires and the yield. It changes no meaning.
+
+`within` takes a step in the body of the function at `SITE`, whose arguments are
+named by `NAME...`. In there `(yield)` is the function applied to those
+names. The same names have to be used for a body each time. A parameter opened in a
+body belongs to the whole program, and `bind` binds it everywhere. A rewrite at or
+above the site replaces the function and drops what was done in its body, which the
+reply reports as `(closed SITE)`. A body
+does not see what the caller assumes. The steps of a body are taken again after
+every change around it, and a change that they cannot follow is refused with
+`(in-a-body REASON)`.
+
+`derive` adds a fact that later steps and premises can use. `PATH` is a path in
+`ATOM`, or `here` for all of it. The equation at that path turns `ATOM` into another
+statement, which has to be proved. If `ATOM` speaks of a parameter, it is proved for
+every value, and binding the parameter keeps it.
+
+`slice` takes each pair of its steps in both orders. If the two programs differ,
+or one order is refused, it answers `(not-independent I J)`. It also refuses a
+slice whose premises leave no joint choice of the open parameters.
+
+The reply to any question about a log that cannot be replayed is
+`(refused N REASON)`, where `N` is the step, counted from 1.
+
+## Questions
+
+| Request | Reply |
+| --- | --- |
+| `(ask state)` | `(state (inputs ...) (params ...) (wires ...) (yield ...) (moves N))` |
+| `(ask sites)` | `(sites (site SITE TERM)...)` |
+| `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
+| `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
+| `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
+| `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
+| `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
+| `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
+| `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
+| `(ask general)` | `(general (step K restructured (by RECAST STEP... ...)...)... (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
+| `(ask apart STEP...)` | `(apart (compete I J)...)` |
+| `(ask uses NAME)` | `(uses NAME (know RULE (needs\|gives INDEX ATOM)...)... (impl ...)...)` |
+| `(ask history)`, `(ask log)` | `(history (step K STEP)...)`, `(log STEP...)` |
+| `(ask audit)` | `(audit same\|differs N)` |
+| `(ask through STEP)` | `(through (by RECAST STEP... (same yes\|no\|contract) \| (refused REASON))...)`. `contract` means that another implementation runs, proved to meet the old one's contract |
+| `(ask cites)` | `(cites PACKAGE...)`: what the selection rests on |
+| `(ask entries)` | `(entries NAME...)`: every entry that the plan or its proof uses |
+| `(ask revoked)` | `(revoked NAME...)` |
+| `(ask check)` | `(check (params ...) (needs NEED...))` |
+| `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (shown N of M) ELIGIBLE)` |
+| `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |
+| `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
+| `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
+| `(ask canon PACKAGE)` | The package's entry in canonical form |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (decided by KIND...\|nothing) (verdict eligible\|measure\|review))` |
+| `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
+| `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
+
+An offer names what applies and where.
+
+```
+(offer SITE (rewrite RULE INDEX forth|back) | (fact RULE INDEX ARGUMENT) | (impl IMPL)
+  (binds (BINDER TERM)...)
+  (opens BINDER...)
+  (needs (proved|refuted|unproved|waiting ATOM)...)
+  (finds (BINDER TERM)...)
+  (not-known-to-end)
+  (status ready|blocked|unproved|waiting))
+```
+
+`binds` is what the site determines. `opens` lists the binders it leaves free.
+`not-known-to-end` appears on an implementation that a total program cannot use.
+`finds` appears when the engine found values for them that prove every premise.
+A `fact` is a statement one of whose conclusions speaks of the term at the site.
+It changes nothing and tells a searcher what is known there.
+
+`ELIGIBLE` is `(eligible K of N WORD)`: `K` of the `N` choices that remain are
+proved to satisfy the atoms.
+
+| Word | Means |
+| --- | --- |
+| `guaranteed`, `possible`, `excluded` | All of the choices satisfy them, some do, or none can. |
+| `unproved` | None is proved to, and a later contribution may change that. |
+| `listed` | The count is over the choices listed, and the statements under `more` may give others. |
+
+When the choices cannot be listed, or an atom speaks of a parameter that nothing
+limits, it is `(eligible symbolic WORD)`. `guaranteed` means that the atoms follow
+from the conditions that are there, `excluded` that together with them they are
+contradictory, `empty` that the conditions already contradict each other, and
+`unresolved` that no derivation of any of these was found. `domain` has a `(more RULE...)` when statements
+with binders could give further values.
+
+An equation with a bare name on one side fits every site from that side, and a
+statement about bare names alone speaks of every term. `offers` lists those once, under `(everywhere WAY...)`, and `enable` answers for one of
+them at a site. `class` follows equations through at most `forms` forms.
+`(exhausted yes)` says that there are no others, and `(exhausted no)` that there
+may be.
+
+`(ask log)` writes the steps so far as a `log`, with the values that the engine
+chose spelled out, so that a later library cannot choose others. An `assume` or a
+`withdraw` speaks of the inputs, and belongs to the branch it was made on.
+
+`domain` solves the premises that wait on parameters, jointly. `symbolic` lists
+conditions it could not use to enumerate, and `loose` lists parameters that no
+premise generates values for. `shown` is cut off at the request's `budget`.
+
+`plan`, `realize` and `emit` reply `(unmet REASON)` when the selection cannot run
+yet. The reason is the first of: an unbound parameter, an unproved or refuted
+premise, or a site with no implementation.
+
+A request that cannot be read gets `(error WORDS)`.
+
+## Limits
+
+| Limit | Bounds | Default |
+| --- | --- | --- |
+| `depth` | How many statements a derivation of one premise may nest | 6 |
+| `budget` | How many joint choices `domain` lists | 64 |
+| `forms` | How many equal forms of a term `admit` explores | 64 |

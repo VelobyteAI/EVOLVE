@@ -1,0 +1,90 @@
+use crate::terms::has_name;
+use crate::{Rest, Role};
+
+ghost { use Rattle.evolve.specs.Retire as twin };
+
+pub fn entries(rests: &[Rest]) -> Vec<Vec<u8>>
+    ensures { result ≡ twin.entries rests.now }
+{
+    let mut found = Vec::new();
+    for rest in rests {
+        found.push(rest.entry.clone());
+    }
+    found
+}
+
+pub fn founded(all: &[Vec<u8>], done: &[Vec<u8>], by: &[Vec<u8>]) -> bool
+    ensures { result ≡ twin.founded all.now done.now by.now }
+{
+    match by {
+        [] => true,
+        [name, later @ ..] => (has_name(done, name) || !has_name(all, name)) && founded(all, done, later),
+    }
+}
+
+fn ahead(name: &Vec<u8>, done: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ name.now ∷ done.now }
+{
+    let mut all = Vec::new();
+    all.push(name.clone());
+    for one in done {
+        all.push(one.clone());
+    }
+    all
+}
+
+fn copy_rests(rests: &[Rest]) -> Vec<Rest>
+    ensures { result ≡ rests.now }
+{
+    let mut copy = Vec::new();
+    for rest in rests {
+        copy.push(Rest { entry: rest.entry.clone(), by: copy_names(&rest.by) });
+    }
+    copy
+}
+
+fn copy_names(names: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ names.now }
+{
+    let mut copy = Vec::new();
+    for name in names {
+        copy.push(name.clone());
+    }
+    copy
+}
+
+pub fn ordered(all: &[Vec<u8>], done: &[Vec<u8>], rests: &[Rest]) -> bool
+    ensures { result ≡ twin.ordered all.now done.now rests.now }
+{
+    match rests {
+        [] => true,
+        [rest, later @ ..] => {
+            let next = ahead(&rest.entry, done);
+            founded(all, done, &rest.by) && ordered(all, &next, later)
+        }
+    }
+}
+
+pub fn retire(rests: &[Rest]) -> Vec<Rest>
+    ensures { result ≡ twin.retire rests.now }
+{
+    let all = entries(rests);
+    if ordered(&all, &[], rests) {
+        copy_rests(rests)
+    } else {
+        Vec::new()
+    }
+}
+
+pub fn offered(rests: &[Rest], roles: &[Role]) -> Vec<Role>
+    ensures { result ≡ twin.offered rests.now roles.now }
+{
+    let all = entries(rests);
+    let mut found = Vec::new();
+    for role in roles {
+        if !has_name(&all, &role.rule) {
+            found.push(role.clone());
+        }
+    }
+    found
+}

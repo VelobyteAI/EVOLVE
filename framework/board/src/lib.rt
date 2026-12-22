@@ -1,0 +1,156 @@
+#![targets("x86_64-linux")]
+
+use evolve::roles::join;
+use evolve::terms::{has_name, lookup, mentions, same_term};
+use evolve::{Match, Scene, Term};
+use std::rc::Rc;
+
+ghost { use Rattle.board.specs.Board as twin };
+
+#[derive(Clone, Drop)]
+pub enum Board {
+    Leaf(Rc<Vec<Match>>),
+    Fork(Rc<Vec<Match>>, Box<Board>, Box<Board>),
+}
+
+pub fn scan(scene: &Scene, term: &Term) -> Board
+    ensures { result ≡ twin.scan scene.now term.now }
+{
+    match term {
+        Term::App(f, a) => {
+            let here = chosen::chosen(scene, term);
+            Board::Fork(Rc::new(here), Box::new(scan(scene, f)), Box::new(scan(scene, a)))
+        }
+        _ => Board::Leaf(Rc::new(chosen::chosen(scene, term))),
+    }
+}
+
+pub fn stands(stirred: &[Vec<u8>], old: &Term, new: &Term) -> bool
+    ensures { result ≡ twin.stands stirred.now old.now new.now }
+{
+    same_term(old, new) && !mentions(new, stirred)
+}
+
+pub fn renew(scene: &Scene, stirred: &[Vec<u8>], old: &Term, new: &Term, board: &Board) -> Board
+    ensures { result ≡ twin.renew scene.now stirred.now old.now new.now board.now }
+{
+    if stands(stirred, old, new) {
+        return board.clone();
+    }
+    match new {
+        Term::App(f, a) => match old {
+            Term::App(g, b) => match board {
+                Board::Fork(_, left, right) => {
+                    let here = chosen::chosen(scene, new);
+                    let below = renew(scene, stirred, g, f, left);
+                    let beside = renew(scene, stirred, b, a, right);
+                    Board::Fork(Rc::new(here), Box::new(below), Box::new(beside))
+                }
+                _ => scan(scene, new),
+            },
+            _ => scan(scene, new),
+        },
+        _ => scan(scene, new),
+    }
+}
+
+fn same_found(one: &Option<Term>, other: &Option<Term>) -> bool
+    ensures { result ≡ twin.same_found one.now other.now }
+{
+    match (one, other) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same_term(left, right),
+        _ => false,
+    }
+}
+
+fn is_clean(stirred: &[Vec<u8>], found: &Option<Term>) -> bool
+    ensures { result ≡ twin.is_clean stirred.now found.now }
+{
+    match found {
+        None => true,
+        Some(term) => !mentions(term, stirred),
+    }
+}
+
+fn settled(stirred: &[Vec<u8>], old: &Scene, new: &Scene, name: &Vec<u8>) -> bool
+    ensures { result ≡ twin.settled stirred.now old.now new.now name.now }
+{
+    has_name(stirred, name)
+        || (same_found(&lookup(&old.wires, name), &lookup(&new.wires, name))
+            && same_found(&lookup(&old.flat, name), &lookup(&new.flat, name))
+            && is_clean(stirred, &lookup(&new.wires, name)))
+}
+
+fn all_settled(stirred: &[Vec<u8>], old: &Scene, new: &Scene, entries: &[(Vec<u8>, Term)]) -> bool
+    ensures { result ≡ twin.all_settled stirred.now old.now new.now entries.now }
+{
+    match entries {
+        [] => true,
+        [entry, rest @ ..] => settled(stirred, old, new, &entry.0) && all_settled(stirred, old, new, rest),
+    }
+}
+
+pub fn covers(stirred: &[Vec<u8>], old: &Scene, new: &Scene) -> bool
+    ensures { result ≡ twin.covers stirred.now old.now new.now }
+{
+    old.reach == new.reach
+        && all_settled(stirred, old, new, &old.wires)
+        && all_settled(stirred, old, new, &new.wires)
+        && all_settled(stirred, old, new, &old.flat)
+        && all_settled(stirred, old, new, &new.flat)
+}
+
+pub fn refresh(
+    before: &Scene,
+    scene: &Scene,
+    stirred: &[Vec<u8>],
+    old: &Term,
+    new: &Term,
+    board: &Board,
+) -> Board
+    ensures { result ≡ twin.refresh before.now scene.now stirred.now old.now new.now board.now }
+{
+    if covers(stirred, before, scene) {
+        renew(scene, stirred, old, new, board)
+    } else {
+        scan(scene, new)
+    }
+}
+
+pub fn visits(stirred: &[Vec<u8>], old: &Term, new: &Term) -> u64 {
+    if stands(stirred, old, new) {
+        return 0;
+    }
+    match new {
+        Term::App(f, a) => match old {
+            Term::App(g, b) => visits(stirred, g, f).saturating_add(visits(stirred, b, a)).saturating_add(1),
+            _ => size(new),
+        },
+        _ => 1,
+    }
+}
+
+pub fn size(term: &Term) -> u64 {
+    match term {
+        Term::App(f, a) => size(f).saturating_add(size(a)).saturating_add(1),
+        _ => 1,
+    }
+}
+
+pub fn grow(board: &Board, more: &Board) -> Board
+    ensures { result ≡ twin.grow board.now more.now }
+{
+    match board {
+        Board::Leaf(here) => match more {
+            Board::Leaf(new) => Board::Leaf(Rc::new(join(here, new))),
+            Board::Fork(_, _, _) => board.clone(),
+        },
+        Board::Fork(here, left, right) => match more {
+            Board::Fork(new, below, beside) => {
+                Board::Fork(Rc::new(join(here, new)), Box::new(grow(left, below)), Box::new(grow(right, beside)))
+            }
+            Board::Leaf(_) => board.clone(),
+        },
+    }
+}

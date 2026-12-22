@@ -1,0 +1,26 @@
+from Rattle.rows.specs use Rows
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌
+
+abbrev pub Turn : Type 0
+Turn = Rattle.process.types.Turn
+
+abbrev pub turn : List ℕ → List ℕ → Turn
+turn state out = record { state = state; out = out }
+
+abbrev pub serve : (List ℕ → List ℕ → Turn) → List ℕ → Rows → List ℕ
+serve step state [] = []
+serve step state (event ∷ later) = (step state event).out ++ serve step (step state event).state later
+
+abbrev pub settle : (List ℕ → List ℕ → Turn) → List ℕ → Rows → List ℕ
+settle step state [] = state
+settle step state (event ∷ later) = settle step (step state event).state later
+
+abbrev pub Keeps : (List ℕ → Type 0) → (List ℕ → List ℕ → Turn) → Type 0
+Keeps holds step = (state event : List ℕ) → holds state → holds (step state event).state
+
+pub kept_through :
+    (holds : List ℕ → Type 0) → (step : List ℕ → List ℕ → Turn) → (state : List ℕ) → (events : Rows) →
+    Keeps holds step → holds state → holds (settle step state events)
+kept_through holds step state [] keeps now = now
+kept_through holds step state (event ∷ later) keeps now =
+    kept_through holds step (step state event).state later keeps (keeps state event now)

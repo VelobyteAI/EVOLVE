@@ -1,0 +1,117 @@
+use crate::terms::{lookup, replace, same_name, same_term};
+use crate::Term;
+
+ghost { use Rattle.evolve.specs.Wires as twin };
+
+pub fn expose(fuel: u64, wires: &[(Vec<u8>, Term)], term: &Term) -> Term
+    ensures { result ≡ twin.expose fuel wires.now term.now }
+{
+    if fuel == 0 {
+        return term.clone();
+    }
+    match term {
+        Term::Var(x) => match lookup(wires, x) {
+            None => term.clone(),
+            Some(definition) => expose(fuel - 1, wires, &definition),
+        },
+        _ => term.clone(),
+    }
+}
+
+pub fn flatten(wires: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Term)>
+    ensures { result ≡ twin.flatten [] wires.now }
+{
+    let mut flat = Vec::new();
+    for wire in wires {
+        let settled = replace(&flat, &wire.1);
+        flat.push((wire.0.clone(), settled));
+    }
+    flat
+}
+
+pub fn fit_in(
+    wires: &[(Vec<u8>, Term)],
+    flat: &[(Vec<u8>, Term)],
+    fuel: u64,
+    pattern: &Term,
+    subject: &Term,
+    bindings: Vec<(Vec<u8>, Term)>,
+) -> Option<Vec<(Vec<u8>, Term)>>
+    ensures { result ≡ twin.fit_in wires.now flat.now fuel pattern.now subject.now bindings }
+{
+    match pattern {
+        Term::Hole(x) => match lookup(&bindings, x) {
+            None => {
+                let mut grown = bindings;
+                grown.push((x.clone(), subject.clone()));
+                Some(grown)
+            }
+            Some(bound) => {
+                if same_term(&replace(flat, &bound), &replace(flat, subject)) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+        },
+        Term::Var(x) => match expose(fuel, wires, subject) {
+            Term::Var(y) => {
+                if same_name(x, &y) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Num(n) => match expose(fuel, wires, subject) {
+            Term::Num(m) => {
+                if *n == m {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Sym(x) => match expose(fuel, wires, subject) {
+            Term::Sym(y) => {
+                if same_name(x, &y) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Op(code) => match expose(fuel, wires, subject) {
+            Term::Op(other) => {
+                if *code == other {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::App(f, a) => match expose(fuel, wires, subject) {
+            Term::App(g, b) => match fit_in(wires, flat, fuel, f, &g, bindings) {
+                None => None,
+                Some(grown) => fit_in(wires, flat, fuel, a, &b, grown),
+            },
+            _ => None,
+        },
+    }
+}
+
+pub fn is_wire(wires: &[(Vec<u8>, Term)], term: &Term) -> bool
+    ensures { result ≡ twin.is_wire wires.now term.now }
+{
+    match term {
+        Term::Var(x) => match lookup(wires, x) {
+            None => false,
+            Some(_) => true,
+        },
+        _ => false,
+    }
+}

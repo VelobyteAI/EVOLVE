@@ -1,0 +1,84 @@
+#![dialect(Rust)]
+
+use crate::desk::error;
+use crate::print::{put, put_number, put_package};
+use crate::syntax::Package;
+
+pub fn arity_named(name: &[u8]) -> Option<u64> {
+    if !name.starts_with(b"call") || name.len() == 4 || name.len() > 20 || name[4] == b'0' {
+        return None;
+    }
+    let mut count: u64 = 0;
+    for byte in &name[4..] {
+        if *byte < b'0' || *byte > b'9' {
+            return None;
+        }
+        count = count * 10 + (*byte - b'0') as u64;
+    }
+    Some(count)
+}
+
+pub fn caller_of(arity: u64) -> Vec<u8> {
+    let mut name = b"call".to_vec();
+    put_number(&mut name, arity);
+    name
+}
+
+pub fn with_callers(packages: &[Package], names: &[Vec<u8>]) -> Vec<Package> {
+    let mut all = packages.to_vec();
+    for name in names {
+        if arity_named(name).is_some() && !all.iter().any(|known| &known.name == name) {
+            all.push(Package { name: name.clone(), uses: Vec::new(), decls: Vec::new() });
+        }
+    }
+    all
+}
+
+fn listed(out: &mut Vec<u8>, count: u64, before: &[u8], between: &[u8]) {
+    for index in 0..count {
+        if index > 0 {
+            put(out, between);
+        }
+        put(out, before);
+        put_number(out, index);
+    }
+}
+
+fn source(arity: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"#![targets(\"x86_64-linux\")]\n\npub trait Call<");
+    listed(&mut out, arity, b"A", b", ");
+    put(&mut out, b", R> {\n    ghost meaning: { Self \xe2\x86\x92 ");
+    listed(&mut out, arity, b"A", b" \xe2\x86\x92 ");
+    put(&mut out, b" \xe2\x86\x92 R };\n\n    fn call(&self");
+    for index in 0..arity {
+        put(&mut out, b", a");
+        put_number(&mut out, index);
+        put(&mut out, b": &A");
+        put_number(&mut out, index);
+    }
+    put(&mut out, b") -> R\n        ensures { result \xe2\x89\xa1 meaning self.now");
+    for index in 0..arity {
+        put(&mut out, b" a");
+        put_number(&mut out, index);
+        put(&mut out, b".now");
+    }
+    put(&mut out, b" };\n}\n");
+    out
+}
+
+pub fn caller(name: &[u8], file: &[u8]) -> Vec<u8> {
+    let arity = match arity_named(name) {
+        Some(found) => found,
+        None => return error(b"a caller is named call and the number of its arguments"),
+    };
+    if file == b"source" {
+        return source(arity);
+    }
+    if file == b"package" {
+        let mut out = Vec::new();
+        put_package(&mut out, &Package { name: name.to_vec(), uses: Vec::new(), decls: Vec::new() });
+        return out;
+    }
+    error(b"a caller has the files source and package")
+}

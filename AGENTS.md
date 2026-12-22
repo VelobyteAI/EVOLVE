@@ -1,0 +1,53 @@
+# Work on EVOLVE
+
+EVOLVE is a library of proved knowledge about Rattle programs and an engine that
+answers questions about it. Read [the README](README.md) for the model and
+[what it proves](docs/trust.md) for what the proofs cover.
+
+## Add to the library
+
+Follow [Contributing](CONTRIBUTING.md). One pull request adds one or more new
+directories under `library/` and touches nothing else. Run `./evolve admit NAME`
+until it passes, and `./evolve lane origin/main HEAD` to see which lane the
+change takes.
+
+- Write Rattle and AnTT as their own guides teach them: `skills/rattle/SKILL.md`
+  and `skills/antt/SKILL.md` in the [Rattle repository](https://github.com/anthropics/rattle),
+  at revision `3237c1496bb7566637d2bacf51c67d8c984d4e56`. Neither is Rust, Lean
+  or Agda.
+- Never get a proof to pass by weakening a declaration, adding a premise that the
+  work does not need, or stating a contract other than the declared one. If a
+  goal stays open, say which and why.
+- Build on what is there. `./evolve ask -p PROBLEM offers` shows what the library
+  already knows about a term, and `./evolve ask admit NAME` says in a second
+  whether your package adds anything.
+
+## Change the framework
+
+Everything outside `library/` is reviewed by a person. Before you ask for that
+review, run all four. `run.sh` takes the names of scenario groups and `trial.sh`
+takes `lanes` or `measured`, so that parts can run side by side in homes of their own:
+
+```sh
+./evolve lint
+./evolve check
+bash framework/scenarios/run.sh
+bash framework/admission/trial.sh
+```
+
+- The engine is Rattle. The command and the admission script are Bash. Add no
+  other language.
+- Source files carry no comments. Names, contracts and the documents say what a
+  comment would.
+- Each module hides one decision. The modules of `framework/engine` whose
+  functions have twins in `specs/` are specified by them: change both together,
+  and keep the default tactic proving them equal.
+- The laws in `framework/engine/specs/Laws.antt` and `framework/board/specs/Laws.antt`
+  say what discovery promises. Change the functions under them and the laws have to
+  hold again. Do not weaken one to pass.
+- The engine proves nothing. Whatever it writes, Rattle has to check. Do not add
+  a path by which a program or a statement is trusted because the engine said so.
+- A scenario's reply changes only when the behavior is meant to change. Record
+  it with `bash framework/scenarios/run.sh --record`, and read the difference.
+- A build empties a crate's outputs before it rebuilds the crate. Do not share
+  `EVOLVE_HOME` with a job you do not trust.

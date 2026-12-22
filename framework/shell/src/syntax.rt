@@ -1,0 +1,985 @@
+#![dialect(Rust)]
+
+use evolve::{Binder, Impl, Know, Mean, Problem, Site, State, Step, Term, Turn};
+
+pub enum Sexp {
+    Atom(Vec<u8>),
+    List(Vec<Sexp>),
+}
+
+#[derive(Clone)]
+pub enum Decl {
+    Mean(Mean),
+    Know(Know),
+    Impl(Impl),
+    Recast(Recast),
+    Gain(Gain),
+}
+
+#[derive(Clone)]
+pub struct Gain {
+    pub name: Vec<u8>,
+    pub kind: Vec<u8>,
+    pub subject: Vec<u8>,
+    pub rest: Vec<Vec<u8>>,
+}
+
+pub struct Recast {
+    pub name: Vec<u8>,
+    pub entry: Vec<u8>,
+    pub conditions: Vec<Term>,
+    pub by: Vec<Vec<u8>>,
+    pub steps: Vec<Vec<Sexp>>,
+}
+
+impl Clone for Recast {
+    fn clone(&self) -> Recast {
+        let mut steps = Vec::new();
+        for part in &self.steps {
+            let mut copied = Vec::new();
+            for step in part {
+                copied.push(copy(step));
+            }
+            steps.push(copied);
+        }
+        Recast {
+            name: self.name.clone(),
+            entry: self.entry.clone(),
+            conditions: self.conditions.clone(),
+            by: self.by.clone(),
+            steps,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Package {
+    pub name: Vec<u8>,
+    pub uses: Vec<Vec<u8>>,
+    pub decls: Vec<Decl>,
+}
+
+pub struct Scope {
+    pub package: Vec<u8>,
+    pub own: Vec<Vec<u8>>,
+    pub holes: Vec<Vec<u8>>,
+    pub vars: Vec<Vec<u8>>,
+    pub open: bool,
+}
+
+pub fn word(bytes: &[u8]) -> Vec<u8> {
+    bytes.to_vec()
+}
+
+pub fn fault(what: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut message = what.to_vec();
+    message.push(b' ');
+    message.extend_from_slice(name);
+    message
+}
+
+pub fn contains(names: &[Vec<u8>], name: &[u8]) -> bool {
+    for known in names {
+        if known.as_slice() == name {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\n' || byte == b'\t' || byte == b'\r'
+}
+
+fn is_name_byte(byte: u8) -> bool {
+    (byte >= b'a' && byte <= b'z')
+        || (byte >= b'A' && byte <= b'Z')
+        || (byte >= b'0' && byte <= b'9')
+        || byte == b'_'
+        || byte == b'.'
+}
+
+pub fn read(input: &[u8]) -> Result<Vec<Sexp>, Vec<u8>> {
+    let mut stack: Vec<Vec<Sexp>> = Vec::new();
+    stack.push(Vec::new());
+    let mut index = 0;
+    while index < input.len() {
+        let byte = input[index];
+        if is_space(byte) {
+            index += 1;
+        } else if byte == b'(' {
+            if stack.len() > 200 {
+                return Err(word(b"the text nests too deeply"));
+            }
+            stack.push(Vec::new());
+            index += 1;
+        } else if byte == b')' {
+            if stack.len() < 2 {
+                return Err(word(b"a closing parenthesis has no opening one"));
+            }
+            let done = stack.pop().unwrap();
+            let last = stack.len() - 1;
+            stack[last].push(Sexp::List(done));
+            index += 1;
+        } else {
+            let start = index;
+            while index < input.len() && is_name_byte(input[index]) {
+                index += 1;
+            }
+            if index == start {
+                return Err(word(b"a character is outside letters, digits, underscore, dot and parentheses"));
+            }
+            let last = stack.len() - 1;
+            stack[last].push(Sexp::Atom(input[start..index].to_vec()));
+        }
+    }
+    if stack.len() != 1 {
+        return Err(word(b"an opening parenthesis is never closed"));
+    }
+    Ok(stack.pop().unwrap())
+}
+
+pub fn builtin(name: &[u8]) -> Option<u8> {
+    if name == b"Type" {
+        Some(evolve::TYPE)
+    } else if name == b"Prop" {
+        Some(evolve::PROP)
+    } else if name == b"Nat" {
+        Some(evolve::NAT)
+    } else if name == b"Bytes" {
+        Some(evolve::BYTES)
+    } else if name == b"fn" {
+        Some(evolve::FN)
+    } else if name == b"same" {
+        Some(evolve::SAME)
+    } else if name == b"le" {
+        Some(evolve::LE)
+    } else if name == b"lt" {
+        Some(evolve::LT)
+    } else if name == b"add" {
+        Some(evolve::ADD)
+    } else if name == b"mul" {
+        Some(evolve::MUL)
+    } else if name == b"sub" {
+        Some(evolve::SUB)
+    } else if name == b"div" {
+        Some(evolve::DIV)
+    } else if name == b"not" {
+        Some(evolve::NOT)
+    } else if name == b"mod" {
+        Some(evolve::MOD)
+    } else {
+        None
+    }
+}
+
+pub fn builtin_name(code: u8) -> Vec<u8> {
+    if code == evolve::TYPE {
+        word(b"Type")
+    } else if code == evolve::PROP {
+        word(b"Prop")
+    } else if code == evolve::NAT {
+        word(b"Nat")
+    } else if code == evolve::BYTES {
+        word(b"Bytes")
+    } else if code == evolve::FN {
+        word(b"fn")
+    } else if code == evolve::SAME {
+        word(b"same")
+    } else if code == evolve::LE {
+        word(b"le")
+    } else if code == evolve::LT {
+        word(b"lt")
+    } else if code == evolve::ADD {
+        word(b"add")
+    } else if code == evolve::MUL {
+        word(b"mul")
+    } else if code == evolve::SUB {
+        word(b"sub")
+    } else if code == evolve::DIV {
+        word(b"div")
+    } else if code == evolve::MOD {
+        word(b"mod")
+    } else if code == evolve::NOT {
+        word(b"not")
+    } else if code == evolve::COMPUTED {
+        word(b"computed")
+    } else if code == evolve::GIVEN {
+        word(b"given")
+    } else if code == evolve::BY {
+        word(b"by")
+    } else if code == evolve::REFLEXIVE {
+        word(b"reflexive")
+    } else {
+        word(b"unknown")
+    }
+}
+
+fn is_number(name: &[u8]) -> bool {
+    if name.len() == 0 {
+        return false;
+    }
+    for byte in name {
+        if *byte < b'0' || *byte > b'9' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn number_of(name: &[u8]) -> Result<u64, Vec<u8>> {
+    if !is_number(name) {
+        return Err(fault(b"this is not a number:", name));
+    }
+    let mut value: u64 = 0;
+    for byte in name {
+        let digit = (*byte - b'0') as u64;
+        if value > (u64::MAX - digit) / 10 {
+            return Err(fault(b"this number does not fit in 64 bits:", name));
+        }
+        value = value * 10 + digit;
+    }
+    Ok(value)
+}
+
+fn is_qualified(name: &[u8]) -> bool {
+    for byte in name {
+        if *byte == b'.' {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn is_plain_name(name: &[u8]) -> bool {
+    if name.len() == 0 || is_qualified(name) || is_number(name) {
+        return false;
+    }
+    if name[0] >= b'0' && name[0] <= b'9' {
+        return false;
+    }
+    if name[0] == b'e' {
+        let mut place = 1;
+        while place < name.len() && name[place] >= b'0' && name[place] <= b'9' {
+            place += 1;
+        }
+        if place < name.len() && name[place] == b'_' {
+            return false;
+        }
+    }
+    builtin(name).is_none() && !is_keyword(name)
+}
+
+fn is_keyword(name: &[u8]) -> bool {
+    for word in [
+        &b"result"[..], b"yield", b"hole", b"known", b"self", b"Self", b"super", b"crate", b"as", b"async", b"await",
+        b"break", b"const", b"continue", b"dyn", b"else", b"enum", b"extern", b"false", b"fn", b"for", b"ghost", b"if",
+        b"impl", b"in", b"let", b"loop", b"match", b"mod", b"move", b"mut", b"pub", b"ref", b"return", b"static",
+        b"struct", b"trait", b"true", b"type", b"unsafe", b"use", b"where", b"while", b"abbrev", b"elim", b"from",
+        b"open", b"record", b"grind", b"omega", b"refl", b"subst", b"sym", b"ap", b"known", b"needs",
+    ] {
+        if name == word {
+            return true;
+        }
+    }
+    false
+}
+
+fn atom_term(name: &[u8], scope: &Scope) -> Result<Term, Vec<u8>> {
+    if is_number(name) {
+        return Ok(Term::Num(number_of(name)?));
+    }
+    if contains(&scope.holes, name) {
+        return Ok(Term::Hole(name.to_vec()));
+    }
+    if contains(&scope.vars, name) {
+        return Ok(Term::Var(name.to_vec()));
+    }
+    if let Some(code) = builtin(name) {
+        return Ok(Term::Op(code));
+    }
+    if is_qualified(name) {
+        return Ok(Term::Sym(name.to_vec()));
+    }
+    if contains(&scope.own, name) {
+        let mut full = scope.package.clone();
+        full.push(b'.');
+        full.extend_from_slice(name);
+        return Ok(Term::Sym(full));
+    }
+    if scope.open {
+        return Ok(Term::Var(name.to_vec()));
+    }
+    Err(fault(b"this name is not declared:", name))
+}
+
+pub fn term_of(sexp: &Sexp, scope: &Scope) -> Result<Term, Vec<u8>> {
+    match sexp {
+        Sexp::Atom(name) => atom_term(name, scope),
+        Sexp::List(items) => {
+            if items.len() < 2 {
+                return Err(word(b"an application needs a function and at least one argument"));
+            }
+            let mut term = term_of(&items[0], scope)?;
+            let mut index = 1;
+            while index < items.len() {
+                term = Term::App(Box::new(term), Box::new(term_of(&items[index], scope)?));
+                index += 1;
+            }
+            Ok(term)
+        }
+    }
+}
+
+pub fn list_of<'a>(sexp: &'a Sexp, what: &[u8]) -> Result<&'a Vec<Sexp>, Vec<u8>> {
+    match sexp {
+        Sexp::List(items) => Ok(items),
+        Sexp::Atom(name) => Err(fault(what, name)),
+    }
+}
+
+pub fn atom_of<'a>(sexp: &'a Sexp, what: &[u8]) -> Result<&'a Vec<u8>, Vec<u8>> {
+    match sexp {
+        Sexp::Atom(name) => Ok(name),
+        Sexp::List(_) => Err(what.to_vec()),
+    }
+}
+
+fn terms_of(sexp: &Sexp, scope: &Scope) -> Result<Vec<Term>, Vec<u8>> {
+    let mut terms = Vec::new();
+    for item in list_of(sexp, b"a list of terms is expected, not")? {
+        terms.push(term_of(item, scope)?);
+    }
+    Ok(terms)
+}
+
+fn binders_of(sexp: &Sexp, scope: &mut Scope, as_holes: bool) -> Result<Vec<Binder>, Vec<u8>> {
+    let mut binders = Vec::new();
+    for item in list_of(sexp, b"a list of binders is expected, not")? {
+        let pair = list_of(item, b"a binder is a name and a sort, not")?;
+        if pair.len() != 2 {
+            return Err(word(b"a binder is a name and a sort"));
+        }
+        let name = atom_of(&pair[0], b"a binder starts with its name")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this binder name is reserved or malformed:", name));
+        }
+        if contains(&scope.holes, name) || contains(&scope.vars, name) {
+            return Err(fault(b"this name is bound twice:", name));
+        }
+        let sort = term_of(&pair[1], scope)?;
+        if as_holes {
+            scope.holes.push(name.clone());
+        } else {
+            scope.vars.push(name.clone());
+        }
+        binders.push(Binder { name: name.clone(), sort });
+    }
+    Ok(binders)
+}
+
+fn qualified(package: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut full = package.to_vec();
+    full.push(b'.');
+    full.extend_from_slice(name);
+    full
+}
+
+pub fn head_is(sexp: &Sexp, head: &[u8]) -> bool {
+    if let Sexp::List(items) = sexp {
+        if items.len() > 0 {
+            if let Sexp::Atom(name) = &items[0] {
+                return name.as_slice() == head;
+            }
+        }
+    }
+    false
+}
+
+fn entry_name(sexp: &Sexp, package: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let name = atom_of(sexp, b"an entry is a name")?;
+    if is_qualified(name) {
+        Ok(name.clone())
+    } else {
+        Ok(qualified(package, name))
+    }
+}
+
+fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<u8>> {
+    if items.len() < 2 {
+        return Err(word(b"a declaration needs a kind and a name"));
+    }
+    let kind = atom_of(&items[0], b"a declaration starts with mean, know, impl, recast or gain")?;
+    let name = atom_of(&items[1], b"a declaration is named after its kind")?;
+    if !is_plain_name(name) {
+        return Err(fault(b"this declaration name is reserved or malformed:", name));
+    }
+    let mut scope = Scope { package: package.to_vec(), own: own.to_vec(), holes: Vec::new(), vars: Vec::new(), open: false };
+    if kind.as_slice() == b"mean" {
+        if items.len() != 4 {
+            return Err(fault(b"a mean is (mean NAME (BINDERS) SORT):", name));
+        }
+        let binders = binders_of(&items[2], &mut scope, true)?;
+        let sort = term_of(&items[3], &scope)?;
+        Ok(Decl::Mean(Mean { name: qualified(package, name), binders, sort }))
+    } else if kind.as_slice() == b"know" {
+        if items.len() != 5 {
+            return Err(fault(b"a know is (know NAME (BINDERS) (PREMISES) (CONCLUSIONS)):", name));
+        }
+        let binders = binders_of(&items[2], &mut scope, true)?;
+        let premises = terms_of(&items[3], &scope)?;
+        let conclusions = terms_of(&items[4], &scope)?;
+        if conclusions.len() == 0 {
+            return Err(fault(b"a know needs at least one conclusion:", name));
+        }
+        Ok(Decl::Know(Know { name: qualified(package, name), binders, premises, conclusions }))
+    } else if kind.as_slice() == b"impl" {
+        let total = items.len() == 7 && atom_of(&items[6], b"an impl ends with the word total")?.as_slice() == b"total";
+        if items.len() != 6 && !total {
+            return Err(fault(b"an impl is (impl NAME (BINDERS) (PREMISES) PATTERN SORT) and may end with total:", name));
+        }
+        let binders = binders_of(&items[2], &mut scope, true)?;
+        let premises = terms_of(&items[3], &scope)?;
+        let pattern = term_of(&items[4], &scope)?;
+        let sort = term_of(&items[5], &scope)?;
+        Ok(Decl::Impl(Impl { name: qualified(package, name), binders, premises, pattern, sort, total }))
+    } else if kind.as_slice() == b"recast" {
+        if items.len() < 5 {
+            return Err(fault(b"a recast is (recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...):", name));
+        }
+        let entry = entry_name(&items[2], package)?;
+        scope.open = true;
+        let conditions = terms_of(&items[3], &scope)?;
+        let mut by = Vec::new();
+        for item in list_of(&items[4], b"a recast lists what it rests on, not")? {
+            by.push(entry_name(item, package)?);
+        }
+        let mut steps = Vec::new();
+        for item in &items[5..] {
+            let mut part = Vec::new();
+            for step in list_of(item, b"the steps for a conclusion are a list, not")? {
+                part.push(copy(step));
+            }
+            steps.push(part);
+        }
+        Ok(Decl::Recast(Recast { name: qualified(package, name), entry, conditions, by, steps }))
+    } else if kind.as_slice() == b"gain" {
+        if items.len() != 4 && items.len() != 5 {
+            return Err(fault(b"a gain is (gain NAME KIND ENTRY) and may end with what it is shown by:", name));
+        }
+        let claim = atom_of(&items[2], b"a gain is distinct, beyond, first, faster or covers")?.clone();
+        let mut rest = Vec::new();
+        if claim.as_slice() == b"beyond" && items.len() == 5 {
+            for item in list_of(&items[4], b"a statement goes beyond the library when these are read otherwise:")? {
+                rest.push(entry_name(item, package)?);
+            }
+        } else if claim.as_slice() == b"faster" && items.len() == 5 {
+            let objective = atom_of(&items[4], b"an objective is a name")?;
+            if !is_plain_name(objective) {
+                return Err(fault(b"an objective is a plain name, not", objective));
+            }
+            rest.push(objective.clone());
+        } else if items.len() == 5 || !(claim.as_slice() == b"distinct" || claim.as_slice() == b"first" || claim.as_slice() == b"covers") {
+            return Err(fault(
+                b"a gain is distinct MEAN, beyond KNOW (MEANS), first IMPL, faster IMPL OBJECTIVE or covers RECAST, not",
+                &claim,
+            ));
+        }
+        Ok(Decl::Gain(Gain { name: qualified(package, name), kind: claim, subject: entry_name(&items[3], package)?, rest }))
+    } else {
+        Err(fault(b"a declaration is a mean, a know, an impl, a recast or a gain, not", kind))
+    }
+}
+
+fn is_package_name(name: &[u8]) -> bool {
+    if !is_plain_name(name) {
+        return false;
+    }
+    for byte in name {
+        if !((*byte >= b'a' && *byte <= b'z') || (*byte >= b'0' && *byte <= b'9') || *byte == b'_') {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
+    if items.len() < 3 {
+        return Err(word(b"a package is (package NAME (use NAMES) DECLARATIONS)"));
+    }
+    let name = atom_of(&items[1], b"a package starts with its name")?;
+    if !is_package_name(name) || crate::callers::arity_named(name).is_some() {
+        return Err(fault(b"a package name is lowercase letters, digits and underscores:", name));
+    }
+    if !head_is(&items[2], b"use") {
+        return Err(fault(b"the uses of this package have to follow its name:", name));
+    }
+    let mut uses = Vec::new();
+    let listed = list_of(&items[2], b"uses")?;
+    let mut index = 1;
+    while index < listed.len() {
+        let used = atom_of(&listed[index], b"a use names a package")?;
+        if contains(&uses, used) || used.as_slice() == name.as_slice() {
+            return Err(fault(b"this package is used twice or uses itself:", used));
+        }
+        uses.push(used.clone());
+        index += 1;
+    }
+    let mut own: Vec<Vec<u8>> = Vec::new();
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    index = 3;
+    while index < items.len() {
+        let decl = list_of(&items[index], b"a declaration is a list, not")?;
+        if decl.len() >= 2 {
+            let kind = atom_of(&decl[0], b"a declaration starts with its kind")?;
+            let declared = atom_of(&decl[1], b"a declaration is named after its kind")?;
+            if contains(&seen, declared) {
+                return Err(fault(b"this name is declared twice:", declared));
+            }
+            seen.push(declared.clone());
+            if kind.as_slice() == b"mean" {
+                own.push(declared.clone());
+            }
+        }
+        index += 1;
+    }
+    let mut decls = Vec::new();
+    index = 3;
+    while index < items.len() {
+        let decl = list_of(&items[index], b"a declaration is a list, not")?;
+        decls.push(decl_of(decl, name, &own)?);
+        index += 1;
+    }
+    Ok(Package { name: name.clone(), uses, decls })
+}
+
+pub fn field<'a>(items: &'a [Sexp], name: &[u8]) -> Option<&'a Vec<Sexp>> {
+    for item in items {
+        if head_is(item, name) {
+            if let Sexp::List(inner) = item {
+                return Some(inner);
+            }
+        }
+    }
+    None
+}
+
+fn rest_as_list(items: &[Sexp]) -> Sexp {
+    let mut rest = Vec::new();
+    let mut index = 1;
+    while index < items.len() {
+        rest.push(copy(&items[index]));
+        index += 1;
+    }
+    Sexp::List(rest)
+}
+
+pub fn copy(sexp: &Sexp) -> Sexp {
+    match sexp {
+        Sexp::Atom(name) => Sexp::Atom(name.clone()),
+        Sexp::List(items) => {
+            let mut copied = Vec::new();
+            for item in items {
+                copied.push(copy(item));
+            }
+            Sexp::List(copied)
+        }
+    }
+}
+
+pub fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
+    let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: false };
+    let inputs = match field(items, b"inputs") {
+        Some(found) => binders_of(&rest_as_list(found), &mut scope, false)?,
+        None => Vec::new(),
+    };
+    let params = match field(items, b"params") {
+        Some(found) => binders_of(&rest_as_list(found), &mut scope, false)?,
+        None => Vec::new(),
+    };
+    let mut wires = Vec::new();
+    if let Some(found) = field(items, b"wires") {
+        let mut index = 1;
+        while index < found.len() {
+            let pair = list_of(&found[index], b"a wire is a name and a term, not")?;
+            if pair.len() != 2 {
+                return Err(word(b"a wire is a name and a term"));
+            }
+            let name = atom_of(&pair[0], b"a wire starts with its name")?;
+            if !is_plain_name(name) || contains(&scope.vars, name) {
+                return Err(fault(b"this wire name is reserved, malformed or already bound:", name));
+            }
+            let term = term_of(&pair[1], &scope)?;
+            scope.vars.push(name.clone());
+            wires.push((name.clone(), term));
+            index += 1;
+        }
+    }
+    let assume = match field(items, b"assume") {
+        Some(found) => terms_of(&rest_as_list(found), &scope)?,
+        None => Vec::new(),
+    };
+    let require = match field(items, b"require") {
+        Some(found) => terms_of(&rest_as_list(found), &scope)?,
+        None => Vec::new(),
+    };
+    let yielded = match field(items, b"yield") {
+        Some(found) => found,
+        None => return Err(word(b"a problem needs (yield TERM SORT)")),
+    };
+    if yielded.len() != 3 {
+        return Err(word(b"a problem needs (yield TERM SORT)"));
+    }
+    let out = term_of(&yielded[1], &scope)?;
+    let sort = term_of(&yielded[2], &scope)?;
+    scope.vars.push(word(b"result"));
+    let ensure = match field(items, b"ensure") {
+        Some(found) => terms_of(&rest_as_list(found), &scope)?,
+        None => Vec::new(),
+    };
+    let mut total = false;
+    if let Some(found) = field(items, b"promise") {
+        for promised in &found[1..] {
+            let name = atom_of(promised, b"a promise is a word")?;
+            if name.as_slice() != b"total" {
+                return Err(fault(b"what can be promised is total, not", name));
+            }
+            total = true;
+        }
+    }
+    for item in &items[1..] {
+        let mut known = false;
+        for name in [&b"inputs"[..], b"params", b"wires", b"assume", b"require", b"yield", b"ensure", b"promise"] {
+            known = known || head_is(item, name);
+        }
+        if !known {
+            return Err(word(b"a problem holds inputs, params, wires, assume, require, yield, ensure and promise"));
+        }
+    }
+    Ok(Problem { inputs, params, assume, require, wires, out, sort, ensure, total })
+}
+
+pub fn site_of(sexp: &Sexp, state: &State) -> Result<Site, Vec<u8>> {
+    let items = list_of(sexp, b"a site is (WIRE) or (WIRE PATH), not")?;
+    if items.len() < 1 || items.len() > 2 {
+        return Err(word(b"a site is (WIRE) or (WIRE PATH)"));
+    }
+    let name = atom_of(&items[0], b"a site starts with a wire name or yield")?;
+    let mut wire: u64 = state.wires.len() as u64;
+    if name.as_slice() != b"yield" {
+        let mut index: u64 = 0;
+        let mut found = false;
+        for known in &state.wires {
+            if known.0.as_slice() == name.as_slice() {
+                wire = index;
+                found = true;
+            }
+            index += 1;
+        }
+        if !found {
+            return Err(fault(b"this site names no wire:", name));
+        }
+    }
+    let path = if items.len() == 2 { path_of(&items[1])? } else { Vec::new() };
+    Ok(Site { wire, path })
+}
+
+fn path_of(sexp: &Sexp) -> Result<Vec<u8>, Vec<u8>> {
+    let mut path = Vec::new();
+    let written = atom_of(sexp, b"a path is a run of 0 and 1")?;
+    if written.as_slice() == b"here" {
+        return Ok(path);
+    }
+    for byte in written {
+        if *byte != b'0' && *byte != b'1' {
+            return Err(word(b"a path is a run of 0 and 1"));
+        }
+        path.push(*byte - b'0');
+    }
+    Ok(path)
+}
+
+fn given_in(items: &[Sexp], scope: &Scope) -> Result<Vec<(Vec<u8>, Term)>, Vec<u8>> {
+    let mut given = Vec::new();
+    for item in items {
+        let pair = list_of(item, b"a binding is a name and a term, not")?;
+        if pair.len() != 2 {
+            return Err(word(b"a binding is a name and a term"));
+        }
+        let name = atom_of(&pair[0], b"a binding starts with a binder name")?;
+        given.push((name.clone(), term_of(&pair[1], scope)?));
+    }
+    Ok(given)
+}
+
+fn forth_of(sexp: &Sexp) -> Result<bool, Vec<u8>> {
+    let way = atom_of(sexp, b"a rewrite goes forth or back")?;
+    if way.as_slice() == b"forth" {
+        Ok(true)
+    } else if way.as_slice() == b"back" {
+        Ok(false)
+    } else {
+        Err(fault(b"a rewrite goes forth or back, not", way))
+    }
+}
+
+pub fn turn_of(items: &[Sexp], scope: &Scope) -> Result<Turn, Vec<u8>> {
+    Ok(Turn {
+        path: path_of(&items[0])?,
+        rule: atom_of(&items[1], b"an equation is named")?.clone(),
+        conclusion: number_of(atom_of(&items[2], b"the index of a conclusion is a number")?)?,
+        forth: forth_of(&items[3])?,
+        given: given_in(&items[4..], scope)?,
+    })
+}
+
+pub fn open_scope(state: &State) -> Scope {
+    let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: true };
+    for binder in &state.inputs {
+        scope.vars.push(binder.name.clone());
+    }
+    for binder in &state.params {
+        scope.vars.push(binder.name.clone());
+    }
+    for wire in &state.wires {
+        scope.vars.push(wire.0.clone());
+    }
+    scope
+}
+
+pub fn body_of(at: &Sexp, named: &Sexp, state: &State) -> Result<(Site, Vec<Vec<u8>>, State), Vec<u8>> {
+    let site = site_of(at, state)?;
+    let mut names = Vec::new();
+    for item in list_of(named, b"the names of a body are a list, not")? {
+        let name = atom_of(item, b"a body names its arguments")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this name is reserved or malformed:", name));
+        }
+        names.push(name.clone());
+    }
+    if let Some(body) = evolve::course::known_body(state, &site) {
+        return Ok((site, names, body.state));
+    }
+    let mut inner = state.clone();
+    for name in &names {
+        inner.inputs.push(Binder { name: name.clone(), sort: Term::Op(evolve::TYPE) });
+    }
+    Ok((site, names, inner))
+}
+
+pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
+    let items = list_of(sexp, b"a step is a list, not")?;
+    if items.len() < 2 {
+        return Err(word(b"a step needs a kind and its arguments"));
+    }
+    let kind = atom_of(&items[0], b"a step starts with its kind")?;
+    let scope = open_scope(state);
+    if kind.as_slice() == b"rewrite" {
+        if items.len() < 5 {
+            return Err(word(b"a rewrite is (rewrite SITE RULE INDEX forth|back BINDINGS)"));
+        }
+        let site = site_of(&items[1], state)?;
+        let rule = atom_of(&items[2], b"a rewrite names its rule")?;
+        let index = number_of(atom_of(&items[3], b"a rewrite gives the index of the conclusion")?)?;
+        let forth = forth_of(&items[4])?;
+        let given = given_in(&items[5..], &scope)?;
+        Ok(Step::Rewrite(site, rule.clone(), index, forth, given))
+    } else if kind.as_slice() == b"bind" {
+        if items.len() != 3 {
+            return Err(word(b"a bind is (bind NAME TERM)"));
+        }
+        let name = atom_of(&items[1], b"a bind names a parameter")?;
+        Ok(Step::Bind(name.clone(), term_of(&items[2], &scope)?))
+    } else if kind.as_slice() == b"restrict" {
+        if items.len() != 2 {
+            return Err(word(b"a restrict is (restrict ATOM)"));
+        }
+        Ok(Step::Restrict(term_of(&items[1], &scope)?))
+    } else if kind.as_slice() == b"pick" {
+        if items.len() != 3 {
+            return Err(word(b"a pick is (pick SITE IMPL)"));
+        }
+        let site = site_of(&items[1], state)?;
+        let name = atom_of(&items[2], b"a pick names an impl")?;
+        Ok(Step::Pick(site, name.clone()))
+    } else if kind.as_slice() == b"share" {
+        if items.len() != 3 {
+            return Err(word(b"a share is (share NAME SITE)"));
+        }
+        let name = atom_of(&items[1], b"a share names the new wire")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this wire name is reserved or malformed:", name));
+        }
+        Ok(Step::Share(name.clone(), site_of(&items[2], state)?))
+    } else if kind.as_slice() == b"within" {
+        if items.len() != 4 {
+            return Err(word(b"a within is (within SITE (NAMES) STEP)"));
+        }
+        let (site, names, inner) = body_of(&items[1], &items[2], state)?;
+        Ok(Step::Within(site, names, Box::new(step_of(&items[3], &inner)?)))
+    } else if kind.as_slice() == b"derive" {
+        if items.len() < 6 {
+            return Err(word(b"a derive is (derive ATOM PATH RULE INDEX forth|back BINDINGS)"));
+        }
+        Ok(Step::Derive(term_of(&items[1], &scope)?, turn_of(&items[2..], &scope)?))
+    } else if kind.as_slice() == b"slice" {
+        let mut steps = Vec::new();
+        let mut index = 1;
+        while index < items.len() {
+            steps.push(step_of(&items[index], state)?);
+            index += 1;
+        }
+        Ok(Step::Slice(steps))
+    } else {
+        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share, a derive, a within or a slice, not", kind))
+    }
+}
+
+fn symbols_known(term: &Term, package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
+    match term {
+        Term::Sym(name) => {
+            if !contains(means, name) {
+                return Err(fault(b"this symbol has no mean:", name));
+            }
+            let mut owner = Vec::new();
+            for byte in name {
+                if *byte == b'.' {
+                    break;
+                }
+                owner.push(*byte);
+            }
+            if owner.as_slice() != package.name.as_slice() && !contains(&package.uses, &owner) {
+                return Err(fault(b"this symbol is from a package that is not used:", name));
+            }
+            Ok(())
+        }
+        Term::App(f, a) => {
+            symbols_known(f, package, means)?;
+            symbols_known(a, package, means)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn all_known(terms: &[Term], package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
+    for term in terms {
+        symbols_known(term, package, means)?;
+    }
+    Ok(())
+}
+
+fn binders_known(binders: &[Binder], package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
+    for binder in binders {
+        symbols_known(&binder.sort, package, means)?;
+    }
+    Ok(())
+}
+
+fn binders_only(term: &Term, binders: &[Binder]) -> Result<(), Vec<u8>> {
+    match term {
+        Term::Var(name) => {
+            if evolve::course::has_binder(binders, name) {
+                Ok(())
+            } else {
+                Err(fault(b"a condition of a recast speaks of the binders of its entry, not of", name))
+            }
+        }
+        Term::App(f, a) => {
+            binders_only(f, binders)?;
+            binders_only(a, binders)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    let mut means: Vec<Vec<u8>> = Vec::new();
+    let mut entries: Vec<(Vec<u8>, Vec<Binder>)> = Vec::new();
+    for package in packages {
+        names.push(package.name.clone());
+        for decl in &package.decls {
+            match decl {
+                Decl::Mean(mean) => means.push(mean.name.clone()),
+                Decl::Know(know) => entries.push((know.name.clone(), know.binders.clone())),
+                Decl::Impl(choice) => entries.push((choice.name.clone(), choice.binders.clone())),
+                Decl::Recast(_) | Decl::Gain(_) => {}
+            }
+        }
+    }
+    let mut named_recasts: Vec<Vec<u8>> = Vec::new();
+    for package in packages {
+        for decl in &package.decls {
+            if let Decl::Recast(recast) = decl {
+                named_recasts.push(recast.name.clone());
+                let mut place = 0;
+                while place < entries.len() && entries[place].0 != recast.entry {
+                    place += 1;
+                }
+                if place < entries.len() {
+                    let binders = entries[place].1.clone();
+                    entries.push((recast.name.clone(), binders));
+                }
+            }
+        }
+    }
+    for package in packages {
+        for used in &package.uses {
+            if !contains(&names, used) {
+                return Err(fault(b"this used package is not in the library:", used));
+            }
+            if let Some(arity) = crate::callers::arity_named(used) {
+                let wanted = package.decls.iter().any(|decl| match decl {
+                    Decl::Impl(choice) => choice.binders.iter().any(|binder| evolve::lower::arity(&binder.sort) == arity),
+                    _ => false,
+                });
+                if !wanted {
+                    return Err(fault(b"no impl of the package takes a function of so many arguments:", used));
+                }
+            }
+        }
+        for decl in &package.decls {
+            match decl {
+                Decl::Mean(mean) => {
+                    binders_known(&mean.binders, package, &means)?;
+                    symbols_known(&mean.sort, package, &means)?;
+                }
+                Decl::Know(know) => {
+                    binders_known(&know.binders, package, &means)?;
+                    all_known(&know.premises, package, &means)?;
+                    all_known(&know.conclusions, package, &means)?;
+                }
+                Decl::Gain(_) => {}
+                Decl::Recast(recast) => {
+                    if named_recasts.contains(&recast.entry) {
+                        return Err(fault(b"recast the entry itself, not a recast of it:", &recast.entry));
+                    }
+                    all_known(&recast.conditions, package, &means)?;
+                    for known in &entries {
+                        if known.0 == recast.entry {
+                            for condition in &recast.conditions {
+                                binders_only(condition, &known.1)?;
+                            }
+                        }
+                    }
+                    for name in std::iter::once(&recast.entry).chain(recast.by.iter()) {
+                        if !entries.iter().any(|known| &known.0 == name) {
+                            return Err(fault(b"a recast speaks of an entry that is not in the library:", name));
+                        }
+                        let home = evolve::lower::package_of(name);
+                        if home != package.name && !contains(&package.uses, &home) {
+                            return Err(fault(b"a recast speaks of an entry of a package it does not use:", name));
+                        }
+                    }
+                }
+                Decl::Impl(choice) => {
+                    binders_known(&choice.binders, package, &means)?;
+                    all_known(&choice.premises, package, &means)?;
+                    symbols_known(&choice.pattern, package, &means)?;
+                    symbols_known(&choice.sort, package, &means)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

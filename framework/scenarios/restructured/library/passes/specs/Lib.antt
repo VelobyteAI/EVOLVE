@@ -1,0 +1,88 @@
+from Rattle.text.specs use clean, fold, fold_byte, squeeze
+from Rattle.text_facts.specs use Low, Tight
+from Rattle.text_fused.specs use fuse, squeeze_fold
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌∷◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub either : Bool → Bool → Bool
+either true q = true
+either false q = q
+
+abbrev pub run : Bool → Bool → List ℕ → List ℕ
+run p q [] = []
+run p q (c ∷ r) = cond (p && eqb c 32) (run p q r) (cond q (fold_byte c) c ∷ run p q r)
+
+abbrev pub gate : ℕ → ℕ → List ℕ → List ℕ
+gate a b x = run (eqb a 1) (eqb b 1) x
+
+abbrev pub Joins : ℕ → ℕ → ℕ → Type 0
+Joins a c e = either (eqb a 1) (eqb c 1) ≡ eqb e 1
+
+pub joins_00 : Joins 0 0 0
+joins_00 = refl
+
+pub joins_01 : Joins 0 1 1
+joins_01 = refl
+
+pub joins_10 : Joins 1 0 1
+joins_10 = refl
+
+pub joins_11 : Joins 1 1 1
+joins_11 = refl
+
+pub gate_fold : (x : List ℕ) → fold x ≡ gate 0 1 x
+gate_fold [] = refl
+gate_fold (c ∷ r) = grind (gate_fold r)
+
+pub gate_squeeze : (x : List ℕ) → squeeze x ≡ gate 1 0 x
+gate_squeeze [] = refl
+gate_squeeze (c ∷ r) = grind (gate_squeeze r)
+
+pub gate_clean : (x : List ℕ) → clean x ≡ gate 1 1 x
+gate_clean [] = refl
+gate_clean (c ∷ r) = grind (gate_clean r)
+
+pub gate_fused : (x : List ℕ) → squeeze_fold x ≡ gate 1 1 x
+gate_fused [] = refl
+gate_fused (c ∷ r) = grind (gate_fused r)
+
+run_run : (p q s t : Bool) → (x : List ℕ) → run p q (run s t x) ≡ run (either p s) (either q t) x
+run_run p q s t [] = refl
+run_run true true true true (c ∷ r) = grind (run_run true true true true r)
+run_run true true true false (c ∷ r) = grind (run_run true true true false r)
+run_run true true false true (c ∷ r) = grind (run_run true true false true r)
+run_run true true false false (c ∷ r) = grind (run_run true true false false r)
+run_run true false true true (c ∷ r) = grind (run_run true false true true r)
+run_run true false true false (c ∷ r) = grind (run_run true false true false r)
+run_run true false false true (c ∷ r) = grind (run_run true false false true r)
+run_run true false false false (c ∷ r) = grind (run_run true false false false r)
+run_run false true true true (c ∷ r) = grind (run_run false true true true r)
+run_run false true true false (c ∷ r) = grind (run_run false true true false r)
+run_run false true false true (c ∷ r) = grind (run_run false true false true r)
+run_run false true false false (c ∷ r) = grind (run_run false true false false r)
+run_run false false true true (c ∷ r) = grind (run_run false false true true r)
+run_run false false true false (c ∷ r) = grind (run_run false false true false r)
+run_run false false false true (c ∷ r) = grind (run_run false false false true r)
+run_run false false false false (c ∷ r) = grind (run_run false false false false r)
+
+pub gate_gate :
+    (a b c d e f : ℕ) → (x : List ℕ) → Joins a c e → Joins b d f → gate a b (gate c d x) ≡ gate e f x
+gate_gate a b c d e f x first second =
+    run_run (eqb a 1) (eqb b 1) (eqb c 1) (eqb d 1) x
+      ∙ ap (λ p. run p (either (eqb b 1) (eqb d 1)) x) first
+      ∙ ap (λ q. run (eqb e 1) q x) second
+
+keeps_tight : (q : Bool) → (x : List ℕ) → run true false (run true q x) ≡ run true q x
+keeps_tight true x = run_run true false true true x
+keeps_tight false x = run_run true false true false x
+
+keeps_low : (p : Bool) → (x : List ℕ) → run false true (run p true x) ≡ run p true x
+keeps_low true x = run_run false true true true x
+keeps_low false x = run_run false true false true x
+
+pub gate_keeps : (b : ℕ) → (x : List ℕ) → Tight (gate 1 b x) × Low (gate b 1 x)
+gate_keeps b x =
+    (gate_squeeze (gate 1 b x) ∙ keeps_tight (eqb b 1) x, gate_fold (gate b 1 x) ∙ keeps_low (eqb b 1) x)
+
+pub gate_still : (x : List ℕ) → Tight x → Low x → gate 1 1 x ≡ x
+gate_still x tight low = sym (gate_fused x) ∙ (sym (fuse x) ∙ (ap fold tight ∙ low))

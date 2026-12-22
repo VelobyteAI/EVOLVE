@@ -1,193 +1,223 @@
-# Contribute to EVOLVE
+# Contribute to the library
 
-Choose the path that matches the change.
+A contribution is one new package under `library/<name>/`. It adds mathematical
+vocabulary, proved knowledge, implementations, or any mix of the three. Nobody
+edits the framework to make room for it: the engine reads every package entry and
+offers the new work wherever it applies.
 
-| Change | Where to put it | How it lands |
+```
+library/<name>/
+  package.evolve      what the package declares
+  specs/Lib.antt      the AnTT definitions and proofs that the entry names
+  src/lib.rt          the Rattle implementations that the entry names (leave it out if there are none)
+  proofs/             the proofs of those implementations
+  lemmas/             proofs that other packages may import (optional)
+  gains/Lib.antt      the proofs that the package adds what it claims to add
+```
+
+## Declare
+
+```
+(package text_fused
+  (use text)
+  (mean squeeze_fold () (fn Bytes Bytes))
+  (know fuse ((x Bytes)) () ((same (text.fold (text.squeeze x)) (squeeze_fold x))))
+  (impl squeeze_fold_pass ((x Bytes)) () (squeeze_fold x) Bytes))
+```
+
+| Declaration | Says | You supply |
 | --- | --- | --- |
-| Rewrite, decomposition, equivalence or specialization | New generated JSON files directly in `library/` | [Automatic admission](docs/merging.md) checks each addition and the complete proposed tree. |
-| New primitive, provider, proof rule, test, tool, documentation, policy or workflow | A separate framework PR | The framework requires human review. |
+| `(mean NAME (BINDERS) SORT)` | `NAME` is a mathematical object of that sort. Binders make it a family over sorts or values. | `specs.NAME`, an AnTT definition of that type |
+| `(know NAME (BINDERS) (PREMISES) (CONCLUSIONS))` | For every value of the binders, the premises together give every conclusion. | `specs.NAME`, an AnTT proof of exactly that statement |
+| `(impl NAME (BINDERS) (PREMISES) TERM SORT)` | The Rattle function `NAME` computes `TERM` whenever the premises hold. | `pub fn NAME` in `src/lib.rt` with that contract |
 
-EVOLVE uses [Apache 2.0](LICENSE.md). Direct PRs require no additional agreement, PR marker, Velobyte account or measurement sharing. [Automatic sharing](docs/community.md) is optional.
+A term is a name, a number or an application `(f a b)`. Names of other packages
+are written `package.name` and need the package in `(use ...)`. The built-in
+names are `Type`, `Prop`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `not`, `add`,
+`mul`, `sub`, `div` and `mod`. `(fn A B)` is the sort of functions, `(same a b)` is
+equality, and a conclusion `(same L R)` makes the statement a rewrite that can be
+applied in either direction at any site that `L` or `R` fits.
 
-## Prepare an addition
+A binder that no site determines is a parameter. Whoever applies the statement
+chooses it later, alone or jointly with other parameters, within what the
+premises allow. A binder's name appears in generated Rattle and AnTT, so it cannot
+be a keyword of either.
 
-Use a clean checkout of the target base. Install with `python3 -m pip install .` from the repository root. To run directly from source, run `make recorder` and substitute `PYTHONPATH=framework:build/recorder python3 -m evolve` for `evolve`. The explicit `--packages library` reads the current checkout. Keep the base directory unchanged while checking a proposal.
+The proof of a `know` has the type that the entry spells: each binder becomes
+`(x : SORT) →`, each premise `P →`, and the conclusions are joined by `×`.
+
+```antt
+pub fuse : (x : List ℕ) → fold (squeeze x) ≡ squeeze_fold x
+```
+
+An implementation takes each binder by shared reference, in order, and returns an
+owned value. `Nat` is `u64`, `Bytes` is `Vec<u8>`, and a sort `package.Name`
+is the Rattle type `package::Name`, which has to derive `Drop`. Write the
+contract in the declared form, so that the generated wrapper proves without help:
+
+```rattle
+pub fn squeeze_fold_pass(x: &Vec<u8>) -> Vec<u8>
+    ensures { result ≡ specs.squeeze_fold x.now }
+```
+
+A binder of sort `(fn A R)` is a type parameter in that place, bounded by the
+trait `call1::Call<A, R>`. A function of five arguments is a `call5::Call`, and so on
+for any number. Put `call1` under `use`, call it with `f.call(x)`, and write its meaning in the contract:
+
+```rattle
+#[total]
+pub fn each_loop<F: call1::Call<Vec<u8>, Vec<u8>>>(f: &F, x: &Rows) -> Rows
+    ensures { result ≡ specs.each (F-Call.meaning f.now) x.now }
+```
+
+End the declaration with `total` and mark the function `#[total]` if it always ends
+without a panic. Programs that promise to end can use no other.
+
+Premises go in one `requires` clause, joined by `×`. An implementation does no
+input or output, and declares no function that it does not define.
+
+Print the canonical form of an entry with `./evolve format <name>`. Admission
+compares the file with it byte for byte, so a declaration that the engine reads
+differently from what you wrote cannot be admitted.
+
+To restructure what others contributed, add the new form and a `recast` for each
+entry that follows from it. Nothing is edited or removed. You supply the steps, and
+the engine writes the theorem or the function that shows the old entry:
+
+```
+(recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...)
+```
+
+## Say what it adds
+
+The burden is yours: a package says what it adds to the library that is there, and
+the checker decides whether that is true. A search that finds no earlier derivation
+is never taken as a sign that something is new.
+
+| Gain | Claims | You prove in `gains/Lib.antt` |
+| --- | --- | --- |
+| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It speaks only in words the library had before. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
+| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. | That its premises can hold, if it has any. They speak neither of the meaning it computes nor of the package's own. No earlier `impl` has the meaning, and no earlier equation has it as the head of a side. |
+| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
+| `(gain NAME covers RECAST)` | A recast with conditions serves settings of the old entry that no recast served before. | That not every setting under its conditions lies under those of an earlier recast of that entry. |
+| `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
+
+The `covers` proof settles what a search cannot. If the conditions are impossible, or
+only narrow or restate what was covered, every such setting is already served and the
+proof does not exist.
+
+A `recast` without conditions `retires` its entry and needs no claim, since the entry
+was still offered. A recast with conditions needs `covers`, unless another recast of
+the package rests on it.
+
+What takes the old entry's place matters too: the rules and implementations that the
+steps end up using, whatever words they are in. If the library had them all, the
+recast decides an admission. If the package brings some along, they may be the old
+entry under a new name, so then it decides only by taking away more conclusions than
+it puts in their place, where an `impl` counts as one. What only proves that a case
+or a premise holds is not counted. A replacement that itself goes back to the old
+entry is `circular`.
+
+New vocabulary is not yet a gain. Anyone can define a word, and `distinct` cannot
+rule out that it is an old one in disguise. So `distinct` supports what the package
+says in its own words, and something else has to decide: a package is `eligible` only
+if at least one of its gains is of a kind listed in `framework/admission/accepts`,
+which are `beyond`, `first`, `faster`, `retires` and `covers`. A package that brings
+only new vocabulary goes to a person. The list is the owner's to change.
+
+`./evolve owes <name>` prints the exact statements. A `know` stands on its own
+`beyond`, or on meanings shown `distinct` that each of its conclusions speaks of, or,
+if only its premises speak of them, on being used by a recast of the package. An
+`impl` stands on computing such a meaning, or on its own `first` or `faster`. If the
+library moves before your package is admitted, you may owe more.
+
+```
+(package text_parts
+  (use text)
+  (know clean_splits ((x Bytes)) () ((same (text.clean x) (text.fold (text.squeeze x)))))
+  (gain splits beyond clean_splits (text.clean)))
+```
+
+Reading `text.clean` as the function that returns nothing keeps every earlier
+statement about it and breaks `clean_splits`, so nothing that was there implies it.
+
+## Verify
 
 ```sh
-work="$(mktemp -d)"
-evolve --packages library list
-evolve --packages library match prefill --pending
-evolve --packages library inspect prefill.blocks
+./evolve lint
+./evolve admit <name>
 ```
 
-Read the existing domains and prerequisites. A useful proposal might expose a previously fixed choice, factor a shared component or prove that a historical implementation belongs to a wider family. Choose the smallest batch that demonstrates the gain.
+This checks the entry's form, says what the package adds, builds your package on
+the packages it uses, generates the binding crate that states each declaration
+in AnTT and wraps each implementation, has Rattle prove both, and has Rattle
+reach a verdict on a program linked with all of them.
 
-### Example of a wider domain
-
-For this local exercise, save the following as `$work/window.json`. The bundled `prefill.blocks` offers four sizes. This family accepts any integral window from 64 through 4,096 tokens. The declared trial compares its default with the original default on one synthetic request.
-
-```json
-{
-  "kind": "rewrite",
-  "name": "prefill.window",
-  "match": ["prefill"],
-  "parameters": {
-    "tokens": {"min": 64, "max": 4096, "default": 3000},
-    "mode": {"choices": ["fused", "direct"], "default": "fused"}
-  },
-  "plan": [
-    {"op": "ingest", "args": {"tokens": "$tokens", "mode": "$mode"}}
-  ],
-  "trial": {
-    "baseline": "sha256:154f4bf0e2561597433a728d8551d995668c30a0c7b6ad6ae91e5b0e08896f32",
-    "baseline_parameters": {},
-    "parameters": {},
-    "workload": {"batch": 1, "prompt": 8192},
-    "objective": "prompt_steps"
-  }
-}
+```
+(admit text_parts
+  (know clean_splits new)
+  (verdict eligible))
+(admit text_fused
+  (mean squeeze_fold new)
+  (know fuse name)
+  (impl squeeze_fold_pass covered)
+  (verdict measure))
 ```
 
-```sh
-evolve --packages library package "$work/window.json" --out "$work/batch"
-evolve --packages library check --admission "$work"/batch/*.json
-```
+- `known` marks a `know` that the library already gives: the engine derives it
+  from what is there, or it is an equation whose two sides the library's rewrites
+  already join. Restating, flipping, specializing or chaining known statements
+  adds nothing.
+- `name` marks an equation that only gives a name of the package to something. It
+  adds nothing by itself, and everything else in the package is judged with the
+  name taken away.
+- `vacuous` marks a declaration whose conditions on numbers no value was found to
+  meet. The search is small, so a person may know better.
+- `merges` marks an entry that would be `known` or `covered`, in a package that uses
+  such entries to recast a larger number of entries of other packages, so that the
+  library ends with fewer independent choices. It counts as new.
+- `unshown` marks a `recast` whose steps do not get to the old entry, with the
+  reason. `circular` marks one that rests on the entry itself, or whose admission would
+  undo a recast that is there. A recast that shows no more than another is `known`.
+- `covered` marks an `impl` of something the library can already compute: its
+  term, or a form of it that the library's rewrites reach. A second way to compute
+  a term is a claim of improvement, and has to show it. `squeeze_fold_pass` is
+  covered because `fuse` says that its term is `text.fold (text.squeeze x)`, which
+  `text` already computes.
+- `unclaimed` marks a `know` or `impl` that no gain grounds. A gain whose claim is
+  false on its face is `refused`, and `(owes N)` counts the proofs that the others need.
+- `eligible` means that every `know`, `impl` and `recast` is new and that there is at
+  least one, and `(decided by KIND...)` names an accepted gain. The proofs of the gains
+  have to hold as well. `measure` means that some `impl` claims to be faster and nothing else stands against
+  it. Anything
+  else is `review`.
 
-`package` validates one declaration, formats it and prints its ID. `check --admission` checks the whole batch for a gain. A successful result with `formal: null` is only a preflight. Here `prompt_steps` predicts three host-issued rows instead of four. Measure time and memory separately on the chosen callable.
+`./evolve faster <name>` settles `measure`. Each `impl` that claims it is realized in
+the place of the one in use for every objective under `framework/objectives` that
+its term fits, and each side runs five times in turn. It passes if the outputs are
+the same, its slowest run is faster than the fastest of the one in use on the
+objective it named, and it is not slower in the same sense on any other. Objectives belong to
+the framework. If none fits, open an issue or a reviewed change that adds one.
 
-### Preserve the original implementation
+A package is judged against the packages that do not use it, and packages that are
+proposed together are judged together. Two packages in turn can give a term a second
+implementation: one computes a meaning nobody knew, and a later one proves it equal
+to a known one. That is new knowledge, and the default stays what it was.
 
-Save the second declaration as `$work/map.json`. Its `right` is the ID of the exact example above. Use the ID printed by `package` if you change the family. The map multiplies each historical block count by 64 and preserves the mode.
+## What a pull request may contain
 
-```json
-{
-  "kind": "specialize",
-  "left": "sha256:154f4bf0e2561597433a728d8551d995668c30a0c7b6ad6ae91e5b0e08896f32",
-  "right": "sha256:9d075e935cf75155494e41a1cadd756c876f2596d8571df25d77360a1a9dcdfd",
-  "map": {"tokens": ["mul", 64, "$blocks"], "mode": "$choice"}
-}
-```
+A pull request that only adds new packages, with only `package.evolve`,
+`src/lib.rt`, `specs/**.antt`, `proofs/**.antt`, `lemmas/**.antt` and `gains/**.antt` as plain
+files, is verified and merged by machine when each package is `eligible`, or is
+`measure` and shows its gain, within ten minutes. A package whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells you which way a change goes before
+you open it.
 
-Package dependencies first. Make a temporary view containing the base and every dependency of the next record. Keep only new files in the batch.
+Everything else waits for a maintainer: a change to an existing package, to
+`framework/`, to the workflows or to this file, a package that is `known`, one that
+is `covered` without a measured gain, and a pull request that mixes the two kinds. A failed check blocks the
+machine path and never widens it.
 
-```sh
-cp -R library "$work/view"
-cp "$work"/batch/*.json "$work/view/"
-evolve --packages "$work/view" package "$work/map.json" --out "$work/batch"
-evolve --packages library check --admission "$work"/batch/*.json
-cp "$work"/batch/*.json "$work/view/"
-evolve --packages "$work/view" inspect prefill.fixed
-evolve --packages "$work/view" match prefill --fact assigned
-```
+Source files carry no comments.
 
-The batch should report `generalize` and `specialize`. The earlier `prefill.fixed` request still resolves to 512 tokens in direct mode. A new request for `prefill.window` defaults to 3,000 in fused mode. Both are discoverable together as soon as a reader opens the new snapshot.
-
-### Verify the batch
-
-With the [proof tools](docs/verification.md) and EVOLVE installed, run the combined proof and reference exercise. Use a fresh directory for evidence. The example benchmark uses the assembled view and the local CPU reference callable.
-
-```sh
-evolve --packages library check --admission --formal --reference-test \
-  --proof-out "$work/evidence" "$work"/batch/*.json
-evolve --packages "$work/view" benchmark --context 16384 --limit 128 \
-  --trial prefill.window --trials 1
-```
-
-Look for `observed_prompt_steps` equal to `[4, 3]`. The exercise illustrates the submission format. Use your own original additions for a PR.
-
-## Open a library PR
-
-1. Refresh the branch against `main`. Repeat the batch checks against the refreshed clean base. Resolve overlapping work through search.
-2. Copy only the generated files from the batch into `library/`. Keep each original filename and byte sequence. A PR can add up to 32 regular files, each at most 64 KiB, totaling at most 256 KiB.
-3. Run `make lint`. Check the proposed diff for additions only. Leave drafts, prompts, model files, measurements, credentials, profiler output and proof artifacts outside Git. Source and declarations must be comment-free.
-4. Mark the PR ready. CI binds the result to a specific base and candidate. A concurrent merge may require another refresh. See [verification budgets](docs/verification.md#inspect-a-proposed-addition).
-
-## Earn admission
-
-Each object must add something. The checker accepts new guarded equivalences between existing nodes, total specializations, strict domain extensions with a new point, independent component boundaries exhibited by a decomposition, and checked combinations of multiple families. A standalone new implementation needs a legal baseline and a demonstrated capability or structural resource improvement. Mere renaming, unreachable controls, unrelated padding and existing realizations under stricter premises do not qualify.
-
-## Express a family
-
-A rewrite identifies a nonempty ordered region through `match`. The bundled token service uses `route`, `prefill`, `handoff` and `decode`. Each plan step is either an approved primitive call with `op` or a `use` of an existing family's full sha256 ID, and a complete `args` mapping. Only the framework can introduce new trusted effects. A provider can expose a different basis to the same library API.
-
-* Names start with a lowercase letter and contain lowercase letters, digits, dots, underscores and hyphens. Names are discovery conveniences. Persistent references are content IDs.
-* Each parameter has a default and either homogeneous `choices` (integer, Boolean or symbol) or inclusive integer `min`, `max` and optional positive `step`. Model fractional settings using declared integer units. A binding must satisfy every expression in `where`.
-* Use `"$name"` to reference a parameter. Prefix expressions support `add`, `sub`, multiplication by a constant, `div` and `mod` by a positive constant, `min`, `max`, `lt`, `le`, `eq`, `ne`, `all`, `any` and ternary `if`. New trusted operations, imports and build actions require framework review.
-* `requires` adds ambient premises known to the basis. Predecessor guarantees come from the exact prior transition. Inspect `match` to see missing facts. Discovery alone cannot authorize an application.
-* Every free parameter must change some compiled argument. If the default does not demonstrate this, give `witnesses` mapping that parameter name to two legal partial bindings varying only it. Unspecified entries take their declared defaults.
-* An optional `trial` gives a baseline hash, `parameters` and `baseline_parameters`, a nonempty `workload` of positive integer dimensions and an `objective` of `adaptive`, `prompt_steps`, `latency`, `throughput`, `memory` or `transfers`. A `prompt_steps` comparison uses exactly `batch` and `prompt` on the stock prefill region. An `adaptive` witness demonstrates distinct decisions for operating points with the same static choice. The remaining objectives require independent evaluation.
-
-A `specialize` record has `left` (historical family), `right` (general family), and an explicit `map` from each new parameter name to an expression over the old parameters. Each old binding must reproduce its concrete calls. A lookup uses old defaults before applying each map. Maps cannot impose new prerequisites, lose output guarantees, cycle or conflict.
-
-An `equal` record connects two compatible families using `left` and `right`. Optional `when` facts scope the equality. The checker permits only equal visible arguments under the primitive's observation law. Equivalent constructions retain separate runnable identities. Equality does not erase evidence or act as a global substitution for a specialization.
-
-## Supply a checked decision program
-
-A primitive with selectable work or destinations can carry a `rattle` field. Define `inputs` mapping local names to unsigned control expressions. Supply `body` as a list of nonempty lines. `evolve package` strips leading and trailing ASCII spaces in source lines before computing the content ID. Submit the generated file unchanged. Optional `functions` declare earlier pure helpers with `name`, `arguments`, `body` and `ensures`. Write helper guarantees as comparisons over unsigned literals, arguments and `result`. Use `+`, `-`, `*`, `&&`, `->` and parentheses to combine them. For example, a minimum can promise `(result <= a) && (result <= b) && (a <= b -> result == a) && (b <= a -> result == b)`. EVOLVE generates the proof driver and all executable identifiers. Handwritten proof terms, macros, imports, dependencies and foreign calls are outside this interface. Arithmetic uses unsigned 64-bit values. Terms can use immutable bindings, local helper calls, arithmetic, comparisons, conditionals and Boolean operators. The compiler owns the function signature, required bound and entry point. Keep definitions small and use every parameter.
-
-A work decision returns a positive integer bounded by both `remaining` and `budget`. These are the outstanding work and grant ceiling. `pressure` counts rows in the batch. `position` is the ticket’s committed token offset plus one. Each request starts at position one.
-
-A destination decision gets the number of eligible destinations as both bounds. The result indexes the ordered choices starting at one. The existing policy supplies the first choice. Placement passes the prompt length as `position`. Migration excludes the source and passes the committed token count. `pressure` counts active requests at that scope.
-
-### Example of an adaptive decision
-
-Save this independent exercise as `$work/decision.json`. It keeps the same static grant as `generation`. A selectable threshold changes the requested grant with position. This demonstrates an additional behavior. A faster result still requires measurement.
-
-```json
-{
-  "kind": "rewrite",
-  "name": "generation.by_position",
-  "match": ["decode"],
-  "parameters": {
-    "threshold": {"min": 1, "max": 8192, "default": 1024}
-  },
-  "plan": [
-    {
-      "op": "advance",
-      "args": {"quantum": 4},
-      "rattle": {
-        "inputs": {"cut": "$threshold"},
-        "body": ["if position > cut && budget > 1 && remaining > 1 { 2 } else { 1 }"]
-      }
-    }
-  ],
-  "trial": {
-    "objective": "adaptive",
-    "baseline": "sha256:d103237840442aef16de874ed473e89188892d6b60b8b6833083482bf987bc29",
-    "baseline_parameters": {"grant": 4},
-    "parameters": {},
-    "workload": {
-      "points": [
-        {"remaining": 4, "position": 128, "pressure": 1, "result": 1},
-        {"remaining": 4, "position": 4096, "pressure": 1, "result": 2}
-      ],
-      "alternatives": {"threshold": 8192}
-    }
-  }
-}
-```
-
-Use two to sixteen distinct operating points. At least two decisions must differ where the static implementation would make the same choice. For a direct or single-row work step set `pressure` to one. `alternatives` gives a different legal value for one parameter that changes at least one decision while the others remain fixed. Here, raising the threshold to 8,192 changes the second decision from two to one.
-
-```sh
-evolve --packages library package "$work/decision.json" --out "$work/decision"
-evolve --packages library check --admission "$work"/decision/*.json
-evolve --packages library check --admission --formal --reference-test \
-  --proof-out "$work/decision-proof" "$work"/decision/*.json
-```
-
-Check `reference.programs.by_program` for the compiled program’s witness and execution counts. Set `BUNDLE_ID` to the verified `formal.programs_id` in the result. To measure this binding, run the following with the same base and program bundle. Repeat `--candidate` once per file for larger batches.
-
-```sh
-evolve --packages library benchmark --trial generation.by_position \
-  --candidate "$work"/decision/*.json --programs "$work/decision-proof/rattle" \
-  --programs-id "$BUNDLE_ID" --prompt '[1,2,3]' --limit 32 --concurrency 4 --trials 1
-```
-
-The library lists decision programs even when you have no executable bundle. Automatic trials skip unavailable programs before selecting plans. Explicit plans, comparison trials and deployment grids still require every referenced program. A supplied bundle with invalid evidence stops the run.
-
-Use representative workloads to evaluate candidates for deployment. The benchmark measures the work actually completed, which can be smaller than the grant.
-
-## Work offline
-
-For a private local store, check `evolve community status` first. A profile with automatic contributions enabled also submits eligible additions on `publish`. Use `evolve --store PATH list` to obtain the initial ID and `evolve --store PATH publish --base ID --bootstrap` to load the bundled records. For a new addition, `evolve --store PATH publish --base ID proposal/*.json` checks it against that head. A concurrent update refuses publication. Export a complete release or [sync an incremental revision](docs/community.md#receive-library-updates).
+Contributions are under the [Apache License 2.0](LICENSE.md). There is no
+contributor agreement and nothing is uploaded.

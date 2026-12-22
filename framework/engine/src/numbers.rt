@@ -1,0 +1,133 @@
+use crate::terms::same_term;
+use crate::{Reading, Term, ADD, DIV, LE, LT, MOD, MUL, NOT, SAME, SUB};
+
+ghost { use Rattle.evolve.specs.Numbers as twin };
+
+pub fn compute(code: u8, x: u64, y: u64) -> Reading
+    ensures { result ≡ twin.compute code x y }
+{
+    if code == ADD {
+        match x.checked_add(y) {
+            Some(sum) => Reading::Whole(sum),
+            None => Reading::Stuck,
+        }
+    } else if code == MUL {
+        match x.checked_mul(y) {
+            Some(product) => Reading::Whole(product),
+            None => Reading::Stuck,
+        }
+    } else if code == SUB {
+        Reading::Whole(x.saturating_sub(y))
+    } else if code == DIV {
+        if y == 0 {
+            Reading::Stuck
+        } else {
+            Reading::Whole(x / y)
+        }
+    } else if code == MOD {
+        if y == 0 {
+            Reading::Stuck
+        } else {
+            Reading::Whole(x % y)
+        }
+    } else if code == LE {
+        Reading::Truth(x <= y)
+    } else if code == LT {
+        Reading::Truth(x < y)
+    } else if code == SAME {
+        Reading::Truth(x == y)
+    } else {
+        Reading::Stuck
+    }
+}
+
+pub fn step(left: Reading, right: Reading) -> Reading
+    ensures { result ≡ twin.step left right }
+{
+    match (left, right) {
+        (Reading::Waits(code), Reading::Whole(x)) => Reading::Holds(code, x),
+        (Reading::Holds(code, x), Reading::Whole(y)) => compute(code, x, y),
+        _ => Reading::Stuck,
+    }
+}
+
+pub fn read(term: &Term) -> Reading
+    ensures { result ≡ twin.read term.now }
+{
+    match term {
+        Term::Num(n) => Reading::Whole(*n),
+        Term::Op(code) => Reading::Waits(*code),
+        Term::App(f, a) => step(read(f), read(a)),
+        _ => Reading::Stuck,
+    }
+}
+
+pub fn reflexive(atom: &Term) -> bool
+    ensures { result ≡ twin.reflexive atom.now }
+{
+    match atom {
+        Term::App(f, b) => {
+            let inner: &Term = f;
+            match inner {
+                Term::App(op, a) => {
+                    let head: &Term = op;
+                    match head {
+                        Term::Op(code) => *code == SAME && same_term(a, b),
+                        _ => false,
+                    }
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn decide_plain(atom: &Term) -> Option<bool>
+    ensures { result ≡ twin.decide_plain atom.now }
+{
+    match read(atom) {
+        Reading::Truth(holds) => Some(holds),
+        _ => {
+            if reflexive(atom) {
+                Some(true)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+pub fn denied(atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.denied atom.now }
+{
+    match atom {
+        Term::App(f, a) => {
+            let head: &Term = f;
+            match head {
+                Term::Op(code) => {
+                    if *code == NOT {
+                        let inner: &Term = a;
+                        Some(inner.clone())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn decide(atom: &Term) -> Option<bool>
+    ensures { result ≡ twin.decide atom.now }
+{
+    match denied(atom) {
+        Some(inner) => match decide_plain(&inner) {
+            Some(holds) => Some(!holds),
+            None => None,
+        },
+        None => decide_plain(atom),
+    }
+}

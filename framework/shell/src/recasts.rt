@@ -1,0 +1,818 @@
+#![dialect(Rust)]
+
+use crate::answers::{add_entry, entries_in, entries_of};
+use crate::packages::{filled, is_revoked};
+use crate::print::{put, put_number, put_refusal, put_step, put_term};
+use crate::syntax::{contains, head_is, open_scope, step_of, term_of, Decl, Package, Recast, Sexp};
+use evolve::course::{apply, body_at, impl_of, rule_of, setting_of, sides, with_value};
+use evolve::lower::{lower, Line, Lowered};
+use evolve::novelty::case_of;
+use evolve::solve::judge;
+use evolve::sorts::{clashes, well_sorted};
+use evolve::terms::{fill, lookup, replace, same_term};
+use evolve::unify::holes;
+use evolve::wires::{fit_in, flatten};
+use evolve::{Binder, Impl, Know, Library, Refusal, Rest, Site, State, Step, Term, Verdict};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+pub enum Old {
+    Said(Know),
+    Ran(Impl),
+}
+
+pub struct Split {
+    pub at: State,
+    pub term: Term,
+    pub bound: Term,
+    pub choice: Option<Box<Lowered>>,
+}
+
+pub enum Part {
+    Proved(State, Vec<Step>),
+    Made(Box<Lowered>, Vec<Step>),
+    Cases(Box<Split>, Vec<Part>),
+}
+
+pub enum Shown {
+    Statement(Vec<Part>),
+    Function(Part),
+}
+
+pub fn recasts_of(packages: &[Package]) -> Vec<Recast> {
+    let mut found = Vec::new();
+    for package in packages {
+        for decl in &package.decls {
+            if let Decl::Recast(recast) = decl {
+                found.push(recast.clone());
+            }
+        }
+    }
+    found
+}
+
+fn rests_on(retired: &[Rest], recasts: &[Recast], by: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut seen = by.to_vec();
+    let mut next = 0;
+    while next < seen.len() {
+        let mut more: Vec<Vec<u8>> = Vec::new();
+        for known in retired {
+            if known.entry == seen[next] {
+                more.extend_from_slice(&known.by);
+            }
+        }
+        for recast in recasts {
+            if recast.name == seen[next] {
+                more.extend_from_slice(&recast.by);
+            }
+        }
+        for name in more {
+            if !contains(&seen, &name) {
+                seen.push(name);
+            }
+        }
+        next += 1;
+    }
+    seen
+}
+
+pub fn is_retired(retired: &[Rest], name: &[u8]) -> bool {
+    retired.iter().any(|known| known.entry.as_slice() == name)
+}
+
+fn reaches(recasts: &[Recast], from: &Vec<u8>, entry: &Vec<u8>) -> bool {
+    let mut seen = Vec::new();
+    seen.push(from.clone());
+    let mut next = 0;
+    while next < seen.len() {
+        if &seen[next] == entry {
+            return true;
+        }
+        for recast in recasts {
+            if recast.name == seen[next] || (recast.entry == seen[next] && recast.conditions.len() == 0) {
+                for name in &recast.by {
+                    if !contains(&seen, name) {
+                        seen.push(name.clone());
+                    }
+                }
+            }
+        }
+        next += 1;
+    }
+    false
+}
+
+pub fn is_shown(library: &Library, recast: &Recast) -> bool {
+    library.said.iter().any(|known| known.name == recast.name)
+        || library.ran.iter().any(|known| known.name == recast.name)
+}
+
+fn has_entry(library: &Library, name: &Vec<u8>) -> bool {
+    rule_of(library, name).is_some() || impl_of(library, name).is_some()
+}
+
+pub fn furnished(
+    library: Library,
+    packages: &[Package],
+    revoked: &[Vec<u8>],
+    depth: u64,
+    known: &mut BTreeMap<Vec<u8>, bool>,
+) -> Library {
+    let mut library = library;
+    let recasts = recasts_of(packages);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for recast in &recasts {
+            if is_revoked(revoked, &recast.name)
+                || is_shown(&library, recast)
+                || known.get(&recast.name) == Some(&false)
+                || !recast.by.iter().all(|name| has_entry(&library, name))
+            {
+                continue;
+            }
+            let old = match old_of(&library, recast) {
+                Ok(found) => found,
+                Err(_) => continue,
+            };
+            if known.get(&recast.name).is_none() {
+                known.insert(recast.name.clone(), shown(&library, recast, depth).is_ok());
+            }
+            if known.get(&recast.name) != Some(&true) {
+                continue;
+            }
+            let (binders, premises) = promised(&old, recast);
+            match old {
+                Old::Said(know) => {
+                    let mut said = library.said.as_ref().clone();
+                    said.push(Know { name: recast.name.clone(), binders, premises, conclusions: know.conclusions });
+                    library.said = Rc::new(said);
+                }
+                Old::Ran(choice) => {
+                    let mut ran = library.ran.as_ref().clone();
+                    ran.push(Impl {
+                        name: recast.name.clone(),
+                        binders,
+                        premises,
+                        pattern: choice.pattern,
+                        sort: choice.sort,
+                        total: choice.total,
+                    });
+                    library.ran = Rc::new(ran);
+                }
+            }
+            grew = true;
+        }
+    }
+    library
+}
+
+pub fn retired_by(library: &Library, packages: &[Package]) -> Vec<Rest> {
+    let mut all = recasts_of(packages);
+    all.retain(|recast| is_shown(library, recast));
+    all.sort_by(|one, other| one.name.cmp(&other.name));
+    let mut retired: Vec<Rest> = Vec::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for recast in &all {
+            if recast.conditions.len() > 0 || is_retired(&retired, &recast.entry) {
+                continue;
+            }
+            let stands = rests_on(&retired, &all, &recast.by).iter().all(|name| {
+                name != &recast.entry && (is_retired(&retired, name) || !reaches(&all, name, &recast.entry))
+            });
+            if stands {
+                retired.push(Rest { entry: recast.entry.clone(), by: recast.by.clone() });
+                grew = true;
+            }
+        }
+    }
+    let names = evolve::retire::entries(&retired);
+    let mut flat = Vec::new();
+    for known in &retired {
+        let mut by = rests_on(&[], &all, &known.by);
+        by.retain(|name| !all.iter().any(|recast| &recast.name == name));
+        flat.push(Rest { entry: known.entry.clone(), by });
+    }
+    let mut placed: Vec<Rest> = Vec::new();
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for known in &flat {
+            if !is_retired(&placed, &known.entry)
+                && known.by.iter().all(|name| is_retired(&placed, name) || !contains(&names, name))
+            {
+                placed.push(known.clone());
+                moved = true;
+            }
+        }
+    }
+    evolve::retire::retire(&placed)
+}
+
+pub fn old_of(library: &Library, recast: &Recast) -> Result<Old, Refusal> {
+    if let Some(know) = rule_of(library, &recast.entry) {
+        return Ok(Old::Said(know));
+    }
+    match impl_of(library, &recast.entry) {
+        Some(choice) => Ok(Old::Ran(choice)),
+        None => Err(Refusal::NoRule(recast.entry.clone())),
+    }
+}
+
+pub fn promised(old: &Old, recast: &Recast) -> (Vec<Binder>, Vec<Term>) {
+    let (binders, premises) = match old {
+        Old::Said(know) => (&know.binders, &know.premises),
+        Old::Ran(choice) => (&choice.binders, &choice.premises),
+    };
+    let mut named = Vec::new();
+    for binder in binders {
+        named.push((binder.name.clone(), Term::Hole(binder.name.clone())));
+    }
+    let mut all = Vec::new();
+    for condition in &recast.conditions {
+        all.push(replace(&named, condition));
+    }
+    all.extend_from_slice(premises);
+    (binders.clone(), all)
+}
+
+pub fn only(library: &Library, by: &[Vec<u8>]) -> Library {
+    let mut knows = Vec::new();
+    for know in library.knows.iter().chain(library.said.iter()) {
+        if contains(by, &know.name) {
+            knows.push(know.clone());
+        }
+    }
+    let mut impls = Vec::new();
+    for choice in library.impls.iter().chain(library.ran.iter()) {
+        if contains(by, &choice.name) {
+            impls.push(choice.clone());
+        }
+    }
+    filled(library.means.clone(), knows, impls)
+}
+
+enum Goal<'a> {
+    Reach(&'a Term),
+    Hold(&'a Term),
+    Run,
+}
+
+fn finished(rest: &Library, state: State, spelled: Vec<Step>, goal: &Goal, depth: u64) -> Result<Part, Refusal> {
+    match goal {
+        Goal::Reach(right) => {
+            let reached = replace(&flatten(&state.wires), &state.out);
+            if !same_term(&reached, right) {
+                return Err(Refusal::EndsAt(reached));
+            }
+            Ok(Part::Proved(state, spelled))
+        }
+        Goal::Hold(atom) => {
+            holds(rest, &state, atom, depth)?;
+            Ok(Part::Proved(state, spelled))
+        }
+        Goal::Run => Ok(Part::Made(Box::new(lower(rest, &state, depth)?), spelled)),
+    }
+}
+
+fn holds(rest: &Library, state: &State, atom: &Term, depth: u64) -> Result<Term, Refusal> {
+    let setting = setting_of(rest, state, depth);
+    match judge(depth, &setting.knows, &setting.facts, atom) {
+        Verdict::Proved(proof) => Ok(proof),
+        Verdict::Refuted => Err(Refusal::Refuted(atom.clone())),
+        _ => Err(Refusal::Unproved(atom.clone())),
+    }
+}
+
+fn applied(code: u8, left: Term, right: Term) -> Term {
+    Term::App(Box::new(Term::App(Box::new(Term::Op(code)), Box::new(left))), Box::new(right))
+}
+
+fn parted(
+    rest: &Library,
+    begun: State,
+    before: Vec<Step>,
+    steps: &[Sexp],
+    goal: &Goal,
+    depth: u64,
+) -> Result<Part, Refusal> {
+    let mut state = begun;
+    let mut spelled = before;
+    for (place, sexp) in steps.iter().enumerate() {
+        if head_is(sexp, b"cases") {
+            if place + 1 != steps.len() {
+                return Err(Refusal::Unreadable(b"cases end a list of steps".to_vec()));
+            }
+            return split(rest, state, spelled, sexp, goal, depth);
+        }
+        let step = match step_of(sexp, &state) {
+            Ok(found) => found,
+            Err(message) => return Err(Refusal::Unreadable(message)),
+        };
+        let (next, full) = apply(rest, &state, &step, depth)?;
+        state = next;
+        spelled.push(full);
+    }
+    if let Some(open) = state.params.first() {
+        return Err(Refusal::Unbound(open.name.clone()));
+    }
+    finished(rest, state, spelled, goal, depth)
+}
+
+fn split(
+    rest: &Library,
+    state: State,
+    spelled: Vec<Step>,
+    sexp: &Sexp,
+    goal: &Goal,
+    depth: u64,
+) -> Result<Part, Refusal> {
+    if let Some(open) = state.params.first() {
+        return Err(Refusal::Unbound(open.name.clone()));
+    }
+    let items = match sexp {
+        Sexp::List(items) if items.len() > 2 => items,
+        _ => return Err(Refusal::Unreadable(b"cases are (cases TERM (STEPS) (STEPS)...)".to_vec())),
+    };
+    let term = match term_of(&items[1], &open_scope(&state)) {
+        Ok(found) => replace(&flatten(&state.wires), &found),
+        Err(message) => return Err(Refusal::Unreadable(message)),
+    };
+    let nat = Term::Op(evolve::NAT);
+    if clashes(rest, &state, &term, &nat) || !well_sorted(rest, &state, &term) {
+        return Err(Refusal::IllSorted(term));
+    }
+    let count = items.len() as u64 - 2;
+    let bound = applied(evolve::LT, term.clone(), Term::Num(count));
+    holds(rest, &state, &bound, depth)?;
+    let mut choice = None;
+    if let Goal::Run = goal {
+        let is_input = if let Term::Var(_) = &term { true } else { false };
+        if !is_input {
+            let mut asked = state.clone();
+            asked.out = term.clone();
+            asked.goal = term.clone();
+            asked.sort = nat;
+            asked.wires = Vec::new();
+            asked.moves = Vec::new();
+            asked.picks = Vec::new();
+            asked.bodies = Vec::new();
+            choice = Some(Box::new(lower(rest, &asked, depth)?));
+        }
+    }
+    let mut parts = Vec::new();
+    for (index, item) in items[2..].iter().enumerate() {
+        let steps = match item {
+            Sexp::List(found) => found,
+            Sexp::Atom(_) => return Err(Refusal::Unreadable(b"each case is a list of steps".to_vec())),
+        };
+        let mut next = state.clone();
+        next.hyps.push(applied(evolve::SAME, term.clone(), Term::Num(index as u64)));
+        parts.push(parted(rest, next, spelled.clone(), steps, goal, depth)?);
+    }
+    Ok(Part::Cases(Box::new(Split { at: state, term, bound, choice }), parts))
+}
+
+fn proofs_cite(rest: &Library, state: &State, atoms: &[Term], names: &mut Vec<Vec<u8>>, depth: u64) {
+    for atom in atoms {
+        if let Ok(proof) = holds(rest, state, atom, depth) {
+            entries_in(&proof, names);
+        }
+    }
+}
+
+fn cited(rest: &Library, part: &Part, goal: Option<&Term>, names: &mut Vec<Vec<u8>>, depth: u64) {
+    match part {
+        Part::Made(lowered, _) => entries_of(rest, depth, lowered, names),
+        Part::Proved(state, _) => {
+            let mut atoms = Vec::new();
+            for made in &state.moves {
+                add_entry(names, &made.rule);
+                atoms.extend_from_slice(&made.premises);
+            }
+            if let Some(atom) = goal {
+                atoms.push(atom.clone());
+            }
+            proofs_cite(rest, state, &atoms, names, depth);
+        }
+        Part::Cases(split, parts) => {
+            proofs_cite(rest, &split.at, std::slice::from_ref(&split.bound), names, depth);
+            if let Some(choice) = &split.choice {
+                entries_of(rest, depth, choice, names);
+            }
+            for one in parts {
+                cited(rest, one, goal, names, depth);
+            }
+        }
+    }
+}
+
+fn called(lines: &[Line], names: &mut Vec<Vec<u8>>) {
+    for line in lines {
+        match line {
+            Line::Call(_, name, _, _, _) => add_entry(names, name),
+            Line::Function(_, _, inner) => {
+                served_moves(&inner.state, names);
+                called(&inner.lines, names);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn served_moves(state: &State, names: &mut Vec<Vec<u8>>) {
+    for made in &state.moves {
+        add_entry(names, &made.rule);
+    }
+}
+
+fn served(rest: &Library, part: &Part, goal: Option<&Term>, names: &mut Vec<Vec<u8>>, depth: u64) {
+    match part {
+        Part::Made(lowered, _) => {
+            served_moves(&lowered.state, names);
+            called(&lowered.lines, names);
+        }
+        Part::Proved(state, _) => {
+            served_moves(state, names);
+            if let Some(atom) = goal {
+                proofs_cite(rest, state, std::slice::from_ref(atom), names, depth);
+            }
+        }
+        Part::Cases(_, parts) => {
+            for one in parts {
+                served(rest, one, goal, names, depth);
+            }
+        }
+    }
+}
+
+fn atoms_of(library: &Library, recast: &Recast) -> Vec<Option<Term>> {
+    let mut found = Vec::new();
+    if let Ok(Old::Said(know)) = old_of(library, recast) {
+        let (binders, premises) = promised(&Old::Said(know.clone()), recast);
+        let truth = Term::Op(evolve::PROP);
+        for conclusion in &know.conclusions {
+            found.push(match sides(conclusion) {
+                Some(_) => None,
+                None => Some(case_of(&binders, &premises, conclusion, &truth).out),
+            });
+        }
+    }
+    found
+}
+
+pub fn returns_to(retired: &[Rest], recasts: &[Recast], recast: &Recast) -> bool {
+    contains(&rests_on(retired, recasts, &recast.by), &recast.entry)
+}
+
+pub fn puts_in_place(library: &Library, recasts: &[Recast], recast: &Recast, depth: u64) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    let mut waiting = vec![recast.clone()];
+    let mut next = 0;
+    while next < waiting.len() {
+        let rest = only(library, &waiting[next].by);
+        let atoms = atoms_of(library, &waiting[next]);
+        match shown(library, &waiting[next], depth) {
+            Ok(Shown::Function(part)) => served(&rest, &part, None, &mut found, depth),
+            Ok(Shown::Statement(parts)) => {
+                for (place, part) in parts.iter().enumerate() {
+                    served(&rest, part, atoms[place].as_ref(), &mut found, depth);
+                }
+            }
+            Err(_) => {}
+        }
+        for other in recasts {
+            if contains(&found, &other.name) && !waiting.iter().any(|known| known.name == other.name) {
+                waiting.push(other.clone());
+            }
+        }
+        next += 1;
+    }
+    found
+}
+
+pub fn shown(library: &Library, recast: &Recast, depth: u64) -> Result<Shown, Refusal> {
+    let old = old_of(library, recast)?;
+    let (binders, premises) = promised(&old, recast);
+    let truth = Term::Op(evolve::PROP);
+    let case = case_of(&binders, &premises, &truth, &truth);
+    for condition in &recast.conditions {
+        if !well_sorted(library, &case, condition) || clashes(library, &case, condition, &truth) {
+            return Err(Refusal::IllSorted(condition.clone()));
+        }
+    }
+    let mut goals = Vec::new();
+    if let Old::Said(know) = &old {
+        for conclusion in &know.conclusions {
+            goals.push(case_of(&binders, &premises, conclusion, &truth).out);
+        }
+    }
+    let found = replayed(library, recast, &old, depth)?;
+    let rest = only(library, &recast.by);
+    let mut used = Vec::new();
+    match &found {
+        Shown::Function(part) => cited(&rest, part, None, &mut used, depth),
+        Shown::Statement(parts) => {
+            for (place, part) in parts.iter().enumerate() {
+                let goal = if sides(&goals[place]).is_none() { Some(&goals[place]) } else { None };
+                cited(&rest, part, goal, &mut used, depth);
+            }
+        }
+    }
+    for name in &recast.by {
+        if !contains(&used, name) {
+            return Err(Refusal::Idle(name.clone()));
+        }
+    }
+    Ok(found)
+}
+
+fn replayed(library: &Library, recast: &Recast, old: &Old, depth: u64) -> Result<Shown, Refusal> {
+    let (binders, premises) = promised(old, recast);
+    let rest = only(library, &recast.by);
+    let choice = match old {
+        Old::Ran(choice) => choice,
+        Old::Said(know) => {
+            if recast.steps.len() > know.conclusions.len() {
+                return Err(Refusal::NoConclusion);
+            }
+            let truth = Term::Op(evolve::PROP);
+            let mut parts = Vec::new();
+            for (place, conclusion) in know.conclusions.iter().enumerate() {
+                let subject = match sides(conclusion) {
+                    Some((left, _)) => left,
+                    None => conclusion.clone(),
+                };
+                let begun = case_of(&binders, &premises, &subject, &truth);
+                let goal = case_of(&binders, &premises, conclusion, &truth).out;
+                let steps: &[Sexp] = if place < recast.steps.len() { &recast.steps[place] } else { &[] };
+                let wanted = match sides(&goal) {
+                    Some((_, right)) => right,
+                    None => goal.clone(),
+                };
+                let kind = if sides(&goal).is_some() { Goal::Reach(&wanted) } else { Goal::Hold(&wanted) };
+                parts.push(parted(&rest, begun, Vec::new(), steps, &kind, depth)?);
+            }
+            return Ok(Shown::Statement(parts));
+        }
+    };
+    if recast.steps.len() > 1 {
+        return Err(Refusal::NoConclusion);
+    }
+    let mut begun = case_of(&binders, &premises, &choice.pattern, &choice.sort);
+    begun.total = choice.total;
+    let steps: &[Sexp] = if recast.steps.len() > 0 { &recast.steps[0] } else { &[] };
+    Ok(Shown::Function(parted(&rest, begun, Vec::new(), steps, &Goal::Run, depth)?))
+}
+
+fn beneath(site: &Site, inner: &Site) -> Site {
+    let mut path = site.path.clone();
+    path.extend_from_slice(&inner.path);
+    Site { wire: site.wire, path }
+}
+
+fn undetermined(library: &Library, made: &evolve::Move, forth: bool, values: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Term)> {
+    let mut known = Vec::new();
+    if let Some(rule) = rule_of(library, &made.rule) {
+        if let Some((left, right)) = sides(&rule.conclusions[made.conclusion as usize]) {
+            holes(if forth { &left } else { &right }, &mut known);
+        }
+    }
+    let mut given = Vec::new();
+    for entry in &made.arguments {
+        if !contains(&known, &entry.0) {
+            given.push((entry.0.clone(), replace(values, &entry.1)));
+        }
+    }
+    given
+}
+
+fn flat_steps(steps: &[Step], found: &mut Vec<Step>) {
+    for step in steps {
+        match step {
+            Step::Slice(inner) => flat_steps(inner, found),
+            _ => found.push(step.clone()),
+        }
+    }
+}
+
+fn placed(
+    library: &Library,
+    state: &State,
+    steps: &[Step],
+    values: &[(Vec<u8>, Term)],
+    site: &Site,
+    forth: bool,
+) -> Option<Vec<Step>> {
+    let mut all = Vec::new();
+    flat_steps(steps, &mut all);
+    let mut facts = Vec::new();
+    let mut moves = Vec::new();
+    let mut count = 0;
+    for step in &all {
+        match step {
+            Step::Rewrite(spot, rule, index, way, _) => {
+                let made = state.moves.get(count)?;
+                count += 1;
+                let turned = *way == forth;
+                let given = undetermined(library, made, turned, values);
+                moves.push(Step::Rewrite(beneath(site, spot), rule.clone(), *index, turned, given));
+            }
+            Step::Derive(_, _) => {
+                let next = with_value(step, values);
+                if forth {
+                    moves.push(next);
+                } else {
+                    facts.push(next);
+                }
+            }
+            Step::Share(_, _) => return None,
+            _ => {}
+        }
+    }
+    if !forth {
+        moves.reverse();
+    }
+    facts.append(&mut moves);
+    Some(facts)
+}
+
+fn settled<'a>(library: &Library, state: &State, part: &'a Part, values: &[(Vec<u8>, Term)], depth: u64) -> Option<&'a Part> {
+    match part {
+        Part::Cases(split, parts) => {
+            let term = replace(values, &split.term);
+            for (index, one) in parts.iter().enumerate() {
+                let atom = applied(evolve::SAME, term.clone(), Term::Num(index as u64));
+                if holds(library, state, &atom, depth).is_ok() {
+                    return settled(library, state, one, values, depth);
+                }
+            }
+            None
+        }
+        _ => Some(part),
+    }
+}
+
+fn chosen(library: &Library, lowered: &Lowered, steps: &[Step], values: &[(Vec<u8>, Term)], site: &Site) -> Option<Vec<Step>> {
+    let state = &lowered.state;
+    let mut all = placed(library, state, steps, values, site, true)?;
+    let mut root = false;
+    for pick in &state.picks {
+        root = root || pick.0.path.len() == 0;
+        all.push(Step::Pick(beneath(site, &pick.0), pick.1.clone()));
+    }
+    for body in &state.bodies {
+        for step in &body.steps {
+            let inner = Box::new(with_value(step, values));
+            all.push(Step::Within(beneath(site, &body.site), body.names.clone(), inner));
+        }
+    }
+    let mut counted = Vec::new();
+    flat_steps(steps, &mut counted);
+    counted.retain(|step| if let Step::Rewrite(_, _, _, _, _) = step { true } else { false });
+    if !root && counted.len() == state.moves.len() {
+        for line in &lowered.lines {
+            if let Line::Call(variable, name, _, _, _) = line {
+                if variable == &lowered.result {
+                    all.push(Step::Pick(site.clone(), name.clone()));
+                }
+            }
+        }
+    }
+    Some(all)
+}
+
+fn instead_of(library: &Library, state: &State, step: &Step, recast: &Recast, depth: u64) -> Option<Vec<Step>> {
+    match step {
+        Step::Rewrite(site, rule, index, forth, _) => {
+            if rule != &recast.entry {
+                return None;
+            }
+            let next = apply(library, state, step, depth).ok()?.0;
+            let made = next.moves.last()?;
+            match shown(library, recast, depth).ok()? {
+                Shown::Statement(parts) => {
+                    if let Some(Part::Proved(reached, steps)) =
+                        settled(library, state, parts.get(*index as usize)?, &made.arguments, depth)
+                    {
+                        if let Some(found) = placed(library, reached, steps, &made.arguments, site, *forth) {
+                            return Some(found);
+                        }
+                    }
+                    let given = undetermined(library, made, *forth, &[]);
+                    Some(vec![Step::Rewrite(site.clone(), recast.name.clone(), *index, *forth, given)])
+                }
+                _ => None,
+            }
+        }
+        Step::Pick(site, name) => {
+            if name != &recast.entry {
+                return None;
+            }
+            let choice = impl_of(library, name)?;
+            let setting = setting_of(library, state, depth);
+            let subject = evolve::sites::part(&evolve::course::holder(state, site.wire)?, &site.path)?;
+            let bound = fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, &subject, Vec::new())?;
+            let mut values = Vec::new();
+            for entry in &bound {
+                values.push((entry.0.clone(), replace(&setting.flat, &entry.1)));
+            }
+            match shown(library, recast, depth).ok()? {
+                Shown::Function(part) => {
+                    if let Some(Part::Made(lowered, steps)) = settled(library, state, &part, &values, depth) {
+                        if let Some(found) = chosen(library, lowered, steps, &values, site) {
+                            return Some(found);
+                        }
+                    }
+                    Some(vec![Step::Pick(site.clone(), recast.name.clone())])
+                }
+                _ => None,
+            }
+        }
+        Step::Within(site, names, inner) => {
+            let body = body_at(library, state, site, names, depth).ok()?;
+            let mut all = Vec::new();
+            for one in instead_of(library, &body, inner, recast, depth)? {
+                all.push(Step::Within(site.clone(), names.clone(), Box::new(one)));
+            }
+            Some(all)
+        }
+        _ => None,
+    }
+}
+
+fn picks(step: &Step) -> bool {
+    match step {
+        Step::Pick(_, _) => true,
+        Step::Within(_, _, inner) => picks(inner),
+        _ => false,
+    }
+}
+
+pub fn put_instead(out: &mut Vec<u8>, library: &Library, recasts: &[Recast], state: &State, step: &Step, margin: &[u8], depth: u64) {
+    let wanted = match apply(library, state, step, depth) {
+        Ok((next, _)) => next,
+        Err(_) => return,
+    };
+    for recast in recasts {
+        let steps = match instead_of(library, state, step, recast, depth) {
+            Some(found) => found,
+            None => continue,
+        };
+        put(out, margin);
+        put(out, b"(by ");
+        put(out, &recast.name);
+        let mut now = state.clone();
+        let mut refused = None;
+        for one in &steps {
+            out.push(b' ');
+            match apply(library, &now, one, depth) {
+                Ok((next, spelled)) => {
+                    put_step(out, library, &now, &spelled, depth);
+                    now = next;
+                }
+                Err(refusal) => {
+                    put_step(out, library, &now, one, depth);
+                    refused = Some(refusal);
+                    break;
+                }
+            }
+        }
+        match refused {
+            Some(refusal) => {
+                put(out, b" (refused ");
+                put_refusal(out, &refusal, Some(&now));
+                put(out, b"))");
+            }
+            None => {
+                let here = replace(&flatten(&now.wires), &now.out);
+                let there = replace(&flatten(&wanted.wires), &wanted.out);
+                if picks(step) {
+                    put(out, b" (same contract))");
+                    continue;
+                }
+                put(out, if same_term(&here, &there) { b" (same yes))" } else { b" (same no))" });
+            }
+        }
+    }
+}
+
+pub fn put_recast(out: &mut Vec<u8>, recast: &Recast) {
+    put(out, b"(recast ");
+    put(out, &recast.name);
+    put(out, b" (of ");
+    put(out, &recast.entry);
+    put(out, b") (when");
+    for atom in &recast.conditions {
+        out.push(b' ');
+        put_term(out, atom, b"");
+    }
+    put(out, b") (by");
+    for name in &recast.by {
+        out.push(b' ');
+        put(out, name);
+    }
+    put(out, b"))");
+}

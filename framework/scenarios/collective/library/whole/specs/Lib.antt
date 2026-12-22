@@ -1,0 +1,41 @@
+from Rattle.gappy.specs use Gappy, gappy
+from Rattle.text.specs use squeeze
+from Rattle.text_facts.specs use Tight
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, inl, inr, true, ℕ, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.Path use refl
+
+abbrev pub which : List ℕ → ℕ
+which x = cond (gappy x) 1 0
+
+either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+tight : (x : List ℕ) → gappy x ≡ false → squeeze x ≡ x
+tight [] none = refl
+tight (b ∷ r) none =
+    elim (either (eqb b 32)) [
+      | inl blank ↦ absurd (grind only (blank, none))
+      | inr solid ↦ grind (solid, tight r (grind only (solid, none)))
+    ]
+
+pub which_snug : (x : List ℕ) → which x ≡ 0 → Tight x
+which_snug x zero =
+    elim (either (gappy x)) [
+      | inl big ↦ absurd (grind only (big, zero))
+      | inr small ↦ tight x small
+    ]
+
+pub which_gappy : (x : List ℕ) → which x ≡ 1 → Gappy x
+which_gappy x one =
+    elim (either (gappy x)) [
+      | inl big ↦ big
+      | inr small ↦ absurd (grind only (small, one))
+    ]
+
+pub which_two : (x : List ℕ) → which x < 2
+which_two x =
+    elim (either (gappy x)) [
+      | inl big ↦ rw big (let less : 1 < 2 = omega in less)
+      | inr small ↦ rw small (let less : 0 < 2 = omega in less)
+    ]

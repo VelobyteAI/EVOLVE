@@ -1,0 +1,55 @@
+from Rattle.text.specs use clean, fold, join, squeeze, twice
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub Tight : List ℕ → Type 0
+Tight x = squeeze x ≡ x
+
+abbrev pub Low : List ℕ → Type 0
+Low x = fold x ≡ x
+
+squeeze_fold_swap : (x : List ℕ) → squeeze (fold x) ≡ fold (squeeze x)
+squeeze_fold_swap [] = refl
+squeeze_fold_swap (b ∷ r) = grind (squeeze_fold_swap r)
+
+squeeze_append : (x y : List ℕ) → squeeze (x ++ y) ≡ squeeze x ++ squeeze y
+squeeze_append [] y = refl
+squeeze_append (b ∷ r) y = grind (squeeze_append r y)
+
+clean_tight : (x : List ℕ) → Tight (clean x)
+clean_tight [] = refl
+clean_tight (b ∷ r) = grind (clean_tight r)
+
+clean_low : (x : List ℕ) → Low (clean x)
+clean_low [] = refl
+clean_low (b ∷ r) = grind (clean_low r)
+
+pub squeeze_tight : (x : List ℕ) → Tight (squeeze x)
+squeeze_tight [] = refl
+squeeze_tight (b ∷ r) = grind (squeeze_tight r)
+
+pub fold_low : (x : List ℕ) → Low (fold x)
+fold_low [] = refl
+fold_low (b ∷ r) = grind (fold_low r)
+
+pub clean_gives : (x : List ℕ) → Tight (clean x) × Low (clean x)
+clean_gives x = (clean_tight x, clean_low x)
+
+pub fold_keeps_tight : (x : List ℕ) → Tight x → Tight (fold x)
+fold_keeps_tight x tight = squeeze_fold_swap x ∙ ap fold tight
+
+pub squeeze_keeps_low : (x : List ℕ) → Low x → Low (squeeze x)
+squeeze_keeps_low x low = sym (squeeze_fold_swap x) ∙ ap squeeze low
+
+pub join_keeps_tight : (x y : List ℕ) → Tight x → Tight y → Tight (join x y)
+join_keeps_tight x y tight_x tight_y =
+    squeeze_append x y ∙ (ap (λ left. left ++ squeeze y) tight_x ∙ ap (λ right. x ++ right) tight_y)
+
+pub twice_keeps_tight : (x : List ℕ) → Tight x → Tight (twice x)
+twice_keeps_tight x tight = join_keeps_tight x x tight tight
+
+pub tight_squeeze : (x : List ℕ) → Tight x → squeeze x ≡ x
+tight_squeeze x tight = tight
+
+pub low_fold : (x : List ℕ) → Low x → fold x ≡ x
+low_fold x low = low

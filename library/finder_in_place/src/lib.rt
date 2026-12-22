@@ -1,0 +1,98 @@
+#![targets("x86_64-linux")]
+
+use evolve::roles::{is_var, key_of};
+use evolve::terms::{lookup, same_name, same_term};
+use evolve::wires::{fit_in, is_wire};
+use evolve::{Match, Role, Scene, Term};
+
+ghost { use Rattle.evolve.specs as of_evolve };
+ghost { use Rattle.evolve.specs.Roles as roles };
+ghost { use Rattle.evolve.specs.Wires as wires };
+
+fn fit_by_reference(scene: &Scene, pattern: &Term, subject: &Term, bindings: Vec<(Vec<u8>, Term)>) -> Option<Vec<(Vec<u8>, Term)>>
+    ensures { result ≡ wires.fit_in scene.now.wires scene.now.flat scene.now.reach pattern.now subject.now bindings }
+{
+    if is_var(subject) {
+        return fit_in(&scene.wires, &scene.flat, scene.reach, pattern, subject, bindings);
+    }
+    match pattern {
+        Term::Hole(_) => fit_in(&scene.wires, &scene.flat, scene.reach, pattern, subject, bindings),
+        Term::Var(_) => None,
+        Term::Num(n) => match subject {
+            Term::Num(m) => {
+                if *n == *m {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Sym(x) => match subject {
+            Term::Sym(y) => {
+                if same_name(x, y) {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::Op(code) => match subject {
+            Term::Op(other) => {
+                if *code == *other {
+                    Some(bindings)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Term::App(f, a) => match subject {
+            Term::App(g, b) => match fit_by_reference(scene, f, g, bindings) {
+                None => None,
+                Some(grown) => fit_by_reference(scene, a, b, grown),
+            },
+            _ => None,
+        },
+    }
+}
+
+fn play_by_reference(scene: &Scene, subject: &Term, found: &[Role]) -> Vec<Match>
+    ensures { result ≡ roles.play_all scene.now subject.now found.now }
+{
+    let mut matches = Vec::new();
+    let bare = is_var(subject);
+    for role in found {
+        if !(role.kind == 1 && bare) {
+            match fit_by_reference(scene, &role.pattern, subject, Vec::new()) {
+                None => {}
+                Some(bindings) => {
+                    matches.push(Match {
+                        kind: role.kind,
+                        rule: role.rule.clone(),
+                        conclusion: role.conclusion,
+                        anchor: role.anchor,
+                        bindings,
+                    });
+                }
+            }
+        }
+    }
+    matches
+}
+
+pub fn find_in_place(scene: &Scene, subject: &Term) -> evolve::Matches
+    ensures { result ≡ of_evolve.find scene.now subject.now }
+{
+    let key = key_of(scene, subject);
+    if is_wire(&scene.wires, &key) {
+        return play_by_reference(scene, subject, &scene.index.every);
+    }
+    for class in &scene.index.classes {
+        if same_term(&class.key, &key) {
+            return play_by_reference(scene, subject, &class.roles);
+        }
+    }
+    play_by_reference(scene, subject, &scene.index.loose)
+}
