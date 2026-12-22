@@ -5,6 +5,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 home="${EVOLVE_HOME:-$root/.evolve}"
 work="$home/work"
 engine="$home/bin/engine"
+config="${EVOLVE_CONFIG:-$root/evolve.config}"
 declare -A built=() packaged=() proved=() closures=()
 declare -a closure=()
 
@@ -37,6 +38,7 @@ usage:
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
   evolve keep FILE                                save this home's finished proofs, to start another home from
   evolve kept FILE                                start this home from finished proofs that you trust
+  evolve race OLD NEW [DRAW]                      run the engine of two configurations on the same random work
   evolve lint                                     check the form of the sources in seconds
   evolve adopt OUT|none                           build this home's engine around a realized `chosen`, or the default
   evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
@@ -62,6 +64,7 @@ options:
 environment:
   EVOLVE_SDK_DIR   the pinned Rattle toolchain (default ~/.local/share/evolve/toolchain)
   EVOLVE_HOME      where verified builds are kept (default .evolve beside this file)
+  EVOLVE_CONFIG    the configuration of the engine (default evolve.config beside this file)
   EVOLVE_HOST      the repository that carries this one and has an evolve.host (default: found through Git)
   EVOLVE_FINDER    a realized `chosen` to build the engine's discovery from, in a home of its own
 EOF
@@ -292,19 +295,37 @@ crate() {
   built[$name]="$source"
 }
 
+finished() {
+  local name
+  while IFS= read -r name; do
+    [ ! -f "$work/$toolchain_out/$name/$name.theorem" ] || printf '%s\n' "$name"
+  done < <(ls "$home/stamps" 2> /dev/null)
+}
+
+branch_off() {
+  local name
+  rm -rf "$1"
+  mkdir -p "$1/stamps" "$1/work/$toolchain_out"
+  while IFS= read -r name; do
+    ln -s "$(cd "$work/$toolchain_out/$name" && pwd -P)" "$1/work/$toolchain_out/$name"
+    cp "$home/stamps/$name" "$1/stamps/$name"
+  done < <(finished)
+}
+
 keep_proofs() {
   local file="$1" name
   local -a parts=()
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
   while IFS= read -r name; do
-    [ ! -f "$work/$toolchain_out/$name/$name.theorem" ] || parts+=("stamps/$name" "work/$toolchain_out/$name")
-  done < <(cd "$home/stamps" && ls)
+    parts+=("stamps/$name" "work/$toolchain_out/$name")
+  done < <(finished)
   [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
+  [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
   tar --zstd -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
-  printf '(kept %s)\n' "$((${#parts[@]} / 2))"
+  printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
 }
 
 start_from() {
@@ -324,6 +345,7 @@ start_from() {
   mv "$fresh/work/$toolchain_out"/* "$work/$toolchain_out/"
   mkdir -p "$home/stamps"
   mv "$fresh"/stamps/* "$home/stamps/"
+  [ ! -f "$fresh/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$(ls "$home/stamps" | wc -l)"
 }
@@ -352,6 +374,37 @@ hold_home() {
   held=1
 }
 
+is_configured() {
+  [ -f "$config" ] && [ "$(tr -d '[:space:]' < "$config")" != '(log)' ]
+}
+
+configured() {
+  local key name
+  local -a wanted=() seen=()
+  mapfile -t wanted < <(grep -oE '[a-z][a-z0-9_]*\.' "$config" | tr -d . | LC_ALL=C sort -u)
+  while [ "${#wanted[@]}" -gt 0 ]; do
+    name="${wanted[0]}"
+    wanted=("${wanted[@]:1}")
+    [ "$name" != evolve ] && [[ " ${seen[*]} " != *" $name "* ]] || continue
+    [ -d "$root/library/$name" ] || fail "$config names the package $name, which is not in the library"
+    seen+=("$name")
+    read -r -a uses < <(sed -n 's/^  (use\(.*\))$/\1/p' "$root/library/$name/package.evolve") || true
+    wanted+=("${uses[@]}")
+  done
+  key="$({
+    cat "$home/stamps/evolve" "$config" "$root/framework/objectives/find/problem"
+    for name in "${seen[@]}"; do (cd "$root/library/$name" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); done
+  } | sha256sum | cut -d' ' -f1)"
+  [ "$(cat "$home/configured.key" 2> /dev/null || true)" != "$key" ] || return 0
+  rm -rf "$home/configured" "$home/configured.key"
+  branch_off "$home/plain"
+  EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
+    "$root/evolve" realize -p "$root/framework/objectives/find/problem" -l "$config" chosen "$home/configured" > /dev/null \
+    || fail "$config does not select an engine that can be proved"
+  rm -rf "$home/plain"
+  printf '%s\n' "$key" > "$home/configured.key"
+}
+
 build_engine() {
   hold_home
   [ -z "${engine_ready:-}" ] || return 0
@@ -363,6 +416,9 @@ build_engine() {
     adopted_finder "$EVOLVE_FINDER"
   elif [ -d "$home/adopted" ]; then
     adopted_finder "$home/adopted"
+  elif is_configured; then
+    configured
+    adopted_finder "$home/configured"
   else
     crate lib chosen "$root/framework/chosen" evolve
     finder=(chosen)
@@ -749,6 +805,94 @@ recall() {
   ask_engine general
 }
 
+draw_work() {
+  local draw="$1" into="$2" group file case number=0 size
+  RANDOM="$draw"
+  rm -rf "$into"
+  mkdir -p "$into"
+  for group in "$root"/framework/scenarios/*/; do
+    local -a cases=()
+    for file in "$group"*.ask "$group"*.session; do
+      [ ! -f "$file" ] || cases+=("$file")
+    done
+    [ "${#cases[@]}" -gt 0 ] || continue
+    file="${cases[RANDOM % ${#cases[@]}]}"
+    case="${file%.*}"
+    number=$((number + 1))
+    {
+      problem_file=""
+      log_file=""
+      [ ! -f "${group}problem" ] || problem_file="${group}problem"
+      [ ! -f "$case.log" ] || log_file="$case.log"
+      printf '(limits (depth 6) (budget 64) (forms 64))\n(accepts %s)\n' "$(tr '\n' ' ' < "$root/framework/admission/accepts")"
+      cat "$root/framework/engine/package.evolve"
+      while IFS= read -r size; do cat "$root/library/$size/package.evolve"; done < "$root/framework/scenarios/packages"
+      [ ! -d "${group}library" ] || cat "${group}library"/*/package.evolve
+      cat ${problem_file:+"$problem_file"} ${log_file:+"$log_file"} /dev/null
+      if [ "$file" = "$case.ask" ]; then grep -vE '^(realize|run)' "$file" | sed 's/.*/(ask &)/' || true; else cat "$file"; fi
+    } > "$into/$number"
+  done
+  for size in 20 40 80; do
+    number=$((number + 1))
+    bash "$root/framework/objectives/find/library" "$((size + RANDOM % size))" "$((10 + RANDOM % 20))" 4 > "$into/$number"
+  done
+  printf '%s\n' "$number"
+}
+
+charge() {
+  local engine="$1" work="$2" out="$3" file user system wall
+  local TIMEFORMAT='%U %S %R'
+  rm -rf "$out"
+  mkdir -p "$out"
+  {
+    time for file in "$work"/*; do
+      (ulimit -v 8388608; exec timeout 60 "$engine") < "$file" > "$out/${file##*/}" 2>&1 || printf 'stopped\n' >> "$out/${file##*/}"
+    done
+  } 2> "$home/race/time"
+  read -r user system wall < "$home/race/time"
+  user=$((10#${user/./} + 10#${system/./}))
+  wall=$((2 * 10#${wall/./}))
+  printf '%s\n' "$((user > wall ? user : wall))"
+}
+
+race() {
+  local old="$1" new="$2" draw="$3" side number round turn place heat best worst
+  local -a sides=(old new) old_costs=() new_costs=()
+  [ -f "$old" ] && [ -f "$new" ] || fail "race needs two configurations"
+  hold_home
+  rm -rf "$home/race"
+  mkdir -p "$home/race"
+  cp "$old" "$home/race/old.config"
+  cp "$new" "$home/race/new.config"
+  for side in old new; do
+    branch_off "$home/race/$side"
+    EVOLVE_CONFIG="$home/race/$side.config" EVOLVE_FINDER="" EVOLVE_HOME="$home/race/$side" "$root/evolve" build > /dev/null \
+      || fail "the $side configuration does not build"
+  done
+  for heat in 1 2; do
+    [ -n "$draw" ] && [ "$heat" -eq 1 ] || draw="$(($(od -An -N2 -tu2 /dev/urandom)))"
+    number="$(draw_work "$draw" "$home/race/work")"
+    old_costs=()
+    new_costs=()
+    for round in 0 1 2 3 4; do
+      for turn in 0 1; do
+        side="${sides[(round + turn) % 2]}"
+        place="$(charge "$home/race/$side/bin/engine" "$home/race/work" "$home/race/$side.answers")"
+        if [ "$side" = old ]; then old_costs+=("$place"); else new_costs+=("$place"); fi
+      done
+    done
+    diff -r "$home/race/old.answers" "$home/race/new.answers" > /dev/null || fail "the two configurations answer differently on draw $draw"
+    best="$(printf '%s\n' "${old_costs[@]}" | sort -n | head -n 1)"
+    worst="$(printf '%s\n' "${new_costs[@]}" | sort -n | tail -n 1)"
+    printf '(heat (draw %s) (work %s) (old %s) (new %s))\n' "$draw" "$number" "$best" "$worst"
+    if [ "$((worst * 10))" -gt "$((best * 9))" ]; then
+      printf '(not better)\n'
+      return 3
+    fi
+  done
+  printf '(better)\n'
+}
+
 elapsed() {
   local before after late=0
   before="$(date +%s%N)"
@@ -916,6 +1060,12 @@ lane() {
   fork="$(git -C "$repository" merge-base --all "$base" "$head" 2>/dev/null)" \
     || { printf 'review the change shares no history with the base\n'; return 0; }
   [[ "$fork" =~ ^[0-9a-f]+$ ]] || { printf 'review the change branches from the base in more than one place\n'; return 0; }
+  if [ -z "$host" ] && [ "$(git -C "$repository" diff --no-renames --name-status "$fork" "$head")" = "M"$'\t'evolve.config ]; then
+    mode="$(git -C "$repository" ls-tree "$head" -- evolve.config | cut -d' ' -f1)"
+    size="$(git -C "$repository" cat-file -s "$head:evolve.config")"
+    if [ "$mode" = 100644 ] && [ "$size" -le 65536 ]; then printf 'config\n'; else printf 'review evolve.config is not a plain file of at most 64 KiB\n'; fi
+    return 0
+  fi
   while IFS=$'\t' read -r status path; do
     [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
     inside="${path#"$shelf"/}"
@@ -1154,6 +1304,10 @@ case "${args[0]}" in
     [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
     permitted "$slot/$(tail -n 1 "$slot/history").entries"
     exec "$slot/live"
+    ;;
+  race)
+    [ "${#args[@]}" -eq 3 ] || [ "${#args[@]}" -eq 4 ] || fail "race needs OLD NEW and may take a draw"
+    race "${args[1]}" "${args[2]}" "${args[3]:-}"
     ;;
   keep)
     [ "${#args[@]}" -eq 2 ] || fail "keep needs a file to write"

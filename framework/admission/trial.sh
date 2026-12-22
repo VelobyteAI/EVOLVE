@@ -7,7 +7,7 @@ failed=0
 part="${1:-all}"
 gate=.
 if [ "$part" = all ]; then
-  for part in lanes measured hosted; do
+  for part in lanes measured configured hosted; do
     bash "${BASH_SOURCE[0]}" "$part" || failed=1
   done
   rm -rf "$trial"
@@ -73,7 +73,7 @@ expect() {
 
 mkdir -p "$trial/seed" "$trial/bin"
 bash "$root/framework/scenarios/tree.sh" "$trial/seed"
-rm -rf "$trial/seed/library/finder_in_place"
+[ "$part" = configured ] || rm -rf "$trial/seed/library/finder_in_place"
 cd "$trial/seed"
 git init -q -b main .
 git add -A
@@ -299,6 +299,20 @@ if [ "$part" = hosted ]; then
   expect parted false 0 'admitted as'
   grep -q 'serves contract/whole' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
+  rm -rf "$trial"
+  exit "$failed"
+fi
+faster_finder() { cp "$root/framework/scenarios/self/in_place.log" evolve.config; }
+default_finder() { printf '(log)\n' > evolve.config; }
+if [ "$part" = configured ]; then
+  propose tuned faster_finder
+  expect tuned false 0 'admitted as'
+  git checkout -q main
+  git pull -q "$trial/origin.git" main
+  before="$(git -C "$trial/origin.git" rev-parse main)"
+  propose untuned default_finder
+  expect untuned false 0 'not better'
+  [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  a configuration that is not better is on main\n'; failed=1; }
   rm -rf "$trial"
   exit "$failed"
 fi
