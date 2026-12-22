@@ -1,141 +1,128 @@
 # EVOLVE
 
-EVOLVE is a compositional proof library for Rattle programs. Import a directory of
-proved relations and transformations, ask what applies at a particular place,
-select compatible changes, and run a linked program. The library itself uses a
-Rattle program from the same collection to index rules. A project can add
-knowledge locally or contribute it by pull request.
+EVOLVE is a mathematical library for Rattle programs. A caller states an obligation.
+Contributors supply meanings, conditional proofs, decompositions and implementations.
+Opening those sources makes the new knowledge available to every matching occurrence,
+including occurrences in older projects. The same checked definitions answer
+questions, plan a realization and justify the program Rattle builds.
 
-**Review checkpoint.** Start with the [technical handoff](HANDOFF.md) for
-the verified code revision, evidence, trust assumptions and unresolved work.
-The private publication route still needs an authorized hosted trial.
+Start with [setup](docs/setup.md) on Linux x86-64-v3. An installed kit works
+offline without an account. Local use sends nothing anywhere.
 
-## Start locally
+## From a new caller to two implementations
 
-Use Linux x86-64-v3, Node 22, Bash, GNU coreutils, Git, jq and the Rattle kit
-described in [Setup](docs/setup.md). A prepared kit works offline. No accounts,
-telemetry, automatic forwarding, background search or application service are
-involved in local use.
+The [Bucket project](examples/buckets/project/Bucket/operation.antt) asks for
+the input length modulo a number from 1 through 256. It accepts a single byte or two
+identical copies. It has no code. The [program](examples/buckets/program.json)
+sets the modulus to 31. It names no provider.
 
-```sh
-source "$HOME/.local/share/evolve-tools/env"
-./evolve check
-./evolve list
-./evolve query examples/index.json
-printf '\002\002\003\000' | ./evolve run examples/index.json | od -An -tu1
-```
-
-The last command prints `1 0 1`. It asks which of three tags can match key 2.
-The first tag is 2, the second is 3 and the last is a wildcard. This is the
-index worker used by EVOLVE. The exact matcher still checks every candidate.
-
-## Use a contribution
-
-Try a [new caller](examples/buckets/project/Bucket/operation.antt) with no
-implementation. It asks for the input length modulo 31 in one byte or
-two identical copies of that byte. The caller does not dictate the choice.
+Run these blocks in Bash at the checkout root with the kit loaded. Use a fresh
+private directory for this example.
 
 ```sh
+out=$(mktemp -d)
+export EVOLVE_HOME="$out/store"
 p=examples/buckets
-./evolve verify "$p/project"
-./evolve diagnose "$p/program.json" --library "$p/project"
 base=(--library "$p/project" --library examples/bounds/library)
-./evolve verify "$p/provider" "${base[@]}"
-args=("${base[@]}" --library "$p/provider")
-./evolve plan "$p/program.json" "${args[@]}"
-printf abc | ./evolve run "$p/program.json" "${args[@]}" | od -An -tu1
+./evolve verify "$p/project"
+./evolve diagnose "$p/program.json" "${base[@]}" | jq '.status, .frontier[].partial.pending'
 ```
 
-The project supplies only the obligation. The default selects
-[Residue](examples/buckets/provider/Residue/body.rt), uses the independently
-proved [Capacity](examples/bounds/library/Capacity/proof.antt) on its input
-and returns `3`. No choice of a name or parameter in the application was
-needed to connect these parts. Reuse the same directory convention with
-absolute paths from another repository.
-
-## Change EVOLVE's own implementation
+The pending operation is `Bucket`. A second contributor supplies
+[Residue](examples/buckets/provider/Residue) and proves it meets the contract.
+Its call needs a bound on the result. EVOLVE finds an earlier
+[capacity theorem](examples/bounds/library/Capacity) and instantiates it
+on the actual input. Save the resulting selection.
 
 ```sh
-./evolve verify examples/contribution/library
-addon=(--library examples/contribution/library)
-./evolve query examples/index.json "${addon[@]}"
-./evolve plan examples/contribution/program.json "${addon[@]}"
-./evolve check "${addon[@]}" --index examples/contribution/steps.json
+./evolve verify "$p/provider" "${base[@]}" --to "$out/admission"
+one=("${base[@]}" --library "$p/provider")
+./evolve plan "$p/program.json" "${one[@]}" | jq '{schedule,inputEvidence}'
+./evolve pin "$p/program.json" "${one[@]}" > "$out/one.json"
+printf abc | ./evolve run "$out/one.json" "${one[@]}" | od -An -tu1
 ```
 
-The first query exposes a decomposition called `Factor`. The plan replaces
-the worker with `Substitute` followed by `Compare`. The final command uses this
-decomposition for EVOLVE's own discovery. Compare its `engine` and `table`
-digests with the first check using the same library and no `--index`. One names
-the executable, the other names the resulting index.
-
-Two more contributors can now build on that intermediate. The first
-publishes [a joint guarantee](examples/accumulate/knowledge/Normalized).
-It proves that normalization preserves length and that two comparisons
-agree on the result. The second [reuses the comparison](examples/accumulate/reuse/Recycle)
-at any site carrying that evidence.
+This prints `3`. A third contributor adds [only a proof and a rule](examples/buckets/alternate/Repeat).
+The rule uses the same residue twice as the ordered inputs to the existing
+concatenation operation. The unchanged caller can discover both constructions.
 
 ```sh
-./evolve verify examples/accumulate/knowledge "${addon[@]}"
-more=("${addon[@]}" --library examples/accumulate/knowledge)
-./evolve verify examples/accumulate/reuse "${more[@]}"
-all=("${more[@]}" --library examples/accumulate/reuse)
-./evolve query examples/contribution/program.json "${all[@]}"
-./evolve check "${all[@]}" --index examples/accumulate/steps.json
+./evolve verify "$p/alternate" "${one[@]}"
+both=("${one[@]}" --library "$p/alternate")
+./evolve query "$p/program.json" "${both[@]}" |
+  jq '[.alternatives[].options[] | select(.runnable) | .rule]'
+printf abc | ./evolve run "$out/one.json" "${both[@]}" | od -An -tu1
+printf abc | ./evolve run "$p/double.json" "${both[@]}" | od -An -tu1
 ```
 
-This selection runs `Substitute` and then `Postings`. The second step
-requires `Aligned` on its actual input. Moving the comparison to an
-unrelated wire loses that permission to substitute. The
-[Git rehearsal](tests/rehearse.mjs) applies these as separate additions
-and reopens each merged tree from a fresh store. It uses local Git,
-real verification and a simulated GitHub API.
+The pin still gives `3`. The new choice gives `3 3`. A caller that requires
+the single-byte result cannot use the doubling rule. Try the
+[directional refinement test](tests/buckets.test.mjs) to challenge that distinction.
 
-## Accumulate knowledge across projects
+## Use a proof independently
 
-The letters example has three independent source directories. The first
-publishes a monolith and its decomposition. The second adds parameterized
-alternatives. The third contributes a joint theorem without changing code.
+A theorem can establish several facts sharing private values. This question asks
+for a ticket, the remaining stock and the equation that puts the stock back
+together. One proof supplies the three rows.
 
 ```sh
-base=(--library examples/letters/base --library examples/letters/library)
-full=("${base[@]}" --library examples/letters/knowledge)
-./evolve query examples/letters/at-site.json "${base[@]}"
-./evolve query examples/letters/at-site.json "${full[@]}"
-./evolve query examples/letters/combined.json "${full[@]}" --where examples/letters/Limit.antt \
-  | jq '[.alternatives[] | [.steps[].params[]]]'
-printf 'Hello' | ./evolve run examples/letters/combined.json "${full[@]}"
+t=examples/tickets
+./evolve derive "$t/witness.json" --library "$t/library" --library "$t/split" \
+  --to "$out/question" | jq '.matches'
+printf abc | ./evolve run "$t/program.json" --library "$t/library" --client "$t" | od -An -tu1
 ```
 
-Look for `Pack` at wire 1. It needs the `Marked` property on its actual input.
-The second query finds the proof and the third retains six legal parameter
-pairs. The executable writes `ABHello`. A shared observer in
-[shared.json](examples/letters/shared.json) prevents a fusion that would lose
-its input. [twins.json](examples/letters/twins.json) changes just one of two
-uses. [default.json](examples/letters/default.json) demonstrates an abstract
-request with a dead end. Pass `--grants examples/letters/grants.json` to allow
-its working realization.
+The exported `Question.obtain` lets another proof consume a subset without
+giving a private witness an executable wire. The separate [Rattle client](examples/tickets/src/main.rt)
+attempts three withdrawals and writes the remaining stock followed by a status byte.
+For `abc` only `0` remains. Its [ledger](examples/tickets/specs/Ledger.antt) proves
+conservation for any finite withdrawal count.
 
-## Reuse a proof or a checked component
+## Change EVOLVE through the library
+
+EVOLVE uses an ordinary Rattle program to prefilter matches. Open three independent
+additions. The first exposes an interior. The second proves two properties of the
+intermediate. The third replaces a comparison when the corresponding proof is available.
 
 ```sh
-./evolve derive examples/property/question.json --library examples/property/library
-printf HELLO | ./evolve run examples/caller/program.json "${base[@]}" --client examples/caller
+addons=(--library examples/contribution/library --library examples/accumulate/knowledge \
+  --library examples/accumulate/reuse)
+./evolve query examples/contribution/program.json "${addons[@]}" |
+  jq '.alternatives[].options[] | select(.rule=="Recycle") | {selectable,evidence}'
+./evolve check "${addons[@]}" | jq .state
+./evolve check "${addons[@]}" --index examples/accumulate/steps.json | jq .state
 ```
 
-The first question asks whether concatenation is order-sensitive,
-associative and commutative. The installed theorems establish the first two.
-The second command runs a Rattle client that proves the input conditions
-of a selected component before it calls the component. It writes `ABHELLO`.
-The [use guide](docs/use.md) also shows how to export an AnTT search space,
-consume intermediate values and restore an installation.
+The worker digest changes. Its table and the answers to discovery stay the same.
+The [publication rehearsal](tests/rehearse.mjs) verifies and lands these as
+three separate additions in a disposable Git repository, then reopens each
+tree. It simulates GitHub responses. No hosted merge or speedup is claimed.
 
-## Where to look
+A separate [ordinary contribution](examples/resolver/library/FirstReady)
+can perform the choice of the first feasible caller setting. It is activated
+only by the operator. Its answer is checked against the complete program.
 
-- [Using the library](docs/use.md) covers the wire and search interfaces.
-- [Contributing](CONTRIBUTING.md) describes packages, proofs and admission.
-- [Formal contract](SPEC.md) describes the judgments and their limits.
-- [Review record](docs/audit.md) separates checked claims, tests and assumptions.
-- [Private automation](docs/admission.md) describes the operator's controls.
+```sh
+./evolve verify examples/resolver/library
+./evolve build examples/resolver/program.json --library examples/families/library \
+  --library examples/resolver/library --resolver examples/resolver/worker.json |
+  jq '.receipt.key | {resolution,settings:.plan.settings,schedule:.plan.schedule}'
+```
 
-EVOLVE is distributed under [Apache 2.0](LICENSE.md).
+The two parameters have nine combinations. Only `[16,2]` satisfies the
+joint constraints here. An external searcher can inspect or restrict any
+combination without changing what the library knows.
+
+## Work in another project
+
+Use absolute paths to the `evolve` launcher and your own package roots, or import
+[framework/api.mjs](framework/api.mjs) from Node.js. You can import a selected
+component into a Rattle crate, keep contributions private, restore an exact
+installation and prepare a replacement without activating it.
+
+- [Guide for users and external searchers](docs/use.md)
+- [Guide for contributors](CONTRIBUTING.md)
+- [Mathematical contract](SPEC.md) and [evidence map](docs/audit.md)
+- [Review guide](HANDOFF.md) and [private publication controls](docs/admission.md)
+
+EVOLVE is licensed under [Apache 2.0](LICENSE.md).

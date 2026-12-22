@@ -1,93 +1,79 @@
-# Review record
+# Evidence map
 
-Review date 2026-12-21. The tested code commit is
-`6ad9bec8a67edcb253dc198ce52ac96973ea9bb5`. Its accompanying documentation
-commit leaves the following Git subjects unchanged.
+A receipt identifies one installation. Pair it with the exact Git commit,
+tree, tool digests, invocation and current authority. The commands here are
+local. Keep the resulting files in a private directory. The [review guide](../HANDOFF.md)
+identifies the separate questions about the specification, proofs and actual use.
 
-| Subject | Git object |
-| --- | --- |
-| `framework` | `6652951e5201326d54422e340b1dbb341f34af0d` |
-| `library` | `52723d4494b79586475136d7407b4244d7753df7` |
-| `examples` | `d01c54476ef188770a199ba6cae583646350e10d` |
-| `tests` | `a9c7fe709ae915fa5fdd1c74488a8f78cdb78e5b` |
-| `.github` | `19c047c8be5fe3c87ab9a77b8b62a180abe4b902` |
-| `evolve` | `fb91456917eb774a0f8b0f17f0453a0a70e39b7e` |
+## Reproduce a qualification
 
-## Executed checks
-
-The run used a fresh Git archive, a private empty store, Linux x86-64,
-Node 22.22.3, Git 2.43.0, bubblewrap 0.9.0 and the
-[pinned toolchain](setup.md). Generated specifications are additional to
-the standalone kernel.
-
-| Check | Evidence and limits |
-| --- | --- |
-| Uncached AnTT check | 21 modules including the two root modules, 301 admitted declarations, no rejections or holes. Native natural-number extension enabled. |
-| [Control](../tests/control.test.mjs) | 5 tests covering replay, stale or changed evidence, installation identity, unexpected post-merge trees and actual Git object classification. Remote API responses are simulated. |
-| [Families](../tests/families.test.mjs) | 3 tests covering overlapping abstractions, partial coverage, a 64-bit exact setting, checked input status and a separate caller that must prove its input. |
-| [Library](../tests/library.test.mjs) | 9 tests covering late facts, class rules on fresh operations, six joint settings, exported AnTT constraints, context and aliasing, default backtracking, resource policy, self-use, and negative proof and cache cases. |
-| [Measurement](../tests/measured.test.mjs) | 2 tests for the protected decision on supplied timing arrays and rejection of a forwarding implementation. No positive speed claim. |
-| [Runtime](../tests/runtime.test.mjs) | 4 tests covering activation, in-flight work, rollback, two separately checked clients, repeated visible values and archive restore across library growth and changed grants. |
-| [Theory](../tests/theory.test.mjs) | 2 tests covering hypothetical derivation, rejection of assumptions on execution, a new predicate over existing laws and ordinary discovery after admission. |
-| [Local publication](../tests/rehearse.mjs) | A real disposable Git repository, isolated verification, local squash, fresh reopening and selection of the new index. No GitHub request or change to a live branch. |
-| [Use guide](use.md) | Seven Bash blocks and the JavaScript example extracted from the guide and executed with the preserved kit. The host client produced bytes `01 00 01`. |
-
-The final `tests/qualify.sh` run passed all 25 Node tests with no skips or
-failures. It then completed the local Git rehearsal, which took 50.756 s.
-The entire local suite took 10 min 4.847 s. This includes unrelated regression
-cases outside a single proposed admission. The hosted ten-minute total for
-a real decision has not been verified. The retained log hashes are below.
-
-| Log | SHA-256 |
-| --- | --- |
-| Uncached kernel | `8dbd9bca11aabb7f9e39cd6b528588bf074c6571df883de9aff0c37ec0c26af8` |
-| Full suite including local Git | `22a0f5b9ad5b1c7e1fb3df3e4fabedd1f43bec9ffb3cce9ca63ec7132091c185` |
-| Guide commands | `ce3b2c6e2c989eae11774ccbffe6f8e4828e4d8ce439ecd0e79a0e3e082c0614` |
-
-## Self-use and restoration
-
-An independent recovery check unpacked the archived SDK, loaded the
-preserved AnTT binary and source mounts, packed a graph using `Factor`
-and restored it with an empty private store. The restored program accepted
-bytes `02 02 03 00` and wrote `01 00 01`. The result and index worker both
-used `Substitute` followed by `Compare`.
-
-| SHA-256 subject | Digest |
-| --- | --- |
-| Baseline index worker with the addition installed | `119e5b18742a0ed45ff735e592f2377d87d18dde881f1e70f101e2826cbc2efd` |
-| Worker selected via `Factor` and restored example image | `9c6338e350277764ff3e9a39ea3742966bcf4dbcdab5437145731d3c0958303f` |
-| Both index tables | `951d8a446e268b1b3d6908a6d0bc0f4466d1aea28407f34b7ef32cc452cbdeea` |
-
-These identify this installation and workload. The tests compare answers
-for concrete sessions. The generic argument for prefilter independence is
-`Match.exact` under the `Filter.includes` hypothesis, discharged by a checked
-table. The implementation does not claim faster execution.
-
-## Reproduce the review
-
-From the repository root, after [setup](setup.md), use a fresh private
-directory and inspect the code subjects.
+After [setup](setup.md), start at a clean checkout root. The optional
+`ANTT_CORE` check uses both upstream kernels. `EVOLVE_TRIAL_DIR` must name
+a new directory. The full suite needs working Linux bubblewrap namespaces.
 
 ```sh
-git diff --exit-code 6ad9bec -- .github evolve framework library examples tests LICENSE.md NOTICE.md
-git ls-tree HEAD -- .github evolve framework library examples tests
-export EVOLVE_HOME="$(mktemp -d)/store"
-bash tests/qualify.sh
+set -eo pipefail
+evidence=$(mktemp -d)
+git rev-parse HEAD 'HEAD^{tree}' | tee "$evidence/revision"
+git status --porcelain
+export EVOLVE_HOME="$evidence/store"
+export EVOLVE_CORE_LOG="$evidence/foundation.log"
+export EVOLVE_TRIAL_DIR="$evidence/trial"
+bash tests/qualify.sh 2>&1 | tee "$evidence/qualification.log"
+ls "$evidence/trial"
 ```
 
-The separate kernel check uses a temporary project named `Rattle`.
-Copy `framework/kernel` to `src/evolve/specs`. Put `pub mod evolve` in
-`src/Lib.antt` and `pub mod specs` in `src/evolve/Lib.antt`. The project
-file uses the same `std` and `native` mounts as
-[workspace](../framework/host/package.mjs), with native extension `nat`.
-Run `"$ANTT" check -j 4 --no-cache src` at the project root.
+The local suite runs many independent scenarios.
+The ten-minute deadline applies to one hosted admission from trigger creation.
 
-## Outstanding review
+[foundation.sh](../tests/foundation.sh) builds a fresh standalone project and
+checks every declaration. With `ANTT_CORE` it rechecks the elaborated items
+using `--kernel both --allow-native-ext nat`. The log includes the hashes
+and dependency reports of the named conclusions. A generated installation
+adds its actual selection, schedule and preservation terms. Checking those
+specifications alone does not recompile native bodies. The Node tests and
+Git rehearsal also run the Rattle proof and verdict steps.
+With `EVOLVE_TRIAL_DIR` the suite rechecks the final worker and program
+specifications. With `ANTT_CORE` it retains `worker.log` and `program.log`
+beside their records. Pass an installation to `bash tests/foundation.sh DIR`
+to repeat the check separately.
 
-The [technical handoff](../HANDOFF.md) distinguishes proof coverage from
-host tests and identifies missing general theorems. The
-[publication controls](admission.md) still require a private authorized
-trial, confirmation of runner isolation and repository enforcement,
-and a check of real concurrent submissions and elapsed time. Local
-qualification cannot authorize a production swarm. No deployment or
-global telemetry is part of this checkpoint.
+For the optional runner provisioning check set `EVOLVE_CHECK_PREPARED=1`.
+It exercises the fixed runner path with read-only mounted tools, a denied
+digest and the expected digest. This requires the pinned bubblewrap build.
+
+## Where to challenge a claim
+
+| Claim | Checked statement or enforcement | Exercise |
+| --- | --- | --- |
+| A definition survives additions on its earlier subjects | [Hierarchy.extends](../framework/kernel/Hierarchy.antt), generated `Admission.preserves` and `Checked.checked` | [Grow a class vocabulary](../tests/theory.test.mjs) and compare earlier positive and negative results |
+| A tuple of bindings is an actual match | [Relation.answers](../framework/kernel/Relation.antt) in both directions, [Inquiry.advertised](../framework/kernel/Inquiry.antt), `Match.sameOffers` and `Match.sameInstances` | [Shared parameters and wires](../tests/theory.test.mjs), [worker replacement](../tests/rehearse.mjs) |
+| Inferred facts are well formed and share witnesses | [Closure.project, witnessesFor and wellFormed](../framework/kernel/Closure.antt), `Question.simultaneous` and `Question.obtain` | [A separate proof consumer](../tests/tickets.test.mjs), [an invalid parameter](../tests/correspondence.test.mjs) |
+| A completed closure supplies its scoped consequences | [Saturation.fixed, established and provided](../framework/kernel/Saturation.antt), [Enumeration.recovered](../framework/kernel/Enumeration.antt) | [Recover facts after fusion](../tests/hidden.test.mjs) and [exhaust proof rounds](../tests/search.test.mjs) |
+| A change preserves the caller and context | [Cut.cut](../framework/kernel/Cut.antt), `Select.successor`, `Release.observe` | [Repeated uses and shared consumers](../tests/library.test.mjs), [directional alternatives](../tests/buckets.test.mjs) |
+| Search covers the stated domain | `Enumeration.advertised`, `Assignments.respects`, [Project.exhaustive](../framework/kernel/Project.antt), `Orders.enumerated` and `Orders.delivered` | [Open and finite settings](../tests/project.test.mjs), [six joint choices](../tests/search.test.mjs), [a required noncanonical order](../tests/orders.test.mjs) |
+| A supported construction yields a complete plan | [Contract.deliversDefault](../framework/kernel/Contract.antt), [Default.eventual](../framework/kernel/Default.antt), `Coverage.supported` and `Limits.noLongerRoute` | [Cycle and depth](../tests/defaults.test.mjs), [resolver agreement](../tests/resolver.test.mjs) |
+| Generalization preserves earlier points | [Family.chain and additional](../framework/kernel/Family.antt), `Continuity.contextual`, `Run.previousCaller` and `Run.previousExports` on upgrades | [Overlap and partial guards](../tests/families.test.mjs), [strict extension](../tests/extension.test.mjs) |
+| An addition supplies new value | [Gain](../framework/kernel/Gain.antt), [Separation](../framework/kernel/Separation.antt), `Admission` witnesses for this base | [Countermodels, aliases, vacuous inputs](../tests/novelty.test.mjs), [a genuinely wider body](../tests/tickets.test.mjs) |
+| Selection equals the record and checked call trace | `Answer.agrees`, `Run.exactSchedule`, `Run.legalOrder`, `Run.certify`, [Execution.Recorded](../framework/kernel/Execution.antt) and `evolve::audit` | [Alter the receipt](../tests/correspondence.test.mjs) or [change the body, argument or exported producer](../tests/execution.test.mjs) |
+| The original observation holds through a history | [History.lift, progress and invariant](../framework/kernel/History.antt), `Run.original` and the client's [ledger](../examples/tickets/specs/Ledger.antt) | [Conservation and exhaustion](../tests/tickets.test.mjs), [typed encodings](../framework/kernel/Encoding.antt) |
+| An installed replacement leaves earlier work intact | [Deployment](../framework/host/live.mjs), image and grant checks at use | [Activate, defer, roll back and revoke](../tests/runtime.test.mjs) |
+| The contributions can be recovered and shared selectively | [Bundle verification](../framework/host/bundle.mjs), [consent](../framework/host/sharing.mjs) | [Offline restoration](../tests/recovery.test.mjs), [separate permissions](../tests/sharing.test.mjs) |
+| Performance claims have a fixed scope | [Objective.Equivalent and improves](../framework/kernel/Objective.antt), [paired measurements](../framework/host/measure.mjs) | [Negative controls](../tests/measured.test.mjs), [record grouping](../tests/history.test.mjs) |
+| Publication concerns the exact verified transition | [Tree classification](../framework/ci/transition.mjs), [sandbox](../framework/ci/sandbox.mjs), [publisher](../framework/ci/publication.mjs) | [Changed subjects and attempts](../tests/control.test.mjs), [local squash and reopening](../tests/rehearse.mjs) |
+
+## Inspect the operating evidence
+
+The rehearsal saves `simulation.bundle`, the per-addition reports, `queries.json`,
+`workers.json`, `simulation.json` and the final `worker` and `program` records.
+The bundle contains artificial local commits. Each addition has a verified
+base and head, two checks using the preinstalled toolchain, a simulated API
+decision and a real local Git tree after the squash. The test reopens each
+one with an empty store and compares the installation and worker identities
+to the commit record. It also compares the original and replaced workers
+on the same final library, input and question.
+
+The host, filesystem, installation media, process launch and Git operations
+are outside the kernel. Mock API tests give no evidence of GitHub's actual
+enforcement, remote runner isolation, vendor guarantees or elapsed hosted time.
+Use the [private admission checklist](admission.md) before any live trial.

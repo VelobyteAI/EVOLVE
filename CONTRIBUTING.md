@@ -8,33 +8,80 @@ are in [LICENSE.md](LICENSE.md). No license acknowledgement step is needed.
 ## Try an addition locally
 
 Work in a separate directory while authoring. Its immediate subdirectories
-are packages. The examples below are independent submissions against the
-seed library.
+are packages. Run the following Bash examples at a clean checkout root
+with [the kit](docs/setup.md) loaded. Choose a new directory for each
+proof export.
 
 ```sh
-./evolve verify examples/knowledge/library
+out=$(mktemp -d)
+export EVOLVE_HOME="$out/store"
+./evolve verify examples/knowledge/library --to "$out/admission" | jq '{added,proof}'
+(cd "$out/admission" && "$ANTT" check --no-cache src)
 ./evolve derive examples/knowledge/hypotheses.json --library examples/knowledge/library
 ```
 
 For a graph question, use `query` with
 [query.json](examples/knowledge/query.json). For a conditional derivation,
 use `derive` with [hypotheses.json](examples/knowledge/hypotheses.json).
-See [Using EVOLVE](docs/use.md) for the difference.
+See [Using EVOLVE](docs/use.md) for the difference. Inspect
+`$out/admission/src/evolve/specs/Admission.antt` for the statements
+that were checked. The `proof` digest covers the generated theory,
+including the candidate and the exact prior vocabulary. The `state`
+and `receipt` identify the installed library and compiled worker.
 
 | Starting point | What to inspect |
 | --- | --- |
 | [Flags and FlagResult](examples/knowledge/library) | A new meaning and a theorem about a pre-existing operation without changing its code. |
 | [Sensitive](examples/property/library/Sensitive) | A new property of another relation with a proof of membership and a gain witness. |
 | [Factor](examples/contribution/library/Factor) | A decomposition with an intermediate that later packages can address. The sibling directories provide the two bodies. |
-| [Compact](examples/letters/library/Compact) | A body that consumes a previously established input fact. |
+| [HeadTicket](examples/tickets/library/HeadTicket) | A body that consumes a previously established input fact. |
+| [Split](examples/tickets/split/Split) | A theorem with private witnesses and three joint conclusions. |
+| [AvailableHead](examples/tickets/wider/AvailableHead) | A wider input domain under the same output law. |
+| [Repeat](examples/buckets/alternate/Repeat) | A second implementation obtained from a proof and a recipe alone. |
+| [Separated](examples/separator/family/Separated) | An embedding of an older operation with strict additional coverage. |
+| [FirstReady](examples/resolver/library/FirstReady) | An ordinary executable contribution used by EVOLVE itself. |
 | [Associate](library/Associate) | An operation variable constrained by a property, with hidden and fresh wires. |
 | [Scale](examples/families/library/Scale) | A partially inferred parameter family with an open domain and a nontrivial guard. |
 
-The letters, classes and family directories illustrate local use. They are
-not all prepared as independent admission submissions. `verify` expects the
-parent of the new packages, with any existing project roots supplied via
-`--library`. Once submitted, the added packages themselves live directly
-under `library/`. No edits to a registration list are needed.
+`verify` expects the parent of the new packages, with earlier project roots
+supplied via `--library`. Once submitted, the added packages themselves live
+directly under `library/`. No edits to a registration list are needed.
+Some examples such as the letters and families are local projects.
+Using a project privately does not check its gain against a publication base.
+
+## Build on someone else's work
+
+Here a contributor defines a property of classes. Later contributors add
+operations, then prove membership. An existing generic rule can now operate
+on both subjects.
+
+```sh
+c=examples/classes
+./evolve verify "$c/scope" | jq .added
+./evolve verify "$c/operations" --library "$c/scope" | jq .added
+prior=(--library "$c/scope" --library "$c/operations")
+./evolve diagnose "$c/program.json" "${prior[@]}" | jq .status
+./evolve verify "$c/lemmas" "${prior[@]}" | jq .added
+./evolve plan "$c/program.json" "${prior[@]}" --library "$c/lemmas" |
+  jq '.steps[] | {rule,at,evidence}'
+```
+
+The proof of commutativity enables `Swap`. It creates no equality between
+the two subjects. [The class tests](tests/theory.test.mjs) show their
+different outputs and recheck a question about the earlier vocabulary.
+
+Here are two independent contributions on the same base. One exposes
+knowledge without any program change. The other adds an implementation.
+
+```sh
+t=examples/tickets
+./evolve verify "$t/library" | jq .added
+./evolve verify "$t/split" --library "$t/library" | jq .added
+./evolve verify "$t/wider" --library "$t/library" | jq .added
+```
+
+These witnesses were written against that comparison set. If a different
+change lands first, re-establish the gain against the actual new base.
 
 ## Define the package
 
@@ -61,6 +108,11 @@ The exact declarations live in [Model](framework/kernel/Model.antt) and
 operation sees `[result, input0, input1, …]`. A property of another law
 can have an empty wire list. Specify how the law handles every input shape.
 Do not assume the parameter enumerator enforces a guard inside a proof.
+A property at level zero sees only ordinary operations. Increase the level
+for properties of properties. Provide the ordered list of lower subjects
+in `references`, including the subjects needed by nested predicates.
+A previous statement with the same references retains its meaning on
+extension. See [HasMember](examples/classes/scope/HasMember/property.antt).
 
 The kernel, operation definitions and preconditions are in
 `Rattle.laws.specs`. The world is exported by `Meanings`. Each executable
@@ -69,7 +121,10 @@ dependency. For example, see the [index invariant](library/Postings/invariants.a
 Build cross-package computations as graphs. Only the assembly has access
 to the selected units. The rule, proof and admission modules are in
 `Rattle.evolve.specs`, which re-exports the world through `Catalog`.
-The independent AnTT project uses exactly these module names.
+The independent AnTT project uses exactly these module names. Declarations
+must also elaborate without access to the assembled registry. This prevents
+a later addition from changing an existing declaration by changing the
+inventory. Use named symbols and explicit lower references.
 
 A simple rule can use `implies` or `replace`. A template has a literal or
 variable head, argument expressions and local wire numbers. `var 0` in
@@ -95,10 +150,18 @@ that checks the following AnTT witnesses against the combined candidate.
 - A new ordinary operation supplies `fresh : NewMeaning world library Key`.
   Exhibit a valid parameter point, a positive and a negative byte sample,
   and a separation from every admitted parameter point of the other
-  operations of the same arity.
+  operations of the same arity. `Accessible` requires the actual input
+  prerequisites on each sample. `Offers` includes a peer body's
+  prerequisites for the executable comparison. `noSpecialization` rules out
+  a copy that merely narrows access. With `requires.antt` also supply
+  `callable : Callable world library Key` for inhabited valid inputs.
 - A new higher-order property supplies `fresh : NewProperty world library Key`.
   Positive and negative cases may use different arguments. Show a point
-  distinguishing the property from each peer of the same arity.
+  distinguishing the property from each peer of the same arity. Also
+  distinguish that point from every admissible parameter vector of that
+  peer over the same set of referenced subjects, even if reordered or
+  repeated. `noReindexing` excludes mere changes of parameter coordinates
+  that preserve these subjects and the law.
 - A package that supplies both a body and a rule can use
   `fresh : BodyGain world library checked Key`. Use `distinct` with a
   `NewMeaning` witness, or `realizes` to implement a previously opaque
@@ -108,9 +171,11 @@ that checks the following AnTT witnesses against the combined candidate.
   example. See [Residue](examples/buckets/provider/Residue/gain.antt).
   Both routes still owe the rule's separate usefulness proof.
 - A new rule supplies `useful : Useful world library checked Key`. `learns`
-  needs realizable hypotheses and a new derivation of the goal. `exposes`
-  needs a realizable replacement, valid graphs and a selectable direct
-  change. Both require a separation proof against every other rule,
+  needs realizable hypotheses and a new derivation of the goal.
+  `witnesses` certifies a new joint derivation with private witnesses
+  under the same assumptions. `exposes` needs a realizable replacement,
+  valid graphs and a selectable direct change. Each requires a separation
+  proof against every other rule,
   including any siblings in the same submission. The admission scope
   includes declared rights to compare possibilities. It grants no deployment
   permission.
@@ -146,9 +211,14 @@ Recheck witnesses after changes to the comparison set.
 
 ```sh
 bash framework/ci/lint.sh
-./evolve verify examples/contribution/library
-./evolve query examples/index.json --library examples/contribution/library
-./evolve check --library examples/contribution/library --index examples/contribution/steps.json
+./evolve verify examples/contribution/library | jq .added
+first=(--library examples/contribution/library)
+./evolve verify examples/accumulate/knowledge "${first[@]}" | jq .added
+second=("${first[@]}" --library examples/accumulate/knowledge)
+./evolve verify examples/accumulate/reuse "${second[@]}" | jq .added
+all=("${second[@]}" --library examples/accumulate/reuse)
+./evolve query examples/index.json "${all[@]}" | jq '.alternatives[].options[].rule'
+./evolve check "${all[@]}" --index examples/accumulate/steps.json | jq .state
 ```
 
 Keep sources comment-free, with no trailing whitespace, generated binaries,

@@ -1,164 +1,86 @@
-# EVOLVE technical handoff
+# Reviewing EVOLVE
 
-## Checkpoint
+This checkout contains one implementation. The installed vocabulary lives in
+[library](library), the judgments and their proofs in [framework/kernel](framework/kernel),
+the Rattle adapters in [framework/toolchain](framework/toolchain), and the
+host interface in [framework/api.mjs](framework/api.mjs). [Examples](examples)
+are clients and independent additions. No example participates in the installed
+library until imported or admitted.
 
-The executable review subject is `6ad9bec8a67edcb253dc198ce52ac96973ea9bb5`
-on `codex/evolve-composition`, based on `2dd2404`. Later documentation
-commits accompany that subject. Use [the verification record](docs/audit.md)
-to check the exact trees and scope. The old serving prototype was retired
-from this branch in `893960e`. Historical references and a snapshot of the
-original working files are preserved independently. No live branch,
-protection, deployment or hosted approval was changed as part of this handoff.
+For a first run follow the [Bucket walkthrough](README.md). For a review,
+record the exact commit and tree and follow the [evidence map](docs/audit.md).
+A result for an earlier commit applies only to the subjects checked there.
 
-**Ready for technical review. Hold automated submissions.** The local system
-can install unfamiliar relations and verified transformations, expose
-opportunities, prove conditional results, assemble executable Rattle
-components, restore a pinned installation and use a contribution within its
-own index. The hosted write path, general completeness beyond the stated
-scope and several trust boundaries below still need review. There is no
-claim of an unrestricted verified software synthesis system.
+## Three questions to ask
 
-## First hour for the next agent
+1. **Is this the right promise?** Inspect the application law, domain, visible
+   wires, ordering constraints, capability requirements and failure behavior.
+   Look at both a permitted choice and a similar choice that must be refused.
+   An implementation can meet an incomplete specification.
+2. **Does this implementation honor the promise?** Read the
+   [contract](SPEC.md), the current declarations, their underlying proofs
+   and the precise bounds of the question. Recheck admission, discovery and
+   selection independently. Compare an extension to the old answers after a
+   clean reopen. Try changing a dependency or revoking a capability.
+3. **Did that choice run?** Compare the generated `Answer`, `Session` and `Run`
+   modules with the receipt and the actual Rattle crate. Inspect the native
+   library units and the input, access checks and output at invocation. Challenge
+   two choices that have the same value on a sample but different call traces.
 
-1. Read [the contract](SPEC.md) with [Model](framework/kernel/Model.antt)
-   and [Cut](framework/kernel/Cut.antt) open. Check the direction of
-   `Sound` before interpreting a rule as a replacement.
-2. Load a [prepared kit](docs/setup.md). Run the main
-   [use guide](docs/use.md) with an empty private store. Start with the
-   letters question, once without and once with `Recognize`. Look at the
-   actual absent atom on wire 2. Inspect the six joint choices, one pin
-   and the `ABHello` result.
-3. Read the generated `Session.antt` and `Run.antt` under the build's
-   `evolve/specs`, then `evolve/src/lib.rt` and `evolve/proofs/Lib.antt`.
-   Follow `observe-returns` from the call results to `Run.certify` and
-   `Release.observe`. The receipt names the selected schedule and image.
-4. Run `bash tests/qualify.sh` on an isolated host with the kit. Keep
-   `EVOLVE_HOME` private. The local rehearsal creates its own repository
-   and checks the post-squash tree and the newly used index. It makes no
-   remote writes.
-5. Review [the private controller](docs/admission.md) separately. Treat
-   repository configuration, production credentials, any real PR, and a
-   live merge as separate owner decisions.
+## Design choices
 
-## Where the system lives
+**One implication with local witnesses.** Programs and properties are relations.
+A theorem about multiple relations uses one simultaneous assignment. A decomposition
+has the same implication direction as a proof of a property. The implementation
+establishes the old obligation. Restoring a hidden witness need not run the old code.
+A shared consumer or an exported wire can prevent hiding. Using equality alone
+would discard valid one-way refinements such as [Repeat](examples/buckets/alternate/Repeat).
 
-| Responsibility | Entry points |
-| --- | --- |
-| File layout and subject construction | [package.mjs](framework/host/package.mjs), [session.mjs](framework/host/session.mjs). Generate `Keys`, `Catalog`, `Checked`, `Session` and optional proof questions from one combined source set. |
-| Ground meaning and evidence | [Hierarchy](framework/kernel/Hierarchy.antt), [Logic](framework/kernel/Logic.antt), [Cut](framework/kernel/Cut.antt), [Closure](framework/kernel/Closure.antt). Interpret laws, instantiate a joint witness, derive consequences and transport the retained context. |
-| Discovery | [Match](framework/kernel/Match.antt), [Index](framework/kernel/Index.antt), [Select](framework/kernel/Select.antt), [Assignments](framework/kernel/Assignments.antt). Candidate generation, immutable plan transitions, exact specialization and replay. |
-| Coverage | [Coverage](framework/kernel/Coverage.antt), [Enumeration](framework/kernel/Enumeration.antt). Read the premises of each theorem. Many are relative to explicit operational relations. |
-| Linking | [Network](framework/kernel/Network.antt), [Input](framework/kernel/Input.antt), [Release](framework/kernel/Release.antt), [link.mjs](framework/host/link.mjs), [verdict.sh](framework/toolchain/verdict.sh). Order wires, justify each call, check schedule equality and compile through Rattle. |
-| External interface | [Report](framework/kernel/Report.antt) defines a concrete data tree evaluated by AnTT. [report.mjs](framework/host/report.mjs) decodes it. [cli.mjs](framework/host/cli.mjs) handles command and file I/O. |
-| Installation | [engine.mjs](framework/host/engine.mjs), [artifacts.mjs](framework/host/artifacts.mjs), [bundle.mjs](framework/host/bundle.mjs), [client.mjs](framework/host/client.mjs), [live.mjs](framework/host/live.mjs). Snapshot checks, receipts, archives, separate clients, generation checks and leases. |
-| Contribution gate | [Gain](framework/kernel/Gain.antt), [Objective](framework/kernel/Objective.antt), [admit.mjs](framework/host/admit.mjs), [measure.mjs](framework/host/measure.mjs), [CI](framework/ci). See [Contributing](CONTRIBUTING.md). |
+**An open vocabulary with stable subjects.** Package names encode exact natural
+keys. Classes refer to lower layers. A property of a class can quantify over
+its members, so a global lookup inside the class could silently change an old
+proposition. Each application passes a declared vocabulary to the lower layer.
+[HasMember](examples/classes/scope/HasMember) exercises the distinction. The
+generated admission project proves the previous declarations survive the extension.
+Proof terms that rely on a particular presentation of the catalog can still need
+revision. The gate rejects an addition if any installed proof stops checking.
 
-## Decisions worth keeping
+**Select whole constructions.** A local change carries its contextual proof.
+Completion also requires executable bodies, justified inputs, grants and an
+allowed linear order. The baseline tries whole frontiers, including dead ends,
+and keeps alternatives distinct. It has no performance ranking. A finite
+construction has a sufficient depth. No one depth suffices for arbitrary
+programs and theories. The [external interface](docs/use.md) exposes residual
+obligations, joint symbolic choices, point decisions and progressive exploration.
 
-**Give every theorem an operational use.** One implication shape supports
-both proofs of new facts and refinements. An existential witness can recover
-the value of a removed internal wire. Checking visibility and every
-remaining use is what permits removal. This also explains why a new proof
-about a previously installed operation can enable an old transformation.
+**Give EVOLVE the same treatment.** A bootstrap scan builds the selected
+index worker without relying on its own result. The worker supplies real
+candidate masks. The checked matcher preserves answers for every allowed
+mask. A separate configuration resolver can use an ordinary Rattle program to
+choose the first viable caller setting. Its exact input and output are checked
+again by the session. Both workers can be decomposed and replaced under
+the ordinary rules. Neither gets to modify the contract or authorize admission.
 
-**Keep the original obligation alive.** A plan contains a refinement all
-the way back to its root and domain. Calling code supplies the domain
-evidence. A searcher's joint parameter predicate cannot discharge it. The
-additional schedule predicate belongs to the caller and is checked on
-the selected schedule. Ordered and repeated exports have a joint result
-theorem. The independent export client exercises this boundary.
+**Check the implementation that crosses each boundary.** Rattle verifies
+total wrappers in separate crates. A program links the selected units and
+any input decisions. A checked log records the ordered calls and final exports.
+The proof covers Rattle source under the compiler's model. It does not establish
+compiler correctness or physical instruction traces. The launcher verifies
+the private record, opens and hashes the executable, and passes that descriptor
+to the child. Launching an exported binary directly puts permission enforcement
+on the caller.
 
-**Separate related, selectable, linkable and executable.** A matching
-pattern can lack proof or an operator right. A legal step can lead to an
-abstract component. A complete component can still require a checked
-caller. Collapsing these distinctions into one availability flag would
-mislead an external searcher.
+## Operational boundary
 
-**Make self-use replaceable and check its answer.** The host first selects
-a Rattle `Postings` program with a universal filter to avoid circular
-bootstrapping. It runs that program to compute candidate rows. The next
-session checks the diagonal of the returned table, and an exact unifier
-checks the candidates. The `Factor` addition changes the worker used for
-real discovery. It demonstrates composability. There is no measured speed
-claim for that decomposition.
+The [publication workflow](docs/admission.md) is private and opt-in. A
+successful local run permits technical review. Live use needs reviewed
+repository authority, isolated runners, evidence of the whole time budget,
+stale and overlapping proposal checks and an authorized end-to-end submission
+that lands and is used from a fresh checkout. Keep publication paused until
+those controls are ready for a supervised trial.
 
-**Keep deployment deliberate.** Reopening a library does not switch an
-active implementation. Selection, approval, activation and rights checks
-have separate interfaces. The local operator can keep an earlier generation
-while work is outstanding and roll back to an authorized token.
-
-## What remains unproved or limited
-
-1. **Mathematical reach.** The current language represents finite graphs
-   over byte-valued wires, natural parameters, ranked predicates and total
-   functions. Cyclic execution, nondeterministic external services, physical
-   resource ownership and progress of an unbounded process require a model
-   outside this graph. A schedule predicate can express a proposed
-   accounting rule. It cannot establish its fidelity to hardware by itself.
-   There is no general translation from arbitrary Rattle source into a
-   decomposable network.
-2. **Completeness.** The proofs cover the specified primitive matching,
-   active bindings, finite candidates, exact assignments and bounded paths.
-   Open defaults and hints can miss legal values. `defaultExists` assumes
-   reachability through selected opportunities. There is no independent
-   proof that all semantically valid programs have such a path, or that a
-   tool invocation will finish for every finite query. The baseline may
-   enumerate an exponential product and materializes reports in memory.
-3. **Accumulation and gain.** Source identity is stable by name, with
-   incompatibilities rejected on rechecking. Proofs that depend on the
-   whole current catalog can obstruct a later extension. Gain proofs
-   compare the proposed rule with a scope omitting that rule. Direct
-   graph equality does not quotient arbitrary renamings, derivation
-   sequences or changes of representation. A satisfiable graph is weaker
-   than a fully runnable program. No claim of complete semantic novelty
-   follows. Existing gain files document historical admissions. They are
-   not replayed as new submissions on every ordinary load.
-4. **Implementation correspondence.** The checked core is normalized
-   AnTT plus Rattle components. The host generates declarations, parses
-   normal forms, passes grants, invokes the toolchain and launches bytes.
-   A theorem about generated data alone cannot prove the host encoded
-   the intended JSON, that every valid subject generates compilable source,
-   or that the correct file was executed under a hostile filesystem. The
-   Rattle implementation, native extensions, trusted kit, private cache,
-   operating system and operator remain assumptions. Digests identify
-   bytes. Their authority comes from the trusted origin of the digest.
-5. **Actual effects.** A standalone command checks its issued record and
-   current permissions before launch. A directly invoked file can bypass
-   that host interface. A separately authored client controls its own I/O
-   and may ignore an imported dependency. Lease state is process-local.
-   The library does not prove safe state migration, distributed revocation
-   or cleanup of arbitrary deferred effects after a crash.
-6. **Operations.** Neither a live Graphide run nor a private merge is
-   established by the local rehearsal. The controller relies on repository
-   policy and runner isolation. A post-merge mismatch check is necessarily
-   after the write. There is no publication authority here for forks or
-   public repositories. No swarm, public distribution service, automatic
-   reporting or hosted optimizer is active.
-
-## What I would change if starting again
-
-First I would write a small independent, declarative specification of
-occurrences, observations, substitutions, supported defaults and coverage
-before implementing the enumerator. I would prove both directions between
-that specification and returned answers. Currently the proofs reuse some
-of the same candidate and path definitions that a reviewer wants to audit.
-
-I would make a canonical typed subject and evidence format the primary
-interface from the start. The host could then pass checked data across a
-smaller boundary, with explicit proofs of serialization and replay.
-Generating source and parsing a printed normal form were effective for
-getting a working path through Rattle. They also made host correspondence
-and diagnostics harder to audit.
-
-I would design for independently checked, explicitly versioned environment
-extensions. A proof would depend on named meanings and the hypotheses it
-uses. Extension stability, renaming of fresh witnesses and a precise,
-owner-selected equivalence for admission would be separate proof goals.
-That would reduce repeated checking and make a gain witness easier to
-preserve as the library grows.
-
-Finally I would test the host's actual publication guarantees in a
-disposable authorized installation before relying on any automatic merge.
-The key observation is whether the exact verified transition is the one
-that becomes available to a fresh consumer, even when two proposals race.
-This handoff stops at the local review checkpoint.
+A merge never activates a running service. Deployment, external state
+ownership, deferred effects, hardware behavior and any distributed handoff
+belong to the operator. Local computation, forwarding an addition and sharing
+a measurement have separate interfaces. There is no background reporting,
+hosted optimizer, application server or public publication authority.

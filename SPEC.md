@@ -1,48 +1,79 @@
 # EVOLVE mathematical contract
 
-A caller supplies a graph of obligations. An installed theorem can establish
-facts about that graph, justify replacing part of it, or do both. The terms
-below refer to executable definitions under [framework/kernel](framework/kernel).
-The [use guide](docs/use.md) describes their external representation.
-[The audit](docs/audit.md) lists what still needs independent validation.
+A contributor proves a family of implications once. An application supplies a
+particular subject, its assumptions and its observations. An authorized execution
+must discharge the original obligation on **every** promised input. A demonstration
+on one input can test a linkage claim but cannot discharge that obligation.
 
-## Subjects and scope
+## What a statement means
 
-[Model](framework/kernel/Model.antt) interprets a relation by an AnTT type
-family. A state assigns a value to every wire identifier. An atom names one
-relation, an ordered parameter vector and an ordered list of wires. Its truth
-is the law evaluated on those parameters and the corresponding values in
-that state. `All w s g` conjoins the atoms of `g` at **one** state `s`.
-A single occurrence can take the same wire more than once. Two occurrences
-of the same operation can have different outputs.
+[Model](framework/kernel/Model.antt) interprets an atom `(k,p,ports)` in a
+world `w` at a state `s` as the type `w k p (map s ports)`. Here `k` is a
+stable natural key, `p` is a list of natural parameters and `s` assigns a
+value to each wire. `All w s g` is the conjunction of a list of such atoms
+at **one** state. Both argument and wire order matter. A repeated wire
+denotes one value in all its positions. A property can relate several
+programs, values, conditions or histories. An empty wire list is allowed for
+a logical proposition of arity zero.
 
-`Value` is a list of natural numbers. The Rattle interface supplies byte
-vectors. Executable arguments are unsigned 64-bit words. Logical arguments,
-including operation identifiers, are natural numbers. A law can quantify
-over other types, functions, states or evidence internally. To move such a
-value through the native interface a project supplies its encoding and the
-proof of correspondence. The runtime makes no implicit interpretation of
-a byte as a token, a resource or a request.
+A law is an AnTT type family. Quantification, invariants, dependent types,
+relations with more than one possible result and functions inside the law are
+available to the author. EVOLVE discovers declared applications. It does not
+synthesize arbitrary AnTT proofs or inspect a compiled body to infer its parts.
 
-The generated `Catalog` supplies the world `w` and a library of operations and
-rules. Keys are the big-endian natural numbers of the ASCII package names.
-Renumbering the sorted inventory cannot change a key. A name collision across
-roots is allowed only for identical package content.
+`Value` is a list of naturals. In the executable interface values are byte
+vectors and native configuration arguments fit in unsigned 64-bit words.
+Logical parameters, including the big-endian ASCII encoding of a package name,
+are natural numbers. [Encoding](framework/kernel/Encoding.antt) defines
+`Codec A` with range and round-trip proofs. `distinct` establishes injectivity.
+`realize` and `compose` connect wire relations to typed observations. A caller
+chooses encodings and explains any real resources or external behavior they
+represent. Numeric wire identities alone confer no ownership.
 
-[Hierarchy](framework/kernel/Hierarchy.antt) interprets base laws at rank zero.
-A property supplies references to other laws and a predicate of their
-meanings. At rank `n + 1` it must establish that all the references are
-defined in earlier layers. This permits properties of properties and
-overlapping classes. `stillKnown` and `preserves` concern increasing the
-height for **one fixed definition environment**. A changed installation is
-checked again. These two theorems do not prove that all future additions
-preserve every theorem of an arbitrary prior installation.
+## Open vocabulary and extension
 
-## The rule judgment
+[Hierarchy](framework/kernel/Hierarchy.antt) gives ordinary laws rank zero.
+A higher-order property at level `n` has rank `n+1`. For a particular
+parameter vector the property supplies the ordered references available to
+its predicate. Each must be defined in an earlier layer. The lower view is
+restricted to these names, recursively. Include the lower dependencies a
+nested proposition needs. A property quantifying over a class can therefore
+have a different truth value in a larger explicitly supplied scope while its
+old application retains its meaning.
 
-For parameters `p` and a state `s`, instantiate the rule's templates at `p`.
-Write `N` for `needs`, `A` for `after`, `B` for `before` and `H` for `hide`.
-A contributor supplies `Sound w r`, which has the following logical shape.
+For example, [HasMember](examples/classes/scope/HasMember) asks whether a
+class has a member in the provided vocabulary. The scope containing only
+`Associative` has no operation in it. Adding `Concatenate` to that scope
+gives a witness. Installing further operations leaves the two answers intact.
+The generic [Swap](library/Swap) rule has a variable subject. A new
+commutativity proof for an operation enables the rule on its occurrences.
+Two members remain different operations.
+
+The host generates a previous vocabulary from the unchanged package files
+and the proposed vocabulary from the union. Declaration checking first
+excludes the assembled registry. `Admission.addition` checks inclusion of
+the old keys and equality of their declarations. `Hierarchy.isolated` gives
+equality of restricted definitions. `Hierarchy.extends` and
+`Admission.preserves` give equality of the old and new positive meanings
+for any earlier defined key and parameters whose declared references were
+present before. A previously absent reference is outside this statement.
+`Checked.checked` rechecks all installed rule proofs in the resulting world.
+A proof that depends on the presentation of the whole catalog can still
+obstruct an addition. It cannot silently become an accepted false theorem.
+
+The reserved key zero names an explicit denial. It requires a defined subject
+and a proof that its proposition implies the empty type. `Hierarchy.contrary`
+proves incompatibility with the opposite claim at the same valuation.
+A failed search for a fact provides no such proof. Given inconsistent
+hypotheses a hypothetical answer can contain a fact and its denial.
+The caller must separately supply a real instance of those hypotheses.
+
+## One rule judgment
+
+Instantiate the rule at parameters `p`. Let `N` be its requirements,
+`A` its offered implementation, `B` its conclusions and `H` the local
+names of its private witnesses. [Model.Sound](framework/kernel/Model.antt)
+requires the following.
 
 ```text
 ∀ p s. guard(p) = true
@@ -51,176 +82,176 @@ A contributor supplies `Sound w r`, which has the following logical shape.
      → ∃ old. All w (patch H old s) B
 ```
 
-`patch` takes the values on `H` from `old` and all others from `s`. The guard
-is an arbitrary total decision on the parameters. The proof ranges over
-every valuation and every parameter vector satisfying that guard. Discovery
-can impose additional limits on which instances to try. A domain annotation
-alone supplies no premise to the proof.
+The patch takes values on `H` from `old` and every other value from `s`.
+The proof applies to all parameter vectors satisfying the guard. Defaults
+and candidate lists guide instantiation and supply no proof assumptions.
 
-- For an implication, `A` and `H` are empty. A rule declared with
-  `implies premises conclusions` adds the conclusions jointly. Future users
-  can consume any subset using the same witness.
-- For a replacement, `B` describes the part currently present and `A` the
-  proposed implementation. The proof runs from the implementation back to
-  the obligation. It may recover internal witnesses no longer materialized.
-- A converse needs its own justification. A common class or a permissive
-  contract does not entail equality. Two separately proved directions may
-  be used wherever their respective conditions hold.
+- With an empty `after`, a rule adds joint conclusions from premises.
+  It may bind existential witnesses in `hide`. The [ticket theorem](examples/tickets/split/Split)
+  has two such witnesses and three conclusions.
+- A replacement describes a present fragment in `before` and a proposed
+  implementation in `after`. Proving that the latter implies the former is
+  the required direction. It can introduce fresh outputs and hide old ones.
+- Interchange requires both directions under the actual observations and
+  conditions. Neither a shared permissive contract nor membership in a class
+  proves an equality. [Family.Includes](framework/kernel/Family.antt) carries an
+  embedding, selected domain, rights, input conditions and equivalence.
+  `chain` restricts the composed domain. `Strict` additionally supplies a
+  valid setting and an inhabited, accessible example. It separates that
+  setting from every earlier one on accessible inputs, including the
+  peer's call requirements for an executable comparison. `additional`
+  rules out coverage by any earlier setting. Existing keys remain distinct.
 
-[Shape](framework/kernel/Shape.antt) checks the declarations and the local
-port discipline. A rewrite has distinct local producer names on each side.
-Only declared fresh outputs can be added. Only declared hidden outputs can
-disappear. Operation signatures, known keys and graph shape are checked
-again at the actual use. An empty `after` is the implication form.
-There is no automatic extraction of subexpressions from an opaque body.
+[Shape](framework/kernel/Shape.antt) checks declared signatures, slots and
+port discipline. [Network](framework/kernel/Network.antt) checks instantiated
+forms. An executable graph is finite and acyclic, starts at input zero, has
+one producer for each other wire and exposes every observation. Each body
+can itself have total loops or recursion. A process can call a graph
+repeatedly to implement a longer interaction.
 
-## Applying a theorem in context
+## Evidence and context
 
-[Match](framework/kernel/Match.antt) binds operation heads, parameters and
-wire variables consistently across all rows. It allocates fresh wires from
-a monotonically increasing counter in the plan. Repeated variables have one
-binding. Different variables can coincide if the actual wiring and recovery
-conditions permit it. The matcher enumerates bindings left open by the
-patterns over the active wires, including input wire zero.
+[Closure](framework/kernel/Closure.antt) starts with hypotheses and a set of
+public names. Every extension carries a proof of `Refines` from the initial
+facts, and a proof that declared argument and port domains are preserved.
+A step needs its grant, guard and premises. It cannot start a proof by
+assuming its own result. Cyclic implications are harmless without premises.
+A rule with hidden conclusions introduces private names fresh for the
+context, goals and caller bindings when no joint witness already exists.
+Matching a pair of conclusions has to use the same witnesses.
+`project` exposes facts on public names with a proof of `Consequence`.
+`witnessesFor` exposes any requested subset inside a shared existential
+context. An existential match supplies no new runtime wire.
 
-[Network](framework/kernel/Network.antt) requires distinct producer outputs,
-a producer for every observed wire, compatible arities and accepted arguments.
-It constructs a topological order starting at input zero. The selectable
-program fragment is finite and acyclic. A body can itself contain proved
-loops. State, event traces and failures can be carried as data. A project
-with real effects must also establish how that data corresponds to its
-external actions.
+A reported fixed point satisfies all authorized, well-formed, grounded
+triggers of the stated scope. [Saturation.Closed](framework/kernel/Saturation.antt)
+describes closure under direct conclusions and joint witnesses.
+`Entails` asks that every such finite extension of the hypotheses cover the
+requested public conclusions. `fixed` shows the returned internal facts form
+one such extension when saturation is reported. `established` shows that
+the evidence used for selection then suffices. A direct positive derivation
+can be used earlier. The implementation replays the relevant proof steps and
+checks their coverage before using the reduced evidence. It keeps the full
+evidence when needed. Neither saturation nor this entailment notion states
+completeness for all true propositions of AnTT.
 
-[Closure](framework/kernel/Closure.antt) starts with a graph and its authorized
-input domain. Every addition carries a proof of `Consequence` from that
-source. Before firing it checks the guard, grants and all instantiated
-premises. The forward direction also works for replacements that require
-no hidden witnesses. Closure without new evidence cannot bootstrap a cyclic
-assumption. Backward explanations match a desired conclusion and report
-possible sufficient premises. The explanation itself establishes no fact.
-
-Use `deny` on a pattern to express a negative fact. The reserved head 0,
-shown as `!`, takes the positive head followed by its arguments. The world
-requires a defined positive subject and a function from its proposition
-to the empty type. [Hierarchy.refutes](framework/kernel/Hierarchy.antt)
-proves the incompatibility for the same valuation. Installation checks
-that no contribution occupies 0. Negation uses ordinary implication,
-matching, grants and support. A rejected guard only rules out that
-instance. Absence from a closure never constructs a negative fact.
-Conditional derivations remain conditional on the supplied hypotheses,
-which callers must avoid making inconsistent.
-
-For a candidate the implementation removes matched atoms, inserts the
-replacement, and recomputes evidence on the resulting graph and the
-unchanged caller domain. [Cut](framework/kernel/Cut.antt) checks that the
-new context establishes the premises, the supplied replacement is present,
-the inverse substitution does not capture an alias, and no hidden wire is
-visible or used by a retained atom. It also checks that the replacement and
-retained context account for the entire prior obligation.
-
-The theorem `cut` yields `Refines w visible old new`.
+For a change, remove the matched producers, insert the new rows and
+recompute the premises on the resulting context and unchanged caller
+domain. [Cut.cut](framework/kernel/Cut.antt) checks that the replacement
+is present, the premises follow there, the inverse substitution respects
+aliases, the hidden names are absent from retained uses and observations,
+and the original context is accounted for. Its result is the following.
 
 ```text
-∀ s. All w s new
-   → ∃ t. All w t old ∧ (∀ i ∈ visible. t(i) = s(i))
+Refines w visible old new =
+  ∀ s. All w s new → ∃ t. All w t old ∧ (∀ i ∈ visible. t(i) = s(i))
 ```
 
-[Select](framework/kernel/Select.antt) starts with the identity refinement.
-Every selected step composes its local cut with the plan's existing proof.
-This permits a new rule to address a component exposed by a previous rule
-or a group crossing an earlier decomposition. Once a plan has changed,
-facts from a discarded occurrence cannot be supplied as current premises.
-An unrelated occurrence remains unless the new match also selected it.
+[Select.successor](framework/kernel/Select.antt) composes this with the
+proof already held by the plan. A subsequent match can reach inside an
+exposed decomposition or cross its boundary. An old execution need not run
+to reconstruct a logical witness. An exported intermediate or a retained
+consumer can prevent the same fusion.
 
-## Search and its bounds
+## Discovery and completion
 
-The implementation evaluates the same AnTT definitions for reporting,
-replay and release. There is no score or performance strategy in selection.
+There are distinct questions about a pattern, the concrete instances of it,
+a contextual change, a complete program, an operator grant and an installed
+image. The host elaborates the subject once for a question and evaluates
+the definitions below. Structural outlines can include impossible choices.
 
-| Judgment | Actual guarantee |
+| Statement | Reach |
 | --- | --- |
-| [Index.diagonal and openHead](framework/kernel/Index.antt) and [Match.sameOffers and sameInstances](framework/kernel/Match.antt) | A checked prefilter includes equal keys and wildcards. All checked filters give identical ordered lists of rewrite and proof instances. Collisions are allowed. |
-| [Coverage.completeMatch and correctMatch](framework/kernel/Coverage.antt) | Membership in pattern matching corresponds to the inductive `FitsAll` relation built from one-row `fit` and shared bindings. |
-| `Coverage.completeParams` and [Enumeration.reaches](framework/kernel/Enumeration.antt) | Vectors allowed by the declared candidate sets and assignments satisfying the link relation are enumerated. |
-| `Enumeration.advertised` | A listed rewrite with such a match, requested sites, bindings and locks appears as an inspected opportunity. It may be conditional. |
-| `Enumeration.closed` | At a reported fixed point, enabled and authorized grounded conclusions in scope are already covered. |
-| `Coverage.selectable` and `replayed` | Selected opportunities and paths through them occur in advancement and replay. |
-| [Assignments.respects](framework/kernel/Assignments.antt) | A plan in a specialized family has exactly the supplied vectors and satisfies the original joint predicate. |
-| `Coverage.supported` and `Coverage.realized` | Selection succeeds exactly when an allowed starting plan can be completed through discovered changes within the depth bound. The resulting plan is complete. |
+| [Relation.answers](framework/kernel/Relation.antt) | For any assignments to the parameter and wire variables, a compatible match occurs iff the initial bindings agree and each instantiated row occurs in the graph. The latter judgment uses equality and graph membership. |
+| [Inquiry.advertised](framework/kernel/Inquiry.antt) | For each proposed instance of one rule, any common binding satisfying all requested rows in its conclusions is shown by backward discovery. A proposal can still have missing premises or a false guard. |
+| [Match.sameOffers and sameInstances](framework/kernel/Match.antt) | Any checked filter gives identical ordered rewrite and proof instances. Equal keys and variable heads must pass. Extra hits require the exact matcher. |
+| [Enumeration.reaches and advertised](framework/kernel/Enumeration.antt) | Declared candidate vectors and compatible links are enumerated. An occurrence satisfying site, binding and request restrictions reaches inspection, even if a premise fails. |
+| [Assignments.respects](framework/kernel/Assignments.antt) | Every member of a specialized family respects the original joint constraints and the complete vector of supplied values. |
+| [Project.covered and exhaustive](framework/kernel/Project.antt) | For a closed caller domain every valid point occurs, and the selector finds a point iff a valid one yields a complete plan. `sameDefault` certifies the optional Rattle resolver against the same first viable point. |
+| [Orders.enumerated and correct](framework/kernel/Orders.antt) | The enumerator covers precisely the dependency-respecting linear orders. `delivered` proves the chosen order also passes the caller policy and prerequisites. |
+| [Coverage.supported and realized](framework/kernel/Coverage.antt) | Within the given depth, success is equivalent to reachability from an allowed replay through selected changes. A successful result is complete. |
+| [Contract.deliversDefault](framework/kernel/Contract.antt) | A construction specified by row occurrences, declared groundings, actual contextual conditions, evidence, rights and a feasible terminal schedule yields a result. This witness does not assume a successful search. |
+| [Default.eventual](framework/kernel/Default.antt) | Every finite inductive construction has a depth above which selection succeeds at the specified proof scope. |
+| [Limits.noLongerRoute](framework/kernel/Limits.antt) | At a closed depth frontier, increasing depth alone cannot turn a miss into success with the other inputs fixed. |
 
-[Relation.answers](framework/kernel/Relation.antt) checks the unifier in both
-directions. Fix any two total assignments to the numerical and wire variables.
-A result compatible with them occurs in the indexed match list iff the
-assignments respect the initial bindings and every pattern names a row in the
-graph under those assignments. The right side uses ordinary equality,
-list membership and quantification. It never calls the matcher. Facts can
-be reused. A change to several producers also requires distinct occurrences.
+A supported default needs an admissible root, a consistent caller setting,
+jointly permitted requests and a finite construction as above. The terminal
+schedule must use supplied bodies, supported machine arguments and current
+rights. Its input evidence must follow from the domain and earlier calls.
+The definition allows completed proof scopes and earlier direct proofs.
+It does not assume a working program merely from a mathematical specification.
 
-[Contract.deliversDefault](framework/kernel/Contract.antt) starts with a
-sequence of changes described by those rows, inventory membership, supplied
-groundings, guards, evidence, topology, observations, rights, joint constraint
-and terminal obligations. It proves that the real selector returns a result.
-The witness need not assume a successful query or search path. The theorem
-uses the library's grounding convention, bounded evidence closure and
-schedule predicate. It does not promise to synthesize a proof that is
-absent from the supplied theory or search outside the given scope.
+`choices` enumerates the listed points. `inferred` takes a binding or active
+arguments and hints. `openFrom` supplies a default and hints, without a lower
+bound. `guided` computes dependent defaults from the bindings and local
+graph. Exact points can be supplied directly. A searcher's restriction can
+discard combinations but cannot grant a capability, create a fact or narrow
+the promised input domain. `finite` describes the absence of unbound open
+slots in the rules. `closed` concerns the caller settings. `saturated`
+concerns the evidence computed at one scope. These flags are independent.
 
-`choices` enumerates a declared finite list. `inferred` uses a binding or
-the active arguments and hints. `openFrom` supplies a default plus hints
-unless an exact value is bound. An exact nonnegative point can be proposed
-directly. The open default is not a lower bound. For the default and hints
-there is no universal enumeration of naturals. `finite` reports whether
-no unbound open slots remain in the rewrite or deduction direction.
-`guided` supplies a total AnTT function of the match bindings and local graph
-that can propose dependent defaults. For example
-[Half](examples/families/library/Half/rule.antt) derives its candidate from
-the actual tag. An exact assignment can override the defaults. The same
-guard and obligations then apply. `saturated` concerns only the
-particular closure under the current instantiation policy. Neither flag
-implies a proof of impossibility outside that scope. Denied rights, an
-unresolved premise, a rejected guard and exhausted search have different
-meanings.
+A query is bounded by its stated candidate policy, proof sweeps and
+construction depth. Exhausting a finite domain differs from proving a
+negative proposition. `deepen` can enlarge the evidence and construction
+budgets. It cannot guess all values of an open domain or decide whether an
+unbounded generative theory eventually stops. A program with only cyclic
+expansions may never finish deepening. The API also exports symbolic point
+tests. Explicit enumeration can take exponential time and space. Physical
+resource failures do not imply mathematical impossibility.
 
-## Executable contract
+## Execution
 
-[Input](framework/kernel/Input.antt) checks an operation's preconditions
-against only its scheduled predecessors and the input domain. Local input
-indices are renamed to actual wires. `justify` converts the evidence into a
-proof at the call. A later consumer cannot supply evidence needed to enter
-an earlier producer. A candidate can be selectable as a step while still
-needing additional work.
+[Input.justify](framework/kernel/Input.antt) establishes the preconditions
+at each scheduled call. The caller can add a total schedule decision with a
+proof of equivalence to the desired obligation. The generated `Run.permission`
+applies it to the actual order. [Release.observe](framework/kernel/Release.antt)
+connects that realization to the original graph in two witnessing states
+with the same ordered exports, including repetitions.
 
-The caller may impose a predicate on the final ordered graph. The generated
-`Session.reflects` checks that its Boolean test is equivalent to the stated
-proposition. The generated `Run.permission` proves that proposition for the
-concrete schedule. A schedule obligation about physical resources still
-needs a faithful model of those resources.
+The [linker](framework/host/link.mjs) generates a checked program per
+selection. `Answer.agrees` relates the re-encoded receipt data to the
+actual plan report, including the proof traces. `Run.exactSchedule` relates
+the generated schedule to the selected graph. `Run.certify` takes the
+actual postconditions of its calls to the caller's joint observation.
+Rattle proves totality, call permissions and return obligations for the
+body wrappers and assembly. Each native unit emits its key, actual arguments
+and wire tags into the audit log. [Execution.Recorded](framework/kernel/Execution.antt)
+requires decoding that log to the selected ordered graph and an export marker.
+The log concerns the checked boundary calls. It does not describe internal
+instructions or unmodeled I/O.
 
-[Release](framework/kernel/Release.antt) checks the whole frontier of
-allowed replays for a complete result before exploring one more layer.
-An earlier cyclic branch cannot preempt a shallower complete result.
-The generated certificate uses `Coverage.realized`. `Delivers` connects an accepted
-input and result to both the selected and original graphs. `Joint` additionally
-relates the ordered exports in the same two witnessing states, including
-repeated observations. The [linker](framework/host/link.mjs) emits a
-concrete schedule and a reflexivity proof of its equality to the order of
-the selected graph. `Run.certify` takes the actual wire results and call
-postconditions to `Release.observe`. Rattle checks the calls, obligations and
-return proofs and builds the verdict executable using the pinned kit.
+`audit` returns the result, exports and log. `observe` and `assemble`
+project those results. The process interface proves success on the
+declared input domain or status two with empty output and a proof of
+rejection. A proof-requiring component instead needs a checked client.
+`drive` processes a finite event list in order and stops on the first failed
+input check. [History](framework/kernel/History.antt) transports each step to
+the original obligation, proves the progress bound and lifts state invariants.
+A custom main is responsible for its own calls, effects and I/O.
 
-- `observe` requires `Accepts` and returns the primary result with all
-  requested exports. `assemble` projects the primary result.
-- The default `process` interface uses checked decisions equivalent to the
-  requested unary input laws. Status zero carries the result contract.
-  Status two carries an empty result and a proof that the input failed the
-  declared domain. The outer CLI also has I/O failure cases.
-- A component can instead require the Rattle caller to supply `Accepts`.
-  There is no generic `process` for this case. The caller's own main and
-  proof determine what it does with the component. Linking a dependency
-  alone cannot prove that an arbitrary client calls it.
+On an additive upgrade [Continuity](framework/kernel/Continuity.antt)
+transports facts and refinements under equality of the relevant meanings.
+The upgrade checks the earlier root and input domain and proves
+`Run.previousCaller` and `Run.previousExports`. It does not prove a state
+conversion between two unrelated applications.
 
-The host's work in reading files, constructing the subject, decoding
-normal forms, invoking tools, persisting artifacts, consulting grants and
-launching a process is outside these theorems. The installed Rattle and
-AnTT implementations, native natural-number extension, system and operator
-are trust assumptions. See [the handoff](HANDOFF.md) for the review priorities.
+## Admission and trust
+
+Truth alone does not establish usefulness. [Gain](framework/kernel/Gain.antt)
+requires a constructive gain on a real subject. [Separation](framework/kernel/Separation.antt)
+requires a model satisfying every other declared rule while refuting the
+claimed consequence or contextual change. That rules out obtaining the
+same result by composing those rule laws. It is a sufficient and conservative
+test in this calculus. It does not classify all equivalent algorithms.
+See the [contributor guide](CONTRIBUTING.md) for the separate meaning, property,
+recipe, first realization and measured gain obligations.
+
+The host's interpretation of files and options, creation of AnTT declarations,
+presentation of answers, invocation of tools, grant authority and process
+management remain outside the mathematical proof. The toolchain includes
+AnTT's native natural-number extension, Rattle's proof and code generation,
+the installed kit and target runtime. Operators supply trusted storage, OS
+isolation, resource limits and any actual external capabilities. A proof about
+encoded events cannot guarantee that a remote service performed them.
+[The evidence map](docs/audit.md) distinguishes checked statements from
+observed host behavior and the separate conditions for live publication.

@@ -9,12 +9,19 @@ owner review and an authorized hosted trial.
 
 1. [EVOLVE checks](../.github/workflows/verify.yml) runs structural checks,
    the controller tests and a scope preflight on the PR. A same-repository
-   change outside the additive route also sets up the kit and runs the
-   library tests. The PR job has read access. Treat its success as a trigger.
+   addition gets a [preview](../framework/ci/preview.mjs) against the base
+   framework in isolation. Other local changes run the library tests.
+   A failed ordinary check fails the required report. When only library
+   files change outside the additive route, [review](../framework/ci/review.mjs)
+   also requires the configured owner's current approval on this exact head.
+   Review events can refresh this check. The PR job has read access.
+   A pass triggers an independent decision.
 2. [EVOLVE private admission](../.github/workflows/admit.yml) runs on
    completion of the named workflow. It checks out the default-branch
    revision, fetches the PR head as Git objects and checks its exact SHA.
    It uses the controller, framework and comparison library from the base.
+   Only the first successful `pull_request` attempt for one same-repository
+   PR is eligible. A review event cannot trigger automatic admission.
 3. [Transition](../framework/ci/transition.mjs) compares complete Git trees.
    All existing paths must retain their mode and object. Only regular
    non-executable blobs in entirely new `library/Name/` folders with
@@ -38,10 +45,12 @@ owner review and an authorized hosted trial.
    successful job for each required check on the designated runner label,
    for this exact head. It asks for a squash pinned to the
    expected head. It checks the resulting tree and sole parent and records
-   the decision hash in the commit message.
+   the receipt and its hash in the commit message. `./evolve history` can
+   read those records. It does not authenticate their authorship.
 
 The ten-minute budget starts at the triggering verification run's creation
-time. It includes time between jobs. Both runs must be first attempts. The
+time. It includes queueing, setup, both verifications and time between
+jobs. Both runs must be first attempts. The
 controller checks the budget again before submitting the merge and reserves
 five seconds for publication. Job timeouts alone do not enforce this budget.
 A timeout, stale base, missing field, failed check or invalid proof gives
@@ -58,10 +67,13 @@ This implementation has no public publication route.
 
 Before enabling a reviewed installation, its owner needs to do the following.
 
-- Provision isolated, ephemeral Linux runners with the `graphide` label,
-  the [setup dependencies](setup.md), access to the pinned SDK release, and
-  working unprivileged bubblewrap namespaces. [Sign up for Graphide](https://graphide.com/signin/?intent=start&next=/dashboard/).
-  Confirm the runner can finish from a cold start within the overall budget.
+- [Sign up for Graphide](https://graphide.com/signin/?intent=start&next=/dashboard/)
+  and enable isolated, ephemeral Linux runners with the `graphide` label
+  and working unprivileged bubblewrap namespaces. Follow [setup](setup.md)
+  for a pinned cold install or a reviewed read-only kit and
+  `EVOLVE_PREPARED_ANTT_SHA256`. Keep the PR, controller and publisher
+  separate, without a writable shared cache or any reusable job credentials.
+  Confirm a fresh set of jobs finishes within the overall budget.
 - Review the controller identity, workflow paths and pinned checkout action.
   Enforce strict, current Actions checks `framework` and `report`, linear
   history, squash merges, deletion and force-push protection, code-owner
@@ -69,15 +81,16 @@ Before enabling a reviewed installation, its owner needs to do the following.
   bypass privilege applies to the publishing identity.
 - Inspect [CODEOWNERS](../.github/CODEOWNERS) and **all** identities able to
   write or merge. Its exemptions for package files also match edits inside
-  existing packages. Tree comparison routes those edits to humans in the
-  controller. The file alone cannot enforce review on all manual paths.
-  The preflight checks alone cannot guarantee the trusted verification ran.
-  Confirm host controls separately before authorizing autonomous use.
+  existing packages. The additional report check for library-only edits uses
+  `reviewerId` from the installed policy. Protected and mixed changes rely on
+  host code-owner enforcement. The controller never publishes them. Verify
+  that a manual path cannot substitute a candidate-controlled green job or
+  use a dismissed review. These are host prerequisites.
 - Only after that review, the required Actions variables are
   `EVOLVE_PRIVATE_PUBLISH` set to the decimal repository ID and
   `EVOLVE_STRICT_NO_BYPASS` set to `1`, with `EVOLVE_ADMISSION_PAUSED`
-  explicitly set to `false`. Missing values stop publication. The second variable is an operator
-  attestation. The controller cannot independently establish every bypass
+  explicitly set to `false`. Missing values stop publication.
+  `EVOLVE_STRICT_NO_BYPASS` is an operator attestation. The controller cannot independently establish every bypass
   configuration. To pause, set `EVOLVE_ADMISSION_PAUSED` to `true`, remove
   the publishing opt-in and cancel pending publisher jobs. A running job
   may have already read its environment or submitted a merge.
@@ -114,14 +127,17 @@ jobs:
       pull-requests: read
 ```
 
-Install the pinned toolchain release on the caller's repository. The
+Provide the pinned release or an independently reviewed prepared kit. The
 reusable workflow fixes the runner to `graphide` and narrows the verifier
 job to read access. A real cross-repository invocation needs its own
 qualification before enablement.
 
 ## What to inspect in an authorized trial
 
-Use a new additive submission against an explicitly approved base. Capture
+Keep publication paused while confirming the actual protected revision,
+job identities, rejected cases and verification time. Authorize a single
+controlled live trial separately. Use a new agent-authored additive
+submission against the approved base. Capture
 the trigger and controller payloads, trusted source revision, installed
 policy, evidence and elapsed time. Verify the actual commit's parent and
 tree. Open a clean checkout of that commit. With no additional registration
@@ -134,7 +150,9 @@ new head commits, stale attempts, protected edits, denied credentials and
 expired budgets. A response lost after sending a merge request has an
 unknown outcome. Inspect the actual PR and branch before any further
 publication. A mismatch detected after the write needs human investigation.
-There is no transaction here that can undo that write.
+There is no transaction here that can undo that write. Require evidence of
+a real private squash and of use from the fresh merged tree before broad
+autonomous submission.
 
 The merge request includes a head SHA. Its base protection relies on the
 host's strict up-to-date rules and lack of bypass. See GitHub's
