@@ -143,7 +143,7 @@ strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/tri
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
 restructures() {
   mkdir -p library/trial_at_least/specs
-  printf '(package trial_at_least\n  (use order)\n  (recast again order.at_least () (order.at_most) ()))\n' > library/trial_at_least/package.evolve
+  printf '(package trial_at_least\n  (use order)\n  (recast again order.at_least () (order.at_most)))\n' > library/trial_at_least/package.evolve
   printf 'from RattleGenerated.Prelude use ℕ\n' > library/trial_at_least/specs/Lib.antt
 }
 copies_again() {
