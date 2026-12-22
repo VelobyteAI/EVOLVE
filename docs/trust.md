@@ -196,8 +196,9 @@ nothing in the framework has to change.
 - A pull request from a fork has not been through admission. On GitHub the machine
   admitted a package, then one that builds on it from a branch that was behind, and
   refused a false proof, a missing proof of a gain and a condition that never holds.
-- No other project has been moved onto this revision. The HTTP reply of EVOLVE-LLM,
-  with its definitions, was verified as an outside library and combined with a
-  rewrite from this one. Its server was not changed or started.
+- One other project of the same owner builds on EVOLVE. Its program calls three
+  functions that EVOLVE realized, and Rattle's verdict on the whole accepted the
+  crates that EVOLVE compiled. It was run on a small fixed set of requests, and not
+  under load.
 - Nobody but the authors has contributed a package.
 - The largest library tried has 800 generated packages.
