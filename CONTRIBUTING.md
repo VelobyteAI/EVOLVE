@@ -33,7 +33,7 @@ library/<name>/
 
 A term is a name, a number or an application `(f a b)`. Names of other packages
 are written `package.name` and need the package in `(use ...)`. The built-in
-names are `Type`, `Prop`, `Held`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `not`, `add`,
+names are `Type`, `Prop`, `Held`, `Ghost`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `not`, `add`,
 `mul`, `sub`, `div` and `mod`. `(fn A B)` is the sort of functions, `(same a b)` is
 equality, and a conclusion `(same L R)` makes the statement a rewrite that can be
 applied in either direction at any site that `L` or `R` fits.
@@ -80,6 +80,13 @@ argument by value, and says `ensures { result-Machine.meaning result ≡ specs.t
 argument of such a sort is a type parameter bounded by the trait, so one implementation
 joins any two machines. A binder of sort `Type` is a type parameter `P: Drop<l>` and is not
 passed. `framework/scenarios/held` has all of this in two small packages.
+
+**Things that only statements speak of.** A sort of sort `Ghost`, such as
+`(mean Terms () Ghost)`, has no Rattle type. A problem can take such a value as an input,
+and then promises what it promises for every one of them. The realized function has it as a
+`ghost` argument and nothing is passed when the program runs. The sort lives in `Type 1`,
+so it can be a record that holds types and statements. `framework/scenarios/promised` asks for a machine that serves
+every model.
 
 A binder of sort `(fn A R)` is a type parameter in that place, bounded by the
 trait `call1::Call<A, R>`. A function of five arguments is a `call5::Call`, and so on

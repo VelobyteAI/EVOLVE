@@ -5,7 +5,7 @@ use crate::print::{local_name, put, put_number};
 use crate::recasts::{old_of, only, promised, recasts_of, shown, Old, Part, Shown};
 use crate::gains::{arguments_of, owed_name, Ground, Owed};
 use crate::syntax::{contains, Decl, Package, Recast};
-use evolve::carry::{carried, is_held, is_kind, passed as taken, Carry};
+use evolve::carry::{carried, is_ghost, is_held, is_kind, passed as taken, Carry};
 use evolve::course::impl_of;
 use evolve::course::{hole_name, result_name, rule_of, setting_of, sides};
 use evolve::lower::{arity, package_of, parts_of, Line, Lowered};
@@ -86,8 +86,19 @@ fn note_inputs(page: &mut Page, binders: &[Binder], sort: Option<&Term>) {
 
 fn is_open(page: &Page) -> bool {
     page.inputs.iter().any(|input| match input.carry {
-        Carry::Lent => false,
+        Carry::Lent | Carry::Ghost => false,
         _ => input.name != result_name(),
+    })
+}
+
+fn is_high(page: &Page) -> bool {
+    page.gives || has_ghosts(page)
+}
+
+fn has_ghosts(page: &Page) -> bool {
+    page.inputs.iter().any(|input| match input.carry {
+        Carry::Ghost => true,
+        _ => false,
     })
 }
 
@@ -104,6 +115,12 @@ fn meaning_of(page: &mut Page, name: &[u8], mode: u8) -> bool {
     };
     let ahead = if mode == PROOF { "known.args." } else if mode == MEANING { "self." } else { "" };
     match carry {
+        Carry::Ghost => {
+            if mode == PROOF {
+                say(page, "ghosts.");
+            }
+            put(&mut page.text, name);
+        }
         Carry::Kind => {
             if mode == PROOF {
                 say(page, "g.");
@@ -278,7 +295,7 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
         Term::Op(code) => {
             if *code == evolve::TYPE || *code == evolve::PROP {
                 say(page, "(Type 0)");
-            } else if *code == evolve::HELD {
+            } else if *code == evolve::HELD || *code == evolve::GHOST {
                 say(page, "(Type 1)");
             } else if *code == evolve::NAT {
                 say(page, "ℕ");
@@ -458,7 +475,7 @@ fn generics(page: &mut Page, binders: &[Binder], lifetime: &str, bounds: bool) -
         say(page, lifetime);
         opened = true;
     }
-    if page.gives {
+    if is_high(page) {
         say(page, if opened { ", " } else { "<" });
         say(page, if bounds { "level l" } else { "l" });
         opened = true;
@@ -466,13 +483,17 @@ fn generics(page: &mut Page, binders: &[Binder], lifetime: &str, bounds: bool) -
     let mut index = 0;
     for binder in binders {
         let carry = carried(&page.library, &binder.sort);
+        if is_ghost(&page.library, &binder.sort) {
+            index += 1;
+            continue;
+        }
         if let Carry::Lent = carry {
             index += 1;
             continue;
         }
         say(page, if opened { ", " } else { "<" });
         opened = true;
-        let dropped = if page.gives { "Drop<l>" } else { "Drop" };
+        let dropped = if is_high(page) { "Drop<l>" } else { "Drop" };
         match carry {
             Carry::Kind => {
                 put(&mut page.text, &binder.name);
@@ -530,7 +551,7 @@ fn parameters(page: &mut Page, binders: &[Binder]) -> bool {
     let mut index = 0;
     let mut first = true;
     for binder in binders {
-        if !is_kind(&binder.sort) {
+        if !is_kind(&binder.sort) && !is_ghost(&page.library, &binder.sort) {
             if !first {
                 say(page, ", ");
             }
@@ -547,16 +568,31 @@ fn parameters(page: &mut Page, binders: &[Binder]) -> bool {
     true
 }
 
+fn ghosts(page: &mut Page, binders: &[Binder]) {
+    for binder in binders {
+        if is_ghost(&page.library, &binder.sort) {
+            say(page, "    ghost ");
+            put(&mut page.text, &binder.name);
+            say(page, ": { ");
+            antt(page, &binder.sort, CLAUSE);
+            say(page, " }\n");
+        }
+    }
+}
+
 fn returned(page: &mut Page, sort: &Term) -> bool {
     say(page, " -> ");
-    if !page.gives {
-        let fine = rust_type(page, sort);
-        say(page, "\n");
-        return fine;
+    if page.gives {
+        say(page, "impl ");
     }
-    say(page, "impl ");
     let fine = rust_type(page, sort);
-    say(page, " + Drop<l>\nwhere\n    l >= 1,\n    logic l\n");
+    if page.gives {
+        say(page, " + Drop<l>");
+    }
+    say(page, "\n");
+    if is_high(page) {
+        say(page, "where\n    l >= 1,\n    logic l\n");
+    }
     fine
 }
 
@@ -615,6 +651,11 @@ pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<
             for premise in &choice.premises {
                 packages_in(premise, &mut packages);
             }
+            for binder in &choice.binders {
+                if is_ghost(library, &binder.sort) {
+                    packages_in(&binder.sort, &mut packages);
+                }
+            }
         }
     }
     for whole in &functions {
@@ -640,6 +681,7 @@ pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<
             if !returned(&mut page, &choice.sort) {
                 return Err(unsupported("this impl returns a sort that has no Rattle type:", &choice.name));
             }
+            ghosts(&mut page, &choice.binders);
             if choice.premises.len() > 0 {
                 say(&mut page, "    requires { ");
                 product(&mut page, &choice.premises, CLAUSE);
@@ -655,7 +697,7 @@ pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<
             put(&mut page.text, &local);
             say(&mut page, "(");
             let mut first = true;
-            for binder in &taken(choice) {
+            for binder in &taken(library, choice) {
                 if !first {
                     say(&mut page, ", ");
                 }
@@ -1116,6 +1158,11 @@ pub fn realized_source(library: &Library, lowered: &Lowered, name: &[u8]) -> Res
     say(&mut page, "#![targets(\"x86_64-linux\")]\n");
     let mut packages: Vec<Vec<u8>> = Vec::new();
     packages_of(lowered, &mut packages);
+    for binder in &lowered.state.inputs {
+        if is_ghost(library, &binder.sort) {
+            packages_in(&binder.sort, &mut packages);
+        }
+    }
     if packages.len() > 0 {
         say(&mut page, "\n");
     }
@@ -1248,6 +1295,7 @@ fn opening(page: &mut Page, state: &State, name: &[u8], public: bool) -> Result<
     if !returned(page, &state.sort) {
         return Err(unsupported("the yield has a sort with no Rattle type for", name));
     }
+    ghosts(page, &state.inputs);
     if state.hyps.len() > 0 {
         say(page, "    requires { ");
         product(page, &state.hyps, CLAUSE);
@@ -1668,11 +1716,17 @@ fn goal(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
     say(page, "\npub ");
     goal_name(page, name, step, last);
     let open = is_open(page);
-    say(page, if page.gives { " {(𝓁 ≥ 1)} : needs." } else { " {𝓁} : needs." });
+    say(page, if is_high(page) { " {(𝓁 ≥ 1)} : needs." } else { " {𝓁} : needs." });
     goal_name(page, name, step, last);
     say(page, "-goal {𝓁}\n");
     goal_name(page, name, step, last);
-    say(page, if open { " g known =\n    " } else { " known =\n    " });
+    if open {
+        say(page, " g");
+    }
+    if has_ghosts(page) {
+        say(page, " ghosts");
+    }
+    say(page, " known =\n    ");
 }
 
 fn goal_name(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
@@ -1691,7 +1745,7 @@ fn premised(library: &Library, called: &Vec<u8>, arguments: &[Vec<u8>]) -> Vec<V
         for premise in &choice.premises {
             evolve::unify::holes(premise, &mut asked);
         }
-        for (place, binder) in taken(&choice).iter().enumerate() {
+        for (place, binder) in taken(library, &choice).iter().enumerate() {
             if contains(&asked, &binder.name) && !contains(&found, &arguments[place]) {
                 found.push(arguments[place].clone());
             }
@@ -1714,7 +1768,7 @@ fn held_call(page: &Page, lines: &[Line], variable: &[u8]) -> Option<(Line, evol
             if made.as_slice() == variable {
                 let choice = impl_of(&page.library, name)?;
                 let mut parts = Vec::new();
-                for (binder, argument) in taken(&choice).iter().zip(arguments.iter()) {
+                for (binder, argument) in taken(&page.library, &choice).iter().zip(arguments.iter()) {
                     if is_held(&page.library, &binder.sort) {
                         parts.push((binder.clone(), argument.clone()));
                     }

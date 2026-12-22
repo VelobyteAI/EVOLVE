@@ -42,6 +42,7 @@ A term is a name, a number below 2⁶⁴ or an application `(f a b)`, which mean
 | --- | --- |
 | `Type`, `Prop` | The sort of sorts and the sort of statements |
 | `Held` | The sort of sorts whose values keep a state of their own that nobody else sees |
+| `Ghost` | The sort of sorts whose values exist in statements only and are never passed |
 | `Nat`, `Bytes` | Natural numbers and strings of bytes |
 | `(fn A B)` | Functions from `A` to `B` |
 | `(same a b)` | Equality |
