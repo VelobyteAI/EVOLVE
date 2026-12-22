@@ -1,7 +1,9 @@
+use crate::memory::recall;
 use crate::numbers::{decide, denied, reflexive};
 use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
 use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, NOT, REFLEXIVE};
 
+ghost { use Rattle.evolve.specs.Memory as remembered };
 ghost { use Rattle.evolve.specs.Solve as twin };
 
 pub fn known(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
@@ -86,23 +88,53 @@ pub fn cite(rule: &Know, index: u64, bindings: &[(Vec<u8>, Term)], proofs: &[Ter
 pub fn prove(fuel: u64, knows: &[Know], facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     ensures { result ≡ twin.prove fuel knows.now facts.now atom.now }
 {
+    let mut seen = Vec::new();
+    prove_in(fuel, knows, facts, atom, &mut seen)
+}
+
+fn prove_in(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    atom: &Term,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
+) -> Option<Term>
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value { result ≡ twin.prove fuel knows.now facts.now atom.now }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
+{
     match settled(facts, atom) {
         Some(proof) => Some(proof),
         None => {
             if fuel == 0 {
                 None
             } else {
-                by_rules(fuel - 1, knows, facts, atom)
+                match recall(seen, fuel, atom) {
+                    Some(found) => found,
+                    None => {
+                        let found = by_rules(fuel - 1, knows, facts, atom, seen);
+                        seen.push((fuel, atom.clone(), found.clone()));
+                        found
+                    }
+                }
             }
         }
     }
 }
 
-fn by_rules(fuel: u64, knows: &[Know], facts: &[(Term, Term)], atom: &Term) -> Option<Term>
-    ensures { result ≡ twin.by_rules (twin.prove fuel knows.now facts.now) facts.now knows.now atom.now }
+fn by_rules(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    atom: &Term,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
+) -> Option<Term>
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value { result ≡ twin.by_rules (twin.prove fuel knows.now facts.now) facts.now knows.now atom.now }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
 {
     for rule in knows {
-        match by_rule(fuel, knows, facts, rule, 0, &rule.conclusions, atom) {
+        match by_rule(fuel, knows, facts, rule, 0, &rule.conclusions, atom, seen) {
             Some(proof) => return Some(proof),
             None => {}
         }
@@ -118,16 +150,19 @@ fn by_rule(
     index: u64,
     conclusions: &[Term],
     atom: &Term,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
 ) -> Option<Term>
-    ensures {
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value {
         result ≡ twin.by_rule (twin.prove fuel knows.now facts.now) facts.now rule.now index conclusions.now atom.now
     }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
 {
     match conclusions {
         [] => None,
-        [conclusion, later @ ..] => match attempt(fuel, knows, facts, rule, index, conclusion, atom) {
+        [conclusion, later @ ..] => match attempt(fuel, knows, facts, rule, index, conclusion, atom, seen) {
             Some(proof) => Some(proof),
-            None => by_rule(fuel, knows, facts, rule, index.saturating_add(1), later, atom),
+            None => by_rule(fuel, knows, facts, rule, index.saturating_add(1), later, atom, seen),
         },
     }
 }
@@ -140,17 +175,54 @@ fn attempt(
     index: u64,
     conclusion: &Term,
     atom: &Term,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
 ) -> Option<Term>
-    ensures {
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value {
         result ≡ twin.attempt (twin.prove fuel knows.now facts.now) facts.now rule.now index conclusion.now atom.now
     }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
 {
     match fit(conclusion, atom, Vec::new()) {
         None => None,
-        Some(bindings) => match first(fuel, knows, facts, &rule.premises, bindings, Vec::new()) {
+        Some(bindings) => match first_in(fuel, knows, facts, &rule.premises, bindings, Vec::new(), seen) {
             None => None,
             Some(solution) => cite(rule, index, &solution.0, &solution.1),
         },
+    }
+}
+
+fn first_in(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    premises: &[Term],
+    bindings: Vec<(Vec<u8>, Term)>,
+    done: Vec<Term>,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
+) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)>
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value { result ≡ twin.first (twin.prove fuel knows.now facts.now) facts.now premises.now bindings done }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
+{
+    match premises {
+        [] => Some((bindings, done)),
+        [premise, later @ ..] => {
+            let goal = fill(&bindings, premise);
+            if is_ground(&goal) {
+                match prove_in(fuel, knows, facts, &goal, seen) {
+                    None => None,
+                    Some(proof) => {
+                        let mut proofs = done;
+                        proofs.push(proof);
+                        first_in(fuel, knows, facts, later, bindings, proofs, seen)
+                    }
+                }
+            } else {
+                let options = fits(&goal, facts, &bindings);
+                first_option(fuel, knows, facts, later, &options, &done, seen)
+            }
+        }
     }
 }
 
@@ -164,25 +236,8 @@ pub fn first(
 ) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)>
     ensures { result ≡ twin.first (twin.prove fuel knows.now facts.now) facts.now premises.now bindings done }
 {
-    match premises {
-        [] => Some((bindings, done)),
-        [premise, later @ ..] => {
-            let goal = fill(&bindings, premise);
-            if is_ground(&goal) {
-                match prove(fuel, knows, facts, &goal) {
-                    None => None,
-                    Some(proof) => {
-                        let mut proofs = done;
-                        proofs.push(proof);
-                        first(fuel, knows, facts, later, bindings, proofs)
-                    }
-                }
-            } else {
-                let options = fits(&goal, facts, &bindings);
-                first_option(fuel, knows, facts, later, &options, &done)
-            }
-        }
-    }
+    let mut seen = Vec::new();
+    first_in(fuel, knows, facts, premises, bindings, done, &mut seen)
 }
 
 fn first_option(
@@ -192,20 +247,56 @@ fn first_option(
     later: &[Term],
     options: &[(Vec<(Vec<u8>, Term)>, Term)],
     done: &Vec<Term>,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
 ) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)>
-    ensures {
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value {
         result ≡ twin.first_option (twin.prove fuel knows.now facts.now) facts.now later.now options.now done.now
     }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
 {
     for option in options {
         let mut proofs = copy_terms(done);
         proofs.push(option.1.clone());
-        match first(fuel, knows, facts, later, copy_bindings(&option.0), proofs) {
+        match first_in(fuel, knows, facts, later, copy_bindings(&option.0), proofs, seen) {
             Some(solution) => return Some(solution),
             None => {}
         }
     }
     None
+}
+
+fn all_in(
+    fuel: u64,
+    knows: &[Know],
+    facts: &[(Term, Term)],
+    premises: &[Term],
+    bindings: Vec<(Vec<u8>, Term)>,
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
+) -> Vec<Vec<(Vec<u8>, Term)>>
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value { result ≡ twin.all (twin.prove fuel knows.now facts.now) facts.now premises.now bindings }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
+{
+    match premises {
+        [] => {
+            let mut only = Vec::new();
+            only.push(bindings);
+            only
+        }
+        [premise, later @ ..] => {
+            let goal = fill(&bindings, premise);
+            if is_ground(&goal) {
+                match prove_in(fuel, knows, facts, &goal, seen) {
+                    None => Vec::new(),
+                    Some(_) => all_in(fuel, knows, facts, later, bindings, seen),
+                }
+            } else {
+                let options = fits(&goal, facts, &bindings);
+                all_options(fuel, knows, facts, later, &options, seen)
+            }
+        }
+    }
 }
 
 pub fn all(
@@ -217,25 +308,8 @@ pub fn all(
 ) -> Vec<Vec<(Vec<u8>, Term)>>
     ensures { result ≡ twin.all (twin.prove fuel knows.now facts.now) facts.now premises.now bindings }
 {
-    match premises {
-        [] => {
-            let mut only = Vec::new();
-            only.push(bindings);
-            only
-        }
-        [premise, later @ ..] => {
-            let goal = fill(&bindings, premise);
-            if is_ground(&goal) {
-                match prove(fuel, knows, facts, &goal) {
-                    None => Vec::new(),
-                    Some(_) => all(fuel, knows, facts, later, bindings),
-                }
-            } else {
-                let options = fits(&goal, facts, &bindings);
-                all_options(fuel, knows, facts, later, &options)
-            }
-        }
-    }
+    let mut seen = Vec::new();
+    all_in(fuel, knows, facts, premises, bindings, &mut seen)
 }
 
 fn all_options(
@@ -244,12 +318,15 @@ fn all_options(
     facts: &[(Term, Term)],
     later: &[Term],
     options: &[(Vec<(Vec<u8>, Term)>, Term)],
+    seen: &mut Vec<(u64, Term, Option<Term>)>,
 ) -> Vec<Vec<(Vec<u8>, Term)>>
-    ensures { result ≡ twin.all_options (twin.prove fuel knows.now facts.now) facts.now later.now options.now }
+    requires { remembered.Kept knows.now facts.now seen.old }
+    ensures value { result ≡ twin.all_options (twin.prove fuel knows.now facts.now) facts.now later.now options.now }
+    ensures kept { remembered.Kept knows.now facts.now seen.new }
 {
     let mut found = Vec::new();
     for option in options {
-        let mut more = all(fuel, knows, facts, later, copy_bindings(&option.0));
+        let mut more = all_in(fuel, knows, facts, later, copy_bindings(&option.0), seen);
         found.append(&mut more);
     }
     found
