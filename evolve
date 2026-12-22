@@ -25,6 +25,7 @@ usage:
   evolve admit PACKAGE...                         verify packages and say what each adds
   evolve check                                    verify every package of the library
   evolve realize -p PROBLEM [-l LOG] NAME OUT     verify and build the selected program into OUT
+  evolve artifacts CRATE                          print the directory of a crate's compiled files, once it is built
   evolve run OUT NAME                             run a realized program on standard input
   evolve rebuild OUT DEST                         prove and build a realized program again from its own sources
   evolve pin -p PROBLEM [-l LOG] DEST             save a selection with the identity of all it rests on
@@ -236,20 +237,48 @@ closure_of() {
   read -r -a closure <<< "${closures[$1]}"
 }
 
+bounded() {
+  local package used
+  for package in "$@"; do
+    closure_of "$package"
+    for used in "${closure[@]}"; do
+      [[ "$used" != evolve && ! "$used" =~ ^call[1-9][0-9]*$ ]] || return 1
+    done
+  done
+}
+
+bound_effects() {
+  local dir="$1"
+  shift
+  bounded "$@" || return 0
+  install -D -m 0644 "$root/framework/bounds/Allows.antt" "$dir/specs/Allows.antt"
+  if [ ! -f "$dir/specs/Lib.antt" ]; then
+    printf 'pub mod Allows\n' > "$dir/specs/Lib.antt"
+  elif [[ "$(head -n 1 "$dir/specs/Lib.antt")" == mod\ * ]]; then
+    sed -i '1a pub mod Allows' "$dir/specs/Lib.antt"
+  else
+    sed -i '1i pub mod Allows\n' "$dir/specs/Lib.antt"
+  fi
+}
+
 stage_package() {
   local name="$1" dir staged part
   dir="$(package_dir "$name")"
-  if [ -f "$dir/src/lib.rt" ]; then
+  if [ -f "$dir/src/lib.rt" ] && { [ -f "$dir/specs/Allows.antt" ] || ! bounded "$name"; }; then
     printf '%s\n' "$dir"
     return 0
   fi
   staged="$home/staged/$name"
   rm -rf "$staged"
-  mkdir -p "$staged/src"
-  printf '#![targets("x86_64-linux")]\n' > "$staged/src/lib.rt"
-  for part in specs proofs lemmas; do
-    [ ! -d "$dir/$part" ] || ln -s "$dir/$part" "$staged/$part"
+  mkdir -p "$staged"
+  for part in src specs proofs lemmas; do
+    [ ! -d "$dir/$part" ] || cp -RL "$dir/$part" "$staged/$part"
   done
+  if [ ! -f "$staged/src/lib.rt" ]; then
+    mkdir -p "$staged/src"
+    printf '#![targets("x86_64-linux")]\n' > "$staged/src/lib.rt"
+  fi
+  [ -f "$staged/specs/Allows.antt" ] || bound_effects "$staged" "$name"
   printf '%s\n' "$staged"
 }
 
@@ -308,6 +337,7 @@ prove_package() {
   for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
   done
+  bound_effects "$bound" "$name"
   crate lib "${name}_bound" "$bound" "${crates[@]}"
   proved[$name]=1
 }
@@ -379,6 +409,7 @@ realize() {
   mkdir -p "$out/crates/$name/src" "$out/crates/$name/proofs"
   ask_engine emit "$name" source > "$out/crates/$name/src/lib.rt"
   ask_engine emit "$name" proofs > "$out/crates/$name/proofs/Lib.antt"
+  bound_effects "$out/crates/$name" "${packages[@]}"
   crate lib "$name" "$out/crates/$name" "${deps[@]}"
   printf '%s\n' "lib $name ${deps[*]}" >> "$out/order"
   if printf '%s\n' "$reply" | grep -q '(program yes)'; then
@@ -797,6 +828,11 @@ case "${args[0]}" in
     [ "${#args[@]}" -ge 2 ] || fail "owes needs a package"
     build_engine
     ask_engine owes "${args[@]:1}"
+    ;;
+  artifacts)
+    [ "${#args[@]}" -eq 2 ] && [[ "${args[1]}" =~ ^[a-z][a-z0-9_]*$ ]] || fail "artifacts needs a crate"
+    [ -f "$home/stamps/${args[1]}" ] || fail "the crate ${args[1]} is not built here"
+    printf '%s\n' "$work/$toolchain_out/${args[1]}"
     ;;
   lint)
     bash "$root/framework/lint.sh"

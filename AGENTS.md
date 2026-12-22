@@ -47,6 +47,9 @@ bash framework/admission/trial.sh
   hold again. Do not weaken one to pass.
 - The engine proves nothing. Whatever it writes, Rattle has to check. Do not add
   a path by which a program or a statement is trusted because the engine said so.
+- The scenarios and the admission trial run on the packages that
+  `framework/scenarios/packages` lists, so that admitting a package cannot change them.
+  Add one there only when a scenario needs it.
 - A scenario's reply changes only when the behavior is meant to change. Record
   it with `bash framework/scenarios/run.sh --record`, and read the difference.
 - A build empties a crate's outputs before it rebuilds the crate. Do not share

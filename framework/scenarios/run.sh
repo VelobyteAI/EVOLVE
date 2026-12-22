@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 here="$root/framework/scenarios"
 out="$(mktemp -d "${TMPDIR:-/tmp}/evolve-scenarios.XXXXXX")"
+tree="$out/tree"
 record=""
 adopt=""
 failed=0
@@ -34,19 +35,19 @@ answer() {
   [ ! -d "$(dirname "$case")/library" ] || options+=(-L "$(dirname "$case")/library")
   [ ! -f "$case.log" ] || options+=(-l "$case.log")
   if [ "$file" = "$case.sh" ]; then
-    [ -z "$every" ] || EVOLVE="$root/evolve" OUT="$out" bash "$file" || true
+    [ -z "$every" ] || EVOLVE="$tree/evolve" OUT="$out" bash "$file" || true
     return 0
   fi
   if [ "$file" = "$case.session" ]; then
-    "$root/evolve" session "${options[@]}" < "$file" || true
+    "$tree/evolve" session "${options[@]}" < "$file" || true
     return 0
   fi
   while IFS= read -r question; do
     read -r -a words <<< "$question"
     case "${words[0]}" in
-      realize) [ -z "$every" ] || "$root/evolve" realize "${options[@]}" "$function" "$out/$function" || true ;;
-      run) [ -z "$every" ] || "$root/evolve" run "$out/$function" "$function" < "$case.input" || true ;;
-      *) "$root/evolve" ask "${options[@]}" "${words[@]}" || true ;;
+      realize) [ -z "$every" ] || "$tree/evolve" realize "${options[@]}" "$function" "$out/$function" || true ;;
+      run) [ -z "$every" ] || "$tree/evolve" run "$out/$function" "$function" < "$case.input" || true ;;
+      *) "$tree/evolve" ask "${options[@]}" "${words[@]}" || true ;;
     esac
   done < "$file"
 }
@@ -55,7 +56,8 @@ name_of() {
   printf '%s/%s' "$(basename "$(dirname "$1")")" "$(basename "$1")"
 }
 
-"$root/evolve" build > /dev/null
+bash "$here/tree.sh" "$tree"
+"$tree/evolve" build > /dev/null
 while IFS= read -r file; do
   case="${file%.*}"
   answer every "$file" > "$out/reply" 2>&1
@@ -72,7 +74,7 @@ while IFS= read -r file; do
 done < <(cases)
 
 if [ -n "$adopt" ]; then
-  "$root/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
+  "$tree/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
   while IFS= read -r file; do
     answer "" "$file" > "$out/reply" 2>&1
     EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" answer "" "$file" > "$out/adopted" 2>&1

@@ -59,7 +59,10 @@ updated, reopened or marked ready. It runs the workflow and the framework of
    head, merges it by squash, and checks that the merge has that parent and tree.
 
 If `main` or the pull request moves in between, the publisher starts the workflow
-again, up to six times. An open review thread also holds a merge back. Only the first job sees the contribution, and its token can only read.
+again, up to six times. An open review thread also holds a merge back. When the
+publisher updates a branch, GitHub may show a `verify` run that waits for approval and
+turns red after the merge. It decides nothing: the publisher reported the checks for
+that head. Only the first job sees the contribution, and its token can only read.
 
 A refused pull request stays refused: a failed proof never moves a change to an
 easier lane. A new push starts a new run, and an earlier result decides nothing.
