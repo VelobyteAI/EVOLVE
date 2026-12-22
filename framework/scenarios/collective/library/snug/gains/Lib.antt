@@ -1,12 +1,49 @@
 from Rattle.gappy.specs use Gappy
-from Rattle.text.specs use fold
+from Rattle.text.specs use fold, fold_byte, squeeze
 from Rattle.text_facts.specs use Tight
 from Rattle.text_fused.specs use squeeze_fold
-from RattleGenerated.Prelude use List, [], ℕ, ◌∷◌, ◌≡◌
-from std.Path use refl
+from RattleGenerated.Prelude use Bool, List, [], eqb, false, inl, inr, true, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌
 
-pub adds-opens : ((x : List ℕ) → Tight x → Gappy x) → ⊥
-adds-opens all = let bad : Gappy [] = all [] refl in absurd (grind only bad)
+abbrev size : List ℕ → ℕ
+size [] = 0
+size (b ∷ r) = 1 + size r
+
+abbrev rest : List ℕ → List ℕ
+rest [] = []
+rest (b ∷ r) = r
+
+either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+folded : (x : List ℕ) → size (fold x) ≡ size x
+folded [] = refl
+folded (b ∷ r) = ap (λ n. 1 + n) (folded r)
+
+shorter : (x : List ℕ) → size (squeeze_fold x) ≤ size x
+shorter [] = omega
+shorter (b ∷ r) =
+    elim (either (eqb b 32)) [
+      | inl blank ↦ rw blank (omega (shorter r))
+      | inr solid ↦ rw solid (omega (shorter r))
+    ]
 
 pub adds-needs-0 : ((x : List ℕ) → fold x ≡ squeeze_fold x) → ⊥
 adds-needs-0 same = grind only (same [ 32 ])
+
+pub adds-exact-0 : (x : List ℕ) → fold x ≡ squeeze_fold x → Tight x
+adds-exact-0 [] same = refl
+adds-exact-0 (b ∷ r) same =
+    elim (either (eqb b 32)) [
+      | inl blank ↦
+          let at : fold (b ∷ r) ≡ squeeze_fold r = grind (same, blank) in
+          absurd (omega (ap size at, folded r, shorter r))
+      | inr solid ↦
+          let at : fold (b ∷ r) ≡ (fold_byte b ∷ squeeze_fold r) = grind (same, solid) in
+          let next : fold r ≡ squeeze_fold r = ap rest at in
+          grind (solid, adds-exact-0 r next)
+    ]
+
+pub adds-opens : ((x : List ℕ) → Tight x → Gappy x) → ⊥
+adds-opens all = let bad : Gappy [] = all [] refl in absurd (grind only bad)

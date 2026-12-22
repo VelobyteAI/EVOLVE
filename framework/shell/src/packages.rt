@@ -7,7 +7,7 @@ use crate::print::{local_name, put, put_package, put_refusal};
 use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, calls_of, cites_own, joins_coverage, returns_to, unneeded, shown, furnished};
 use crate::gains::{claims_speed, grounded, gains_page, grounds, put_gain, speaks, bridges};
 use crate::syntax::{contains, Decl, Package, Recast};
-use evolve::course::sides;
+use evolve::course::{impl_of, sides};
 use evolve::novelty::{consistent, covered, redundant, witnessed};
 use evolve::roles::{of_impl, of_know};
 use evolve::terms::{fill, fit, same_term};
@@ -319,7 +319,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         if let Decl::Recast(recast) = decl {
             if marks[index] == 0
                 && recast.conditions.len() > 0
-                && evolve::course::impl_of(&whole, &recast.entry).is_some()
+                && impl_of(&whole, &recast.entry).is_some()
                 && evolve::lower::package_of(&recast.entry) != package.name
                 && !contains(&resting, &recast.name)
                 && !crate::gains::stand(&grounds, b"covers", &recast.name)
@@ -329,7 +329,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         index += 1;
     }
-    let brings_words = package.decls.iter().any(|decl| if let Decl::Mean(_) = decl { true } else { false });
+    let entries = package.decls.iter().filter(|decl| if let Decl::Gain(_) = decl { false } else { true }).count();
     let arriving = arriving_with(desk, package, beside);
     let everything = recasts_of(&present);
     let mut decided: Vec<Vec<u8>> = Vec::new();
@@ -345,7 +345,8 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             if !brought && crate::gains::stand(&grounds, b"covers", &recast.name) {
                 decided.push(b"covers".to_vec());
             }
-        } else if !brought || joins_coverage(&whole, &recasts_of(&before), recast, desk.depth) {
+        } else if (!brought && impl_of(&whole, &recast.entry).is_none())
+            || joins_coverage(&whole, &recasts_of(&before), recast, desk.depth) {
             decided.push(b"retires".to_vec());
         }
     }
@@ -354,10 +355,10 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             decided.push(known.kind.clone());
         }
     }
-    if brings_words {
-        decided.retain(|kind| kind.as_slice() == b"distinct");
-    }
     decided.retain(|kind| contains(&desk.accepts, kind));
+    if entries != 1 {
+        decided = Vec::new();
+    }
     let mut out = Vec::new();
     put(&mut out, b"(admit ");
     put(&mut out, &package.name);
@@ -451,7 +452,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     }
     if decided.len() == 0 {
         repeats = true;
-        put(&mut out, b"\n  (decided by nothing)");
+        put(&mut out, if entries == 1 { b"\n  (decided by nothing)".as_slice() } else { b"\n  (decided by nothing, since it holds more than one entry)".as_slice() });
     } else {
         put(&mut out, b"\n  (decided by");
         let mut told: Vec<Vec<u8>> = Vec::new();
@@ -631,6 +632,9 @@ pub fn about(desk: &Desk, word: &[u8], name: &Vec<u8>, file: &[u8], beside: &[Ve
     }
     if word == b"admit" {
         return admit(desk, package, beside);
+    }
+    if word == b"rivals" {
+        return crate::gains::rivals(desk, package, beside);
     }
     if word == b"gains" || word == b"owes" {
         return gains_page(desk, package, word, beside);

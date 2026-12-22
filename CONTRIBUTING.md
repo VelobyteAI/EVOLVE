@@ -96,10 +96,10 @@ is never taken as a sign that something is new.
 
 | Gain | Claims | You prove in `gains/Lib.antt` |
 | --- | --- | --- |
-| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion, uses each of its binders, speaks only in words the library had before, and does not give the value of a named meaning at a number. | For each premise, that the statement is false without it, and that the premises can hold. Then another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before, also not without a promise to end, and no chain of the library's equations leads from it to an input, an operator or a computed meaning. The term is the meaning with an input for each argument. | Nothing, without premises. With them, that they can hold where no earlier conditional `impl` served. They speak neither of the meaning nor of the package's own. |
-| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
-| `(gain NAME covers RECAST)` | A recast with conditions serves settings of an old `impl` that no recast served before. | That not every setting under its conditions lies under those of an earlier recast of that entry, and for each condition that without it the old term and the new one are not the same. |
+| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion, uses each of its binders, speaks only in words the library had before, and does not give the value of a named meaning at one point. | For each premise, that the statement is false without it, that the premises can hold, and that they fix no binder to one value. Then another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
+| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before, and no chain of the library's equations leads from it to an input, an operator or a computed meaning. The term is the meaning with an input for each argument. If earlier `impl`s have premises, this one has none. | Nothing, without premises. With them, that they can hold. They speak neither of the meaning, nor of one that equations lead to, nor of the package's own. |
+| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective than every `impl` of the meaning that can run there. | Nothing. It is measured there, for equal outputs. |
+| `(gain NAME covers RECAST)` | A recast serves an old `impl` exactly where the old term and the new one agree, and no recast served that before, of this `impl` or of another for the same term. | That they do not agree everywhere, that where they agree each condition holds, and that not every such setting lies under the conditions of an earlier recast. |
 | `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
 
 These proofs settle what a search cannot. If a condition is impossible, only narrows or
@@ -108,23 +108,24 @@ restates what was covered, or was never needed, the proof does not exist.
 A `recast` without conditions `retires` its entry and needs no claim, since the entry
 was still offered.
 
-A package is `eligible` only if at least one of its gains decides, and is of a kind
-listed in `framework/admission/accepts`. The list is the owner's to change.
+A machine admits **one package with one entry**: one `know`, one `impl` or one
+`recast`, and that entry is the gain. Nothing else can come along unseen. What needs
+more goes in steps, each a package of its own, or is left for a person. The kinds that
+may decide are listed in `framework/admission/accepts`, and the list is the owner's to
+change.
 
 - `beyond`, `first` and `faster` decide.
-- `retires` decides if everything under `BY` was in the library before, or if every
-  case ends in one earlier recast of the same entry. The second is how independent
-  conditional work is joined. `covers` decides only in the first case.
-- An `impl` that is replaced by more than one call is left for a person, since it may
-  have been the faster way. Calls inside a recast are counted.
-- **A package that brings a new meaning is left for a person.** Anyone can define a
-  word, and what it hides from a machine is unbounded: an old function, an old fact, a
-  second copy of the library. `distinct` helps the person and decides nothing. A
-  meaning waits once. As soon as it is in the library, whatever is said in it is
-  decided like anything else.
+- `covers` decides if everything under `BY` was in the library before.
+- `retires` decides for a `know` whose place is taken by entries that were there. For
+  an `impl` it decides if every case ends in one earlier recast of the same entry,
+  which is how independent conditional work is joined. Otherwise a person looks, since
+  the old one may have been the faster way.
+- **A new meaning is left for a person.** Anyone can define a word, and what it hides
+  from a machine is unbounded: an old function, an old fact, a second copy of the
+  library. `distinct` helps the person. A meaning waits once. As soon as it is in the
+  library, whatever is said in it is decided like anything else.
 
-What arrives in the same proposal counts as brought along. A replacement that goes
-back to the old entry is `circular`.
+A replacement that goes back to the old entry is `circular`.
 
 `./evolve owes <name>` prints the exact statements. A `know` stands on its own
 `beyond`, or on meanings shown `distinct` that each of its conclusions speaks of, or,

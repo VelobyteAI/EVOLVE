@@ -142,9 +142,15 @@ helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twi
 strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
 restructures() {
-  mkdir -p library/trial_paced/specs
-  printf '(package trial_paced\n  (use blocks blocks_paced)\n  (recast paced blocks.fold_tuned_loop () (blocks_paced.tuned_is_paced blocks_paced.fold_paced_loop)\n    ((rewrite (yield) blocks_paced.tuned_is_paced 0 forth))))\n' > library/trial_paced/package.evolve
-  printf 'from RattleGenerated.Prelude use List, ℕ\n' > library/trial_paced/specs/Lib.antt
+  mkdir -p library/trial_at_least/specs
+  printf '(package trial_at_least\n  (use order)\n  (recast again order.at_least () (order.at_most) ()))\n' > library/trial_at_least/package.evolve
+  printf 'from RattleGenerated.Prelude use ℕ\n' > library/trial_at_least/specs/Lib.antt
+}
+copies_again() {
+  copies
+  mv library/finder_copy library/finder_again
+  sed -i -e 's/finder_copy/finder_again/' -e 's/(use evolve)/(use evolve finder_in_place)/' library/finder_again/package.evolve
+  sed -i 's/evolve::find_here(/finder_in_place::find_in_place(/' library/finder_again/src/lib.rt
 }
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
@@ -160,8 +166,10 @@ copies() {
 if [ "$part" = all ] || [ "$part" = measured ]; then
   propose copied copies
   propose gained gains
+  propose again copies_again
   expect copied false 0 'no gain shown finder_copy.find_again'
   expect gained false 0 'admitted as'
+  expect again false 0 'no gain shown finder_again.find_again'
   git -C "$trial/origin.git" cat-file -e main:library/finder_in_place/package.evolve \
     || { printf 'DIFFERS  the measured improvement is not on main\n'; failed=1; }
 fi

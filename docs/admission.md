@@ -38,7 +38,7 @@ updated, reopened or marked ready. It runs the workflow and the framework of
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
    `package.evolve`, the `src/lib.rt` or a `specs`, `proofs`, `lemmas` or `gains` `**.antt`
-   of a package that `main` does not have and did not have where the pull request
+   of one package that `main` does not have and did not have where the pull request
    branched. Those are exactly the files that the prover reads. Anything else is
    left for review, with the reason in a comment.
 2. **Screen and judge.** `evolve lint` checks the form of the sources in under a
@@ -110,18 +110,20 @@ workflow to a commit. `runner` takes any label whose runners meet step 1 above.
 
 ## What waits for a person on purpose
 
-A package that brings a new `mean` is never merged by a machine, even if all of it is
-proved. This is a restriction and costs something: the first step of a decomposition
-into parts that the library has no words for waits for someone to look. It waits once
-for each meaning. When the meaning is on `main`, implementations of it, facts about it
-and restructurings that use it are admitted without anyone.
+A machine merges a pull request that adds one package with one entry, and never one
+that brings a new `mean`, even if all of it is proved. This is a restriction and costs
+something: work in several steps takes several pull requests, and the first step of a
+decomposition into parts that the library has no words for waits for someone to look.
+It waits once for each meaning. When the meaning is on `main`, implementations of it,
+facts about it and restructurings that use it are admitted without anyone.
 
-The reason is that the machine cannot tell a new word from an old one in disguise.
-Independent reviewers passed off copies of old functions and facts through each
-narrower rule that was tried: proving a meaning distinct from each old one, asking
-that a gain be stated in old words beside it, and weighing what a package takes away
-against what it brings. `framework/admission/accepts` can list `distinct` for a
-library whose contributors are trusted that far.
+The reason is that a machine cannot tell a new word from an old one in disguise, nor
+what an unrelated gain carries along. Independent reviewers passed off copies of old
+functions and facts through each wider rule that was tried: proving a meaning distinct
+from each old one, asking that a gain be stated in old words beside it, and weighing
+what a package takes away against what it brings.
+
+Whatever is left for a person is still verified, and both required checks say so.
 
 ## Know its limits
 

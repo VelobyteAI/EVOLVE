@@ -520,13 +520,14 @@ elapsed() {
 }
 
 faster() {
-  local package="$1" reply name aim objective case function rounds=5 round side won
-  local -a rivals=() times=()
+  local package="$1" reply name aim objective function rounds=5 round side place best worst won
+  local -a rivals=() times=() others=() sides=()
   local measured="$home/measure/time"
   gained=""
   reply="$(ask_engine admit "$package" "${@:2}")"
   mapfile -t rivals < <(sed -n 's/^  (gain [A-Za-z0-9_]* faster \([A-Za-z0-9_]* [A-Za-z0-9_]*\) (owes 0))$/\1/p' <<< "$reply")
   [ "${#rivals[@]}" -eq "$(grep -c '^  (gain [^ ]* faster ' <<< "$reply")" ] || fail "$package claims a speed that cannot be measured"
+  mapfile -t others < <(ask_engine rivals "$package" "${@:2}" | words_of rivals)
   for name in "${rivals[@]}"; do
     aim="${name#* }"
     name="${name%% *}"
@@ -537,35 +538,51 @@ faster() {
       problem_file="$objective/problem"
       rm -rf "$home/measure"
       mkdir -p "$home/measure"
-      printf '(log (pick %s %s.%s))\n' "$(cat "$objective/site")" "$package" "$name" > "$home/measure/log"
-      log_file="$home/measure/log"
-      ! refused "$(ask_engine check)" || continue
-      for side in rival used; do
-        [ "$side" = rival ] || log_file=""
+      sides=()
+      for side in "$package.$name" default "${others[@]}"; do
+        log_file=""
+        if [ "$side" != default ]; then
+          log_file="$home/measure/log"
+          printf '(log (pick %s %s))\n' "$(cat "$objective/site")" "$side" > "$log_file"
+          if refused "$(ask_engine check)" || refused "$(ask_engine plan)"; then
+            [ "$side" != "$package.$name" ] || break
+            continue
+          fi
+        fi
+        place="${#sides[@]}"
+        sides+=("$side")
         built=()
-        realize "$function" "$home/measure/$side" > /dev/null
-        mkdir -p "$home/measure/$side.work"
-        bash "$objective/trial" prepare "$home/measure/$side" "$function" "$home/measure/$side.work" > /dev/null
+        realize "$function" "$home/measure/$place" > /dev/null
+        mkdir -p "$home/measure/$place.work"
+        bash "$objective/trial" prepare "$home/measure/$place" "$function" "$home/measure/$place.work" > /dev/null
       done
+      [ "${#sides[@]}" -gt 0 ] || continue
       for ((round = 0; round < rounds; round++)); do
-        for side in rival used; do
-          elapsed bash "$objective/trial" run "$home/measure/$side" "$function" "$home/measure/$side.work" \
-            > "$home/measure/$side.reply"
-          cat "$measured" >> "$home/measure/$side.times"
+        for place in "${!sides[@]}"; do
+          elapsed bash "$objective/trial" run "$home/measure/$place" "$function" "$home/measure/$place.work" \
+            > "$home/measure/$place.reply"
+          cat "$measured" >> "$home/measure/$place.times"
+          [ -s "$home/measure/$place.reply" ] || fail "$(basename "$objective") measured nothing"
+          cmp -s "$home/measure/0.reply" "$home/measure/$place.reply" \
+            || fail "$package.$name answers $(basename "$objective") differently"
         done
-        [ -s "$home/measure/used.reply" ] || fail "$(basename "$objective") measured nothing"
-        cmp -s "$home/measure/rival.reply" "$home/measure/used.reply" \
-          || fail "$package.$name answers $(basename "$objective") differently"
       done
-      mapfile -t times < <(for side in rival used; do sort -n "$home/measure/$side.times"; done)
-      printf '(measured %s.%s %s (rival %s %s %s) (used %s %s %s))\n' "$package" "$name" "$(basename "$objective")" \
-        "${times[0]}" "${times[2]}" "${times[4]}" "${times[5]}" "${times[7]}" "${times[9]}"
-      if [ "${times[4]}" -lt "${times[5]}" ]; then
-        [ "$(basename "$objective")" != "$aim" ] || won=1
-      elif [ "${times[0]}" -gt "${times[9]}" ]; then
-        printf '(slower %s.%s)\n' "$package" "$name"
-        return 0
-      fi
+      mapfile -t times < <(sort -n "$home/measure/0.times")
+      best="${times[0]}" worst="${times[4]}"
+      printf '(measured %s.%s %s %s %s %s)\n' "$package" "$name" "$(basename "$objective")" "$best" "${times[2]}" "$worst"
+      [ "$(basename "$objective")" != "$aim" ] || won=1
+      for place in "${!sides[@]}"; do
+        [ "$place" -ne 0 ] || continue
+        mapfile -t times < <(sort -n "$home/measure/$place.times")
+        printf '(against %s %s %s %s)\n' "${sides[$place]}" "${times[0]}" "${times[2]}" "${times[4]}"
+        if [ "$best" -gt "${times[4]}" ]; then
+          printf '(slower %s.%s)\n' "$package" "$name"
+          return 0
+        fi
+        if [ "$(basename "$objective")" = "$aim" ] && [ "$worst" -ge "${times[0]}" ]; then
+          won=0
+        fi
+      done
     done
     if [ "$won" -ne 1 ]; then
       printf '(no gain shown %s.%s)\n' "$package" "$name"
@@ -679,6 +696,7 @@ lane() {
     git -C "$root" cat-file -e "$head:library/$package/package.evolve" 2>/dev/null \
       || { printf 'review the package %s has no package.evolve\n' "$package"; return 0; }
   done
+  [ "${#packages[@]}" -eq 1 ] || { printf 'review the change adds more than one package\n'; return 0; }
   printf 'machine %s\n' "${packages[*]}"
 }
 
@@ -747,6 +765,10 @@ case "${args[0]}" in
       ! refused "$reply" || fail "$name: $reply"
       replies+="$reply"$'\n'
     done
+    if [ -n "$eligible" ] && [ "${#args[@]}" -ne 2 ]; then
+      printf '%s(more than one package is left for a person)\n' "$replies"
+      exit 3
+    fi
     if [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
       printf '%s' "$replies"
       exit 3
