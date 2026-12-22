@@ -203,11 +203,16 @@ An offer names what applies and where.
 (offer SITE (rewrite RULE INDEX forth|back) | (fact RULE INDEX ARGUMENT) | (impl IMPL)
   (binds (BINDER TERM)...)
   (opens BINDER...)
-  (needs (proved|refuted|unproved|waiting ATOM)...)
+  (needs (proved|refuted|unproved|unfinished|waiting ATOM)...)
   (finds (BINDER TERM)...)
   (not-known-to-end)
   (status ready|blocked|unproved|waiting))
 ```
+
+`unfinished` means that the search for a premise stopped at its limit of 1,024
+goals, so it is not known whether a derivation exists within the depth. The status
+is then `unproved`. The limit counts goals and not time, so a reply is the same on
+every machine.
 
 `binds` is what the site determines. `opens` lists the binders it leaves free.
 `not-known-to-end` appears on an implementation that a total program cannot use.
