@@ -203,9 +203,11 @@ program, an agent or a person can hold it open.
 | `state`, `sites`, `check`, `plan`, `history`, `entries` | The program, its sites, the premises relied on, what would run, the steps so far, every library entry that the result rests on. |
 | `audit` | Whether the board and the verdicts agree with starting over. |
 
-A premise is `proved`, `refuted`, `unproved` or `waiting`. `unproved` means that no
+A premise is `proved`, `refuted`, `unproved`, `unfinished` or `waiting`. `unproved` means that no
 derivation was found within the depth of the request, so a later contribution may
-prove it. `waiting` means that it depends on a parameter nobody has chosen.
+prove it. `unfinished` means that the search stopped at its limit of 1,024 goals before
+it had tried everything within that depth. Goals are tried from the shallowest
+derivation to the deepest. `waiting` means that it depends on a parameter nobody has chosen.
 
 Parameters whose values cannot be listed are judged as a whole. `(ask domain (le
 room 32))` says whether every remaining value satisfies the atom, whether none
