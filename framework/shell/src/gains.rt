@@ -241,18 +241,54 @@ fn takes_any(pattern: &Term, binders: &[Binder]) -> Option<Vec<Vec<u8>>> {
     }
 }
 
-fn heads_reached(prior: &Library, head: &Vec<u8>) -> Vec<Vec<u8>> {
+fn is_bare(term: &Term, head: &Vec<u8>) -> bool {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut rest = term;
+    while let Term::App(f, a) = rest {
+        match &**a {
+            Term::Hole(name) if !contains(&seen, name) => seen.push(name.clone()),
+            _ => return false,
+        }
+        rest = f;
+    }
+    match rest {
+        Term::Sym(name) => name == head,
+        _ => false,
+    }
+}
+
+fn leads_to_program(prior: &Library, head: &Vec<u8>) -> bool {
     let mut found = vec![head.clone()];
     let mut next = 0;
     while next < found.len() {
+        let here = found[next].clone();
         for know in prior.knows.iter() {
+            if know.premises.len() > 0 {
+                continue;
+            }
             for conclusion in &know.conclusions {
-                if let Some((left, right)) = sides(conclusion) {
-                    if let (Some(one), Some(two)) = (head_mean(&left), head_mean(&right)) {
-                        if one == found[next] && !contains(&found, &two) {
-                            found.push(two);
-                        } else if two == found[next] && !contains(&found, &one) {
-                            found.push(one);
+                let (left, right) = match sides(conclusion) {
+                    Some(pair) => pair,
+                    None => continue,
+                };
+                let other = if is_bare(&left, &here) {
+                    right
+                } else if is_bare(&right, &here) {
+                    left
+                } else {
+                    continue;
+                };
+                if speaks_of(&other, std::slice::from_ref(&here)) {
+                    continue;
+                }
+                match head_mean(&other) {
+                    None => return true,
+                    Some(name) => {
+                        if prior.impls.iter().any(|choice| head_mean(&choice.pattern).as_ref() == Some(&name)) {
+                            return true;
+                        }
+                        if !contains(&found, &name) {
+                            found.push(name);
                         }
                     }
                 }
@@ -260,24 +296,10 @@ fn heads_reached(prior: &Library, head: &Vec<u8>) -> Vec<Vec<u8>> {
         }
         next += 1;
     }
-    found
+    false
 }
 
-fn leads_to_input(prior: &Library, heads: &[Vec<u8>]) -> bool {
-    prior.knows.iter().any(|know| {
-        know.conclusions.iter().any(|conclusion| match sides(conclusion) {
-            Some((left, right)) => {
-                let one = is_hole(&spine(&left)) || head_mean(&left).is_none();
-                let two = is_hole(&spine(&right)) || head_mean(&right).is_none();
-                (one && head_mean(&right).map_or(false, |name| contains(heads, &name)))
-                    || (two && head_mean(&left).map_or(false, |name| contains(heads, &name)))
-            }
-            None => false,
-        })
-    })
-}
-
-fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain, ground: &mut Ground) -> Result<(), Vec<u8>> {
+fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain) -> Result<(), Vec<u8>> {
     for decl in &package.decls {
         if let Decl::Impl(choice) = decl {
             if choice.name != gain.subject {
@@ -290,34 +312,22 @@ fn first(prior: &Library, beside: &[Vec<u8>], package: &Package, gain: &Gain, gr
             if package_of(&head) == package.name || contains(beside, &package_of(&head)) {
                 return Err(b"the first impl of a meaning that comes along with it adds nothing to what was there".to_vec());
             }
-            let mut asked = own_means(package, true);
-            asked.append(&mut heads_reached(prior, &head));
-            if choice.premises.iter().any(|atom| speaks_of(atom, &asked)) {
-                return Err(b"a premise of this impl speaks of what it computes or of a meaning of the package itself".to_vec());
+            if !choice.total || choice.premises.len() > 0 {
+                return Err(b"a first impl is total and has no premises".to_vec());
             }
             if takes_any(&choice.pattern, &choice.binders).is_none() {
                 return Err(b"a first impl computes the meaning for inputs of its own, one for each argument".to_vec());
             }
             for other in prior.impls.iter() {
                 let any = is_hole(&spine(&other.pattern));
-                if !any && head_mean(&other.pattern).as_ref() != Some(&head) {
-                    continue;
-                }
-                let whole = takes_any(&other.pattern, &other.binders).is_some() && other.premises.len() == 0;
-                if any || whole || choice.premises.len() > 0 {
+                let same = head_mean(&other.pattern).as_ref() == Some(&head)
+                    && takes_any(&other.pattern, &other.binders).is_some();
+                if (any || same) && other.total && other.premises.len() == 0 {
                     return Err(b"the library already has an impl of this meaning".to_vec());
                 }
             }
-            if leads_to_input(prior, &heads_reached(prior, &head)) {
-                return Err(b"an equation of the library may already lead to a program for this meaning".to_vec());
-            }
-            for name in &heads_reached(prior, &head) {
-                if name != &head && prior.impls.iter().any(|other| head_mean(&other.pattern).as_ref() == Some(name)) {
-                    return Err(b"an equation of the library may already lead to a program for this meaning".to_vec());
-                }
-            }
-            if choice.premises.len() > 0 {
-                ground.owes.push(Owed::Opens(choice.binders.clone(), choice.premises.clone(), Vec::new()));
+            if leads_to_program(prior, &head) {
+                return Err(b"an equation of the library already leads to a program for this meaning".to_vec());
             }
             return Ok(());
         }
@@ -481,7 +491,7 @@ pub fn grounds(whole: &Library, before: &[Package], beside: &[Vec<u8>], package:
             } else if gain.kind.as_slice() == b"beyond" {
                 beyond(&prior, package, gain, &mut ground)
             } else if gain.kind.as_slice() == b"first" {
-                first(&prior, beside, package, gain, &mut ground)
+                first(&prior, beside, package, gain)
             } else if gain.kind.as_slice() == b"covers" {
                 covers(whole, before, package, gain, &mut ground, depth)
             } else {

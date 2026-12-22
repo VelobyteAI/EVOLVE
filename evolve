@@ -66,6 +66,7 @@ reserved() {
   case "$1" in
     chosen | board | shell | cli | engine | witness | *_bound | *_program | *_gain | call[0-9]*) return 0 ;;
   esac
+  ! grep -qx -- "$1" "$root"/framework/objectives/*/name || return 0
   toolchain_reserved "$1"
 }
 
@@ -387,7 +388,6 @@ realize() {
   local name="$1" out="$2" reply package linked
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
   [ "$name" = chosen ] || ! reserved "$name" || fail "the name $name is reserved"
-  [ ! -e "$(package_dir "$name")" ] || fail "$name is the name of a package"
   [ ! -e "$out" ] || fail "$out already exists"
   reply="$(ask_engine realize "$name")"
   if refused "$reply"; then
@@ -396,6 +396,10 @@ realize() {
   fi
   local -a packages=() deps=() below=()
   mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
+  for package in "${packages[@]}"; do
+    closure_of "$package"
+    [[ " ${closure[*]} " != *" $name "* ]] || fail "$name is the name of a package that this rests on"
+  done
   mkdir -p "$out/crates"
   : > "$out/order"
   for package in "${packages[@]}"; do
@@ -514,7 +518,7 @@ recall() {
 elapsed() {
   local before after
   before="$(date +%s%N)"
-  "$@"
+  timeout 120 "$@" || fail "a measured program did not finish"
   after="$(date +%s%N)"
   printf '%s\n' "$(((after - before) / 1000))" > "$measured"
 }

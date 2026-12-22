@@ -97,7 +97,7 @@ is never taken as a sign that something is new.
 | Gain | Claims | You prove in `gains/Lib.antt` |
 | --- | --- | --- |
 | `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion, uses each of its binders, speaks only in words the library had before, and does not give the value of a named meaning at one point. | For each premise, that the statement is false without it, that the premises can hold, and that they fix no binder to one value. Then another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before, and no chain of the library's equations leads from it to an input, an operator or a computed meaning. The term is the meaning with an input for each argument. If earlier `impl`s have premises, this one has none. | Nothing, without premises. With them, that they can hold. They speak neither of the meaning, nor of one that equations lead to, nor of the package's own. |
+| `(gain NAME first IMPL)` | It is the first `impl` of this meaning, which the library had before, that is `total` and has no premises. The term is the meaning with an input for each argument, and no equation without premises defines the meaning by something that is computed. | Nothing. |
 | `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective than every `impl` of the meaning that can run there. | Nothing. It is measured there, for equal outputs. |
 | `(gain NAME covers RECAST)` | A recast serves an old `impl` exactly where the old term and the new one agree, and no recast served that before, of this `impl` or of another for the same term. | That they do not agree everywhere, that where they agree each condition holds, and that not every such setting lies under the conditions of an earlier recast. |
 | `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
@@ -114,7 +114,9 @@ more goes in steps, each a package of its own, or is left for a person. The kind
 may decide are listed in `framework/admission/accepts`, and the list is the owner's to
 change.
 
-- `beyond`, `first` and `faster` decide.
+- `beyond`, `first` and `faster` decide. An `impl` that is partial or has premises is
+  left for a person unless it is faster, so that it cannot hold the place of a whole
+  one.
 - `covers` decides if everything under `BY` was in the library before.
 - `retires` decides for a `know` whose place is taken by entries that were there. For
   an `impl` it decides if every case ends in one earlier recast of the same entry,
