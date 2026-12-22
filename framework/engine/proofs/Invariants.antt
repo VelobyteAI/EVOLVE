@@ -2,28 +2,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.evolve.crate.given use
-    memory-recall-given, needs-weigh-given, retire-ahead-given,
+    needs-weigh-given, retire-ahead-given,
     retire-copy_names-given, retire-copy_rests-given, retire-entries-given,
     retire-offered-given, roles-copy_roles-given, roles-index_of-given, roles-join-given, roles-kept-given, roles-keys-given,
     roles-look-given, roles-opened-given, roles-play_all-given, solve-all_options-given, solve-by_rules-given,
-    solve-first_option-given, solve-fits-given, solve-known-given, terms-copy_bindings-given,
+    solve-first_option-given, solve-first_option_in-given, solve-fits-given, solve-known-given, solve-recall-given, terms-copy_bindings-given,
     terms-copy_terms-given, wires-flatten-given
-from Rattle.evolve.specs.Memory use Kept, recall
 from Rattle.evolve.specs.Needs use weigh
 from Rattle.evolve.specs.Retire use entries, offered
 from Rattle.evolve.specs.Roles use among, classes, kept, keys, opened, play_all
-from Rattle.evolve.specs.Solve use all_options, by_rules, first_option, fits, known, prove
+from Rattle.evolve.specs.Solve use all_options, by_rules, first_option, first_option_in, fits, known, prove, prove_in, recall
 from Rattle.evolve.specs.Wires use flatten
 from RattleGenerated.Prelude use [], ◌++◌, ◌∷◌, ◌≡◌
 
 abbrev pub wires-flatten {𝓁} : wires-flatten-given {𝓁, _}
 wires-flatten = record {
   loop-wire = λ now. flatten now.flat now.wire-iterator ≡ flatten [] now.wires.now;
-}
-
-abbrev pub memory-recall {𝓁} : memory-recall-given {𝓁, _}
-memory-recall = record {
-  loop-past = λ now. recall now.past-iterator now.fuel now.atom.now ≡ recall now.seen.now now.fuel now.atom.now;
 }
 
 abbrev pub solve-known {𝓁} : solve-known-given {𝓁, _}
@@ -38,32 +32,45 @@ solve-fits = record {
         ≡ fits now.goal.now now.facts.now now.bindings.now;
 }
 
+abbrev pub solve-recall {𝓁} : solve-recall-given {𝓁, _}
+solve-recall = record {
+  loop-past = λ now. recall now.past-iterator now.fuel now.atom.now ≡ recall now.seen.now now.fuel now.atom.now;
+}
+
 abbrev pub solve-by_rules {𝓁} : solve-by_rules-given {𝓁, _}
 solve-by_rules = record {
   loop-rule = λ now.
-      (Kept now.knows.now now.facts.now now.seen.old)
-        × (by_rules (prove now.fuel now.knows.now now.facts.now) now.facts.now now.rule-iterator now.atom.now
-        ≡ by_rules (prove now.fuel now.knows.now now.facts.now) now.facts.now now.knows.now now.atom.now);
+      by_rules (prove_in now.fuel now.knows.now now.facts.now) now.facts.now now.rule-iterator now.atom.now
+          now.seen.old
+        ≡ by_rules (prove_in now.fuel now.knows.now now.facts.now) now.facts.now now.knows.now now.atom.now
+            now.args.seen.old;
+}
+
+abbrev pub solve-first_option_in {𝓁} : solve-first_option_in-given {𝓁, _}
+solve-first_option_in = record {
+  loop-option = λ now.
+      first_option_in (prove_in now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.option-iterator
+          now.done.now now.seen.old
+        ≡ first_option_in (prove_in now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.options.now
+            now.done.now now.args.seen.old;
 }
 
 abbrev pub solve-first_option {𝓁} : solve-first_option-given {𝓁, _}
 solve-first_option = record {
   loop-option = λ now.
-      (Kept now.knows.now now.facts.now now.seen.old)
-        × (first_option (prove now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.option-iterator
+      first_option (prove now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.option-iterator
           now.done.now
         ≡ first_option (prove now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.options.now
-            now.done.now);
+            now.done.now;
 }
 
 abbrev pub solve-all_options {𝓁} : solve-all_options-given {𝓁, _}
 solve-all_options = record {
   loop-option = λ now.
-      (Kept now.knows.now now.facts.now now.seen.old)
-        × (now.found
+      now.found
           ++ all_options (prove now.fuel now.knows.now now.facts.now) now.facts.now now.later.now
               now.option-iterator
-        ≡ all_options (prove now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.options.now);
+        ≡ all_options (prove now.fuel now.knows.now now.facts.now) now.facts.now now.later.now now.options.now;
 }
 
 abbrev pub terms-copy_bindings {𝓁} : terms-copy_bindings-given {𝓁, _}

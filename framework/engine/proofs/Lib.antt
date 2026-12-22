@@ -2,67 +2,6 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.evolve.crate.needs use solve-prove_in-returns-clause-kept-goal, solve-prove_in-returns-goal
-from Rattle.evolve.specs.Memory use Kept, kept_push, prove_further, prove_known, prove_nothing, recall_is
-from Rattle.evolve.specs.Solve use prove, settled
-from RattleGenerated.Prelude use None, [], inl, inr, ◌++◌, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
-from std.Path use subst, sym
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
-
-pub solve-prove_in-returns {𝓁} : solve-prove_in-returns-goal {𝓁}
-solve-prove_in-returns known =
-    let knows = known.args.knows.now in
-    let facts = known.args.facts.now in
-    let fuel = known.args.fuel in
-    let atom = known.args.atom.now in
-    elim known.match-settled.branch [
-      | inl way ↦
-          let one = prove_known knows facts fuel atom way.in-Some.field-0 (grind only (known.settled.ensures.value, way.in-Some.is)) in
-          grind only (one, way.value-is)
-      | inr way ↦
-          let none : settled facts atom ≡ None = grind only (known.settled.ensures.value, way.in-None.is) in
-          elim way.if-fuel-eq0.branch [
-            | inl stop ↦
-                let one = prove_nothing knows facts fuel atom stop.if-fuel-eq0.is none in
-                grind only (one, stop.value-is, way.value-is)
-            | inr on ↦ elim on.match-recall.branch [
-                | inl hit ↦
-                    let one = recall_is knows facts known.args.seen.old fuel atom hit.in-Some-recall.field-0 known.requires
-                        (grind (on.deref.ensures.value, on.recall.ensures.value, hit.in-Some-recall.is)) in
-                    grind only (one, hit.value-is, on.value-is, way.value-is)
-                | inr miss ↦
-                    let one = prove_further knows facts fuel atom on.if-fuel-eq0.is none in
-                    grind only (one, miss.by_rules-found.ensures.value, miss.value-is, on.value-is, way.value-is)
-              ]
-          ]
-    ]
-
-pub solve-prove_in-returns-clause-kept {𝓁} : solve-prove_in-returns-clause-kept-goal {𝓁}
-solve-prove_in-returns-clause-kept known =
-    let knows = known.args.knows.now in
-    let facts = known.args.facts.now in
-    let fuel = known.args.fuel in
-    let atom = known.args.atom.now in
-    let kept = Kept knows facts in
-    elim known.match-settled.branch [
-      | inl way ↦ subst kept (sym way.end-seen) known.requires
-      | inr way ↦ elim way.if-fuel-eq0.branch [
-          | inl stop ↦ subst kept (sym stop.end-seen) known.requires
-          | inr on ↦ elim on.match-recall.branch [
-              | inl hit ↦ subst kept (sym hit.end-seen) known.requires
-              | inr miss ↦
-                  let none : settled facts atom ≡ None = grind only (known.settled.ensures.value, way.in-None.is) in
-                  let one = prove_further knows facts fuel atom on.if-fuel-eq0.is none in
-                  let found = miss.by_rules-found.result in
-                  let is : found ≡ prove fuel knows facts atom = grind only (one, miss.by_rules-found.ensures.value) in
-                  let whole = kept_push knows facts miss.borrow-by_rules.new fuel atom found miss.by_rules-found.ensures.kept is in
-                  let one_atom : miss.clone.result ≡ atom = grind (auto, miss.clone.ensures.value) in
-                  let one_found : miss.clone-in-None.result ≡ found = grind (auto, miss.clone-in-None.ensures.value) in
-                  let ends : miss.borrow-by_rules.new ++ [ (fuel, atom, found) ] ≡ known.args.seen.new =
-                      grind only (miss.push.ensures.value, one_atom, one_found) in
-                  subst kept ends whole
-            ]
-        ]
-    ]
