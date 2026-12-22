@@ -33,7 +33,7 @@ library/<name>/
 
 A term is a name, a number or an application `(f a b)`. Names of other packages
 are written `package.name` and need the package in `(use ...)`. The built-in
-names are `Type`, `Prop`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `not`, `add`,
+names are `Type`, `Prop`, `Held`, `Nat`, `Bytes`, `fn`, `same`, `le`, `lt`, `not`, `add`,
 `mul`, `sub`, `div` and `mod`. `(fn A B)` is the sort of functions, `(same a b)` is
 equality, and a conclusion `(same L R)` makes the statement a rewrite that can be
 applied in either direction at any site that `L` or `R` fits.
@@ -59,6 +59,27 @@ contract in the declared form, so that the generated wrapper proves without help
 pub fn squeeze_fold_pass(x: &Vec<u8>) -> Vec<u8>
     ensures { result ≡ specs.squeeze_fold x.now }
 ```
+
+**Things with memory.** A sort of sort `Held`, such as `(mean Machine () Held)`, is a Rattle
+trait with a ghost `meaning`. Its values keep a state that the declaration does not name,
+so two implementations can remember different things and still meet the same contract:
+
+```rattle
+pub trait Machine<level l> where l >= 1, logic l {
+    ghost meaning: { Self → specs.Machine };
+
+    fn step(&mut self, event: u64) -> u64
+        ensures state { meaning self.new ≡ specs.advance (meaning self.old) event }
+        ensures answer { result ≡ specs.answer (meaning self.old) event };
+}
+```
+
+In AnTT the sort is a record that hides the type of its state, so it lives in `Type 1`. An
+implementation that makes such a value returns `impl Machine<l> + Drop<l>`, takes every
+argument by value, and says `ensures { result-Machine.meaning result ≡ specs.tally }`. An
+argument of such a sort is a type parameter bounded by the trait, so one implementation
+joins any two machines. A binder of sort `Type` is a type parameter `P: Drop<l>` and is not
+passed. `framework/scenarios/held` has all of this in two small packages.
 
 A binder of sort `(fn A R)` is a type parameter in that place, bounded by the
 trait `call1::Call<A, R>`. A function of five arguments is a `call5::Call`, and so on
