@@ -40,6 +40,8 @@ usage:
   evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
   evolve rollback SLOT                            return a slot to the program that was live before
   evolve live SLOT                                run the live program of a slot on standard input
+  evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
+  evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
 
@@ -58,6 +60,7 @@ options:
 environment:
   EVOLVE_SDK_DIR   the pinned Rattle toolchain (default ~/.local/share/evolve/toolchain)
   EVOLVE_HOME      where verified builds are kept (default .evolve beside this file)
+  EVOLVE_HOST      the repository that carries this one and has an evolve.host (default: found through Git)
   EVOLVE_FINDER    a realized `chosen` to build the engine's discovery from, in a home of its own
 EOF
 }
@@ -104,12 +107,138 @@ caller_dir() {
 }
 
 package_names() {
-  local place
+  local place name
   printf 'evolve\n'
   for place in "${libraries[@]}"; do
     [ ! -d "$place" ] || find -L "$place" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
       | sed 's|.*/||' | LC_ALL=C sort
+  done | while IFS= read -r name; do
+    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
   done
+}
+
+host_says() {
+  sed -n "s/^$1 //p" "$host/evolve.host"
+}
+
+open_host() {
+  local above said
+  if [ -z "$host" ]; then
+    above="$(git -C "$root" rev-parse --show-superproject-working-tree 2> /dev/null || true)"
+    [ -z "$above" ] || [ ! -f "$above/evolve.host" ] || host="$above"
+  fi
+  [ -n "$host" ] || return 0
+  [ -f "$host/evolve.host" ] || fail "$host has no evolve.host; see: evolve init"
+  host="$(cd "$host" && pwd -P)"
+  ! grep -vnE '^(library|contract) [A-Za-z0-9_][A-Za-z0-9._/-]*$|^author ([A-Za-z0-9-]+|\*)$' "$host/evolve.host" >&2 \
+    || fail "evolve.host has lines other than: library DIR, contract PROBLEM, author LOGIN"
+  ! grep -F .. "$host/evolve.host" > /dev/null || fail "evolve.host names a path outside the repository"
+  shelf="$(host_says library)"
+  [ -n "$shelf" ] && [ "$(wc -l <<< "$shelf")" -eq 1 ] || fail "evolve.host needs one library"
+  shelf="${shelf%/}"
+  repository="$host"
+  while IFS= read -r said; do
+    [ -f "$host/$said" ] || fail "no contract at $host/$said"
+  done < <(host_says contract)
+  [ ! -d "$host/$shelf" ] || libraries+=("$host/$shelf")
+}
+
+candidates_of() {
+  local reply line opens closes family="" problem_file="$1" log_file="" without="${2:-}"
+  reply="$(ask_engine candidates)" || fail "$problem_file: the engine gave no answer"
+  [[ "$reply" == "(candidates"* ]] || fail "$problem_file: $reply"
+  while IFS= read -r line; do
+    case "$line" in
+      "  (family "*) read -r _ family opens _ <<< "$line"; family+=" $opens" ;;
+      "    (log"*)
+        line="${line#    }"
+        opens="${line//[^(]/}" closes="${line//[^)]/}"
+        printf '%s\t%s\n' "$family" "${line:0:${#line}-${#closes}+${#opens}}"
+        ;;
+    esac
+  done <<< "$reply" | LC_ALL=C sort -u
+}
+
+resting_on() {
+  local name="$1" other
+  shift
+  for other in "$@"; do
+    closure_of "$other"
+    [[ " ${closure[*]} " != *" $name "* ]] || printf '%s\n' "$other"
+  done
+}
+
+serves() {
+  local contract had now new name family last rest
+  local -A needed=()
+  samples=()
+  while IFS= read -r contract; do
+    now="$(candidates_of "$host/$contract")" || exit 1
+    had="$(candidates_of "$host/$contract" "$*")" || exit 1
+    if [ -n "$(LC_ALL=C comm -23 <(printf '%s\n' "$had") <(printf '%s\n' "$now") | sed '/^$/d')" ]; then
+      printf '(displaces %s)\n' "$contract"
+      return 1
+    fi
+    new="$(LC_ALL=C comm -13 <(printf '%s\n' "$had") <(printf '%s\n' "$now") | sed '/^$/d')"
+    [ -n "$new" ] || continue
+    printf '(serves %s (candidates %s))\n' "$contract" "$(wc -l <<< "$new")"
+    last=""
+    while IFS=$'\t' read -r family name; do
+      [ "$family" = "$last" ] || samples+=("$contract"$'\t'"$name")
+      last="$family"
+    done <<< "$new"
+    for name in "$@"; do
+      rest="$(resting_on "$name" "$@")" || exit 1
+      rest="$(candidates_of "$host/$contract" "${rest//$'\n'/ }")" || exit 1
+      [ "$rest" = "$now" ] || needed[$name]=1
+    done
+  done < <(host_says contract)
+  if [ "${#samples[@]}" -eq 0 ]; then
+    printf '(no contract gains a candidate)\n'
+    return 1
+  fi
+  for name in "$@"; do
+    [ -n "${needed[$name]:-}" ] || { printf '(no contract needs %s)\n' "$name"; return 1; }
+  done
+}
+
+realize_samples() {
+  local sample index=0 problem_file log_file="$home/served/log"
+  rm -rf "$home/served"
+  mkdir -p "$home/served"
+  for sample in "${samples[@]}"; do
+    index=$((index + 1))
+    problem_file="$host/${sample%%$'\t'*}"
+    printf '%s\n' "${sample#*$'\t'}" > "$log_file"
+    realize "served_$index" "$home/served/$index"
+  done
+}
+
+init() {
+  local above place commit project file="$1" problem
+  above="$(git -C "$root" rev-parse --show-superproject-working-tree)"
+  [ -n "$above" ] || fail "init is for a repository that carries this one as a submodule"
+  place="$(realpath --relative-to "$above" "$root")"
+  commit="$(git -C "$root" rev-parse HEAD)"
+  project="$(git -C "$above" remote get-url origin | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p' | sed 's/\.git$//')"
+  [ -n "$project" ] || fail "the origin of $above is not a repository on GitHub"
+  if [ ! -e "$above/evolve.host" ]; then
+    printf 'library %s\n' "$1" > "$above/evolve.host"
+    for problem in "${@:2}"; do
+      [ -f "$above/$problem" ] || fail "no problem at $above/$problem"
+      printf 'contract %s\n' "$problem" >> "$above/evolve.host"
+    done
+    printf '(wrote evolve.host)\n'
+  fi
+  file="$above/.github/workflows/evolve.yml"
+  if [ -e "$file" ]; then
+    sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/lane\.yml@)[0-9a-f]{40}$|\1$commit|" "$file"
+  else
+    mkdir -p "${file%/*}"
+    sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file"
+  fi
+  printf '(wrote .github/workflows/evolve.yml (engine %s))\n' "$commit"
+  cat "$root/framework/admission/settings"
 }
 
 check_libraries() {
@@ -706,46 +835,51 @@ rollback() {
 }
 
 lane() {
-  local base="$1" head="$2" fork status path package mode size
+  local base="$1" head="$2" fork status path package mode size inside
   local -a packages=()
-  fork="$(git -C "$root" merge-base --all "$base" "$head" 2>/dev/null)" \
+  fork="$(git -C "$repository" merge-base --all "$base" "$head" 2>/dev/null)" \
     || { printf 'review the change shares no history with the base\n'; return 0; }
   [[ "$fork" =~ ^[0-9a-f]+$ ]] || { printf 'review the change branches from the base in more than one place\n'; return 0; }
   while IFS=$'\t' read -r status path; do
     [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
-    [[ "$path" =~ ^library/([a-z][a-z0-9_]*)/(package\.evolve|src/lib\.rt|(specs|proofs|lemmas|gains)/[A-Za-z0-9_/]+\.antt)$ ]] \
+    inside="${path#"$shelf"/}"
+    [ "$inside" != "$path" ] && [[ "$inside" =~ ^([a-z][a-z0-9_]*)/(package\.evolve|src/lib\.rt|(specs|proofs|lemmas|gains)/[A-Za-z0-9_/]+\.antt)$ ]] \
       || { printf 'review %s is outside a library package\n' "$path"; return 0; }
     package="${BASH_REMATCH[1]}"
-    [[ "$path" != library/*/specs/Lemmas/* ]] \
+    [[ "$inside" != */specs/Lemmas/* ]] \
       || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
     if [ "$package" = evolve ] || withheld "$package"; then
       printf 'review the package name %s is reserved\n' "$package"
       return 0
     fi
-    if git -C "$root" cat-file -e "$base:library/$package" 2>/dev/null \
-      || git -C "$root" cat-file -e "$fork:library/$package" 2>/dev/null; then
+    if git -C "$repository" cat-file -e "$base:$shelf/$package" 2>/dev/null \
+      || git -C "$repository" cat-file -e "$fork:$shelf/$package" 2>/dev/null \
+      || { [ -n "$host" ] && [ -e "$root/library/$package" ]; }; then
       printf 'review the package %s already exists\n' "$package"
       return 0
     fi
-    mode="$(git -C "$root" ls-tree "$head" -- "$path" | cut -d' ' -f1)"
+    mode="$(git -C "$repository" ls-tree "$head" -- "$path" | cut -d' ' -f1)"
     [ "$mode" = 100644 ] || { printf 'review %s is not a plain file\n' "$path"; return 0; }
-    size="$(git -C "$root" cat-file -s "$head:$path")"
+    size="$(git -C "$repository" cat-file -s "$head:$path")"
     [ "$size" -le 262144 ] || { printf 'review %s is larger than 256 KiB\n' "$path"; return 0; }
     packages+=("$package")
-  done < <(git -C "$root" diff --no-renames --name-status "$fork" "$head")
+  done < <(git -C "$repository" diff --no-renames --name-status "$fork" "$head")
   [ "${#packages[@]}" -gt 0 ] || { printf 'review the change adds nothing to the library\n'; return 0; }
   mapfile -t packages < <(printf '%s\n' "${packages[@]}" | LC_ALL=C sort -u)
   for package in "${packages[@]}"; do
-    git -C "$root" cat-file -e "$head:library/$package/package.evolve" 2>/dev/null \
+    git -C "$repository" cat-file -e "$head:$shelf/$package/package.evolve" 2>/dev/null \
       || { printf 'review the package %s has no package.evolve\n' "$package"; return 0; }
   done
-  [ "${#packages[@]}" -eq 1 ] || { printf 'review the change adds more than one package\n'; return 0; }
+  [ -n "$host" ] || [ "${#packages[@]}" -eq 1 ] || { printf 'review the change adds more than one package\n'; return 0; }
   printf 'machine %s\n' "${packages[*]}"
 }
 
 problem_file=""
 log_file=""
 libraries=("$root/library")
+host="${EVOLVE_HOST:-}"
+shelf=library
+repository="$root"
 IFS=: read -r -a given_libraries <<< "${EVOLVE_LIBRARY:-}"
 depth=6
 budget=64
@@ -765,6 +899,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
+[ "${args[0]}" = init ] || open_host
 for place in "${given_libraries[@]}"; do
   [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }
 done
@@ -811,13 +946,16 @@ case "${args[0]}" in
       replies+="$reply"$'\n'
     done
     if [ -n "$eligible" ]; then
-      bash "$root/framework/lint.sh" > /dev/null || fail "the sources do not have the form that admission asks for"
+      { bash "$root/framework/lint.sh" && { [ -z "$host" ] || bash "$root/framework/lint.sh" "$host/$shelf"; }; } > /dev/null || fail "the sources do not have the form that admission asks for"
     fi
-    if [ -n "$eligible" ] && [ "${#args[@]}" -ne 2 ]; then
+    samples=()
+    if [ -n "$eligible" ] && [ -n "$host" ]; then
+      printf '%s' "$replies"
+      serves "${args[@]:1}" || exit 3
+    elif [ -n "$eligible" ] && [ "${#args[@]}" -ne 2 ]; then
       printf '%s(more than one package is left for a person)\n' "$replies"
       exit 3
-    fi
-    if [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
+    elif [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|measure)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
       printf '%s' "$replies"
       exit 3
     fi
@@ -825,8 +963,12 @@ case "${args[0]}" in
       verify_package "$name"
       prove_gains "$name" "${args[@]:1}"
     done
-    printf '%s' "$replies"
-    if [ -n "$eligible" ]; then
+    if [ -n "$eligible" ] && [ -n "$host" ]; then
+      realize_samples
+    else
+      printf '%s' "$replies"
+    fi
+    if [ -n "$eligible" ] && [ -z "$host" ]; then
       for name in "${args[@]:1}"; do
         if [[ "$(ask_engine admit "$name" "${args[@]:1}")" == *"(verdict measure)"* ]]; then
           faster "$name" "${args[@]:1}"
@@ -906,6 +1048,7 @@ case "${args[0]}" in
     ;;
   lint)
     bash "$root/framework/lint.sh"
+    [ -z "$host" ] || bash "$root/framework/lint.sh" "$host/$shelf"
     ;;
   adopt)
     [ "${#args[@]}" -eq 2 ] || fail "adopt needs OUT or none"
@@ -935,6 +1078,17 @@ case "${args[0]}" in
     [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
     permitted "$slot/$(tail -n 1 "$slot/history").entries"
     exec "$slot/live"
+    ;;
+  init)
+    [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"
+    init "${args[@]:1}"
+    ;;
+  host)
+    case "${args[1]:-}" in
+      library) printf '%s\n' "$shelf" ;;
+      author) if [ -n "$host" ]; then host_says author; else printf '*\n'; fi ;;
+      *) fail "host needs library or author" ;;
+    esac
     ;;
   lane)
     [ "${#args[@]}" -eq 3 ] || fail "lane needs BASE HEAD"
