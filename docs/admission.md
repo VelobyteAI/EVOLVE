@@ -81,43 +81,58 @@ change was verified, also for someone who merges by hand. A package that is prov
 and adds nothing passes, since a person may still want it. GitHub starts no workflow for a merge that a workflow's own token
 made, so a machine admission does not start it.
 
-## Use it in another project
+## Use it in another repository
 
-`.github/workflows/admission.yml` is a reusable workflow. A project that carries
-`evolve`, `framework/` and its own `library/` calls it from a workflow of its own,
-which decides the repository, the permissions and the variables:
+A repository that carries EVOLVE as a submodule has a contract and a library of its
+own. Pull requests that add to that library are then verified and merged there in the
+same way:
 
-```yaml
-on:
-  schedule:
-    - cron: '*/10 * * * *'
-  workflow_dispatch:
-    inputs:
-      pull: { type: string, required: true }
-      round: { type: string, default: '1' }
-permissions: {}
-jobs:
-  library:
-    if: github.repository == 'OWNER/PROJECT'
-    permissions:
-      actions: write
-      checks: write
-      contents: write
-      pull-requests: write
-    uses: VelobyteAI/EVOLVE/.github/workflows/admission.yml@COMMIT
-    with:
-      pull: ${{ inputs.pull }}
-      round: ${{ inputs.round }}
-      toolchain_repository: OWNER/PROJECT
+```sh
+git submodule add https://github.com/VelobyteAI/EVOLVE evolve
+evolve/evolve init library/programs contract/reply contract/plan
 ```
 
-Name the repository in `if`, so that a fork does not inherit the lane. Pin the
-workflow to a commit. `runner` takes any label whose runners meet step 1 above.
+`init` takes the directory of your packages and the problems that are your contract.
+It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
+calls the workflow of this repository at the commit of the submodule. It then prints
+the settings that only an owner can change. Run it again after you move the submodule,
+so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
+which is why there is a file to commit.
+
+| Line of `evolve.host` | Says |
+| --- | --- |
+| `library DIR` | Where your packages live. One line. |
+| `contract PROBLEM` | A problem with parameters that packages have to serve. Any number of lines. |
+| `author LOGIN` | Someone whose pull requests are decided unasked, beside everyone with write access. `author *` means anyone. |
+
+**The contract is the judge.** The question is not what a package adds to EVOLVE's
+library. A pull request is merged if every package in it is proved, if at least one
+contract has a [candidate](guide.md) that it did not have, if every package in it is
+needed for one, and if no contract lost a candidate. For each statement that brings
+new candidates, the first of them is realized, so Rattle has proved a whole program
+that uses it. New meanings, many entries and several packages at once are fine. Nothing
+is asked about speed: a package that was merged changes nothing until you select from it.
+A renamed copy counts as new. A contract without parameters gets no candidates, so
+implementations for it wait for a person.
+
+**Strangers wait.** For an author without write access nothing is run until someone who
+has it starts the workflow with the number of the pull request. EVOLVE's own repository
+takes anyone.
+
+**A certificate can be required.** Set the repository variable `EVOLVE_CERTIFIER` to an
+address, and nothing is merged until `ADDRESS/OWNER/REPOSITORY/COMMIT` answers that this
+exact head passed. No answer counts as no. It comes on top of the decision here and
+never replaces it. It is off unless you set it.
+
+**The base decides.** `evolve.host`, the contracts, the workflow and the commit of the
+submodule are read from your default branch. A pull request that touches any of them is
+left for a person.
 
 ## What waits for a person on purpose
 
 A machine merges a pull request that adds one package with one entry, and never one
-that brings a new `mean`, even if all of it is proved. This is a restriction and costs
+that brings a new `mean`, even if all of it is proved. In a repository with a contract of
+its own the contract decides instead, as above. Here, this is a restriction and costs
 something: work in several steps takes several pull requests, and the first step of a
 decomposition into parts that the library has no words for waits for someone to look.
 It waits once for each meaning. When the meaning is on `main`, implementations of it,

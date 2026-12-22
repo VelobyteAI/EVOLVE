@@ -15,6 +15,14 @@ on:
         description: How often this pull request was decided again because something moved.
         type: string
         default: '1'
+      asked:
+        description: Whether someone with write access asked for this one.
+        type: boolean
+        default: false
+      engine:
+        description: The directory of the repository that holds EVOLVE.
+        type: string
+        default: .
       runner:
         description: The label of the runner that verifies.
         type: string
@@ -31,6 +39,10 @@ on:
         description: The repository whose release holds the pinned Rattle toolchain.
         type: string
         default: VelobyteAI/EVOLVE
+      certifier:
+        description: The address that certifies a commit, as ADDRESS/OWNER/REPOSITORY/COMMIT. Empty asks for no certificate.
+        type: string
+        default: ''
       paused:
         description: Verify without publishing.
         type: boolean
@@ -53,6 +65,7 @@ jobs:
           ref: ${{ inputs.home }}
           fetch-depth: 0
           persist-credentials: false
+          submodules: true
       - name: Provide the sandbox
         run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
       - name: Fetch the pinned toolchain
@@ -60,7 +73,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ inputs.toolchain_repository }}
-        run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$SOURCE"
+          ENGINE: ${{ inputs.engine }}
+        run: '"$ENGINE/evolve" toolchain "$RUNNER_TEMP/toolchain" "$SOURCE"'
       - name: Verify the packages that the pull request adds
         id: decide
         env:
@@ -68,8 +82,10 @@ jobs:
           EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
           PULL: ${{ inputs.pull }}
           HOME_BRANCH: ${{ inputs.home }}
+          ENGINE: ${{ inputs.engine }}
+          ASKED: ${{ inputs.asked && 'asked' || '' }}
         run: |
-          bash framework/admission/admit.sh decide "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$PULL"
+          bash "$ENGINE/framework/admission/admit.sh" decide "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$PULL" "$ASKED"
           printf 'decision=%s\n' "$(base64 -w0 "$RUNNER_TEMP/decision")" >> "$GITHUB_OUTPUT"
   publish:
     needs: decide
@@ -86,13 +102,16 @@ jobs:
           ref: ${{ inputs.home }}
           fetch-depth: 0
           persist-credentials: false
+          submodules: true
       - name: Publish what was decided
         env:
           GH_TOKEN: ${{ github.token }}
           EVOLVE_ADMISSION_PAUSED: ${{ inputs.paused }}
+          EVOLVE_CERTIFIER: ${{ inputs.certifier }}
           ROUND: ${{ inputs.round }}
           DECISION: ${{ needs.decide.outputs.decision }}
           HOME_BRANCH: ${{ inputs.home }}
+          ENGINE: ${{ inputs.engine }}
         run: |
           printf '%s' "$DECISION" | base64 -d > "$RUNNER_TEMP/decision"
-          bash framework/admission/admit.sh publish "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$ROUND"
+          bash "$ENGINE/framework/admission/admit.sh" publish "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$ROUND"

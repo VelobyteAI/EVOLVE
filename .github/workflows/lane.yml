@@ -1,0 +1,101 @@
+name: lane
+
+on:
+  workflow_call:
+    inputs:
+      pull:
+        description: The number of one pull request to decide. Empty takes those that wait.
+        type: string
+        default: ''
+      round:
+        description: How often this pull request was decided again because something moved.
+        type: string
+        default: '1'
+      engine:
+        description: The directory of the repository that holds EVOLVE.
+        type: string
+        default: .
+      runner:
+        description: The label of the runner that verifies.
+        type: string
+        default: graphide
+      publisher:
+        description: The label of the runner that picks and publishes. It runs nothing from a pull request.
+        type: string
+        default: graphide
+      toolchain:
+        description: A directory on the runner that holds the pinned Rattle toolchain. Empty downloads it.
+        type: string
+        default: ''
+      certifier:
+        description: The address that certifies a commit, as ADDRESS/OWNER/REPOSITORY/COMMIT. Empty asks for no certificate.
+        type: string
+        default: ''
+      paused:
+        description: Verify without publishing.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  pick:
+    runs-on: ${{ inputs.publisher }}
+    timeout-minutes: 5
+    concurrency:
+      group: admit-pick-${{ inputs.pull }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      home: ${{ steps.pick.outputs.home }}
+      pulls: ${{ steps.pick.outputs.pulls }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Take a few pull requests that nobody has decided at this head
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ inputs.pull }}
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          home="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+          test "$GITHUB_REF" = "refs/heads/$home"
+          if [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
+            printf '["%s"]\n' "$PULL" > "$RUNNER_TEMP/pulls"
+          else
+            bash "$ENGINE/framework/admission/admit.sh" pick "$RUNNER_TEMP/pulls" "$home" 4
+          fi
+          printf 'home=%s\n' "$home" >> "$GITHUB_OUTPUT"
+          printf 'pulls=%s\n' "$(cat "$RUNNER_TEMP/pulls")" >> "$GITHUB_OUTPUT"
+  library:
+    needs: pick
+    if: needs.pick.outputs.pulls != '[]'
+    concurrency:
+      group: admit-${{ matrix.pull }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        pull: ${{ fromJSON(needs.pick.outputs.pulls) }}
+    permissions:
+      actions: write
+      checks: write
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/admission.yml
+    with:
+      pull: ${{ matrix.pull }}
+      home: ${{ needs.pick.outputs.home }}
+      round: ${{ inputs.round || '1' }}
+      asked: ${{ inputs.pull != '' }}
+      engine: ${{ inputs.engine }}
+      runner: ${{ inputs.runner }}
+      publisher: ${{ inputs.publisher }}
+      toolchain: ${{ inputs.toolchain }}
+      certifier: ${{ inputs.certifier }}
+      paused: ${{ inputs.paused }}

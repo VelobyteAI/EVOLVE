@@ -10,6 +10,14 @@ refuse() {
   failed=1
 }
 
+if [ "$#" -eq 1 ]; then
+  [ -d "$1" ] || exit 0
+  while IFS= read -r file; do
+    ! grep -nE '(^|[^a-z])(axiom|unproved|\?[a-z])' "$file" | sed -n 1,3p | grep . || refuse "$file leaves something unproved"
+  done < <(find "$1" -type f -name '*.antt' | LC_ALL=C sort)
+  exit "$failed"
+fi
+
 ours() {
   find framework library -path framework/filter -prune -o -type f "$@" -print | LC_ALL=C sort
 }
@@ -27,7 +35,7 @@ while IFS= read -r file; do
 done < <(ours -name '*.sh'; printf 'evolve\n')
 while IFS= read -r file; do
   case "$file" in
-    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | */problem | framework/admission/accepts | framework/scenarios/packages | framework/objectives/*) ;;
+    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | */problem | framework/admission/accepts | framework/admission/settings | framework/admission/host.yml | framework/scenarios/packages | framework/objectives/*) ;;
     *) refuse "$file is of no known kind" ;;
   esac
 done < <(ours)
