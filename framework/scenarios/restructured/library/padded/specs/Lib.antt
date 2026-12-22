@@ -1,0 +1,26 @@
+from Rattle.passes.specs use gate, gate_fused
+from Rattle.text_fused.specs use squeeze_fold
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from Prim.Native.Nat use suc, zero
+from std.List use append-nil
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub stars : ℕ → List ℕ
+stars zero = []
+stars (suc n) = 42 ∷ stars n
+
+abbrev pub pad : ℕ → ℕ → ℕ → List ℕ → List ℕ
+pad a b n x = gate a b x ++ stars n
+
+still : (x : List ℕ) → gate 0 0 x ≡ x
+still [] = refl
+still (c ∷ r) = ap (λ more. c ∷ more) (still r)
+
+pub pad_none : (a b : ℕ) → (x : List ℕ) → gate a b x ≡ pad a b 0 x
+pad_none a b x = sym (append-nil (gate a b x))
+
+pub pad_fused : (n : ℕ) → (x : List ℕ) → pad 0 0 n (squeeze_fold x) ≡ pad 1 1 n x
+pad_fused n x = ap (λ y. y ++ stars n) (still (squeeze_fold x) ∙ gate_fused x)
+
+pub pad_blank : (x : List ℕ) → pad 0 0 0 x ≡ x
+pad_blank x = append-nil (gate 0 0 x) ∙ still x

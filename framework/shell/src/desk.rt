@@ -2,10 +2,11 @@
 
 use crate::answers::answer;
 use crate::packages::{allowed, kind_of, library_with, roles_with};
+use crate::recasts::{recasts_of, retired_by, Retired};
 use crate::print::{put, put_number, put_refusal, put_sexp, put_site, put_step, put_term};
 use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
-    term_of, validate, word, Package, Sexp,
+    term_of, validate, word, Package, Recast, Sexp,
 };
 use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, indexed, scene_of, setting_of, settle, start};
@@ -47,6 +48,7 @@ pub struct Desk {
     arrived: usize,
     pub library: Library,
     pub revoked: Vec<Vec<u8>>,
+    retired: Vec<Retired>,
     roles: Vec<Role>,
     pub index: Rc<Index>,
     pub frames: Vec<Rc<Frame>>,
@@ -73,6 +75,7 @@ pub fn open() -> Desk {
         arrived: 0,
         library: Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) },
         revoked: Vec::new(),
+        retired: Vec::new(),
         roles: Vec::new(),
         index: indexed(&[]),
         frames: Vec::new(),
@@ -341,6 +344,19 @@ impl Desk {
         scene_of(&self.index, &self.now().state)
     }
 
+    pub fn is_retired(&self, name: &[u8]) -> bool {
+        self.retired.iter().any(|known| known.entry.as_slice() == name)
+    }
+
+    pub fn recasts(&self) -> Vec<Recast> {
+        let mut found = recasts_of(&self.packages);
+        found.retain(|recast| {
+            !crate::packages::is_revoked(&self.revoked, &recast.name)
+                && !recast.by.iter().any(|entry| crate::packages::is_revoked(&self.revoked, entry))
+        });
+        found
+    }
+
     fn adopt(&mut self) -> Result<(), Vec<u8>> {
         if self.arrived == self.packages.len() {
             return Ok(());
@@ -351,7 +367,8 @@ impl Desk {
             }
             return Err(message);
         }
-        if self.revoked.len() > 0 || self.stopped.is_some() {
+        let recasting = recasts_of(&self.packages).len() > 0;
+        if recasting || self.revoked.len() > 0 || self.stopped.is_some() {
             self.arrived = self.packages.len();
             self.resettle();
             return Ok(());
@@ -385,9 +402,10 @@ impl Desk {
             &self.packages,
         );
         self.library = allowed(&whole, &self.revoked);
+        self.retired = retired_by(&self.packages, &self.revoked);
         let mut roles = Vec::new();
         for role in roles_with(&self.packages) {
-            if !crate::packages::is_revoked(&self.revoked, &role.rule) {
+            if !crate::packages::is_revoked(&self.revoked, &role.rule) && !self.is_retired(&role.rule) {
                 roles.push(role);
             }
         }

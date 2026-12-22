@@ -142,6 +142,36 @@ pub fn put_package(out: &mut Vec<u8>, package: &Package) {
                 out.push(b' ');
                 put_terms(out, &know.conclusions, home);
             }
+            Decl::Recast(recast) => {
+                put(out, b"recast ");
+                put(out, &local_name(&recast.name));
+                out.push(b' ');
+                put(out, &name_at(&recast.entry, home));
+                out.push(b' ');
+                put_terms(out, &recast.conditions, home);
+                put(out, b" (");
+                let mut first = true;
+                for name in &recast.by {
+                    if !first {
+                        out.push(b' ');
+                    }
+                    first = false;
+                    put(out, &name_at(name, home));
+                }
+                out.push(b')');
+                for steps in &recast.steps {
+                    put(out, b"\n    (");
+                    let mut first = true;
+                    for step in steps {
+                        if !first {
+                            put(out, b"\n     ");
+                        }
+                        first = false;
+                        put_sexp(out, step);
+                    }
+                    out.push(b')');
+                }
+            }
             Decl::Impl(choice) => {
                 put(out, b"impl ");
                 put(out, &local_name(&choice.name));
@@ -306,6 +336,15 @@ pub fn put_refusal(out: &mut Vec<u8>, refusal: &Refusal, state: Option<&State>) 
             put_refusal(out, inner, None);
             out.push(b')');
         }
+        Refusal::EndsAt(term) => {
+            put(out, b"(ends-at ");
+            put_term(out, term, b"");
+            out.push(b')');
+        }
+        Refusal::Unreadable(message) => {
+            let text = crate::desk::error(message);
+            put(out, &text[..text.len() - 1]);
+        }
         Refusal::OtherNames => put(out, b"(this-body-has-other-names)"),
         Refusal::OpenFact => put(out, b"(a-fact-cannot-wait-for-a-parameter)"),
         Refusal::NoFunction(term) => {
@@ -418,4 +457,12 @@ pub fn put_step(out: &mut Vec<u8>, library: &Library, state: &State, step: &Step
         }
     }
     out.push(b')');
+}
+
+fn name_at(name: &Vec<u8>, home: &[u8]) -> Vec<u8> {
+    if evolve::lower::package_of(name).as_slice() == home {
+        local_name(name)
+    } else {
+        name.clone()
+    }
 }

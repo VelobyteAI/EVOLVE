@@ -7,6 +7,7 @@ use crate::packages::{about, ordered};
 use crate::print::{
     put, put_binders, put_bindings, put_need, put_number, put_refusal, put_site, put_term,
 };
+use crate::recasts::{put_instead, put_recast};
 use crate::syntax::{atom_of, body_of, contains, fault, open_scope, site_of, step_of, term_of, word, Sexp};
 use board::Board;
 use evolve::course::{apart, body_at, domain, holder, impl_named, is_test, review, rule_named, setting_of, sides, Domain};
@@ -14,7 +15,7 @@ use evolve::lower::{lower, package_of, Line, Lowered};
 use evolve::sites::{part, walk};
 use evolve::sorts::misplaced;
 use evolve::terms::{fill, lookup, mentions, replace};
-use evolve::{Binder, Library, Match, Refusal, Setting, Site, State, Term, Verdict};
+use evolve::{Binder, Library, Match, Refusal, Role, Setting, Site, State, Term, Verdict};
 use std::collections::BTreeMap;
 
 pub struct Offer {
@@ -471,7 +472,8 @@ fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
         put(&mut out, b"\n  ");
         put(&mut out, text);
     }
-    let bare = everywhere(&desk.library);
+    put_restructured(&mut out, desk, scope);
+    let bare = everywhere(desk);
     if bare.len() > 0 {
         put(&mut out, b"\n  (everywhere");
         for found in &bare {
@@ -484,9 +486,74 @@ fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
     out
 }
 
-pub fn everywhere(library: &Library) -> Vec<Match> {
+fn roles_named(library: &Library, name: &Vec<u8>) -> Vec<Role> {
+    if let Some(rule) = rule_named(&library.knows, name) {
+        return evolve::roles::of_know(&rule);
+    }
+    match impl_named(&library.impls, name) {
+        Some(choice) => evolve::roles::of_impl(&choice),
+        None => Vec::new(),
+    }
+}
+
+pub fn fits_at(desk: &Desk, state: &State, subject: &Term, name: &Vec<u8>) -> Vec<Match> {
+    let index = evolve::course::indexed(&roles_named(&desk.library, name));
+    let mut found = evolve::find_here(&evolve::course::scene_of(&index, state), subject);
+    found.retain(|one| {
+        let (binders, _) = terms_of_match(&desk.library, one);
+        misplaced(&desk.library, state, &binders, &one.bindings).is_none()
+    });
+    found
+}
+
+fn put_restructured(out: &mut Vec<u8>, desk: &Desk, scope: &Option<Site>) {
+    let state = &desk.now().state;
+    let recasts = desk.recasts();
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for recast in &recasts {
+        if !desk.is_retired(&recast.entry) || contains(&seen, &recast.entry) {
+            continue;
+        }
+        seen.push(recast.entry.clone());
+        let mut wire: u64 = 0;
+        for held in crate::desk::holders(state) {
+            for path in walk(&held, &Vec::new()) {
+                let site = Site { wire, path };
+                if let Some(within) = scope {
+                    if within.wire != site.wire || !site.path.starts_with(&within.path) {
+                        continue;
+                    }
+                }
+                let subject = match part(&held, &site.path) {
+                    Some(term) => term,
+                    None => continue,
+                };
+                for found in &fits_at(desk, state, &subject, &recast.entry) {
+                    put(out, b"\n  (restructured ");
+                    put_site(out, &site, state);
+                    out.push(b' ');
+                    put_way(out, &desk.library, found);
+                    for other in &recasts {
+                        if other.entry == recast.entry {
+                            put(out, b" (by ");
+                            put(out, &other.name);
+                            out.push(b')');
+                        }
+                    }
+                    out.push(b')');
+                }
+            }
+            wire += 1;
+        }
+    }
+}
+
+pub fn everywhere(desk: &Desk) -> Vec<Match> {
     let mut found = Vec::new();
-    for rule in library.knows.iter() {
+    for rule in desk.library.knows.iter() {
+        if desk.is_retired(&rule.name) {
+            continue;
+        }
         let mut conclusion: u64 = 0;
         for atom in &rule.conclusions {
             if let Some((left, right)) = sides(atom) {
@@ -749,7 +816,8 @@ fn put_part(out: &mut Vec<u8>, part_of: &[u8], terms: &[Term], name: &[u8]) {
     }
 }
 
-fn show_uses(library: &Library, name: &[u8]) -> Vec<u8> {
+fn show_uses(desk: &Desk, name: &[u8]) -> Vec<u8> {
+    let library = &desk.library;
     let mut out = Vec::new();
     put(&mut out, b"(uses ");
     put(&mut out, name);
@@ -773,6 +841,12 @@ fn show_uses(library: &Library, name: &[u8]) -> Vec<u8> {
             put(&mut out, &choice.name);
             put(&mut out, &parts);
             out.push(b')');
+        }
+    }
+    for recast in &desk.recasts() {
+        if recast.entry.as_slice() == name || contains(&recast.by, name) || recast.name.as_slice() == name {
+            put(&mut out, b"\n  ");
+            put_recast(&mut out, recast);
         }
     }
     put(&mut out, b")\n");
@@ -989,7 +1063,7 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
             return Ok(out);
         }
         if kind == b"uses" {
-            return Ok(show_uses(&desk.library, &name));
+            return Ok(show_uses(desk, &name));
         }
         let file = match atom_at(ask, 2) {
             Some(found) => found,
@@ -1056,6 +1130,18 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     if kind == b"turned" && ask.len() == 2 {
         let atom = term_of(&ask[1], &open_scope(&desk.now().state))?;
         return Ok(show_turned(desk, &atom));
+    }
+    if kind == b"through" && ask.len() == 2 {
+        let state = &desk.now().state;
+        let step = step_of(&ask[1], state)?;
+        if let Err(refusal) = evolve::course::apply(&desk.library, state, &step, desk.depth) {
+            return Ok(crate::desk::refused(0, &refusal));
+        }
+        let mut out = Vec::new();
+        put(&mut out, b"(through");
+        put_instead(&mut out, &desk.library, &desk.recasts(), state, &step, b"\n  ", desk.depth);
+        put(&mut out, b")\n");
+        return Ok(out);
     }
     if kind == b"revoked" {
         return Ok(show_revoked(desk));

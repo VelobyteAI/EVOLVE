@@ -44,7 +44,7 @@ usage:
 questions for ask:
   state  sites  offers [SITE]  changes  check  domain [ATOM...]  sufficient ATOM  class SITE  general
   enable SITE RULE INDEX forth|back|impl [(BINDER TERM)...]  apart STEP STEP...  plan  history  audit  cites
-  uses NAME  admit PACKAGE  closure PACKAGE
+  through STEP  uses NAME  admit PACKAGE  closure PACKAGE
 
 options:
   -L DIR       add a library of your own, beside the one here (also EVOLVE_LIBRARY=DIR:DIR)
@@ -259,20 +259,35 @@ screen_package() {
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
 }
 
+bound_below() {
+  local used
+  closure_of "$1"
+  below=("${closure[@]}")
+  if grep -q '^  (recast ' "$(package_dir "$1")/package.evolve"; then
+    for used in "${closure[@]:0:${#closure[@]}-1}"; do
+      below+=("${used}_bound")
+    done
+  fi
+}
+
 prove_package() {
   local name="$1" bound part
   [ -z "${proved[$name]:-}" ] || return 0
   screen_package "$name"
   package_crate "$name"
-  closure_of "$name"
-  local -a crates=("${closure[@]}")
+  local -a below=()
+  bound_below "$name"
+  local -a crates=("${below[@]}")
+  for part in "${crates[@]}"; do
+    [[ "$part" != *_bound ]] || prove_package "${part%_bound}"
+  done
   bound="$home/bound/${name}_bound"
   rm -rf "$bound"
   mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
   ask_engine bound "$name" source > "$bound/src/lib.rt"
   ask_engine bound "$name" specs > "$bound/specs/Lib.antt"
   ask_engine bound "$name" proofs > "$bound/proofs/Lib.antt"
-  for part in src/lib.rt specs/Lib.antt; do
+  for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
   done
   crate lib "${name}_bound" "$bound" "${crates[@]}"
@@ -282,8 +297,9 @@ prove_package() {
 verify_package() {
   local name="$1"
   prove_package "$name"
-  closure_of "$name"
-  local -a crates=("${closure[@]}")
+  local -a below=()
+  bound_below "$name"
+  local -a crates=("${below[@]}")
   crate lib cli "$root/framework/filter"
   crate bin witness "$root/framework/witness" cli
   open_toolchain
@@ -310,7 +326,7 @@ realize() {
     printf '%s\n' "$reply"
     exit 1
   fi
-  local -a packages=() deps=()
+  local -a packages=() deps=() below=()
   mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
   mkdir -p "$out/crates"
   : > "$out/order"
@@ -318,7 +334,8 @@ realize() {
     prove_package "$package"
     closure_of "$package"
     keep "$out" lib "$package" "$(stage_package "$package")" "${closure[@]:0:${#closure[@]}-1}"
-    keep "$out" lib "${package}_bound" "$home/bound/${package}_bound" "${closure[@]}"
+    bound_below "$package"
+    keep "$out" lib "${package}_bound" "$home/bound/${package}_bound" "${below[@]}"
     deps+=("$package" "${package}_bound")
   done
   mkdir -p "$out/crates/$name/src" "$out/crates/$name/proofs"
@@ -379,7 +396,7 @@ digest_of() {
 }
 
 declared() {
-  sed -n 's/^  (\(mean\|know\|impl\) \([A-Za-z0-9_]*\) .*/\2/p' "$(package_dir "$1")/package.evolve"
+  sed -n 's/^  (\(mean\|know\|impl\|recast\) \([A-Za-z0-9_]*\) .*/\2/p' "$(package_dir "$1")/package.evolve"
 }
 
 identity_of() {

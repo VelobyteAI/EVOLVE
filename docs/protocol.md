@@ -59,7 +59,15 @@ statements. A premise is refuted when `(not PREMISE)` has a derivation.
 (know NAME (BINDER...) (PREMISE...) (CONCLUSION...))
 (impl NAME (BINDER...) (PREMISE...) TERM SORT)
 (impl NAME (BINDER...) (PREMISE...) TERM SORT total)
+(recast NAME ENTRY (CONDITION...) (ENTRY...) (STEP...)...)
 ```
+
+A `recast` starts from the left side of a `same` conclusion and its steps have to
+end at the right side, with one list of steps for each conclusion. For any other
+conclusion its steps are `derive`s, after which the conclusion has to be proved. For
+an `impl` they start from its term, and what they reach has to run. The binders and
+premises are those of the entry, and conditions speak of its binders. Steps write
+every name in full. They can use the listed entries and no others.
 
 `total` says that the function ends without a panic for every argument that meets
 the premises, given that its function arguments do.
@@ -148,11 +156,12 @@ The reply to any question about a log that cannot be replayed is
 | `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
-| `(ask general)` | `(general (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
+| `(ask general)` | `(general (step K restructured (by RECAST STEP... ...)...)... (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
 | `(ask apart STEP...)` | `(apart (compete I J)...)` |
 | `(ask uses NAME)` | `(uses NAME (know RULE (needs\|gives INDEX ATOM)...)... (impl ...)...)` |
 | `(ask history)`, `(ask log)` | `(history (step K STEP)...)`, `(log STEP...)` |
 | `(ask audit)` | `(audit same\|differs N)` |
+| `(ask through STEP)` | `(through (by RECAST STEP... (same yes\|no\|contract) \| (refused REASON))...)`. `contract` means that another implementation runs, proved to meet the old one's contract |
 | `(ask cites)` | `(cites PACKAGE...)`: what the selection rests on |
 | `(ask entries)` | `(entries NAME...)`: every entry that the plan or its proof uses |
 | `(ask revoked)` | `(revoked NAME...)` |
@@ -162,7 +171,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
-| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl NAME new\|known\|name\|covered\|vacuous)... (verdict eligible\|measure\|review))` |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|merges\|vacuous\|circular\|unshown REASON)... (verdict eligible\|measure\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
 

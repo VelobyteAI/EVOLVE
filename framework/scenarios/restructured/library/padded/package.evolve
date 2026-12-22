@@ -1,0 +1,11 @@
+(package padded
+  (use text_fused passes)
+  (mean pad () (fn Nat (fn Nat (fn Nat (fn Bytes Bytes)))))
+  (know pad_none ((a Nat) (b Nat) (x Bytes)) () ((same (passes.gate a b x) (pad a b 0 x))))
+  (know pad_fused ((n Nat) (x Bytes)) () ((same (pad 0 0 n (text_fused.squeeze_fold x)) (pad 1 1 n x))))
+  (know pad_blank ((x Bytes)) () ((same (pad 0 0 0 x) x)))
+  (impl pad_loop ((a Nat) (b Nat) (n Nat) (x Bytes)) () (pad a b n x) Bytes)
+  (recast fused_again passes.gate_fused () (pad_none pad_fused pad_blank)
+    ((rewrite (yield) padded.pad_blank 0 back)
+     (rewrite (yield) padded.pad_fused 0 forth)
+     (rewrite (yield) padded.pad_none 0 back))))

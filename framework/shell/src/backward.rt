@@ -1,8 +1,9 @@
 #![dialect(Rust)]
 
-use crate::answers::{inlined, offers_in, put_eligible, put_way, terms_of_match};
+use crate::answers::{fits_at, inlined, offers_in, put_eligible, put_way, terms_of_match};
 use crate::desk::Desk;
 use crate::print::{put, put_bindings, put_need, put_number, put_site, put_term};
+use crate::recasts::put_instead;
 use crate::syntax::{atom_of, list_of, number_of, open_scope, site_of, step_of, term_of, word, Sexp};
 use evolve::course::{holder, rule_named, setting_of, sides, turned};
 use evolve::novelty::{at, computed, forms_of};
@@ -143,14 +144,16 @@ pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
         given.push((bound.clone(), term_of(&pair[1], &open_scope(&desk.now().state))?));
     }
     let mut chosen = None;
-    for offer in &offers_in(&desk.library, desk.now(), &Some(site.clone())) {
-        if offer.site.path.len() == site.path.len() && is_way(desk, &offer.found, &name, conclusion, &way) {
-            chosen = Some(offer.found.clone());
+    if let Some(subject) = subject_at(&desk.now().state, &site) {
+        for found in fits_at(desk, &desk.now().state, &subject, &name) {
+            if is_way(desk, &found, &name, conclusion, &way) {
+                chosen = Some(found);
+            }
         }
     }
     if chosen.is_none() {
         if let Some(subject) = subject_at(&desk.now().state, &site) {
-            for bare in &crate::answers::everywhere(&desk.library) {
+            for bare in &crate::answers::everywhere(desk) {
                 if is_way(desk, bare, &name, conclusion, &way) {
                     let mut known = bare.clone();
                     known.bindings[0].1 = subject.clone();
@@ -224,6 +227,9 @@ pub fn class(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
         put(&mut out, b"\n  (form ");
         put_term(&mut out, form, b"");
         for choice in desk.library.impls.iter() {
+            if desk.is_retired(&choice.name) {
+                continue;
+            }
             if let Some(bindings) = evolve::terms::fit(&choice.pattern, form, Vec::new()) {
                 put(&mut out, b" (impl ");
                 put(&mut out, &choice.name);
@@ -348,6 +354,17 @@ pub fn general(desk: &Desk) -> Vec<u8> {
     while place < desk.frames.len() {
         let before = &desk.frames[place - 1].state;
         if let Some(step) = &desk.frames[place].step {
+            if let Ok(taken) = step_of(step, before) {
+                let mut text = Vec::new();
+                put_instead(&mut text, &desk.library, &desk.recasts(), before, &taken, b"\n    ", desk.depth);
+                if text.len() > 0 {
+                    put(&mut out, b"\n  (step ");
+                    put_number(&mut out, place as u64);
+                    put(&mut out, b" restructured");
+                    put(&mut out, &text);
+                    out.push(b')');
+                }
+            }
             if let Ok(Step::Rewrite(site, rule, index, _, _)) = step_of(step, before) {
                 if let Some(term) = subject_at(&desk.frames[place].state, &site) {
                     let made = replace(&evolve::wires::flatten(&desk.frames[place].state.wires), &term);

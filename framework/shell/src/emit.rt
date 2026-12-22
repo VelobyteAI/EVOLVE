@@ -1,29 +1,34 @@
 #![dialect(Rust)]
 
 use crate::print::{local_name, put, put_number};
-use crate::syntax::{contains, Decl, Package};
-use evolve::course::{hole_name, result_name, rule_named, setting_of};
+use crate::recasts::{old_of, only, promised, recasts_of, shown, Old, Shown};
+use crate::syntax::{contains, Decl, Package, Recast};
+use evolve::course::{hole_name, result_name, rule_named, setting_of, sides};
 use evolve::lower::{arity, package_of, parts_of, Line, Lowered};
 use evolve::solve::judge;
 use evolve::terms::replace;
 use evolve::wires::flatten;
-use evolve::{Binder, Library, Refusal, Setting, State, Term, Verdict};
+use evolve::novelty::case_of;
+use evolve::{Binder, Know, Library, Refusal, Setting, State, Term, Verdict};
 
 const CLAUSE: u8 = 0;
 const PROOF: u8 = 1;
 const STATEMENT: u8 = 2;
 const PROGRAM: u8 = 3;
 const MEANING: u8 = 4;
+const PATHS: &str = "from std.Path use ap, refl, subst, sym, ◌∙◌\n";
 
 pub struct Page {
     pub text: Vec<u8>,
     pub cites: Vec<Vec<u8>>,
     functions: Vec<(Vec<u8>, u64, u64)>,
     bare: Vec<Vec<u8>>,
+    home: Vec<u8>,
+    law: bool,
 }
 
 fn blank() -> Page {
-    Page { text: Vec::new(), cites: Vec::new(), functions: Vec::new(), bare: Vec::new() }
+    Page { text: Vec::new(), cites: Vec::new(), functions: Vec::new(), bare: Vec::new(), home: Vec::new(), law: false }
 }
 
 fn note_functions(page: &mut Page, binders: &[Binder]) {
@@ -414,8 +419,29 @@ fn unsupported(what: &str, name: &[u8]) -> Vec<u8> {
     message
 }
 
-pub fn bound_source(package: &Package) -> Result<Page, Vec<u8>> {
+fn recast_functions(package: &Package, library: &Library, depth: u64) -> Result<Vec<(Vec<u8>, Lowered, Library)>, Refusal> {
+    let mut found = Vec::new();
+    for recast in &recasts_of(std::slice::from_ref(package)) {
+        if let Old::Ran(_) = old_of(library, recast)? {
+            if let Shown::Function(lowered, _) = shown(library, recast, depth)? {
+                found.push((local_name(&recast.name), *lowered, only(library, &recast.by)));
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<Page, Vec<u8>> {
     let mut page = blank();
+    page.home = package.name.clone();
+    let functions = match recast_functions(package, library, depth) {
+        Ok(found) => found,
+        Err(refusal) => {
+            let mut message = Vec::new();
+            crate::print::put_refusal(&mut message, &refusal, None);
+            return Err(message);
+        }
+    };
     say(&mut page, "#![targets(\"x86_64-linux\")]\n");
     let mut packages: Vec<Vec<u8>> = Vec::new();
     for decl in &package.decls {
@@ -425,6 +451,9 @@ pub fn bound_source(package: &Package) -> Result<Page, Vec<u8>> {
                 packages_in(premise, &mut packages);
             }
         }
+    }
+    for made in &functions {
+        packages_of(&made.1, &mut packages);
     }
     if packages.len() > 0 {
         say(&mut page, "\n");
@@ -472,6 +501,9 @@ pub fn bound_source(package: &Package) -> Result<Page, Vec<u8>> {
             say(&mut page, ")\n}\n");
         }
     }
+    for made in &functions {
+        function(&mut page, &made.1, &made.0, true)?;
+    }
     Ok(page)
 }
 
@@ -489,9 +521,72 @@ fn telescope(page: &mut Page, binders: &[Binder]) {
     }
 }
 
-pub fn bound_specs(package: &Package) -> Page {
+fn recast_law(page: &mut Page, library: &Library, recast: &Recast, know: &Know, depth: u64) -> Result<(), Refusal> {
+    let old = Old::Said(know.clone());
+    let (binders, premises) = promised(&old, recast);
+    let local = local_name(&recast.name);
+    say(page, "\npub ");
+    put(&mut page.text, &local);
+    say(page, "-law : ");
+    telescope(page, &binders);
+    for premise in &premises {
+        antt(page, premise, STATEMENT);
+        say(page, " → ");
+    }
+    product(page, &know.conclusions, STATEMENT);
+    say(page, "\n");
+    put(&mut page.text, &local);
+    say(page, "-law");
+    for binder in &binders {
+        say(page, " ");
+        put(&mut page.text, &binder.name);
+    }
+    let mut index = 0;
+    while index < premises.len() {
+        say(page, " given-");
+        put_number(&mut page.text, index as u64);
+        index += 1;
+    }
+    say(page, " =\n    (");
+    page.law = true;
+    let rest = only(library, &recast.by);
+    if let Shown::Statement(parts) = shown(library, recast, depth)? {
+        let mut first = true;
+        for (place, part) in parts.iter().enumerate() {
+            if !first {
+                say(page, ", ");
+            }
+            first = false;
+            let setting = setting_of(&rest, &part.0, depth);
+            if sides(&know.conclusions[place]).is_some() {
+                if part.0.moves.len() == 0 {
+                    say(page, "refl");
+                } else {
+                    chain(page, &rest, &setting, &part.0)?;
+                }
+            } else {
+                let truth = Term::Op(evolve::PROP);
+                let goal = case_of(&binders, &premises, &know.conclusions[place], &truth).out;
+                let found = proved(&setting, &goal)?;
+                if !proof(page, &found, &rest, premises.len()) {
+                    return Err(Refusal::Unproved(goal));
+                }
+            }
+        }
+    }
+    page.law = false;
+    say(page, ")\n");
+    Ok(())
+}
+
+pub fn bound_specs(package: &Package, library: &Library, depth: u64) -> Result<Page, Refusal> {
     let mut page = blank();
+    page.home = package.name.clone();
     prelude(&mut page);
+    let recasts = recasts_of(std::slice::from_ref(package));
+    if recasts.len() > 0 {
+        say(&mut page, PATHS);
+    }
     for decl in &package.decls {
         match decl {
             Decl::Mean(mean) => {
@@ -524,18 +619,35 @@ pub fn bound_specs(package: &Package) -> Page {
                 symbol(&mut page, &know.name, STATEMENT);
                 say(&mut page, "\n");
             }
-            Decl::Impl(_) => {}
+            Decl::Impl(_) | Decl::Recast(_) => {}
         }
     }
-    page
+    for recast in &recasts {
+        if let Old::Said(know) = old_of(library, recast)? {
+            recast_law(&mut page, library, recast, &know, depth)?;
+        }
+    }
+    Ok(page)
 }
 
-pub fn bound_proofs() -> Page {
+pub fn bound_proofs(package: &Package, library: &Library, depth: u64) -> Result<Page, Refusal> {
     let mut page = blank();
+    page.home = package.name.clone();
+    let functions = recast_functions(package, library, depth)?;
     say(&mut page, "from RattleGenerated.Prelude use ThisTarget\n");
     say(&mut page, "mod proofs ⦃this_target : ThisTarget⦄ where\n\n");
     say(&mut page, "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n");
-    page
+    if functions.len() > 0 {
+        prelude(&mut page);
+        say(&mut page, PATHS);
+        say(&mut page, "use Rattle.");
+        put(&mut page.text, &package.name);
+        say(&mut page, "_bound.crate.needs as needs\n");
+    }
+    for made in &functions {
+        function_proofs(&mut page, &made.2, &made.1, &made.0, depth)?;
+    }
+    Ok(page)
 }
 
 fn step_name(page: &mut Page, line: &Line) {
@@ -595,7 +707,21 @@ fn rewritten(page: &mut Page, equations: &[Vec<u8>]) {
     say(page, ") ");
 }
 
+fn law_of(page: &mut Page, name: &Vec<u8>) {
+    let package = package_of(name);
+    say(page, "(");
+    if !page.law || package != page.home {
+        cite(page, package.clone());
+        say(page, "Rattle.");
+        put(&mut page.text, &package);
+        say(page, "_bound.specs.");
+    }
+    put(&mut page.text, &local_name(name));
+    say(page, "-law");
+}
+
 fn proof(page: &mut Page, term: &Term, library: &Library, hyps: usize) -> bool {
+    let mode = if page.law { STATEMENT } else { PROOF };
     let mut arguments = Vec::new();
     let head = unspine(term, &mut arguments);
     let code = match head {
@@ -609,6 +735,13 @@ fn proof(page: &mut Page, term: &Term, library: &Library, hyps: usize) -> bool {
         say(page, "refl");
         true
     } else if code == evolve::GIVEN {
+        if page.law {
+            say(page, "given-");
+            if let Some(Term::Num(index)) = arguments.first() {
+                put_number(&mut page.text, *index);
+            }
+            return true;
+        }
         say(page, "known.requires");
         if hyps > 1 {
             if let Some(Term::Num(index)) = arguments.first() {
@@ -622,7 +755,7 @@ fn proof(page: &mut Page, term: &Term, library: &Library, hyps: usize) -> bool {
             return false;
         }
         say(page, "(subst (λ hole. ");
-        antt(page, &arguments[0], PROOF);
+        antt(page, &arguments[0], mode);
         say(page, ") ");
         let forth = match &arguments[1] {
             Term::Num(way) => *way == 1,
@@ -666,16 +799,11 @@ fn proof(page: &mut Page, term: &Term, library: &Library, hyps: usize) -> bool {
         if many {
             say(page, "(");
         }
-        cite(page, package_of(&name));
-        say(page, "(Rattle.");
-        put(&mut page.text, &package_of(&name));
-        say(page, "_bound.specs.");
-        put(&mut page.text, &local_name(&name));
-        say(page, "-law");
+        law_of(page, &name);
         let mut position = 2;
         while position < 2 + rule.binders.len() {
             say(page, " ");
-            antt(page, &arguments[position], PROOF);
+            antt(page, &arguments[position], mode);
             position += 1;
         }
         while position < arguments.len() {
@@ -707,6 +835,7 @@ fn proved(setting: &Setting, atom: &Term) -> Result<Term, Refusal> {
 
 fn chain(page: &mut Page, library: &Library, setting: &Setting, state: &State) -> Result<(), Refusal> {
     let hyps = state.hyps.len();
+    let mode = if page.law { STATEMENT } else { PROOF };
     say(page, "(");
     let mut first = true;
     for made in &state.moves {
@@ -719,7 +848,7 @@ fn chain(page: &mut Page, library: &Library, setting: &Setting, state: &State) -
             None => return Err(Refusal::NoRule(made.rule.clone())),
         };
         say(page, "(ap (λ hole. ");
-        antt(page, &made.frame, PROOF);
+        antt(page, &made.frame, mode);
         say(page, ") ");
         if !made.forth {
             say(page, "(sym ");
@@ -728,15 +857,10 @@ fn chain(page: &mut Page, library: &Library, setting: &Setting, state: &State) -
         if many {
             say(page, "(");
         }
-        cite(page, package_of(&made.rule));
-        say(page, "(Rattle.");
-        put(&mut page.text, &package_of(&made.rule));
-        say(page, "_bound.specs.");
-        put(&mut page.text, &local_name(&made.rule));
-        say(page, "-law");
+        law_of(page, &made.rule);
         for entry in &made.arguments {
             say(page, " ");
-            antt(page, &entry.1, PROOF);
+            antt(page, &entry.1, mode);
         }
         for premise in &made.premises {
             let found = proved(setting, premise)?;
@@ -980,9 +1104,11 @@ fn function(page: &mut Page, lowered: &Lowered, name: &[u8], public: bool) -> Re
                 say(page, "    let ");
                 put(&mut page.text, variable);
                 say(page, " = ");
-                cite(page, package_of(choice));
-                put(&mut page.text, &package_of(choice));
-                say(page, "_bound::");
+                if package_of(choice) != page.home {
+                    cite(page, package_of(choice));
+                    put(&mut page.text, &package_of(choice));
+                    say(page, "_bound::");
+                }
                 put(&mut page.text, &local_name(choice));
                 say(page, "(");
                 passed(page, state, arguments);
@@ -1005,7 +1131,7 @@ pub fn realized_proofs(library: &Library, lowered: &Lowered, name: &[u8], depth:
     say(&mut page, ".crate.needs as needs\n");
     say(&mut page, "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n");
     prelude(&mut page);
-    say(&mut page, "from std.Path use ap, refl, subst, sym, ◌∙◌\n");
+    say(&mut page, PATHS);
     function_proofs(&mut page, library, lowered, name, depth)?;
     Ok(page)
 }

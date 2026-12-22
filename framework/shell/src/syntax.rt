@@ -7,12 +7,43 @@ pub enum Sexp {
     List(Vec<Sexp>),
 }
 
+#[derive(Clone)]
 pub enum Decl {
     Mean(Mean),
     Know(Know),
     Impl(Impl),
+    Recast(Recast),
 }
 
+pub struct Recast {
+    pub name: Vec<u8>,
+    pub entry: Vec<u8>,
+    pub conditions: Vec<Term>,
+    pub by: Vec<Vec<u8>>,
+    pub steps: Vec<Vec<Sexp>>,
+}
+
+impl Clone for Recast {
+    fn clone(&self) -> Recast {
+        let mut steps = Vec::new();
+        for part in &self.steps {
+            let mut copied = Vec::new();
+            for step in part {
+                copied.push(copy(step));
+            }
+            steps.push(copied);
+        }
+        Recast {
+            name: self.name.clone(),
+            entry: self.entry.clone(),
+            conditions: self.conditions.clone(),
+            by: self.by.clone(),
+            steps,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Package {
     pub name: Vec<u8>,
     pub uses: Vec<Vec<u8>>,
@@ -350,11 +381,20 @@ pub fn head_is(sexp: &Sexp, head: &[u8]) -> bool {
     false
 }
 
+fn entry_name(sexp: &Sexp, package: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let name = atom_of(sexp, b"an entry is a name")?;
+    if is_qualified(name) {
+        Ok(name.clone())
+    } else {
+        Ok(qualified(package, name))
+    }
+}
+
 fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<u8>> {
     if items.len() < 2 {
         return Err(word(b"a declaration needs a kind and a name"));
     }
-    let kind = atom_of(&items[0], b"a declaration starts with mean, know or impl")?;
+    let kind = atom_of(&items[0], b"a declaration starts with mean, know, impl or recast")?;
     let name = atom_of(&items[1], b"a declaration is named after its kind")?;
     if !is_plain_name(name) {
         return Err(fault(b"this declaration name is reserved or malformed:", name));
@@ -388,8 +428,28 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
         let pattern = term_of(&items[4], &scope)?;
         let sort = term_of(&items[5], &scope)?;
         Ok(Decl::Impl(Impl { name: qualified(package, name), binders, premises, pattern, sort, total }))
+    } else if kind.as_slice() == b"recast" {
+        if items.len() < 5 {
+            return Err(fault(b"a recast is (recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...):", name));
+        }
+        let entry = entry_name(&items[2], package)?;
+        scope.open = true;
+        let conditions = terms_of(&items[3], &scope)?;
+        let mut by = Vec::new();
+        for item in list_of(&items[4], b"a recast lists what it rests on, not")? {
+            by.push(entry_name(item, package)?);
+        }
+        let mut steps = Vec::new();
+        for item in &items[5..] {
+            let mut part = Vec::new();
+            for step in list_of(item, b"the steps for a conclusion are a list, not")? {
+                part.push(copy(step));
+            }
+            steps.push(part);
+        }
+        Ok(Decl::Recast(Recast { name: qualified(package, name), entry, conditions, by, steps }))
     } else {
-        Err(fault(b"a declaration is a mean, a know or an impl, not", kind))
+        Err(fault(b"a declaration is a mean, a know, an impl or a recast, not", kind))
     }
 }
 
@@ -780,11 +840,15 @@ fn binders_known(binders: &[Binder], package: &Package, means: &[Vec<u8>]) -> Re
 pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut means: Vec<Vec<u8>> = Vec::new();
+    let mut entries: Vec<Vec<u8>> = Vec::new();
     for package in packages {
         names.push(package.name.clone());
         for decl in &package.decls {
-            if let Decl::Mean(mean) = decl {
-                means.push(mean.name.clone());
+            match decl {
+                Decl::Mean(mean) => means.push(mean.name.clone()),
+                Decl::Know(know) => entries.push(know.name.clone()),
+                Decl::Impl(choice) => entries.push(choice.name.clone()),
+                Decl::Recast(_) => {}
             }
         }
     }
@@ -804,6 +868,18 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                     binders_known(&know.binders, package, &means)?;
                     all_known(&know.premises, package, &means)?;
                     all_known(&know.conclusions, package, &means)?;
+                }
+                Decl::Recast(recast) => {
+                    all_known(&recast.conditions, package, &means)?;
+                    for name in std::iter::once(&recast.entry).chain(recast.by.iter()) {
+                        if !contains(&entries, name) {
+                            return Err(fault(b"a recast speaks of an entry that is not in the library:", name));
+                        }
+                        let home = evolve::lower::package_of(name);
+                        if home != package.name && !contains(&package.uses, &home) {
+                            return Err(fault(b"a recast speaks of an entry of a package it does not use:", name));
+                        }
+                    }
                 }
                 Decl::Impl(choice) => {
                     binders_known(&choice.binders, package, &means)?;

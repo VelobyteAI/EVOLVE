@@ -79,6 +79,14 @@ Print the canonical form of an entry with `./evolve format <name>`. Admission
 compares the file with it byte for byte, so a declaration that the engine reads
 differently from what you wrote cannot be admitted.
 
+To restructure what others contributed, add the new form and a `recast` for each
+entry that follows from it. Nothing is edited or removed. You supply the steps, and
+the engine writes the theorem or the function that shows the old entry:
+
+```
+(recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...)
+```
+
 ## Verify
 
 ```sh
@@ -111,13 +119,18 @@ reach a verdict on a program linked with all of them.
   name taken away.
 - `vacuous` marks a declaration whose conditions on numbers no value was found to
   meet. The search is small, so a person may know better.
+- `merges` marks an entry that would be `known` or `covered`, and that this package
+  uses to recast more entries than it repeats, so that the library ends with fewer
+  independent choices. It counts as new.
+- `unshown` marks a `recast` whose steps do not get to the old entry, with the
+  reason. `circular` marks one that rests on the entry itself through other recasts.
 - `covered` marks an `impl` of something the library can already compute: its
   term, or a form of it that the library's rewrites reach. A second way to compute
   a term is a claim of improvement, and has to show it. `squeeze_fold_pass` is
   covered because `fuse` says that its term is `text.fold (text.squeeze x)`, which
   `text` already computes.
-- `eligible` means that every `know` and `impl` is new and that there is at least
-  one. `measure` means that some `impl` is covered and nothing is known or vacuous. Anything
+- `eligible` means that every `know`, `impl` and `recast` is new and that there is at
+  least one. `measure` means that some `impl` is covered and nothing is known or vacuous. Anything
   else is `review`.
 
 `./evolve faster <name>` settles `measure`. Each covered `impl` is realized in the

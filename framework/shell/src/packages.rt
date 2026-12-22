@@ -2,12 +2,13 @@
 
 use crate::desk::{error, Desk};
 use crate::emit::{bound_proofs, bound_source, bound_specs};
-use crate::print::{local_name, put, put_package};
-use crate::syntax::{contains, Decl, Package};
+use crate::print::{local_name, put, put_package, put_refusal};
+use crate::recasts::{is_circular, old_of, promised, recasts_of, retired_by, shown};
+use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::sides;
 use evolve::novelty::{consistent, covered, redundant, witnessed};
 use evolve::roles::{of_impl, of_know};
-use evolve::terms::{fill, fit};
+use evolve::terms::{fill, fit, same_term};
 use evolve::{Binder, Know, Library, Role, Term};
 use std::rc::Rc;
 
@@ -25,6 +26,7 @@ pub fn kind_of(packages: &[Package], name: &[u8]) -> &'static [u8] {
                 Decl::Mean(mean) => (&mean.name, &b"mean"[..]),
                 Decl::Know(know) => (&know.name, &b"know"[..]),
                 Decl::Impl(choice) => (&choice.name, &b"impl"[..]),
+                Decl::Recast(recast) => (&recast.name, &b"recast"[..]),
             };
             if known.as_slice() == name {
                 return kind;
@@ -64,6 +66,7 @@ pub fn library_with(base: &Library, packages: &[Package]) -> Library {
                 Decl::Mean(mean) => means.push(mean.clone()),
                 Decl::Know(know) => knows.push(know.clone()),
                 Decl::Impl(choice) => impls.push(choice.clone()),
+                Decl::Recast(_) => {}
             }
         }
     }
@@ -75,7 +78,7 @@ pub fn roles_with(packages: &[Package]) -> Vec<Role> {
     for package in packages {
         for decl in &package.decls {
             match decl {
-                Decl::Mean(_) => {}
+                Decl::Mean(_) | Decl::Recast(_) => {}
                 Decl::Know(know) => roles.append(&mut of_know(know)),
                 Decl::Impl(choice) => roles.append(&mut of_impl(choice)),
             }
@@ -152,6 +155,22 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             }
         }
     }
+    let mut before = Vec::new();
+    let mut present = Vec::new();
+    for other in &desk.packages {
+        if other.name == package.name {
+            present.push(other.clone());
+        } else if !contains(&later, &other.name) {
+            before.push(other.clone());
+            present.push(other.clone());
+        }
+    }
+    let whole = library_with(&base, std::slice::from_ref(package));
+    let earlier = retired_by(&before, &[]);
+    let now = retired_by(&present, &[]);
+    let known_recasts = recasts_of(&before);
+    let mut resting: Vec<Vec<u8>> = Vec::new();
+    let mut reasons = Vec::new();
     let mut marks: Vec<u8> = Vec::new();
     let mut index = 0;
     for decl in &package.decls {
@@ -167,7 +186,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                             impls.push(choice.clone());
                         }
                     }
-                    Decl::Mean(_) => {}
+                    Decl::Mean(_) | Decl::Recast(_) => {}
                 }
             }
             position += 1;
@@ -175,6 +194,28 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         let known = Library { means: base.means.clone(), knows: Rc::new(knows), impls: Rc::new(impls) };
         match decl {
             Decl::Mean(_) => marks.push(0),
+            Decl::Recast(recast) => {
+                let held = match old_of(&whole, recast) {
+                    Ok(old) => {
+                        let (binders, premises) = promised(&old, recast);
+                        satisfiable(&whole, &binders, &premises, desk.depth)
+                    }
+                    Err(_) => true,
+                };
+                if !held {
+                    marks.push(3);
+                } else if is_circular(&now, recast) {
+                    marks.push(5);
+                } else if let Err(refusal) = shown(&whole, recast, desk.depth) {
+                    reasons.push((index, refusal));
+                    marks.push(6);
+                } else if known_recasts.iter().any(|other| repeats_recast(other, recast)) {
+                    marks.push(1);
+                } else {
+                    resting.extend_from_slice(&recast.by);
+                    marks.push(0);
+                }
+            }
             Decl::Know(know) => {
                 let plain = unfolded(&names, know);
                 if !satisfiable(&known, &know.binders, &know.premises, desk.depth) {
@@ -199,6 +240,24 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         index += 1;
     }
+    let mut again = Vec::new();
+    index = 0;
+    for decl in &package.decls {
+        let name = match decl {
+            Decl::Know(know) => &know.name,
+            Decl::Impl(choice) => &choice.name,
+            _ => &package.name,
+        };
+        if (marks[index] == 1 || marks[index] == 2) && contains(&resting, name) {
+            again.push(index);
+        }
+        index += 1;
+    }
+    if now.len() - earlier.len() > again.len() {
+        for place in &again {
+            marks[*place] = 7;
+        }
+    }
     let mut out = Vec::new();
     put(&mut out, b"(admit ");
     put(&mut out, &package.name);
@@ -221,6 +280,10 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 put(&mut out, b"impl ");
                 put(&mut out, &local_name(&choice.name));
             }
+            Decl::Recast(recast) => {
+                put(&mut out, b"recast ");
+                put(&mut out, &local_name(&recast.name));
+            }
         }
         if marks[index] == 1 {
             put(&mut out, b" known)");
@@ -233,6 +296,21 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             repeats = true;
         } else if marks[index] == 4 {
             put(&mut out, b" name)");
+        } else if marks[index] == 5 {
+            put(&mut out, b" circular)");
+            repeats = true;
+        } else if marks[index] == 6 {
+            put(&mut out, b" unshown ");
+            for reason in &reasons {
+                if reason.0 == index {
+                    put_refusal(&mut out, &reason.1, None);
+                }
+            }
+            out.push(b')');
+            repeats = true;
+        } else if marks[index] == 7 {
+            put(&mut out, b" merges)");
+            adds = true;
         } else {
             put(&mut out, b" new)");
             if let Decl::Mean(_) = decl {
@@ -250,6 +328,14 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         put(&mut out, b"\n  (verdict review))\n");
     }
     out
+}
+
+fn repeats_recast(other: &Recast, recast: &Recast) -> bool {
+    other.entry == recast.entry
+        && other.by.len() == recast.by.len()
+        && other.by.iter().all(|name| contains(&recast.by, name))
+        && other.conditions.len() == recast.conditions.len()
+        && other.conditions.iter().zip(recast.conditions.iter()).all(|pair| same_term(pair.0, pair.1))
 }
 
 pub fn closure(desk: &Desk, package: &Package) -> Vec<u8> {
@@ -362,16 +448,22 @@ pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8], beside: &[Vec<u
         return closure(desk, package);
     }
     if file == b"source" {
-        return match bound_source(package) {
+        return match bound_source(package, &desk.library, desk.depth) {
             Ok(page) => page.text,
             Err(message) => error(&message),
         };
     }
     if file == b"specs" {
-        return bound_specs(package).text;
+        return match bound_specs(package, &desk.library, desk.depth) {
+            Ok(page) => page.text,
+            Err(refusal) => crate::desk::refused(0, &refusal),
+        };
     }
     if file == b"proofs" {
-        return bound_proofs().text;
+        return match bound_proofs(package, &desk.library, desk.depth) {
+            Ok(page) => page.text,
+            Err(refusal) => crate::desk::refused(0, &refusal),
+        };
     }
     error(b"bound takes a package and one of the files source, specs and proofs")
 }

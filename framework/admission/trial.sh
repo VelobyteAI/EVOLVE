@@ -91,6 +91,7 @@ lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x'
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
+restructures() { cp -R "$root/framework/scenarios/restructured/library/passes" library/; }
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
   mkdir -p library/finder_copy/src library/finder_copy/proofs
@@ -114,6 +115,7 @@ if [ "$part" = measured ]; then
   rm -rf "$trial"
   exit "$failed"
 fi
+propose restructured restructures
 propose mixed mixes
 propose commented comments
 propose repeated repeats
@@ -138,7 +140,8 @@ moved="$(git -C "$trial/origin.git" rev-parse repeated)"
 (sleep 10 && git -C "$trial/origin.git" update-ref refs/heads/main "$moved" "$before") &
 expect added false 0 'admitted as'
 wait
+expect restructured false 0 'admitted as'
 git -C "$trial/origin.git" cat-file -e main:library/trial_adds/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
-[ "$(git -C "$trial/origin.git" rev-parse main^)" = "$moved" ] || { printf 'DIFFERS  the admission does not sit on the base that moved under it\n'; failed=1; }
+[ "$(git -C "$trial/origin.git" rev-parse main~2)" = "$moved" ] || { printf 'DIFFERS  the admission does not sit on the base that moved under it\n'; failed=1; }
 rm -rf "$trial"
 exit "$failed"

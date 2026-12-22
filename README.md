@@ -65,13 +65,14 @@ loop and not two.
 
 ## What the library holds
 
-A package under `library/` declares three kinds of thing.
+A package under `library/` declares four kinds of thing.
 
 | Declaration | Says |
 | --- | --- |
 | `(mean NAME (BINDERS) SORT)` | `NAME` is a mathematical object of that sort, defined in AnTT. |
 | `(know NAME (BINDERS) (PREMISES) (CONCLUSIONS))` | For every value of the binders, the premises give every conclusion. |
 | `(impl NAME (BINDERS) (PREMISES) TERM SORT)` | The Rattle function `NAME` computes `TERM` whenever the premises hold. |
+| `(recast NAME ENTRY (CONDITIONS) (BY) (STEPS)...)` | An entry that is already there follows from the entries `BY`. |
 
 Nothing in the engine knows what a byte string, a fold or a block size is. A
 `mean` can be a function, a property, a relation or a class of functions. A `know`
@@ -105,6 +106,38 @@ offered at every term it speaks of from the moment its package is there.
   (impl fold_tuned_loop ((x Nat) (y Nat) (d Bytes)) () (fold_tuned x y d) Bytes)
   (impl fold_wide_loop ((x Nat) (y Nat) (d Bytes)) ((le 16 x) (le 2 y)) (fold_wide x y d) Bytes))
 ```
+
+## Restructure what is already there
+
+Knowledge can be merged, split, generalized and recombined after it was admitted. A
+package adds the new form and says, entry by entry, how the old one follows from it:
+
+```
+(know gate_gate (...) ((Joins a c e) (Joins b d f)) ((same (gate a b (gate c d x)) (gate e f x))))
+(impl gate_loop ((a Nat) (b Nat) (x Bytes)) () (gate a b x) Bytes total)
+(recast fuse text_fused.fuse () (gate_fold gate_squeeze gate_gate gate_fused joins_01 joins_10)
+  ((rewrite (yield 1) passes.gate_squeeze 0 forth) ...))
+(recast fold_run text.fold_loop () (gate_fold gate_loop) ((rewrite (yield) passes.gate_fold 0 forth)))
+```
+
+`(recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...)` claims that `ENTRY`, with its
+binders, premises, conclusions and promises as they were, holds whenever the
+conditions do, by those entries alone. The engine replays the steps with nothing
+else at hand and writes the old statement as a theorem, or the old implementation as
+a function with the old contract. Rattle proves it, and it stays in the library.
+
+- With no conditions, the old entry stops being a choice of its own. `offers` lists
+  it apart, as `(restructured SITE WAY (by NAME)...)`. It keeps its name, its
+  identity and every program that uses it, and it can still be taken as a step.
+- With conditions, the old entry stays, since it still says more.
+- One entry can have several recasts, and the entries it was recast by can be
+  recast in turn.
+- If what a recast rests on is revoked, the old entry is a choice again.
+
+`through STEP` spells a step in the new terms, and `general` does it for every step
+already taken, so an old search goes on from where it was, with the new parameters
+open to it. `framework/scenarios/restructured` merges the equations, facts and loops
+of five packages into one family, and then recasts that family by another.
 
 ## Describe a program
 
@@ -205,9 +238,10 @@ program, an agent or a person can hold it open.
 | `within SITE (NAMES) QUESTION` | Any question, asked inside the body of a function. |
 | `domain [ATOM...]` | The joint values that the open parameters may still take, and how many also satisfy the atoms. |
 | `class SITE` | The equal forms of a term and which of them can run. |
-| `general` | For each step taken, the wider families that contain its result, and the parameters at which they do. |
+| `general` | For each step taken, its form through every recast, the wider families that contain its result, and the parameters at which they do. |
 | `apart STEP STEP...` | Which of these steps compete. |
-| `uses NAME` | Every statement and implementation that a name takes part in. |
+| `uses NAME` | Every statement, implementation and recast that a name takes part in. |
+| `through STEP` | The same step by way of each recast of the entry it uses, and whether it ends at the same term. |
 | `state`, `sites`, `check`, `plan`, `history`, `entries` | The program, its sites, the premises relied on, what would run, the steps so far, every library entry that the result rests on. |
 | `audit` | Whether the board and the verdicts agree with starting over. |
 

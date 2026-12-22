@@ -20,6 +20,13 @@ everything it uses and that wrapper. A library alone can pass Rattle's checks wi
 a false contract, for example through a function that it declares and never
 defines. Only the verdict rules that out.
 
+**Of every restructuring.** For a `recast` admission generates the old entry's own
+statement and a proof of it that cites only the entries the recast lists, or a
+function with the old implementation's contract that calls only those. Rattle checks
+it. That an entry without conditions then leaves the list of independent offers is
+the session's doing and has no proof. Nothing is deleted, and the entry can still be
+used by name.
+
 **Of discovery.** The functions that index the library, match a site and keep the
 board are proved equal to their specifications, and about those specifications
 these theorems hold for every library and program:
@@ -113,6 +120,11 @@ else. Keep the machine lane to contributors you would let open a pull request.
 - **A second implementation needs an objective.** Without one that uses its term, an
   improvement waits for review, and what counts as an objective is the
   framework's to say.
+- **A recast says how in the library's own steps.** A correspondence that takes an
+  argument outside them, such as an induction, goes into a `know` that the recast
+  cites. Coverage by cases is not added up: several conditional recasts leave the
+  entry active even if their conditions together leave nothing out. `through` does
+  not spell a slice, or a recast that shares a value.
 - **The form of the index is fixed.** A contribution can replace how a class is
   looked up, how its roles are tried, or both. Another form of index is a change
   to the framework.
