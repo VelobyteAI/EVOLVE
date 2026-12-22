@@ -1,6 +1,6 @@
-from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌≤◌
 from Rattle.laws.specs.Closure use establish, permits
-from Rattle.laws.specs.Coverage use In, Path, Reaches, defaultExists
+from Rattle.laws.specs.Coverage use In, Path, Reaches, defaultExists, selectable
 from Rattle.laws.specs.Cut use Legal, every
 from Rattle.laws.specs.Enumeration use advertised, grounded
 from Rattle.laws.specs.Orders use Feasible, Linear, available
@@ -13,12 +13,12 @@ from Rattle.laws.specs.Network use largest, runnable, splice, valid
 from Rattle.laws.specs.Relation use Env, Extends, Occurs, complete
 from Rattle.laws.specs.Release use Intent, present, selected
 from Rattle.laws.specs.Select use
-    Opportunity, Plan, Request, Search, admissible, any, discover, initial, inspect, successor, take, wanted
+    Plan, Request, Search, admissible, advance, any, complete as done, discover, initial, inspect, successor, take, wanted
 from native.Bool use eqb
-from native.List use length
+from native.List use length, replicate
 from std.Bool use Bool, false, not, true, ◌||◌, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, ◌≡◌
 
@@ -62,17 +62,19 @@ feasible w q g done =
     let ready = provided w q.lib q.checked q.scope q.domain done.0 done.5 in
     (done.1, rw (done.2, done.3, done.4, ready) refl)
 
-abbrev pub Completion : (w : World) → Search w → Graph → ℕ → ℕ → Type 0
-Completion w q g n zero = Done w q g
-Completion w q g n (suc fuel) = Done w q g ⊎
-    ((c : Change w q g n any) ×
-      Completion w q (splice g c.entry.rule c.instanceOf) (n + length c.entry.rule.fresh) fuel)
-
-abbrev pub Supported : (w : World) → Search w → Intent → Graph → ℕ → List Nums → List Request → Type 0
-Supported w q i g n ps [] = (i.accepts ps ≡ true) × Completion w q g n i.depth
-Supported w q i g n ps (r ∷ rs) = (c : Change w q g n r) ×
-    Supported w q i (splice g c.entry.rule c.instanceOf)
+abbrev pub Construction :
+    (w : World) → Search w → (Graph → ℕ → List Nums → Type 0)
+    → Graph → ℕ → List Nums → List Request → Type 0
+Construction w q end g n ps [] = end g n ps
+Construction w q end g n ps (r ∷ rs) = (c : Change w q g n r) ×
+    Construction w q end (splice g c.entry.rule c.instanceOf)
       (n + length c.entry.rule.fresh) (ps ++ [ c.instanceOf.p ]) rs
+
+abbrev pub Supported : (w : World) → Search w → Intent → ℕ → Type 0
+Supported w q i k =
+    Construction w q (λ g n ps. (i.accepts ps ≡ true) ×
+      Construction w q (λ h _ _. Done w q h) g n ps (replicate k any))
+      q.root (largest q.root) [] i.actions
 
 pub exposed : (w : World) (q : Search w) (p : Plan w q) (r : Request)
     (c : Change w q p.graph p.next r)
@@ -96,8 +98,7 @@ extend f (x ∷ xs) a = ap (λ rest. f x ∷ rest) (extend f xs a)
 
 pub step : (w : World) (q : Search w) (p : Plan w q) (r : Request)
     (c : Change w q p.graph p.next r)
-    → (o : Opportunity w q) × (next : Plan w q) × In o (discover w q p r)
-      × (o.selected ≡ some next)
+    → (next : Plan w q) × In next (advance w q p r)
       × (next.graph ≡ splice p.graph c.entry.rule c.instanceOf)
       × (next.next ≡ p.next + length c.entry.rule.fresh)
       × (map (λ s. s.choice.p) next.steps ≡ map (λ s. s.choice.p) p.steps ++ [ c.instanceOf.p ])
@@ -113,34 +114,45 @@ step w q p r c =
     let ok = accept allowed (Legal q.visible (p.graph ++ q.domain) dst ev.known
         c.entry.rule c.instanceOf.p c.instanceOf.bs) make
         (grind_qf (c.connected, c.granted)) (grind_qf c.contextual) in
-    (o, make ok.0, result.1, ok.1,
+    (make ok.0, selectable w q p r o (make ok.0) result.1 ok.1,
       refl, refl, extend (λ s. s.choice.p) p.steps o.step)
 
-pub realizes : (w : World) (q : Search w) (fuel : ℕ) (p : Plan w q)
-    → Completion w q p.graph p.next fuel → Reaches w q fuel p
-realizes w q zero p done = available w q p.graph done.0 (feasible w q p.graph done)
-realizes w q (suc n) p witness = elim witness [
-  | inl done ↦ inl (available w q p.graph done.0 (feasible w q p.graph done))
-  | inr more ↦
-      let s = step w q p any more.0 in
-      inr (s.0, s.1, s.2, s.3, realizes w q n s.1 (rw (s.4, s.5) more.1))
-]
-
-pub follows : (w : World) (q : Search w) (i : Intent) (rs : List Request) (p : Plan w q)
-    → Supported w q i p.graph p.next (map (λ s. s.choice.p) p.steps) rs
-    → (end : Plan w q) × Path w q rs p end
-      × (i.accepts (map (λ s. s.choice.p) end.steps) ≡ true)
-      × Reaches w q i.depth end
-follows w q i [] p witness = (p, refl, witness.0, realizes w q i.depth p witness.1)
-follows w q i (r ∷ rs) p witness =
+pub follows : (w : World) (q : Search w) (end : Graph → ℕ → List Nums → Type 0)
+    (rs : List Request) (p : Plan w q)
+    → Construction w q end p.graph p.next (map (λ s. s.choice.p) p.steps) rs
+    → (t : Plan w q) × Path w q rs p t × end t.graph t.next (map (λ s. s.choice.p) t.steps)
+follows w q end [] p witness = (p, refl, witness)
+follows w q end (r ∷ rs) p witness =
     let s = step w q p r witness.0 in
-    let rest = follows w q i rs s.1 (rw (s.4, s.5, s.6) witness.1) in
-    (rest.0, (s.0, s.1, s.2, s.3, rest.1), rest.2, rest.3)
+    let rest = follows w q end rs s.0 (rw (s.2, s.3, s.4) witness.1) in
+    (rest.0, (s.0, s.1, rest.1), rest.2)
 
-pub deliversDefault : (w : World) (q : Search w) (i : Intent)
-    → admissible w q ≡ true
-    → Supported w q i q.root (largest q.root) [] i.actions
+reachable : (w : World) (q : Search w) (k limit : ℕ) (start end : Plan w q)
+    → k ≤ limit → Path w q (replicate k any) start end → done w q end ≡ true
+    → Reaches w q limit start
+unfolding replicate
+reachable w q zero zero p t le route ok = rw route ok
+reachable w q zero (suc n) p t le route ok = inl (rw route ok)
+reachable w q (suc k) zero p t le route ok = absurd omega
+reachable w q (suc k) (suc n) p t le route ok =
+    inr (route.0, route.1, reachable w q k n route.0 t omega route.2 ok)
+
+pub deliversDefault : (w : World) (q : Search w) (i : Intent) (k : ℕ)
+    → admissible w q ≡ true → Supported w q i k → k ≤ i.depth
     → present (selected w q i) ≡ true
-deliversDefault w q i validGraph witness =
-    let proof = follows w q i i.actions (initial w q) witness in
-    defaultExists w q i proof.0 validGraph proof.1 proof.2 proof.3
+deliversDefault w q i k validGraph witness enough =
+    let finish = λ (g : Graph) (_ : ℕ) (_ : List Nums). Done w q g in
+    let rest = replicate k any in
+    let chosen = follows w q (λ g n ps. (i.accepts ps ≡ true) × Construction w q finish g n ps rest)
+        i.actions (initial w q) witness in
+    let run = follows w q finish rest chosen.0 chosen.2.1 in
+    let ok = available w q run.0.graph run.2.0 (feasible w q run.0.graph run.2) in
+    let route = reachable w q k i.depth chosen.0 run.0 enough run.1 ok in
+    defaultExists w q i chosen.0 validGraph chosen.1 chosen.2.0 route
+
+pub eventual : (w : World) (q : Search w) (i : Intent)
+    → admissible w q ≡ true → ((k : ℕ) × Supported w q i k)
+    → (d : ℕ) × ((budget : ℕ) → d ≤ budget
+       → present (selected w q (record i { depth = budget })) ≡ true)
+eventual w q i validGraph witness = (witness.0, λ budget le.
+    deliversDefault w q (record i { depth = budget }) witness.0 validGraph witness.1 le)

@@ -171,8 +171,16 @@ the definitions below. Structural outlines can include impossible choices.
 | [Orders.enumerated and correct](framework/kernel/Orders.antt) | The enumerator covers precisely the dependency-respecting linear orders. `delivered` proves the chosen order also passes the caller policy and prerequisites. |
 | [Coverage.supported and realized](framework/kernel/Coverage.antt) | Within the given depth, success is equivalent to reachability from an allowed replay through selected changes. A successful result is complete. |
 | [Contract.deliversDefault](framework/kernel/Contract.antt) | A construction specified by row occurrences, declared groundings, actual contextual conditions, evidence, rights and a feasible terminal schedule yields a result. This witness does not assume a successful search. |
-| [Default.eventual](framework/kernel/Default.antt) | Every finite inductive construction has a depth above which selection succeeds at the specified proof scope. |
+| [Contract.eventual](framework/kernel/Contract.antt) | A finite construction of `k` further changes guarantees success at every depth at least `k` for the specified proof scope. |
 | [Limits.noLongerRoute](framework/kernel/Limits.antt) | At a closed depth frontier, increasing depth alone cannot turn a miss into success with the other inputs fixed. |
+
+`Construction` recursively applies one change to a graph, its supply of
+fresh names and the list of parameter vectors chosen so far. Its last
+argument describes what must hold at the end of the changes. `Supported`
+uses it twice. The requested prefix must pass the joint restriction. Its
+continuation is another construction, this time with unrestricted requests
+and a complete schedule as its final obligation. `follows` proves each
+construction is represented in actual replay.
 
 A supported default needs an admissible root, a consistent caller setting,
 jointly permitted requests and a finite construction as above. The terminal

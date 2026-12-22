@@ -8,7 +8,7 @@ theorems=(
   Relation.answers Inquiry.advertised Match.sameInstances Match.sameOffers Cut.cut Closure.project Closure.witnessesFor
   Closure.wellFormed Enumeration.recovered Saturation.fixed Saturation.publicFacts Saturation.established
   Saturation.provided Release.observe
-  Contract.deliversDefault Default.eventual Coverage.supported Limits.noLongerRoute
+  Contract.follows Contract.deliversDefault Contract.eventual Coverage.alternatives Coverage.supported Limits.noLongerRoute
   Orders.enumerated Orders.delivered Project.covered Project.exhaustive Project.sameDefault
   History.lift History.progress Encoding.compose
   Separation.newChoice Separation.newFact Family.additional Continuity.contextual

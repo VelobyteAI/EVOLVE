@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, suc, zero
 from Rattle.laws.specs.Closure use close, focus
-from Rattle.laws.specs.Coverage use Reaches, lowered, origin, selectable
+from Rattle.laws.specs.Coverage use Reaches, lowered, origin
 from Rattle.laws.specs.Cut use every
 from Rattle.laws.specs.Enumeration use each as holds
 from Rattle.laws.specs.Input use expected
@@ -27,15 +27,13 @@ within w q (suc n) zero p limit complete = inl complete
 within w q zero (suc m) p limit ok = elim ok [
   | inl done ↦ done
   | inr step ↦
-      let hit = selectable w q p any step.0 step.1 step.2 step.3 in
-      absurd (grind_qf (holds (λ _. false) (advance w q p any) step.1 limit hit))
+      absurd (grind_qf (holds (λ _. false) (advance w q p any) step.0 limit step.1))
 ]
 within w q (suc n) (suc m) p limit ok = elim ok [
   | inl done ↦ inl done
   | inr step ↦
-      let hit = selectable w q p any step.0 step.1 step.2 step.3 in
-      let next = holds (bounded w q n) (advance w q p any) step.1 limit hit in
-      inr (step.0, step.1, step.2, step.3, within w q n m step.1 next step.4)
+      let next = holds (bounded w q n) (advance w q p any) step.0 limit step.1 in
+      inr (step.0, step.1, within w q n m step.0 next step.2)
 ]
 
 abbrev pub completeDepth : (w : World) (q : Search w) → Intent → Bool

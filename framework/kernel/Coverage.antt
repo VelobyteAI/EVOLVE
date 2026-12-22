@@ -168,25 +168,21 @@ selectable w q src req o dst h selected =
 abbrev pub Path : (w : World) (q : Search w) → List Request → Plan w q → Plan w q → Type 0
 Path w q [] src dst = src ≡ dst
 Path w q (req ∷ reqs) src dst =
-    (o : Opportunity w q) × (step : Plan w q) × In o (discover w q src req)
-    × (o.selected ≡ some step)
-    × Path w q reqs step dst
+    (step : Plan w q) × In step (advance w q src req) × Path w q reqs step dst
 
 pub replayed : (w : World) (q : Search w) (rs : List Request) (src dst : Plan w q)
     → Path w q rs src dst
     → In dst (replay w q rs src)
 replayed w q [] src dst path = inl (sym path)
 replayed w q (req ∷ reqs) src dst path =
-    enter (replay w q reqs) (advance w q src req) path.1 dst
-      (selectable w q src req path.0 path.1 path.2 path.3) (replayed w q reqs path.1 dst path.4)
+    enter (replay w q reqs) (advance w q src req) path.0 dst
+      path.1 (replayed w q reqs path.0 dst path.2)
 
 abbrev pub Reaches : (w : World) (q : Search w) → ℕ → Plan w q → Type 0
 Reaches w q zero src = complete w q src ≡ true
 Reaches w q (suc n) src =
     (complete w q src ≡ true)
-    ⊎ ((o : Opportunity w q) × (step : Plan w q) × In o (discover w q src any)
-        × (o.selected ≡ some step)
-        × Reaches w q n step)
+    ⊎ ((step : Plan w q) × In step (advance w q src any) × Reaches w q n step)
 
 pub succeeds : {A : Type 0} (test : A → Bool) (xs : List A) (x : A)
     → In x xs → test x ≡ true → present (first test xs) ≡ true
@@ -202,9 +198,8 @@ lowered w q zero xs src here ok = succeeds (complete w q) xs src here ok
 lowered w q (suc n) xs src here ok = elim ok [
   | inl done ↦ grind_qf (succeeds (complete w q) xs src here done)
   | inr path ↦
-      let next = enter (λ p. advance w q p any) xs src path.1 here
-        (selectable w q src any path.0 path.1 path.2 path.3) in
-      grind_qf (lowered w q n (layer w q xs) path.1 next path.4)
+      let next = enter (λ p. advance w q p any) xs src path.0 here path.1 in
+      grind_qf (lowered w q n (layer w q xs) path.0 next path.2)
 ]
 
 pub defaultExists : (w : World) (q : Search w) (i : Intent) (p : Plan w q)
@@ -235,11 +230,13 @@ fromStep : {A : Type 0} (x : A) (o : Option A) → In x (singleton o) → o ≡ 
 fromStep x none impossible = absurd impossible
 fromStep x (some y) found = elim found [ inl eq ↦ grind_qf | inr bot ↦ absurd bot ]
 
-predecessor : (w : World) (q : Search w) (src next : Plan w q) → In next (advance w q src any)
-    → (o : Opportunity w q) × In o (discover w q src any) × (o.selected ≡ some next)
-predecessor w q src next here =
-    let prior = exit (λ o. singleton o.selected) (discover w q src any) next here in
-    (prior.0, prior.1, fromStep next prior.0.selected prior.2)
+pub alternatives : (w : World) (q : Search w) (src : Plan w q) (req : Request) (next : Plan w q) →
+    In next (advance w q src req) ↔
+        ((o : Opportunity w q) × In o (discover w q src req) × (o.selected ≡ some next))
+alternatives w q src req next =
+    (λ here. let prior = exit (λ o. singleton o.selected) (discover w q src req) next here in
+        (prior.0, prior.1, fromStep next prior.0.selected prior.2),
+     λ o. selectable w q src req o.0 next o.1 o.2)
 
 pub origin : (w : World) (q : Search w) (n : ℕ) (xs : List (Plan w q)) (dest : Plan w q)
     → realize w q n xs ≡ some dest
@@ -257,8 +254,7 @@ origin w q (suc n) xs dest chosen =
           let result = origin w q n (layer w q xs) dest later in
           let middle = result.1 in
           let parent = exit (λ p. advance w q p any) xs middle.0 middle.1 in
-          let edge = predecessor w q parent.0 middle.0 parent.2 in
-          (result.0, (parent.0, parent.1, inr (edge.0, middle.0, edge.1, edge.2, middle.2)))
+          (result.0, (parent.0, parent.1, inr (middle.0, parent.2, middle.2)))
     ]
 
 picked : {A : Type 0} (o : Option A) (ok : present o ≡ true) → o ≡ some (extract o ok)
