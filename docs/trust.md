@@ -113,7 +113,7 @@ against drift, and not against someone who can rewrite the record.
 | Part | What a fault there could do |
 | --- | --- |
 | Rattle and AnTT at the pinned release, every file of which is checked against the pinned manifest before a build, and all that [their threat model](https://github.com/anthropics/rattle) trusts | Accept a false proof, or build a program other than the one proved |
-| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed | Report a package or a program as verified when a step was skipped |
+| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed. Before they claim anything they compare the stamp of every proof with the sources it is about | Report a package or a program as verified when a step was skipped |
 | `framework/filter`, whose statement says what reading and writing a stream means | Make the claim about a program's output mean less than it reads |
 | The engine, for what it alone decides: whether an entry is canonical, whether a contribution is new, the order and names of crates | Send a contribution down the wrong lane. It cannot make a statement true |
 | `framework/admission/admit.sh`, the workflow that calls it, the runner and GitHub | Merge something other than what was verified |

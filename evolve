@@ -5,7 +5,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 home="${EVOLVE_HOME:-$root/.evolve}"
 work="$home/work"
 engine="$home/bin/engine"
-declare -A built=() proved=() closures=()
+declare -A built=() packaged=() proved=() closures=()
 declare -a closure=()
 
 source "$root/framework/toolchain/rattle.sh"
@@ -66,8 +66,11 @@ reserved() {
   case "$1" in
     chosen | board | shell | cli | engine | witness | *_bound | *_program | *_gain | call[0-9]*) return 0 ;;
   esac
-  ! grep -qx -- "$1" "$root"/framework/objectives/*/name || return 0
   toolchain_reserved "$1"
+}
+
+withheld() {
+  reserved "$1" || grep -qx -- "$1" "$root"/framework/objectives/*/name
 }
 
 package_dir() {
@@ -114,7 +117,7 @@ check_libraries() {
   twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
   [ -z "$twice" ] || fail "the package $twice is in more than one library"
   while IFS= read -r twice; do
-    [ "$twice" = evolve ] || ! reserved "$twice" || fail "the package name $twice is reserved"
+    [ "$twice" = evolve ] || ! withheld "$twice" || fail "the package name $twice is reserved"
   done < <(package_names)
 }
 
@@ -138,7 +141,7 @@ stamp_of() {
 crate() {
   local kind="$1" name="$2" source="$3" stamp
   shift 3
-  [ -z "${built[$name]:-}" ] || return 0
+  [ "${built[$name]:-}" != "$source" ] || return 0
   stamp="$(stamp_of "$source" "$@")"
   toolchain_place "$work" "$name" "$source"
   if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
@@ -148,7 +151,7 @@ crate() {
     toolchain_crate "$kind" "$name" "$source" "$@"
     printf '%s\n' "$stamp" > "$home/stamps/$name"
   fi
-  built[$name]=1
+  built[$name]="$source"
 }
 
 adopted_finder() {
@@ -283,22 +286,31 @@ stage_package() {
   printf '%s\n' "$staged"
 }
 
+attest() {
+  local name="$1" source="$2"
+  shift
+  [ -s "$work/$toolchain_out/$name/$name.theorem" ] \
+    && [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" = "$(stamp_of "$@")" ] \
+    || fail "no proof of the crate $name from $source is at hand, so nothing is claimed about it"
+}
+
 package_crate() {
   local name="$1" used
-  [ -z "${built[$name]:-}" ] || return 0
+  [ -z "${packaged[$name]:-}" ] || return 0
   closure_of "$name"
   local -a below=("${closure[@]:0:${#closure[@]}-1}")
   for used in "${below[@]}"; do
     package_crate "$used"
   done
   crate lib "$name" "$(stage_package "$name")" "${below[@]}"
+  packaged[$name]=1
 }
 
 screen_package() {
   local name="$1" dir reply
   [[ ! "$name" =~ ^call[1-9][0-9]*$ ]] || return 0
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
-  ! reserved "$name" || fail "the package name $name is reserved"
+  ! withheld "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
   reply="$(ask_engine canon "$name")"
@@ -361,6 +373,7 @@ prove_gains() {
   ask_engine owes "$@" > "$dir/specs/Lib.antt"
   cp "$(package_dir "$name")/gains/Lib.antt" "$dir/specs/Given.antt"
   crate lib "${name}_gain" "$dir" "${packages[@]}"
+  attest "${name}_gain" "$dir" "${packages[@]}"
 }
 
 verify_package() {
@@ -373,6 +386,8 @@ verify_package() {
   crate bin witness "$root/framework/witness" cli
   open_toolchain
   toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
+  attest "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
+  attest "${name}_bound" "$home/bound/${name}_bound" "${crates[@]}"
 }
 
 keep() {
@@ -387,7 +402,7 @@ keep() {
 realize() {
   local name="$1" out="$2" reply package linked
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
-  [ "$name" = chosen ] || ! reserved "$name" || fail "the name $name is reserved"
+  [ "$name" != evolve ] && { [ "$name" = chosen ] || ! reserved "$name"; } || fail "the name $name is reserved"
   [ ! -e "$out" ] || fail "$out already exists"
   reply="$(ask_engine realize "$name")"
   if refused "$reply"; then
@@ -428,6 +443,9 @@ realize() {
     linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
     install -m 0755 "$linked" "$out/$name.run"
   fi
+  while read -r -a below; do
+    attest "${below[1]}" "$out/crates/${below[1]}" "${below[@]:2}"
+  done < "$out/order"
   cp "$problem_file" "$out/problem"
   [ -z "$log_file" ] || cp "$log_file" "$out/log"
   library_text > "$out/library"
@@ -516,15 +534,16 @@ recall() {
 }
 
 elapsed() {
-  local before after
+  local before after late=0
   before="$(date +%s%N)"
-  timeout 120 "$@" || fail "a measured program did not finish"
+  timeout 120 "$@" || late=1
   after="$(date +%s%N)"
   printf '%s\n' "$(((after - before) / 1000))" > "$measured"
+  return "$late"
 }
 
 faster() {
-  local package="$1" reply name aim objective function rounds=5 round side place best worst won
+  local package="$1" reply name aim objective function rounds=5 round side place best worst won late
   local -a rivals=() times=() others=() sides=()
   local measured="$home/measure/time"
   gained=""
@@ -563,9 +582,14 @@ faster() {
       [ "${#sides[@]}" -gt 0 ] || continue
       for ((round = 0; round < rounds; round++)); do
         for place in "${!sides[@]}"; do
+          late=""
           elapsed bash "$objective/trial" run "$home/measure/$place" "$function" "$home/measure/$place.work" \
-            > "$home/measure/$place.reply"
+            > "$home/measure/$place.reply" || late=1
           cat "$measured" >> "$home/measure/$place.times"
+          if [ -n "$late" ]; then
+            [ "$place" -ne 0 ] || { printf '(no gain shown %s.%s)\n' "$package" "$name"; return 0; }
+            continue
+          fi
           [ -s "$home/measure/$place.reply" ] || fail "$(basename "$objective") measured nothing"
           cmp -s "$home/measure/0.reply" "$home/measure/$place.reply" \
             || fail "$package.$name answers $(basename "$objective") differently"
@@ -679,7 +703,7 @@ lane() {
     package="${BASH_REMATCH[1]}"
     [[ "$path" != library/*/specs/Lemmas/* ]] \
       || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
-    if [ "$package" = evolve ] || reserved "$package"; then
+    if [ "$package" = evolve ] || withheld "$package"; then
       printf 'review the package name %s is reserved\n' "$package"
       return 0
     fi
