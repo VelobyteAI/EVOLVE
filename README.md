@@ -1,13 +1,47 @@
 # EVOLVE
 
-**You write the contract. EVOLVE fills in everything between the input and the output,
-and keeps getting better at it.**
+**Forward-deployed software: you write the contract, and the software that meets it keeps
+improving inside your own repository.**
+
+Forward-deployed software (FDS) is not a finished product that you install, nor a
+dependency that changes under you. It moves into your repository, fills in a contract
+that you own, and goes on improving there. The goal is that better implementations arrive
+as pull requests, are proved against your contract and are merged without anyone having to
+review whether they are right. The table below says how much of that works today.
+
+EVOLVE is a setup for that. You state in [Rattle](https://github.com/anthropics/rattle)
+what comes in, what has to come out and what must always hold. EVOLVE stands between the
+two ends with a library of implementations that meet the contract.
+
+- **It only adds.** A machine merges new packages. It never edits or removes what you
+  have, and a program that you selected stays the program that you selected until you
+  choose another.
+- **It becomes better organized.** Knowledge can be merged, split and generalized after it
+  was admitted. An old entry steps aside only when Rattle has proved that newer ones give
+  everything it gave, and it keeps working by name.
+- **It becomes faster.** A claim of speed is measured against everything in use and has to
+  win by a tenth.
+
+**Alone or with others.** You can keep all of it to yourself. If you take part in the
+community, an optimization that somebody finds for a contract that you share is to become
+a choice in your code as well, and what you find one in theirs. That needs a
+standard that nobody has to take on faith: each contribution is to be checked by an
+independent runner that signs what it checked, so that a proof cannot be claimed without
+having been run.
+
+| | Today |
+| --- | --- |
+| Prove and merge contributions by machine in this repository | Works, also for pull requests from outside |
+| Search the library for a contract, and build what you select | Works, also for parts with memory that are joined into a whole |
+| Bring EVOLVE into your own repository with one command | Works in our trial. The first repository is moving to it |
+| Checks signed by an independent runner ([Graphide](https://graphide.com)) | The receiving side is live. No signed run has arrived yet |
+| A second independent check that contributed code is not hostile | Planned |
+| Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE and select |
+
+## Why a library and not a pile of patches
 
 When agents write most of the code, the scarce thing is no longer an implementation. It
-is knowing which one is right, and not finding out twice. EVOLVE takes a contract
-written in [Rattle](https://github.com/anthropics/rattle): what comes in, what has to
-come out, what must always hold. It answers with implementations that meet it, taken
-from a library that only grows.
+is knowing which one is right, and not finding out twice.
 
 - **The library accumulates.** People and agents contribute implementations, rewrites
   and facts by pull request. A machine checks the proof, asks what was gained, and merges
