@@ -361,6 +361,9 @@ starts it.
 
 ## Operate
 
+Commands that build take turns in one `EVOLVE_HOME`: a second one waits for the first.
+Give each its own home to run them side by side.
+
 | Command | Does |
 | --- | --- |
 | `rebuild OUT DEST` | Proves and builds a realized program again from the sources it carries, without the library or a network. |

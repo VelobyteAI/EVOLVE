@@ -170,7 +170,16 @@ adopted_finder() {
   [ "${finder[-1]:-}" = chosen ] || fail "$from does not realize a function named chosen"
 }
 
+hold_home() {
+  [ -z "${held:-}" ] || return 0
+  mkdir -p "$home"
+  exec 9> "$home/lock"
+  flock 9
+  held=1
+}
+
 build_engine() {
+  hold_home
   [ -z "${engine_ready:-}" ] || return 0
   mkdir -p "$work" "$home/bin" "$home/stamps"
   local stamp
@@ -456,6 +465,7 @@ realize() {
 }
 
 rebuild() {
+  hold_home
   local out dest="$2" kind name deps last="" linked
   out="$(cd "$1" && pwd -P)"
   [ ! -e "$dest" ] || fail "$dest already exists"
@@ -466,6 +476,7 @@ rebuild() {
   while read -r kind name deps; do
     [[ "$kind $name $deps" =~ ^(lib|bin)\ [a-z0-9_\ ]+$ ]] || fail "$out/order is malformed"
     crate "$kind" "$name" "$out/crates/$name" $deps
+    attest "$name" "$out/crates/$name" $deps
     [ "$kind" != bin ] || last="$name $deps"
   done < "$out/order"
   if [ -n "$last" ]; then
@@ -780,7 +791,9 @@ case "${args[0]}" in
   session)
     [ "${#args[@]}" -eq 1 ] || fail "session takes its forms from standard input"
     build_engine
-    { opening; cat; } | "$engine"
+    beginning="$(opening; printf x)"
+    flock -u 9
+    { printf '%s' "${beginning%x}"; cat; } | "$engine"
     ;;
   format)
     [ "${#args[@]}" -eq 2 ] || fail "format needs a package"
@@ -893,7 +906,7 @@ case "${args[0]}" in
     ;;
   adopt)
     [ "${#args[@]}" -eq 2 ] || fail "adopt needs OUT or none"
-    mkdir -p "$home"
+    hold_home
     if [ "${args[1]}" != none ]; then
       [ -f "${args[1]}/crates/chosen/src/lib.rt" ] || fail "${args[1]} does not realize a function named chosen"
       permitted "${args[1]}/entries"
