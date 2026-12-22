@@ -1,0 +1,38 @@
+name: template trial
+on:
+  push:
+    branches: [graphide-template-trial-20261222]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: graphide
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Machine
+        run: nproc; free -g | head -2; df -h /tmp "$RUNNER_TEMP"; for t in git jq iconv zstd; do command -v $t || echo "NO $t"; done
+      - name: Install the toolchain as Graphide would
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download rattle-3237c1496bb7-linux-x86_64 -R "$GITHUB_REPOSITORY" -p rattle-sdk-1a4905df3398.tar.zst -O sdk.tar.zst
+          echo "15c606e0a9786a95e1ca3583ee4d4f238641474352d72218d2d6a04f2368b883  sdk.tar.zst" | sha256sum -c
+          mkdir sdk bundle && tar --zstd -xf sdk.tar.zst -C sdk && rm sdk.tar.zst
+          root="$(dirname "$(find sdk -maxdepth 2 -name release.json | head -n 1)")"
+          sudo mkdir -p /opt/evolve /workspace && sudo mv "$root" /opt/evolve/rattle
+          tar xzf evolve-graphide-v2.tar.gz -C bundle
+      - name: Run the template with no network
+        run: |
+          status=0
+          for case in pass fail; do
+            sudo rm -rf /workspace/repo && sudo cp -R "samples/$case" /workspace/repo
+            mkdir -p "out/$case"; start=$SECONDS
+            sudo unshare -n sudo -u "$USER" env PATH="$PATH" OUTPUT_DIR="$PWD/out/$case" ./bundle/entrypoint.sh || { echo "$case: exit $?"; status=1; continue; }
+            echo "$case: $((SECONDS - start))s $(jq -c . "out/$case/verdict.json") telemetry $(stat -c %s "out/$case/telemetry.json") bytes"
+            diff "expected/$case/verdict.json" "out/$case/verdict.json" || status=1
+            diff <(jq 'del(.seconds, .log)' "expected/$case/telemetry.json") <(jq 'del(.seconds, .log)' "out/$case/telemetry.json") || status=1
+          done
+          exit $status
