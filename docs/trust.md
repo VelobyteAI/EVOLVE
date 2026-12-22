@@ -102,7 +102,12 @@ against drift, and not against someone who can rewrite the record.
 - **That a revoked entry is out of reach.** `revoke` binds the commands of one
   home. Someone with the executable can start it without them.
 - **That a premise has no proof.** `unproved` means that no derivation was
-  found within the depth of the request. It never means that none exists.
+  found within the depth of the request. It never means that none exists. A search
+  that stops at its limit of goals says `unfinished`. Rattle proves that the search
+  computes its specification, which has the memory and the limit in it. That a search
+  which stayed below the limit missed nothing is not proved. `domain`, `candidates` and
+  the values that `finds` lists try each premise under the same limit and do not say
+  when one was cut short.
 - **That a realized contract says what the problem said.** The engine writes the
   contract from the problem. Rattle proves the contract that was written, and it
   is in `OUT/crates/NAME/src/lib.rt` to read. Parsing, printing and emission have
