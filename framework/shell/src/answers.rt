@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 
+use crate::candidates::show_candidates;
 use crate::backward::{class, enable, general, show_sufficient, show_turned};
 use crate::callers::with_callers;
 use crate::desk::{blank, error, out_step, Desk, Frame};
@@ -430,7 +431,7 @@ fn offer_text(
         put_need(&mut out, need);
         match &need.verdict {
             Verdict::Refuted => refuted = true,
-            Verdict::Unknown => unproved = true,
+            Verdict::Unknown | Verdict::Unfinished => unproved = true,
             Verdict::Waiting => waiting = true,
             Verdict::Proved(_) => {}
         }
@@ -1138,6 +1139,9 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
             extra.push(term_of(item, &open_scope(&desk.now().state))?);
         }
         return Ok(show_domain(desk, &extra));
+    }
+    if kind == b"candidates" {
+        return Ok(show_candidates(desk));
     }
     if kind == b"sufficient" && ask.len() == 2 {
         let atom = term_of(&ask[1], &open_scope(&desk.now().state))?;

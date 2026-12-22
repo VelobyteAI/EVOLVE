@@ -82,6 +82,16 @@ case "$*" in
   *"--jq .head.sha")
     cat "$TRIAL_PULL"
     ;;
+  *"/pulls?"*)
+    cat "$TRIAL/waiting"
+    ;;
+  *"/7/comments?"*)
+    cat "$TRIAL/said" 2> /dev/null || true
+    ;;
+  *"/comments?"*) ;;
+  *"/comments "*)
+    printf '%s\n' "$@" | sed -n '/^body=/,$p' >> "$TRIAL/said"
+    ;;
   *"/dispatches "*)
     touch "$TRIAL/again"
     ;;
@@ -188,6 +198,10 @@ if [ "$part" = measured ]; then
   rm -rf "$trial"
   exit "$failed"
 fi
+chosen() {
+  (cd "$trial/work" && PATH="$trial/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=trial/trial TRIAL="$trial" \
+    bash framework/admission/admit.sh pick "$trial/pulls" main "$1") | tr -d '\n'
+}
 propose restructured restructures
 propose mixed mixes
 propose commented comments
@@ -200,8 +214,16 @@ propose strayed strays
 propose shadowed shadows
 propose added adds
 
+rm -f "$trial/said"
 before="$(git -C "$trial/origin.git" rev-parse main)"
 expect mixed false 0 'left for review'
+mine="$(git -C "$trial/origin.git" rev-parse mixed)"
+printf '7 %s\n' "$mine" > "$trial/waiting"
+[ "$(chosen 4)" = '[]' ] || { printf 'DIFFERS  a decided head is taken again\n'; failed=1; }
+printf '7 %040d\n8 %040d\n9 %040d\n' 1 2 3 > "$trial/waiting"
+two='^\["[789]","[789]"\]$'
+[[ "$(chosen 2)" =~ $two ]] || { printf 'DIFFERS  a round does not take two of three\n'; failed=1; }
+printf 'same     picked\n'
 expect commented false 1 'has a comment'
 expect repeated false 0 'twice_twice known'
 expect false false 1 'refused'

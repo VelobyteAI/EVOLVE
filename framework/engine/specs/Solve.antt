@@ -1,9 +1,11 @@
 from Prim.Native.Nat use suc, zero
 from Rattle.evolve.specs.Numbers use denied, decide, reflexive
 from Rattle.evolve.specs.Terms use fill, fit, is_ground, lookup, same_term
-from Rattle.evolve.types use App, Binder, Know, Num, Op, Proved, Refuted, Sym, Term, Unknown, Verdict, Waiting
+from Rattle.evolve.types use
+    App, Binder, GOALS, Know, Num, Op, Proved, Refuted, Sym, Term, Unfinished, Unknown, Verdict, Waiting
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, false, min, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌^◌, ◌∷◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌^◌,
+    ◌∷◌
 
 abbrev pub seek : {A B : Type 0} → (A → Option B) → List A → Option B
 seek f [] = None
@@ -64,40 +66,86 @@ abbrev pub first_option :
 first_option rec facts later options done =
     seek (λ option. first rec facts later option.0 (done ++ [ option.1 ])) options
 
-abbrev pub attempt : (Term → Option Term) → List (Term × Term) → Know → ℕ → Term → Term → Option Term
-attempt rec facts rule index conclusion atom =
+abbrev pub Seen : Type 0
+Seen = List (ℕ × Term × Option Term)
+
+abbrev pub recall : Seen → ℕ → Term → Option (Option Term)
+recall [] fuel atom = None
+recall (past ∷ rest) fuel atom = cond (eqb past.0 fuel && same_term past.1 atom) (Some past.2) (recall rest fuel atom)
+
+abbrev pub then_in : {A B : Type 0} → Option A × Seen → (A → Seen → Option B × Seen) → Option B × Seen
+then_in tried next = elim tried.0 [ None ↦ (None, tried.1) | Some found ↦ next found tried.1 ]
+
+abbrev pub else_in : {A : Type 0} → Option A × Seen → (Seen → Option A × Seen) → Option A × Seen
+else_in tried next = elim tried.0 [ None ↦ next tried.1 | Some found ↦ (Some found, tried.1) ]
+
+abbrev pub seek_in : {A B : Type 0} → (A → Seen → Option B × Seen) → List A → Seen → Option B × Seen
+seek_in f [] seen = (None, seen)
+seek_in f (x ∷ rest) seen = else_in (f x seen) (seek_in f rest)
+
+abbrev pub first_in :
+    (Term → Seen → Option Term × Seen) → List (Term × Term) → List Term → List (List ℕ × Term) → List Term → Seen
+    → Option (List (List ℕ × Term) × List Term) × Seen
+first_in rec facts [] s done seen = (Some (s, done), seen)
+first_in rec facts (premise ∷ later) s done seen =
+    cond (is_ground (fill s premise))
+      (then_in (rec (fill s premise) seen) (λ proof. first_in rec facts later s (done ++ [ proof ])))
+      (seek_in (λ option. first_in rec facts later option.0 (done ++ [ option.1 ])) (fits (fill s premise) facts s) seen)
+
+abbrev pub first_option_in :
+    (Term → Seen → Option Term × Seen) → List (Term × Term) → List Term → List (List (List ℕ × Term) × Term)
+    → List Term → Seen → Option (List (List ℕ × Term) × List Term) × Seen
+first_option_in rec facts later options done =
+    seek_in (λ option. first_in rec facts later option.0 (done ++ [ option.1 ])) options
+
+abbrev pub attempt :
+    (Term → Seen → Option Term × Seen) → List (Term × Term) → Know → ℕ → Term → Term → Seen → Option Term × Seen
+attempt rec facts rule index conclusion atom seen =
     elim (fit conclusion atom []) [
-      | None ↦ None
-      | Some s ↦ elim (first rec facts rule.premises s []) [
-          | None ↦ None
-          | Some solution ↦ cite rule index solution.0 solution.1
-        ]
+      | None ↦ (None, seen)
+      | Some s ↦ then_in (first_in rec facts rule.premises s [] seen)
+          (λ solution later. (cite rule index solution.0 solution.1, later))
     ]
 
 abbrev pub by_rule :
-    (Term → Option Term) → List (Term × Term) → Know → ℕ → List Term → Term → Option Term
-by_rule rec facts rule index [] atom = None
-by_rule rec facts rule index (conclusion ∷ later) atom =
-    elim (attempt rec facts rule index conclusion atom) [
-      | Some proof ↦ Some proof
-      | None ↦ by_rule rec facts rule (bump index) later atom
+    (Term → Seen → Option Term × Seen) → List (Term × Term) → Know → ℕ → List Term → Term → Seen → Option Term × Seen
+by_rule rec facts rule index [] atom seen = (None, seen)
+by_rule rec facts rule index (conclusion ∷ later) atom seen =
+    else_in (attempt rec facts rule index conclusion atom seen) (by_rule rec facts rule (bump index) later atom)
+
+abbrev pub by_rules :
+    (Term → Seen → Option Term × Seen) → List (Term × Term) → List Know → Term → Seen → Option Term × Seen
+by_rules rec facts [] atom seen = (None, seen)
+by_rules rec facts (rule ∷ later) atom seen =
+    else_in (by_rule rec facts rule 0 rule.conclusions atom seen) (by_rules rec facts later atom)
+
+abbrev pub keep : ℕ → Term → Option Term × Seen → Option Term × Seen
+keep fuel atom tried = (tried.0, tried.1 ++ [ (fuel, atom, tried.0) ])
+
+abbrev pub prove_in : ℕ → List Know → List (Term × Term) → Term → Seen → Option Term × Seen
+prove_in zero knows facts atom seen = (settled facts atom, seen)
+prove_in (suc fuel) knows facts atom seen =
+    elim (settled facts atom) [
+      | Some proof ↦ (Some proof, seen)
+      | None ↦ elim (recall seen (suc fuel) atom) [
+          | Some found ↦ (found, seen)
+          | None ↦
+              cond (leb GOALS (length seen)) (None, seen)
+                (keep (suc fuel) atom (by_rules (prove_in fuel knows facts) facts knows atom seen))
+        ]
     ]
 
-abbrev pub by_rules : (Term → Option Term) → List (Term × Term) → List Know → Term → Option Term
-by_rules rec facts [] atom = None
-by_rules rec facts (rule ∷ later) atom =
-    elim (by_rule rec facts rule 0 rule.conclusions atom) [
-      | Some proof ↦ Some proof
-      | None ↦ by_rules rec facts later atom
-    ]
+abbrev pub climb : ℕ → ℕ → List Know → List (Term × Term) → Term → Seen → Option Term × Seen
+climb depth zero knows facts atom seen = prove_in depth knows facts atom seen
+climb depth (suc left) knows facts atom seen =
+    else_in (prove_in (depth - suc left) knows facts atom seen) (climb depth left knows facts atom)
+
+abbrev pub tried : ℕ → List Know → List (Term × Term) → Term → Option Term × Bool
+tried depth knows facts atom =
+    ((climb depth depth knows facts atom []).0, ltb (length (climb depth depth knows facts atom []).1) GOALS)
 
 abbrev pub prove : ℕ → List Know → List (Term × Term) → Term → Option Term
-prove zero knows facts atom = settled facts atom
-prove (suc fuel) knows facts atom =
-    elim (settled facts atom) [
-      | Some proof ↦ Some proof
-      | None ↦ by_rules (λ goal. prove fuel knows facts goal) facts knows atom
-    ]
+prove depth knows facts atom = (tried depth knows facts atom).0
 
 abbrev pub all :
     (Term → Option Term) → List (Term × Term) → List Term → List (List ℕ × Term) → List (List (List ℕ × Term))
@@ -118,8 +166,11 @@ verdict_of proof = elim proof [ Some found ↦ Proved found | None ↦ Unknown ]
 abbrev pub denial : Term → Term
 denial atom = elim (denied atom) [ Some inner ↦ inner | None ↦ App (Op 13) atom ]
 
-abbrev pub against : Option Term → Verdict
-against proof = elim proof [ Some found ↦ Refuted | None ↦ Unknown ]
+abbrev pub undecided : Bool → Verdict
+undecided whole = cond whole Unknown Unfinished
+
+abbrev pub against : Bool → Option Term × Bool → Verdict
+against whole denied = elim denied.0 [ Some found ↦ Refuted | None ↦ undecided (whole && denied.1) ]
 
 abbrev pub judge : ℕ → List Know → List (Term × Term) → Term → Verdict
 judge fuel knows facts atom =
@@ -128,7 +179,7 @@ judge fuel knows facts atom =
         | Some holds ↦ cond holds (verdict_of (prove fuel knows facts atom)) Refuted
         | None ↦ elim (prove fuel knows facts atom) [
             | Some found ↦ Proved found
-            | None ↦ against (prove fuel knows facts (denial atom))
+            | None ↦ against (tried fuel knows facts atom).1 (tried fuel knows facts (denial atom))
           ]
       ])
       Waiting

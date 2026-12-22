@@ -31,9 +31,14 @@ To stop publication, set the repository variable `EVOLVE_ADMISSION_PAUSED` to
 
 ## What happens to a pull request
 
-`admit` runs on every pull request against the default branch that is opened,
-updated, reopened or marked ready. It runs the workflow and the framework of
-`main`, never those of the pull request.
+`admit` runs from `main` and never on the event of a pull request, so one from a fork
+gets the same treatment and none of its workflow files count. It wakes every ten
+minutes and whenever `verify` is requested, takes up to four open pull requests
+against the default branch that nobody has decided at their present head, in no
+particular order, and runs the workflow and the framework of `main` on them. Its
+comment records the head, so a new push is what starts a new decision. That also holds when
+`main` moves: if a package was left or refused because another was missing, push
+again once that one has landed, or have a maintainer start `admit` with the number.
 
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
@@ -84,11 +89,12 @@ which decides the repository, the permissions and the variables:
 
 ```yaml
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '*/10 * * * *'
   workflow_dispatch:
     inputs:
       pull: { type: string, required: true }
+      round: { type: string, default: '1' }
 permissions: {}
 jobs:
   library:
@@ -100,8 +106,8 @@ jobs:
       pull-requests: write
     uses: VelobyteAI/EVOLVE/.github/workflows/admission.yml@COMMIT
     with:
-      pull: ${{ format('{0}', github.event.pull_request.number || inputs.pull) }}
-      runner: graphide
+      pull: ${{ inputs.pull }}
+      round: ${{ inputs.round }}
       toolchain_repository: OWNER/PROJECT
 ```
 
@@ -140,6 +146,9 @@ Whatever is left for a person is still verified, and both required checks say so
   another branch. The publisher looks before each step and refuses, but GitHub's merge
   does not name the branch, so a change in that instant lands the verified package on
   the other branch. `main` is not affected.
+- **Some branches only their author can update.** GitHub refuses the publisher if a fork
+  does not allow edits by maintainers, or if the workflows on `main` changed since the
+  branch was made. The comment then asks the author to update it.
 - **Write access is trust.** Anyone who can push a branch can push a workflow that
   reports `report` and `framework` on any commit. The rules on `main` hold against
   people who cannot push, and a merge by hand is the word of whoever makes it.

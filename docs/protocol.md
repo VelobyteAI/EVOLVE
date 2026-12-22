@@ -173,6 +173,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
 | `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
+| `(ask candidates)` | `(candidates (family RULE INDEX (count N) (open BINDER...)? (log STEP...)...)...)`: for each statement whose conclusion is the problem's first `ensure` about a parameter, every selection whose values the library lists and which meets all of the problem. `open` names binders without a listed value. Nothing is ranked, and statements are not chained |
 | `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
 | `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
@@ -202,11 +203,16 @@ An offer names what applies and where.
 (offer SITE (rewrite RULE INDEX forth|back) | (fact RULE INDEX ARGUMENT) | (impl IMPL)
   (binds (BINDER TERM)...)
   (opens BINDER...)
-  (needs (proved|refuted|unproved|waiting ATOM)...)
+  (needs (proved|refuted|unproved|unfinished|waiting ATOM)...)
   (finds (BINDER TERM)...)
   (not-known-to-end)
   (status ready|blocked|unproved|waiting))
 ```
+
+`unfinished` means that the search for a premise stopped at its limit of 1,024
+goals, so it is not known whether a derivation exists within the depth. The status
+is then `unproved`. The limit counts goals and not time, so a reply is the same on
+every machine.
 
 `binds` is what the site determines. `opens` lists the binders it leaves free.
 `not-known-to-end` appears on an implementation that a total program cannot use.

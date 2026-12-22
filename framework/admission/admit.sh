@@ -30,6 +30,26 @@ sandbox() {
     "$@"
 }
 
+settled() {
+  printf '<!-- evolve decided %s -->' "$1"
+}
+
+pick() {
+  local number head
+  local -a chosen=()
+  while read -r number head; do
+    [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || continue
+    [ "${#chosen[@]}" -lt "$1" ] || break
+    ! gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" \
+      --jq '.[] | select(.user.login == "github-actions[bot]") | .body' | grep -F -- "$(settled "$head")" > /dev/null || continue
+    chosen+=("$number")
+  done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$home&per_page=100" \
+    --jq '.[] | select(.draft | not) | "\(.number) \(.head.sha)"' | shuf)
+  printf '%s\n' "${chosen[@]}" | sed '/^$/d; s/.*/"&"/' | paste -sd, | sed 's/.*/[&]/' > "$decision"
+  [ -s "$decision" ] || printf '[]\n' > "$decision"
+  cat "$decision"
+}
+
 field() {
   sed -n "s/^$1 //p" "$decision" | head -n 1
 }
@@ -45,7 +65,7 @@ settle() {
 
 report() {
   local body
-  body="$(printf '**EVOLVE admission: %s**\n\n```\n%s\n```\n' "$1" "$(sed -n 's/^| //p' "$decision")")"
+  body="$(printf '**EVOLVE admission: %s**\n\n```\n%s\n```\n%s\n' "$1" "$(sed -n 's/^| //p' "$decision")" "${2-$(settled "$(field head)")}")"
   printf '%s\n' "$body" | sed 's/^/| /'
   printf '%s\n' "$body" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$(field pull)/comments" -f body="$body" > /dev/null || true
@@ -135,7 +155,7 @@ publish() {
     *) stop "no decision to publish" ;;
   esac
   if [ "${EVOLVE_ADMISSION_PAUSED:-}" = true ]; then
-    report "verified, and publication is paused"
+    report "verified, and publication is paused" ""
     return 0
   fi
   [ "$branch" = "$home" ] || stop "the decision is about another branch"
@@ -151,7 +171,7 @@ publish() {
   origin fetch -q --no-tags origin "$base" "$head"
   if ! git merge-base --is-ancestor "$base" "$head"; then
     if ! gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/update-branch" -f expected_head_sha="$head" > /dev/null; then
-      report "verified, and the branch is behind $branch: bring it up to date, or allow maintainers to edit it"
+      report "verified, and only you can bring the branch up to date with $branch. Press Update branch, or merge $branch and push. It is decided again and merged after that"
       return 1
     fi
     for attempt in $(seq 1 30); do
@@ -197,12 +217,13 @@ publish() {
 }
 
 [ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"
-[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL | admit.sh publish DECISION HOME ROUND"
+[ "$#" -ge 3 ] || stop "usage: admit.sh decide DECISION HOME PULL | admit.sh publish DECISION HOME ROUND | admit.sh pick LIST HOME MOST"
 decision="$2"
 home="$3"
 pace="${EVOLVE_ADMISSION_PACE:-10}"
 case "$1" in
   decide) decide "$4" ;;
+  pick) pick "$4" ;;
   publish)
     round="$4"
     [[ "$round" =~ ^[1-9][0-9]?$ ]] || stop "malformed round"
