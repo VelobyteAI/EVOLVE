@@ -171,7 +171,7 @@ publish() {
   origin fetch -q --no-tags origin "$base" "$head"
   if ! git merge-base --is-ancestor "$base" "$head"; then
     if ! gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/update-branch" -f expected_head_sha="$head" > /dev/null; then
-      report "verified, and the branch is behind $branch: bring it up to date, or allow maintainers to edit it"
+      report "verified, and only you can bring the branch up to date with $branch. Press Update branch, or merge $branch and push. It is decided again and merged after that"
       return 1
     fi
     for attempt in $(seq 1 30); do

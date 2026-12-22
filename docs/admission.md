@@ -146,6 +146,9 @@ Whatever is left for a person is still verified, and both required checks say so
   another branch. The publisher looks before each step and refuses, but GitHub's merge
   does not name the branch, so a change in that instant lands the verified package on
   the other branch. `main` is not affected.
+- **Some branches only their author can update.** GitHub refuses the publisher if a fork
+  does not allow edits by maintainers, or if the workflows on `main` changed since the
+  branch was made. The comment then asks the author to update it.
 - **Write access is trust.** Anyone who can push a branch can push a workflow that
   reports `report` and `framework` on any commit. The rules on `main` hold against
   people who cannot push, and a merge by hand is the word of whoever makes it.

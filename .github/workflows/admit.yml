@@ -19,15 +19,14 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: admit-${{ inputs.pull || 'waiting' }}
-  cancel-in-progress: false
-
 jobs:
   pick:
     if: github.repository_id == '1504251936' && github.repository == 'VelobyteAI/EVOLVE'
     runs-on: graphide
     timeout-minutes: 5
+    concurrency:
+      group: admit-pick-${{ inputs.pull }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read
@@ -56,6 +55,9 @@ jobs:
   library:
     needs: pick
     if: needs.pick.outputs.pulls != '[]'
+    concurrency:
+      group: admit-${{ matrix.pull }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
