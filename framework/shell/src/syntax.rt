@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use evolve::{Binder, Impl, Know, Library, Mean, Problem, Site, Step, Term};
+use evolve::{Binder, Impl, Know, Mean, Problem, Site, State, Step, Term};
 
 pub enum Sexp {
     Atom(Vec<u8>),
@@ -17,16 +17,6 @@ pub struct Package {
     pub name: Vec<u8>,
     pub uses: Vec<Vec<u8>>,
     pub decls: Vec<Decl>,
-}
-
-pub struct Request {
-    pub packages: Vec<Package>,
-    pub problem: Option<Problem>,
-    pub log: Vec<Step>,
-    pub depth: u64,
-    pub budget: u64,
-    pub forms: u64,
-    pub ask: Vec<Sexp>,
 }
 
 pub struct Scope {
@@ -273,14 +263,14 @@ pub fn term_of(sexp: &Sexp, scope: &Scope) -> Result<Term, Vec<u8>> {
     }
 }
 
-fn list_of<'a>(sexp: &'a Sexp, what: &[u8]) -> Result<&'a Vec<Sexp>, Vec<u8>> {
+pub fn list_of<'a>(sexp: &'a Sexp, what: &[u8]) -> Result<&'a Vec<Sexp>, Vec<u8>> {
     match sexp {
         Sexp::List(items) => Ok(items),
         Sexp::Atom(name) => Err(fault(what, name)),
     }
 }
 
-fn atom_of<'a>(sexp: &'a Sexp, what: &[u8]) -> Result<&'a Vec<u8>, Vec<u8>> {
+pub fn atom_of<'a>(sexp: &'a Sexp, what: &[u8]) -> Result<&'a Vec<u8>, Vec<u8>> {
     match sexp {
         Sexp::Atom(name) => Ok(name),
         Sexp::List(_) => Err(what.to_vec()),
@@ -327,7 +317,7 @@ fn qualified(package: &[u8], name: &[u8]) -> Vec<u8> {
     full
 }
 
-fn head_is(sexp: &Sexp, head: &[u8]) -> bool {
+pub fn head_is(sexp: &Sexp, head: &[u8]) -> bool {
     if let Sexp::List(items) = sexp {
         if items.len() > 0 {
             if let Sexp::Atom(name) = &items[0] {
@@ -392,7 +382,7 @@ fn is_package_name(name: &[u8]) -> bool {
     true
 }
 
-fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
+pub fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
     if items.len() < 3 {
         return Err(word(b"a package is (package NAME (use NAMES) DECLARATIONS)"));
     }
@@ -442,7 +432,7 @@ fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
     Ok(Package { name: name.clone(), uses, decls })
 }
 
-fn field<'a>(items: &'a [Sexp], name: &[u8]) -> Option<&'a Vec<Sexp>> {
+pub fn field<'a>(items: &'a [Sexp], name: &[u8]) -> Option<&'a Vec<Sexp>> {
     for item in items {
         if head_is(item, name) {
             if let Sexp::List(inner) = item {
@@ -476,7 +466,7 @@ pub fn copy(sexp: &Sexp) -> Sexp {
     }
 }
 
-fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
+pub fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
     let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: false };
     let inputs = match field(items, b"inputs") {
         Some(found) => binders_of(&rest_as_list(found), &mut scope, false)?,
@@ -529,17 +519,17 @@ fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
     Ok(Problem { inputs, params, assume, require, wires, out, sort, ensure })
 }
 
-pub fn site_of(sexp: &Sexp, problem: &Problem) -> Result<Site, Vec<u8>> {
+pub fn site_of(sexp: &Sexp, state: &State) -> Result<Site, Vec<u8>> {
     let items = list_of(sexp, b"a site is (WIRE) or (WIRE PATH), not")?;
     if items.len() < 1 || items.len() > 2 {
         return Err(word(b"a site is (WIRE) or (WIRE PATH)"));
     }
     let name = atom_of(&items[0], b"a site starts with a wire name or yield")?;
-    let mut wire: u64 = problem.wires.len() as u64;
+    let mut wire: u64 = state.wires.len() as u64;
     if name.as_slice() != b"yield" {
         let mut index: u64 = 0;
         let mut found = false;
-        for known in &problem.wires {
+        for known in &state.wires {
             if known.0.as_slice() == name.as_slice() {
                 wire = index;
                 found = true;
@@ -565,32 +555,32 @@ pub fn site_of(sexp: &Sexp, problem: &Problem) -> Result<Site, Vec<u8>> {
     Ok(Site { wire, path })
 }
 
-pub fn open_scope(problem: &Problem) -> Scope {
+pub fn open_scope(state: &State) -> Scope {
     let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: true };
-    for binder in &problem.inputs {
+    for binder in &state.inputs {
         scope.vars.push(binder.name.clone());
     }
-    for binder in &problem.params {
+    for binder in &state.params {
         scope.vars.push(binder.name.clone());
     }
-    for wire in &problem.wires {
+    for wire in &state.wires {
         scope.vars.push(wire.0.clone());
     }
     scope
 }
 
-fn step_of(sexp: &Sexp, problem: &Problem) -> Result<Step, Vec<u8>> {
+pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
     let items = list_of(sexp, b"a step is a list, not")?;
     if items.len() < 2 {
         return Err(word(b"a step needs a kind and its arguments"));
     }
     let kind = atom_of(&items[0], b"a step starts with its kind")?;
-    let scope = open_scope(problem);
+    let scope = open_scope(state);
     if kind.as_slice() == b"rewrite" {
         if items.len() < 5 {
             return Err(word(b"a rewrite is (rewrite SITE RULE INDEX forth|back BINDINGS)"));
         }
-        let site = site_of(&items[1], problem)?;
+        let site = site_of(&items[1], state)?;
         let rule = atom_of(&items[2], b"a rewrite names its rule")?;
         let index = number_of(atom_of(&items[3], b"a rewrite gives the index of the conclusion")?)?;
         let way = atom_of(&items[4], b"a rewrite goes forth or back")?;
@@ -628,86 +618,29 @@ fn step_of(sexp: &Sexp, problem: &Problem) -> Result<Step, Vec<u8>> {
         if items.len() != 3 {
             return Err(word(b"a pick is (pick SITE IMPL)"));
         }
-        let site = site_of(&items[1], problem)?;
+        let site = site_of(&items[1], state)?;
         let name = atom_of(&items[2], b"a pick names an impl")?;
         Ok(Step::Pick(site, name.clone()))
+    } else if kind.as_slice() == b"share" {
+        if items.len() != 3 {
+            return Err(word(b"a share is (share NAME SITE)"));
+        }
+        let name = atom_of(&items[1], b"a share names the new wire")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this wire name is reserved or malformed:", name));
+        }
+        Ok(Step::Share(name.clone(), site_of(&items[2], state)?))
+    } else if kind.as_slice() == b"slice" {
+        let mut steps = Vec::new();
+        let mut index = 1;
+        while index < items.len() {
+            steps.push(step_of(&items[index], state)?);
+            index += 1;
+        }
+        Ok(Step::Slice(steps))
     } else {
-        Err(fault(b"a step is a rewrite, a bind, a restrict or a pick, not", kind))
+        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share or a slice, not", kind))
     }
-}
-
-pub fn request_of(input: &[u8]) -> Result<Request, Vec<u8>> {
-    let forms = read(input)?;
-    let mut request =
-        Request { packages: Vec::new(), problem: None, log: Vec::new(), depth: 6, budget: 64, forms: 64, ask: Vec::new() };
-    for form in &forms {
-        if head_is(form, b"package") {
-            let items = list_of(form, b"package")?;
-            let package = package_of(items)?;
-            for earlier in &request.packages {
-                if earlier.name.as_slice() == package.name.as_slice() {
-                    return Err(fault(b"this package is given twice:", &package.name));
-                }
-            }
-            request.packages.push(package);
-        }
-    }
-    for form in &forms {
-        if head_is(form, b"problem") {
-            if request.problem.is_some() {
-                return Err(word(b"a request has at most one problem"));
-            }
-            request.problem = Some(problem_of(list_of(form, b"problem")?)?);
-        }
-    }
-    for form in &forms {
-        if head_is(form, b"log") {
-            let items = list_of(form, b"log")?;
-            let problem = match &request.problem {
-                Some(found) => found,
-                None => return Err(word(b"a log needs a problem")),
-            };
-            let mut index = 1;
-            while index < items.len() {
-                request.log.push(step_of(&items[index], problem)?);
-                index += 1;
-            }
-        } else if head_is(form, b"limits") {
-            let items = list_of(form, b"limits")?;
-            if let Some(found) = field(items, b"depth") {
-                if found.len() == 2 {
-                    request.depth = number_of(atom_of(&found[1], b"a depth is a number")?)?;
-                }
-            }
-            if let Some(found) = field(items, b"budget") {
-                if found.len() == 2 {
-                    request.budget = number_of(atom_of(&found[1], b"a budget is a number")?)?;
-                }
-            }
-            if let Some(found) = field(items, b"forms") {
-                if found.len() == 2 {
-                    request.forms = number_of(atom_of(&found[1], b"a count of forms is a number")?)?;
-                }
-            }
-        } else if head_is(form, b"ask") {
-            if request.ask.len() > 0 {
-                return Err(word(b"a request has one ask"));
-            }
-            let items = list_of(form, b"ask")?;
-            let mut index = 1;
-            while index < items.len() {
-                request.ask.push(copy(&items[index]));
-                index += 1;
-            }
-        } else if !head_is(form, b"package") && !head_is(form, b"problem") {
-            return Err(word(b"a request holds package, problem, log, limits and ask forms"));
-        }
-    }
-    if request.ask.len() == 0 {
-        return Err(word(b"a request needs an ask"));
-    }
-    validate(&request.packages)?;
-    Ok(request)
 }
 
 fn symbols_known(term: &Term, package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
@@ -788,20 +721,4 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
         }
     }
     Ok(())
-}
-
-pub fn library_of(packages: &[Package], without: &[Vec<u8>]) -> Library {
-    let mut library = Library { means: Vec::new(), knows: Vec::new(), impls: Vec::new() };
-    for package in packages {
-        if !contains(without, &package.name) {
-            for decl in &package.decls {
-                match decl {
-                    Decl::Mean(mean) => library.means.push(mean.clone()),
-                    Decl::Know(know) => library.knows.push(know.clone()),
-                    Decl::Impl(choice) => library.impls.push(choice.clone()),
-                }
-            }
-        }
-    }
-    library
 }

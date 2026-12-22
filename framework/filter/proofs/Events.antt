@@ -44,6 +44,10 @@ pub failed : {before after : List Exchange} (call : Exchange)
     → ¬ (NoneFailed after)
 failed _ is_next is well = grind_qf (rw (← is_next, all_more, is.1) at well)
 
+pub read_stays : {before after : List Exchange} {size : ℕ}
+    → OnlyTransfers before → Reads 0 size before after → OnlyTransfers after
+read_stays was it = rw (← it.is_next, all_more, was, is_a_read it) refl
+
 mod _ {before after : List Exchange} {input output : List ℕ} (was : Moved before input output) where
   mod _ {size : ℕ} (it : Reads 0 size before after) where
     pub any_read : OnlyTransfers after
@@ -86,3 +90,14 @@ mod _ {before after : List Exchange} {input output : List ℕ} (was : Moved befo
 
     pub still_ended : ReadAll before → ReadAll after
     still_ended ended = rw (← it.is_next, foldl-append, not_a_read) ended
+
+pub write_stays : {before after : List Exchange} {waiting : List ℕ}
+    → OnlyTransfers before → Writes 1 waiting before after → OnlyTransfers after
+write_stays was it =
+    let other : is_transfer "read" 0 it.call ≡ false =
+      ap
+        (λ (name : String).
+          is_transfer "read" 0
+            (record it.call { request = record it.call.request { name = name } }))
+        it.name in
+    rw (← it.is_next, all_more, was, other, is_a_write it) refl

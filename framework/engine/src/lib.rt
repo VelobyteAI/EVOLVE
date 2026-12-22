@@ -1,13 +1,17 @@
 #![targets("x86_64-linux")]
 
+use std::rc::Rc;
+
 pub mod course;
 pub mod lower;
+pub mod needs;
 pub mod novelty;
 pub mod numbers;
-pub mod offers;
+pub mod roles;
 pub mod sites;
 pub mod solve;
 pub mod terms;
+pub mod unify;
 pub mod wires;
 
 pub const TYPE: u8 = 0;
@@ -92,21 +96,48 @@ pub struct Need {
 }
 
 #[derive(Clone, Drop)]
-pub struct Offer {
-    pub wire: u64,
-    pub path: Vec<u8>,
+pub struct Role {
+    pub kind: u8,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub anchor: u64,
+    pub pattern: Term,
+}
+
+#[derive(Clone, Drop)]
+pub struct Class {
+    pub key: Term,
+    pub roles: Vec<Role>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Index {
+    pub classes: Vec<Class>,
+    pub loose: Vec<Role>,
+    pub every: Vec<Role>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Match {
     pub kind: u8,
     pub rule: Vec<u8>,
     pub conclusion: u64,
     pub anchor: u64,
     pub bindings: Vec<(Vec<u8>, Term)>,
-    pub needs: Vec<Need>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Scene {
+    pub index: Rc<Index>,
+    pub wires: Vec<(Vec<u8>, Term)>,
+    pub flat: Vec<(Vec<u8>, Term)>,
+    pub reach: u64,
 }
 
 #[derive(Clone, Drop)]
 pub struct Setting {
-    pub knows: Vec<Know>,
-    pub impls: Vec<Impl>,
+    pub knows: Rc<Vec<Know>>,
+    pub impls: Rc<Vec<Impl>>,
     pub facts: Vec<(Term, Term)>,
     pub wires: Vec<(Vec<u8>, Term)>,
     pub flat: Vec<(Vec<u8>, Term)>,
@@ -118,8 +149,8 @@ pub struct Setting {
 #[derive(Clone, Drop)]
 pub struct Library {
     pub means: Vec<Mean>,
-    pub knows: Vec<Know>,
-    pub impls: Vec<Impl>,
+    pub knows: Rc<Vec<Know>>,
+    pub impls: Rc<Vec<Impl>>,
 }
 
 #[derive(Clone, Drop)]
@@ -146,6 +177,8 @@ pub enum Step {
     Bind(Vec<u8>, Term),
     Restrict(Term),
     Pick(Site, Vec<u8>),
+    Share(Vec<u8>, Site),
+    Slice(Vec<Step>),
 }
 
 #[derive(Clone, Drop)]
@@ -190,6 +223,8 @@ pub enum Refusal {
     NoCover(Site, Term),
     Endless(Site),
     BareInput,
+    Conflict(u64, u64),
+    NoChoice,
 }
 
 #[derive(Clone, Drop)]
@@ -198,12 +233,24 @@ pub enum Line {
     Literal(Vec<u8>, u64),
 }
 
-pub type Offers = Vec<Offer>;
+pub type Roles = Vec<Role>;
+pub type Matches = Vec<Match>;
 
-ghost { use Rattle.evolve.specs.Offers as twin };
-
-pub fn find_all(setting: &Setting, out: &Term) -> Vec<Offer>
-    ensures { result ≡ twin.offers setting.now out.now }
+pub fn candidates_here(scene: &Scene, subject: &Term) -> Vec<Role>
+    ensures { result ≡ specs.candidates scene.now subject.now }
 {
-    offers::offers(setting, out)
+    roles::candidates(scene, subject)
+}
+
+pub fn play_here(scene: &Scene, subject: &Term, found: &Vec<Role>) -> Vec<Match>
+    ensures { result ≡ specs.play scene.now subject.now found.now }
+{
+    roles::play_all(scene, subject, found)
+}
+
+pub fn find_here(scene: &Scene, subject: &Term) -> Vec<Match>
+    ensures { result ≡ specs.find scene.now subject.now }
+{
+    let found = candidates_here(scene, subject);
+    play_here(scene, subject, &found)
 }

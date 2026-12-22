@@ -8,8 +8,8 @@ from Prim.Native.Nat use ℕ
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 use Rattle.cli.crate.needs {𝓁} as needs
 from Rattle.cli.crate.proofs.Events use
-    any_read, any_write, ends_in_bytes, failed, found_end, read_more, still_ended, take_more,
-    wrote_more
+    any_read, any_write, ends_in_bytes, failed, found_end, read_more, read_stays, still_ended,
+    take_more, write_stays, wrote_more
 from Rattle.std.specs.Lemmas.Io use
     append_assoc, read_adds_no_output, take-drop, take_front, write_adds_no_input, write_adds_output
 from Rattle.std.specs.System.Io use bytes_out, count_of, decode
@@ -108,3 +108,24 @@ write_output-returns known =
       plain = tt;
       io = (λ _. (ended, (refl, moved.read, grind append-nil)), λ bad. absurd (bad moved.well));
     }
+
+pub read_some-read-count-always : needs.read_some-read-count-always-goal
+read_some-read-count-always known = own_steps λ _ it. read_stays known.requires.io it
+
+pub read_some-returns-else-read : needs.read_some-returns-else-read-goal
+read_some-returns-else-read known =
+    record { plain = tt; io = read_stays known.requires.io known.read-count.ensures.io.0 }
+
+pub read_some-returns : needs.read_some-returns-goal
+read_some-returns known =
+    record { plain = tt; io = read_stays known.requires.io known.read-count.ensures.io.0 }
+
+pub send-write-count-always : needs.send-write-count-always-goal
+send-write-count-always known = own_steps λ _ it. write_stays known.loop-waiting.invariant it
+
+pub send-returns-else-write : needs.send-returns-else-write-goal
+send-returns-else-write known =
+    record { plain = tt; io = write_stays known.loop-waiting.invariant known.write-count.ensures.io.0 }
+
+pub send-loop-waiting-preserved : needs.send-loop-waiting-preserved-goal
+send-loop-waiting-preserved known = write_stays known.loop-waiting.invariant known.write-count.ensures.io.0

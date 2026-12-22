@@ -7,7 +7,7 @@
 
 use std::io;
 
-ghost { from Rattle.cli.specs.Filter use Exits, NoneFailed, OnCourse, ReadAll };
+ghost { from Rattle.cli.specs.Filter use Exits, NoneFailed, OnCourse, OnlyTransfers, ReadAll };
 ghost { from Rattle.std.specs.System.Io use Own, bytes_in };
 
 /// The exit statuses.
@@ -62,4 +62,32 @@ pub fn write_output(output: &[u8]) -> u8
         waiting = &waiting[count..];
     }
     DONE
+}
+
+pub fn read_some() -> Option<Vec<u8>>
+    requires io { OnlyTransfers io.old }
+    always io { Own OnlyTransfers io.log }
+    ensures io { OnlyTransfers io.new }
+{
+    let mut room = Vec::zeroed(ROOM);
+    let Ok(count) = io::read(INPUT, &mut room[..]) else {
+        return None
+    };
+    room.truncate(count);
+    Some(room)
+}
+
+pub fn send(output: &[u8]) -> bool
+    requires io { OnlyTransfers io.old }
+    always io { Own OnlyTransfers io.log }
+    ensures io { OnlyTransfers io.new }
+{
+    let mut waiting = output;
+    while waiting.len() > 0 {
+        let Ok(count) = io::write(OUTPUT, waiting) else {
+            return false
+        };
+        waiting = &waiting[count..];
+    }
+    true
 }

@@ -1,0 +1,102 @@
+from Rattle.evolve.specs.Solve use bump
+from Rattle.evolve.specs.Terms use has_term, same_term
+from Rattle.evolve.specs.Wires use expose, fit_in, is_wire
+from Rattle.evolve.types use App, Class, Hole, Impl, Index, Know, Match, Num, Op, Role, Scene, Sym, Term, Var
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
+
+abbrev pub arguments : Term → List Term
+arguments (Hole _) = []
+arguments (Var _) = []
+arguments (Num _) = []
+arguments (Sym _) = []
+arguments (Op _) = []
+arguments (App f a) = arguments f ++ [ a ]
+
+abbrev pub is_hole : Term → Bool
+is_hole term = elim term [ Hole _ ↦ true | other ↦ false ]
+
+abbrev pub is_var : Term → Bool
+is_var term = elim term [ Var _ ↦ true | other ↦ false ]
+
+abbrev pub spine : Term → Term
+spine (Hole x) = Hole x
+spine (Var x) = Var x
+spine (Num n) = Num n
+spine (Sym x) = Sym x
+spine (Op code) = Op code
+spine (App f a) = spine f
+
+abbrev pub admits : Term → Role → Bool
+admits key role = is_hole (spine role.pattern) || same_term (spine role.pattern) key
+
+abbrev pub kept : Term → List Role → List Role
+kept key [] = []
+kept key (role ∷ rest) = cond (admits key role) (role ∷ kept key rest) (kept key rest)
+
+abbrev pub opened : List Role → List Role
+opened [] = []
+opened (role ∷ rest) = cond (is_hole (spine role.pattern)) (role ∷ opened rest) (opened rest)
+
+abbrev pub keys : List Term → List Role → List Term
+keys seen [] = seen
+keys seen (role ∷ rest) =
+    cond (is_hole (spine role.pattern) || has_term seen (spine role.pattern)) (keys seen rest)
+      (keys (seen ++ [ spine role.pattern ]) rest)
+
+abbrev pub classes : List Role → List Term → List Class
+classes roles [] = []
+classes roles (key ∷ rest) = record { key = key; roles = kept key roles } ∷ classes roles rest
+
+abbrev pub index_of : List Role → Index
+index_of roles = record { classes = classes roles (keys [] roles); loose = opened roles; every = roles }
+
+abbrev pub among : List Class → List Role → Term → List Role
+among [] loose key = loose
+among (class ∷ rest) loose key = cond (same_term class.key key) class.roles (among rest loose key)
+
+abbrev pub look : Index → Term → List Role
+look index key = among index.classes index.loose key
+
+abbrev pub key_of : Scene → Term → Term
+key_of scene subject = spine (expose scene.reach scene.wires (spine subject))
+
+abbrev pub candidates : Scene → Term → List Role
+candidates scene subject =
+    cond (is_wire scene.wires (key_of scene subject)) scene.index.every (look scene.index (key_of scene subject))
+
+abbrev pub play : Scene → Term → Role → List Match
+play scene subject role =
+    cond (eqb role.kind 1 && is_var subject) []
+      (elim (fit_in scene.wires scene.flat scene.reach role.pattern subject []) [
+        | None ↦ []
+        | Some s ↦
+            [ record { kind = role.kind; rule = role.rule; conclusion = role.conclusion; anchor = role.anchor; bindings = s } ]
+      ])
+
+abbrev pub play_all : Scene → Term → List Role → List Match
+play_all scene subject [] = []
+play_all scene subject (role ∷ rest) = play scene subject role ++ play_all scene subject rest
+
+abbrev pub find : Scene → Term → List Match
+find scene subject = play_all scene subject (candidates scene subject)
+
+abbrev pub anchored : Know → ℕ → ℕ → List Term → List Role
+anchored rule conclusion anchor [] = []
+anchored rule conclusion anchor (pattern ∷ later) =
+    cond (is_hole pattern) []
+      [ record { kind = 0; rule = rule.name; conclusion = conclusion; anchor = anchor; pattern = pattern } ]
+      ++ anchored rule conclusion (bump anchor) later
+
+abbrev pub concluded : Know → ℕ → List Term → List Role
+concluded rule conclusion [] = []
+concluded rule conclusion (atom ∷ later) =
+    anchored rule conclusion 0 (arguments atom) ++ concluded rule (bump conclusion) later
+
+abbrev pub of_know : Know → List Role
+of_know rule = concluded rule 0 rule.conclusions
+
+abbrev pub of_impl : Impl → List Role
+of_impl choice =
+    cond (is_hole choice.pattern) []
+      [ record { kind = 1; rule = choice.name; conclusion = 0; anchor = 0; pattern = choice.pattern } ]

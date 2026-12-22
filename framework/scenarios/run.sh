@@ -43,7 +43,7 @@ for ask in "$here"/*/*.ask; do
   fi
 done
 
-"$root/evolve" realize -p "$here/self/problem" -l "$here/self/idle.log" chosen "$out/chosen" > /dev/null
+"$root/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
 for ask in "$here"/*/*.ask; do
   case="${ask%.ask}"
   answer "" "$case" "" > "$out/reply" 2>&1

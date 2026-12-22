@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::syntax::{builtin_name, Decl, Package};
+use crate::syntax::{builtin_name, Decl, Package, Sexp};
 use evolve::{Binder, Need, Refusal, Site, State, Term, Verdict};
 
 pub fn put(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -259,6 +259,32 @@ pub fn put_refusal(out: &mut Vec<u8>, refusal: &Refusal, state: Option<&State>) 
             }
             out.push(b')');
         }
+        Refusal::Conflict(one, other) => {
+            put(out, b"(not-independent ");
+            put_number(out, *one);
+            out.push(b' ');
+            put_number(out, *other);
+            out.push(b')');
+        }
+        Refusal::NoChoice => put(out, b"(no-choice-of-parameters-is-left)"),
         Refusal::BareInput => put(out, b"(the-yield-is-an-input)"),
+    }
+}
+
+pub fn put_sexp(out: &mut Vec<u8>, sexp: &Sexp) {
+    match sexp {
+        Sexp::Atom(name) => put(out, name),
+        Sexp::List(items) => {
+            out.push(b'(');
+            let mut first = true;
+            for item in items {
+                if !first {
+                    out.push(b' ');
+                }
+                first = false;
+                put_sexp(out, item);
+            }
+            out.push(b')');
+        }
     }
 }

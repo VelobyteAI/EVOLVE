@@ -1,11 +1,14 @@
 #![dialect(Rust)]
 
+use std::rc::Rc;
+
 use crate::sites::{part, swap};
 use crate::solve::{all, first, judge};
-use crate::terms::{fill, fit, lookup, replace, same_name};
+use crate::terms::{fill, has_term, lookup, replace, same_name, same_term};
 use crate::wires::{fit_in, flatten};
+use crate::roles::{index_of, of_impl, of_know};
 use crate::{
-    Binder, Impl, Know, Library, Move, Need, Problem, Refusal, Setting, Site, State, Step, Term, Verdict, BY, GIVEN,
+    Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Verdict, BY, GIVEN,
     SAME,
 };
 
@@ -60,6 +63,30 @@ pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
         free,
         reach: state.wires.len() as u64,
         depth,
+    }
+}
+
+pub fn roles_in(library: &Library) -> Vec<Role> {
+    let mut roles = Vec::new();
+    for rule in library.knows.as_ref() {
+        roles.append(&mut of_know(rule));
+    }
+    for choice in library.impls.as_ref() {
+        roles.append(&mut of_impl(choice));
+    }
+    roles
+}
+
+pub fn indexed(roles: &[Role]) -> Rc<Index> {
+    Rc::new(index_of(roles))
+}
+
+pub fn scene_of(index: &Rc<Index>, state: &State) -> Scene {
+    Scene {
+        index: index.clone(),
+        wires: state.wires.clone(),
+        flat: flatten(&state.wires),
+        reach: state.wires.len() as u64,
     }
 }
 
@@ -497,6 +524,153 @@ fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u6
     Ok(next)
 }
 
+fn shared(flat: &[(Vec<u8>, Term)], whole: &Term, name: &Vec<u8>, term: &Term) -> Term {
+    if same_term(&replace(flat, term), whole) {
+        return Term::Var(name.clone());
+    }
+    match term {
+        Term::App(f, a) => {
+            Term::App(Box::new(shared(flat, whole, name, f)), Box::new(shared(flat, whole, name, a)))
+        }
+        _ => term.clone(),
+    }
+}
+
+fn share(state: &State, name: &Vec<u8>, site: &Site) -> Result<State, Refusal> {
+    if taken(state, name) {
+        return Err(Refusal::NameTaken(name.clone()));
+    }
+    let held = match holder(state, site.wire) {
+        Some(term) => term,
+        None => return Err(Refusal::NoSite),
+    };
+    let subject = match part(&held, &site.path) {
+        Some(Term::App(f, a)) => Term::App(f, a),
+        _ => return Err(Refusal::NoSite),
+    };
+    let flat = flatten(&state.wires);
+    let whole = replace(&flat, &subject);
+    let mut next = state.clone();
+    next.wires = Vec::new();
+    let mut index: u64 = 0;
+    for wire in &state.wires {
+        if index == site.wire {
+            next.wires.push((name.clone(), subject.clone()));
+        }
+        if index >= site.wire {
+            next.wires.push((wire.0.clone(), shared(&flat, &whole, name, &wire.1)));
+        } else {
+            next.wires.push((wire.0.clone(), wire.1.clone()));
+        }
+        index += 1;
+    }
+    if index == site.wire {
+        next.wires.push((name.clone(), subject));
+    }
+    next.out = shared(&flat, &whole, name, &state.out);
+    next.picks = Vec::new();
+    for earlier in &state.picks {
+        let mut spot = earlier.0.clone();
+        if below(site, &earlier.0) {
+            spot = Site { wire: site.wire, path: earlier.0.path[site.path.len()..].to_vec() };
+        } else if spot.wire >= site.wire {
+            spot.wire += 1;
+        }
+        next.picks.push((spot, earlier.1.clone()));
+    }
+    Ok(next)
+}
+
+fn same_atoms(left: &[Term], right: &[Term]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    for atom in left {
+        if !has_term(right, atom) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn same_program(left: &State, right: &State) -> bool {
+    if left.wires.len() != right.wires.len()
+        || left.params.len() != right.params.len()
+        || left.picks.len() != right.picks.len()
+        || !same_term(&left.out, &right.out)
+        || !same_atoms(&left.duties, &right.duties)
+    {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.wires.len() {
+        if !same_name(&left.wires[index].0, &right.wires[index].0)
+            || !same_term(&left.wires[index].1, &right.wires[index].1)
+        {
+            return false;
+        }
+        index += 1;
+    }
+    for binder in &left.params {
+        let mut found = false;
+        for other in &right.params {
+            if same_name(&binder.name, &other.name) && same_term(&binder.sort, &other.sort) {
+                found = true;
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    for pick in &left.picks {
+        let mut found = false;
+        for other in &right.picks {
+            if same_site(&pick.0, &other.0) && same_name(&pick.1, &other.1) {
+                found = true;
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn apart(library: &Library, state: &State, one: &Step, other: &Step, depth: u64) -> Result<bool, Refusal> {
+    let first = apply(library, state, one, depth)?;
+    let second = apply(library, state, other, depth)?;
+    match apply(library, &first, other, depth) {
+        Ok(here) => match apply(library, &second, one, depth) {
+            Ok(there) => Ok(same_program(&here, &there)),
+            Err(_) => Ok(false),
+        },
+        Err(_) => Ok(false),
+    }
+}
+
+fn slice(library: &Library, state: &State, steps: &[Step], depth: u64) -> Result<State, Refusal> {
+    let mut one = 0;
+    while one < steps.len() {
+        let mut other = one + 1;
+        while other < steps.len() {
+            if !apart(library, state, &steps[one], &steps[other], depth)? {
+                return Err(Refusal::Conflict(one as u64 + 1, other as u64 + 1));
+            }
+            other += 1;
+        }
+        one += 1;
+    }
+    let mut next = state.clone();
+    for step in steps {
+        next = apply(library, &next, step, depth)?;
+    }
+    let (choices, symbolic, loose) = domain(library, &next, &[], depth);
+    if next.params.len() > 0 && choices.len() == 0 && symbolic.len() == 0 && loose.len() == 0 {
+        return Err(Refusal::NoChoice);
+    }
+    Ok(next)
+}
+
 pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Result<State, Refusal> {
     match step {
         Step::Rewrite(site, rule, index, forth, given) => {
@@ -505,6 +679,8 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
         Step::Bind(name, value) => bind(library, state, name, value, depth),
         Step::Restrict(atom) => restrict(library, state, atom, depth),
         Step::Pick(site, name) => pick(library, state, site, name, depth),
+        Step::Share(name, site) => share(state, name, site),
+        Step::Slice(steps) => slice(library, state, steps, depth),
     }
 }
 
@@ -561,6 +737,7 @@ fn is_test(atom: &Term) -> bool {
 pub fn domain(
     library: &Library,
     state: &State,
+    extra: &[Term],
     depth: u64,
 ) -> (Vec<Vec<(Vec<u8>, Term)>>, Vec<Term>, Vec<Vec<u8>>) {
     let setting = setting_of(library, state, depth);
@@ -573,6 +750,9 @@ pub fn domain(
         if let Verdict::Waiting = need.verdict {
             pending.push(need.atom.clone());
         }
+    }
+    for atom in extra {
+        pending.push(replace(&setting.flat, atom));
     }
     let mut generated: Vec<Binder> = Vec::new();
     let mut loose: Vec<Vec<u8>> = Vec::new();
@@ -623,26 +803,4 @@ pub fn domain(
         all(depth, &setting.knows, &setting.facts, &goals, Vec::new())
     };
     (solutions, symbolic, loose)
-}
-
-pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> Vec<(Vec<u8>, u64, Vec<Need>)> {
-    let setting = setting_of(library, state, depth);
-    let goal = replace(&setting.flat, atom);
-    let mut ways = Vec::new();
-    for rule in &library.knows {
-        let mut index: u64 = 0;
-        for conclusion in &rule.conclusions {
-            if let Some(bindings) = fit(conclusion, &goal, Vec::new()) {
-                let mut needs = Vec::new();
-                for premise in &rule.premises {
-                    let instance = fill(&bindings, premise);
-                    let verdict = judge(depth, &setting.knows, &setting.facts, &instance);
-                    needs.push(Need { atom: instance, verdict });
-                }
-                ways.push((rule.name.clone(), index, needs));
-            }
-            index += 1;
-        }
-    }
-    ways
 }

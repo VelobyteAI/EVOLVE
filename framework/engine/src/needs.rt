@@ -1,0 +1,21 @@
+use crate::solve::judge;
+use crate::terms::{fill, mentions, replace};
+use crate::{Need, Setting, Term, Verdict};
+
+ghost { use Rattle.evolve.specs.Needs as twin };
+
+pub fn weigh(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> Vec<Need>
+    ensures { result ≡ twin.weigh setting.now premises.now bindings.now }
+{
+    let mut needs = Vec::new();
+    for premise in premises {
+        let atom = replace(&setting.flat, &fill(bindings, premise));
+        let verdict = if mentions(&atom, &setting.free) {
+            Verdict::Waiting
+        } else {
+            judge(setting.depth, &setting.knows, &setting.facts, &atom)
+        };
+        needs.push(Need { atom, verdict });
+    }
+    needs
+}

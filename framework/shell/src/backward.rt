@@ -1,0 +1,286 @@
+#![dialect(Rust)]
+
+use crate::answers::{inlined, offers_in, put_eligible, put_way, terms_of_match};
+use crate::desk::Desk;
+use crate::print::{put, put_bindings, put_need, put_number, put_site, put_term};
+use crate::syntax::{atom_of, list_of, number_of, open_scope, site_of, step_of, term_of, word, Sexp};
+use evolve::course::{holder, rule_named, setting_of, sides};
+use evolve::novelty::{at, computed, forms_of};
+use evolve::sites::part;
+use evolve::terms::{fill, lookup, mentions, replace, same_name, same_term};
+use evolve::unify::{holes, resolve, sufficient, unify, Way};
+use evolve::{Match, Need, Site, State, Step, Term, Verdict};
+
+const REACH: u64 = 64;
+const NEAR: u64 = 16;
+
+fn put_ways(out: &mut Vec<u8>, ways: &[Way], margin: &[u8]) {
+    for way in ways {
+        put(out, margin);
+        put(out, b"(by ");
+        put(out, &way.rule);
+        out.push(b' ');
+        put_number(out, way.conclusion);
+        if way.sets.len() > 0 {
+            put(out, b" (sets");
+            put_bindings(out, &way.sets);
+            out.push(b')');
+        }
+        if way.opens.len() > 0 {
+            put(out, b" (opens");
+            for name in &way.opens {
+                out.push(b' ');
+                put(out, name);
+            }
+            out.push(b')');
+        }
+        put(out, b" (needs");
+        for need in &way.needs {
+            out.push(b' ');
+            put_need(out, need);
+        }
+        put(out, b"))");
+    }
+}
+
+pub fn show_sufficient(desk: &Desk, atom: &Term) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"(sufficient");
+    put_ways(&mut out, &sufficient(&desk.library, &desk.now().state, atom, desk.depth), b"\n  ");
+    put(&mut out, b")\n");
+    out
+}
+
+fn is_way(desk: &Desk, found: &Match, name: &[u8], conclusion: u64, way: &[u8]) -> bool {
+    if found.rule.as_slice() != name || found.conclusion != conclusion {
+        return false;
+    }
+    if found.kind == 1 {
+        return way == b"impl";
+    }
+    crate::answers::is_rewrite(&desk.library, found) && way == if found.anchor == 0 { b"forth".as_slice() } else { b"back".as_slice() }
+}
+
+pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
+    if ask.len() < 4 {
+        return Err(word(b"enable takes SITE RULE INDEX and forth, back or impl"));
+    }
+    let site = site_of(&ask[0], &desk.now().state)?;
+    let name = atom_of(&ask[1], b"enable names a rule")?.clone();
+    let conclusion = number_of(atom_of(&ask[2], b"enable gives the index of the conclusion")?)?;
+    let way = atom_of(&ask[3], b"enable goes forth or back")?.clone();
+    let mut given = Vec::new();
+    for item in &ask[4..] {
+        let pair = list_of(item, b"a binding is a name and a term, not")?;
+        if pair.len() != 2 {
+            return Err(word(b"a binding is a name and a term"));
+        }
+        let bound = atom_of(&pair[0], b"a binding starts with a binder name")?;
+        given.push((bound.clone(), term_of(&pair[1], &open_scope(&desk.now().state))?));
+    }
+    let mut chosen = None;
+    for offer in &offers_in(desk.now(), &Some(site.clone())) {
+        if offer.site.path.len() == site.path.len() && is_way(desk, &offer.found, &name, conclusion, &way) {
+            chosen = Some(offer.found.clone());
+        }
+    }
+    let found = match chosen {
+        Some(known) => known,
+        None => return Err(word(b"this does not fit the site whatever holds")),
+    };
+    let setting = desk.setting();
+    let mut settled = inlined(&setting, &found.bindings);
+    settled.append(&mut inlined(&setting, &given));
+    let (_, premises) = terms_of_match(&desk.library, &found);
+    let mut out = Vec::new();
+    put(&mut out, b"(enable ");
+    put_site(&mut out, &site, &desk.now().state);
+    out.push(b' ');
+    put_way(&mut out, &desk.library, &found);
+    let mut atoms = Vec::new();
+    for premise in &premises {
+        atoms.push(fill(&settled, premise));
+    }
+    let mut waiting = Vec::new();
+    for need in &desk.memo.weigh(&setting, &atoms) {
+        put(&mut out, b"\n  (need ");
+        put_need(&mut out, need);
+        if let Verdict::Proved(_) = &need.verdict {
+        } else {
+            let mut open = Vec::new();
+            holes(&need.atom, &mut open);
+            if open.len() == 0 && mentions(&need.atom, &setting.free) {
+                put(&mut out, b"\n    (restrict ");
+                put_term(&mut out, &need.atom, b"");
+                out.push(b' ');
+                put_eligible(&mut out, desk, std::slice::from_ref(&need.atom));
+                out.push(b')');
+                waiting.push(need.atom.clone());
+            }
+            put_ways(&mut out, &sufficient(&desk.library, &desk.now().state, &need.atom, desk.depth), b"\n    ");
+        }
+        out.push(b')');
+    }
+    if waiting.len() > 0 {
+        put(&mut out, b"\n  (together ");
+        put_eligible(&mut out, desk, &waiting);
+        out.push(b')');
+    }
+    put(&mut out, b")\n");
+    Ok(out)
+}
+
+fn subject_at(state: &State, site: &Site) -> Option<Term> {
+    part(&holder(state, site.wire)?, &site.path)
+}
+
+pub fn class(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
+    let state = &desk.now().state;
+    let setting = desk.setting();
+    let term = match subject_at(state, site) {
+        Some(found) => replace(&setting.flat, &found),
+        None => return Err(word(b"there is no such site")),
+    };
+    let forms = forms_of(&desk.library, &at(state, &term), &term, desk.depth, desk.forms);
+    let mut out = Vec::new();
+    put(&mut out, b"(class");
+    for form in &forms {
+        put(&mut out, b"\n  (form ");
+        put_term(&mut out, form, b"");
+        for choice in desk.library.impls.iter() {
+            if let Some(bindings) = evolve::terms::fit(&choice.pattern, form, Vec::new()) {
+                put(&mut out, b" (impl ");
+                put(&mut out, &choice.name);
+                for premise in &choice.premises {
+                    let atom = fill(&bindings, premise);
+                    out.push(b' ');
+                    let verdict = if mentions(&atom, &setting.free) {
+                        Verdict::Waiting
+                    } else {
+                        evolve::solve::judge(setting.depth, &setting.knows, &setting.facts, &atom)
+                    };
+                    put_need(&mut out, &Need { atom, verdict });
+                }
+                out.push(b')');
+            }
+        }
+        if computed(&desk.library, &setting, form, 64) {
+            put(&mut out, b" (runs yes))");
+        } else {
+            put(&mut out, b" (runs no))");
+        }
+    }
+    if (forms.len() as u64) < desk.forms {
+        put(&mut out, b"\n  (exhausted yes))\n");
+    } else {
+        put(&mut out, b"\n  (exhausted no))\n");
+    }
+    Ok(out)
+}
+
+fn families(desk: &Desk, place: usize, site: &Site, rule: &Vec<u8>, index: u64, made: &Term, out: &mut Vec<u8>) {
+    let before = &desk.frames[place - 1];
+    let setting = setting_of(&desk.library, &before.state, desk.depth);
+    let forms = forms_of(&desk.library, &at(&before.state, made), made, desk.depth, NEAR);
+    for offer in &offers_in(before, &Some(site.clone())) {
+        let found = &offer.found;
+        if offer.site.path.len() != site.path.len() || !crate::answers::is_rewrite(&desk.library, found) {
+            continue;
+        }
+        if same_name(&found.rule, rule) && found.conclusion == index {
+            continue;
+        }
+        let know = match rule_named(&desk.library.knows, &found.rule) {
+            Some(known) => known,
+            None => continue,
+        };
+        let (left, right) = match sides(&know.conclusions[found.conclusion as usize]) {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let settled = inlined(&setting, &found.bindings);
+        let mut opens = Vec::new();
+        for binder in &know.binders {
+            if lookup(&settled, &binder.name).is_none() {
+                opens.push(binder.name.clone());
+            }
+        }
+        if opens.len() == 0 {
+            continue;
+        }
+        let target = fill(&settled, if found.anchor == 0 { &right } else { &left });
+        for form in &forms {
+            let mut known = settled.clone();
+            if !unify(&mut known, &target, form) {
+                continue;
+            }
+            let mut values = Vec::new();
+            for name in &opens {
+                let value = resolve(&known, &Term::Hole(name.clone()), REACH);
+                let mut rest = Vec::new();
+                holes(&value, &mut rest);
+                if rest.len() == 0 {
+                    values.push((name.clone(), value));
+                }
+            }
+            if values.len() != opens.len() {
+                continue;
+            }
+            put(out, b"\n  (step ");
+            put_number(out, place as u64);
+            put(out, b" of ");
+            put(out, rule);
+            put(out, b"\n    (rewrite ");
+            put_site(out, site, &before.state);
+            out.push(b' ');
+            put(out, &found.rule);
+            out.push(b' ');
+            put_number(out, found.conclusion);
+            put(out, if found.anchor == 0 { b" forth" } else { b" back" });
+            for entry in &values {
+                put(out, b" (");
+                put(out, &entry.0);
+                out.push(b' ');
+                put(out, &entry.0);
+                out.push(b')');
+            }
+            out.push(b')');
+            for entry in &values {
+                put(out, b"\n    (bind ");
+                put(out, &entry.0);
+                out.push(b' ');
+                put_term(out, &entry.1, b"");
+                out.push(b')');
+            }
+            put(out, b"\n    (needs");
+            for premise in &know.premises {
+                let atom = fill(&known, premise);
+                let verdict = evolve::solve::judge(setting.depth, &setting.knows, &setting.facts, &atom);
+                out.push(b' ');
+                put_need(out, &Need { atom, verdict });
+            }
+            put(out, b"))");
+            break;
+        }
+    }
+}
+
+pub fn general(desk: &Desk) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"(general");
+    let mut place = 1;
+    while place < desk.frames.len() {
+        let before = &desk.frames[place - 1].state;
+        if let Some(step) = &desk.frames[place].step {
+            if let Ok(Step::Rewrite(site, rule, index, _, _)) = step_of(step, before) {
+                if let Some(term) = subject_at(&desk.frames[place].state, &site) {
+                    let made = replace(&evolve::wires::flatten(&desk.frames[place].state.wires), &term);
+                    families(desk, place, &site, &rule, index, &made, &mut out);
+                }
+            }
+        }
+        place += 1;
+    }
+    put(&mut out, b")\n");
+    out
+}

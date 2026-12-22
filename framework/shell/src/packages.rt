@@ -1,0 +1,241 @@
+#![dialect(Rust)]
+
+use crate::desk::{error, Desk};
+use crate::emit::{bound_proofs, bound_source, bound_specs};
+use crate::print::{local_name, put, put_package};
+use crate::syntax::{contains, Decl, Package};
+use evolve::novelty::{covered, redundant};
+use evolve::roles::{of_impl, of_know};
+use evolve::{Library, Role};
+use std::rc::Rc;
+
+pub fn library_with(base: &Library, packages: &[Package]) -> Library {
+    let mut means = base.means.clone();
+    let mut knows = base.knows.as_ref().clone();
+    let mut impls = base.impls.as_ref().clone();
+    for package in packages {
+        for decl in &package.decls {
+            match decl {
+                Decl::Mean(mean) => means.push(mean.clone()),
+                Decl::Know(know) => knows.push(know.clone()),
+                Decl::Impl(choice) => impls.push(choice.clone()),
+            }
+        }
+    }
+    Library { means, knows: Rc::new(knows), impls: Rc::new(impls) }
+}
+
+pub fn roles_with(packages: &[Package]) -> Vec<Role> {
+    let mut roles = Vec::new();
+    for package in packages {
+        for decl in &package.decls {
+            match decl {
+                Decl::Mean(_) => {}
+                Decl::Know(know) => roles.append(&mut of_know(know)),
+                Decl::Impl(choice) => roles.append(&mut of_impl(choice)),
+            }
+        }
+    }
+    roles
+}
+
+pub fn ordered(packages: &[Package], needed: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut wanted: Vec<Vec<u8>> = needed.to_vec();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for package in packages {
+            if contains(&wanted, &package.name) {
+                for used in &package.uses {
+                    if !contains(&wanted, used) {
+                        wanted.push(used.clone());
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut placed: Vec<Vec<u8>> = Vec::new();
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for package in packages {
+            if contains(&wanted, &package.name) && !contains(&placed, &package.name) {
+                let mut ready = true;
+                for used in &package.uses {
+                    if !contains(&placed, used) {
+                        ready = false;
+                    }
+                }
+                if ready {
+                    placed.push(package.name.clone());
+                    moved = true;
+                }
+            }
+        }
+    }
+    placed
+}
+
+pub fn admit(desk: &Desk, package: &Package) -> Vec<u8> {
+    let mut later = Vec::new();
+    for other in &desk.packages {
+        let mut wanted = Vec::new();
+        wanted.push(other.name.clone());
+        if contains(&ordered(&desk.packages, &wanted), &package.name) {
+            later.push(other.name.clone());
+        }
+    }
+    let mut base = Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) };
+    for other in &desk.packages {
+        if !contains(&later, &other.name) {
+            base = library_with(&base, std::slice::from_ref(other));
+        }
+    }
+    for decl in &package.decls {
+        if let Decl::Mean(mean) = decl {
+            base.means.push(mean.clone());
+        }
+    }
+    let mut marks: Vec<u8> = Vec::new();
+    let mut index = 0;
+    for decl in &package.decls {
+        let mut knows = base.knows.as_ref().clone();
+        let mut impls = base.impls.as_ref().clone();
+        let mut position = 0;
+        for other in &package.decls {
+            if position != index {
+                match other {
+                    Decl::Know(know) => knows.push(know.clone()),
+                    Decl::Impl(choice) => {
+                        if let Decl::Impl(_) = decl {
+                            impls.push(choice.clone());
+                        }
+                    }
+                    Decl::Mean(_) => {}
+                }
+            }
+            position += 1;
+        }
+        let known = Library { means: base.means.clone(), knows: Rc::new(knows), impls: Rc::new(impls) };
+        match decl {
+            Decl::Mean(_) => marks.push(0),
+            Decl::Know(know) => {
+                if redundant(&known, know, desk.depth, desk.forms) {
+                    marks.push(1);
+                } else {
+                    marks.push(0);
+                }
+            }
+            Decl::Impl(choice) => {
+                if covered(&known, choice, desk.depth, desk.forms) {
+                    marks.push(2);
+                } else {
+                    marks.push(0);
+                }
+            }
+        }
+        index += 1;
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(admit ");
+    put(&mut out, &package.name);
+    let mut adds = false;
+    let mut repeats = false;
+    index = 0;
+    for decl in &package.decls {
+        put(&mut out, b"\n  (");
+        match decl {
+            Decl::Mean(mean) => {
+                put(&mut out, b"mean ");
+                put(&mut out, &local_name(&mean.name));
+            }
+            Decl::Know(know) => {
+                put(&mut out, b"know ");
+                put(&mut out, &local_name(&know.name));
+            }
+            Decl::Impl(choice) => {
+                put(&mut out, b"impl ");
+                put(&mut out, &local_name(&choice.name));
+            }
+        }
+        if marks[index] == 1 {
+            put(&mut out, b" known)");
+            repeats = true;
+        } else if marks[index] == 2 {
+            put(&mut out, b" covered)");
+            repeats = true;
+        } else {
+            put(&mut out, b" new)");
+            if let Decl::Mean(_) = decl {
+            } else {
+                adds = true;
+            }
+        }
+        index += 1;
+    }
+    if adds && !repeats {
+        put(&mut out, b"\n  (verdict eligible))\n");
+    } else {
+        put(&mut out, b"\n  (verdict review))\n");
+    }
+    out
+}
+
+pub fn closure(desk: &Desk, package: &Package) -> Vec<u8> {
+    let mut wanted = Vec::new();
+    wanted.push(package.name.clone());
+    let placed = ordered(&desk.packages, &wanted);
+    if !contains(&placed, &package.name) {
+        return error(b"the uses of this package form a cycle");
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(closure");
+    for name in &placed {
+        out.push(b' ');
+        put(&mut out, name);
+    }
+    put(&mut out, b")\n");
+    out
+}
+
+
+fn named<'a>(packages: &'a [Package], name: &[u8]) -> Option<&'a Package> {
+    for package in packages {
+        if package.name.as_slice() == name {
+            return Some(package);
+        }
+    }
+    None
+}
+
+pub fn about(desk: &Desk, word: &[u8], name: &[u8], file: &[u8]) -> Vec<u8> {
+    let package = match named(&desk.packages, name) {
+        Some(found) => found,
+        None => return error(b"this package is not in the request"),
+    };
+    if word == b"canon" {
+        let mut out = Vec::new();
+        put_package(&mut out, package);
+        return out;
+    }
+    if word == b"admit" {
+        return admit(desk, package);
+    }
+    if word == b"closure" {
+        return closure(desk, package);
+    }
+    if file == b"source" {
+        return match bound_source(package) {
+            Ok(page) => page.text,
+            Err(message) => error(&message),
+        };
+    }
+    if file == b"specs" {
+        return bound_specs(package).text;
+    }
+    if file == b"proofs" {
+        return bound_proofs().text;
+    }
+    error(b"bound takes a package and one of the files source, specs and proofs")
+}

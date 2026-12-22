@@ -1,0 +1,22 @@
+#![targets("x86_64-linux")]
+
+use evolve::roles::{key_of, play_all};
+use evolve::terms::same_term;
+use evolve::wires::is_wire;
+
+ghost { use Rattle.evolve.specs as of_evolve };
+
+pub fn find_in_place(scene: &evolve::Scene, subject: &evolve::Term) -> evolve::Matches
+    ensures { result ≡ of_evolve.find scene.now subject.now }
+{
+    let key = key_of(scene, subject);
+    if is_wire(&scene.wires, &key) {
+        return play_all(scene, subject, &scene.index.every);
+    }
+    for class in &scene.index.classes {
+        if same_term(&class.key, &key) {
+            return play_all(scene, subject, &class.roles);
+        }
+    }
+    play_all(scene, subject, &scene.index.loose)
+}

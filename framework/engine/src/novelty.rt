@@ -1,10 +1,12 @@
 #![dialect(Rust)]
 
-use crate::course::{facts_of, rewrite, rule_named, setting_of, sides};
-use crate::offers::offers;
+use std::rc::Rc;
+
+use crate::course::{facts_of, indexed, rewrite, roles_in, rule_named, scene_of, setting_of, sides};
+use crate::sites::{part, walk};
 use crate::solve::judge;
-use crate::terms::{fill, fit, lookup, same_term};
-use crate::{Binder, Impl, Know, Library, Setting, Site, State, Term, Verdict};
+use crate::terms::{fill, fit, has_term, lookup};
+use crate::{Binder, Impl, Index, Know, Library, Setting, Site, State, Term, Verdict};
 
 fn case_of(binders: &[Binder], premises: &[Term], subject: &Term, sort: &Term) -> State {
     let mut rigid = Vec::new();
@@ -35,55 +37,67 @@ fn case_of(binders: &[Binder], premises: &[Term], subject: &Term, sort: &Term) -
     }
 }
 
-fn at(case: &State, term: &Term) -> State {
+pub fn at(case: &State, term: &Term) -> State {
     let mut state = case.clone();
+    state.wires = Vec::new();
     state.out = term.clone();
     state.goal = term.clone();
     state
 }
 
-fn has_term(terms: &[Term], term: &Term) -> bool {
-    for known in terms {
-        if same_term(known, term) {
-            return true;
-        }
-    }
-    false
-}
-
-fn steps(library: &Library, state: &State, depth: u64) -> Vec<Term> {
-    let setting = setting_of(library, state, depth);
+fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64) -> Vec<Term> {
+    let scene = scene_of(index, state);
     let mut found = Vec::new();
-    for offer in &offers(&setting, &state.out) {
-        if offer.kind != 0 {
-            continue;
-        }
-        let rule = match rule_named(&library.knows, &offer.rule) {
-            Some(known) => known,
+    for path in walk(&state.out, &Vec::new()) {
+        let subject = match part(&state.out, &path) {
+            Some(term) => term,
             None => continue,
         };
-        if offer.conclusion >= rule.conclusions.len() as u64 {
-            continue;
-        }
-        if sides(&rule.conclusions[offer.conclusion as usize]).is_none() {
-            continue;
-        }
-        let site = Site { wire: offer.wire, path: offer.path.clone() };
-        if let Ok(next) = rewrite(library, state, &site, &offer.rule, offer.conclusion, offer.anchor == 0, &[], depth) {
-            if next.params.len() == state.params.len() {
-                found.push(next.out);
+        let site = Site { wire: 0, path };
+        for way in &crate::find_here(&scene, &subject) {
+            if way.kind != 0 {
+                continue;
+            }
+            if let Some(next) = reached(library, state, &site, &way.rule, way.conclusion, way.anchor == 0, depth) {
+                found.push(next);
             }
         }
     }
     found
 }
 
-fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms: u64) -> Vec<Term> {
+fn reached(
+    library: &Library,
+    state: &State,
+    site: &Site,
+    name: &Vec<u8>,
+    conclusion: u64,
+    forth: bool,
+    depth: u64,
+) -> Option<Term> {
+    let rule = rule_named(&library.knows, name)?;
+    if conclusion >= rule.conclusions.len() as u64 || sides(&rule.conclusions[conclusion as usize]).is_none() {
+        return None;
+    }
+    match rewrite(library, state, site, name, conclusion, forth, &[], depth) {
+        Ok(next) => {
+            if next.params.len() == state.params.len() {
+                Some(next.out)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+pub fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms: u64) -> Vec<Term> {
+    let index = indexed(&roles_in(library));
     let mut seen: Vec<Term> = Vec::new();
     seen.push(start.clone());
     let mut next = 0;
     while next < seen.len() && (seen.len() as u64) < forms {
-        for term in steps(library, &at(case, &seen[next]), depth) {
+        for term in steps(library, &index, &at(case, &seen[next]), depth) {
             if (seen.len() as u64) < forms && !has_term(&seen, &term) {
                 seen.push(term);
             }
@@ -136,7 +150,7 @@ fn holds(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> 
     true
 }
 
-fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) -> bool {
+pub fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) -> bool {
     match term {
         Term::Var(_) => true,
         Term::Num(_) => true,
@@ -144,7 +158,7 @@ fn computed(library: &Library, setting: &Setting, term: &Term, fuel: u64) -> boo
             if fuel == 0 {
                 return false;
             }
-            for other in &library.impls {
+            for other in library.impls.as_ref() {
                 if let Some(bindings) = fit(&other.pattern, term, Vec::new()) {
                     if holds(setting, &other.premises, &bindings) {
                         let mut all = true;

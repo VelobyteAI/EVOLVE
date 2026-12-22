@@ -1,0 +1,172 @@
+#![dialect(Rust)]
+
+use crate::course::setting_of;
+use crate::solve::judge;
+use crate::terms::{lookup, replace, same_name, same_term};
+use crate::{Library, Need, State, Term, Verdict};
+
+pub struct Way {
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub sets: Vec<(Vec<u8>, Term)>,
+    pub opens: Vec<Vec<u8>>,
+    pub needs: Vec<Need>,
+}
+
+fn marked(name: &Vec<u8>) -> Vec<u8> {
+    let mut full = Vec::new();
+    full.push(63u8);
+    full.extend_from_slice(name);
+    full
+}
+
+pub fn unknowns(state: &State) -> Vec<(Vec<u8>, Term)> {
+    let mut found = Vec::new();
+    for binder in &state.params {
+        found.push((binder.name.clone(), Term::Hole(marked(&binder.name))));
+    }
+    found
+}
+
+pub fn resolve(known: &[(Vec<u8>, Term)], term: &Term, fuel: u64) -> Term {
+    if fuel == 0 {
+        return term.clone();
+    }
+    match term {
+        Term::Hole(name) => match lookup(known, name) {
+            Some(value) => resolve(known, &value, fuel - 1),
+            None => term.clone(),
+        },
+        Term::App(f, a) => {
+            Term::App(Box::new(resolve(known, f, fuel)), Box::new(resolve(known, a, fuel)))
+        }
+        _ => term.clone(),
+    }
+}
+
+pub fn holes(term: &Term, found: &mut Vec<Vec<u8>>) {
+    match term {
+        Term::Hole(name) => {
+            for known in found.iter() {
+                if same_name(known, name) {
+                    return;
+                }
+            }
+            found.push(name.clone());
+        }
+        Term::App(f, a) => {
+            holes(f, found);
+            holes(a, found);
+        }
+        _ => {}
+    }
+}
+
+fn occurs(name: &Vec<u8>, term: &Term) -> bool {
+    let mut found = Vec::new();
+    holes(term, &mut found);
+    for known in &found {
+        if same_name(known, name) {
+            return true;
+        }
+    }
+    false
+}
+
+const REACH: u64 = 64;
+
+pub fn unify(known: &mut Vec<(Vec<u8>, Term)>, left: &Term, right: &Term) -> bool {
+    let one = resolve(known, left, REACH);
+    let other = resolve(known, right, REACH);
+    if same_term(&one, &other) {
+        return true;
+    }
+    match (&one, &other) {
+        (Term::Hole(name), _) => {
+            if occurs(name, &other) {
+                return false;
+            }
+            known.push((name.clone(), other.clone()));
+            true
+        }
+        (_, Term::Hole(name)) => {
+            if occurs(name, &one) {
+                return false;
+            }
+            known.push((name.clone(), one.clone()));
+            true
+        }
+        (Term::App(f, a), Term::App(g, b)) => unify(known, f, g) && unify(known, a, b),
+        _ => false,
+    }
+}
+
+fn hidden(term: &Term) -> Term {
+    match term {
+        Term::Hole(name) => Term::Hole(marked(name)),
+        Term::App(f, a) => Term::App(Box::new(hidden(f)), Box::new(hidden(a))),
+        _ => term.clone(),
+    }
+}
+
+fn shown(term: &Term) -> Term {
+    match term {
+        Term::Hole(name) => {
+            if name.len() > 0 && name[0] == 63u8 {
+                Term::Var(name[1..].to_vec())
+            } else {
+                term.clone()
+            }
+        }
+        Term::App(f, a) => Term::App(Box::new(shown(f)), Box::new(shown(a))),
+        _ => term.clone(),
+    }
+}
+
+pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> Vec<Way> {
+    let setting = setting_of(library, state, depth);
+    let unknown = unknowns(state);
+    let goal = replace(&unknown, &hidden(&replace(&setting.flat, atom)));
+    let mut ways = Vec::new();
+    for rule in library.knows.as_ref() {
+        let mut index: u64 = 0;
+        for conclusion in &rule.conclusions {
+            let mut known = Vec::new();
+            if unify(&mut known, conclusion, &goal) {
+                let mut sets = Vec::new();
+                for entry in &unknown {
+                    let value = resolve(&known, &entry.1, REACH);
+                    if !same_term(&value, &entry.1) {
+                        sets.push((entry.0.clone(), shown(&value)));
+                    }
+                }
+                let mut opens = Vec::new();
+                for binder in &rule.binders {
+                    let value = resolve(&known, &Term::Hole(binder.name.clone()), REACH);
+                    holes(&value, &mut opens);
+                }
+                let mut left_open = Vec::new();
+                for name in &opens {
+                    if name.len() > 0 && name[0] != 63u8 {
+                        left_open.push(name.clone());
+                    }
+                }
+                let mut needs = Vec::new();
+                for premise in &rule.premises {
+                    let instance = resolve(&known, premise, REACH);
+                    let mut rest = Vec::new();
+                    holes(&instance, &mut rest);
+                    let verdict = if rest.len() > 0 {
+                        Verdict::Waiting
+                    } else {
+                        judge(depth, &setting.knows, &setting.facts, &instance)
+                    };
+                    needs.push(Need { atom: shown(&instance), verdict });
+                }
+                ways.push(Way { rule: rule.name.clone(), conclusion: index, sets, opens: left_open, needs });
+            }
+            index += 1;
+        }
+    }
+    ways
+}
