@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
 use crate::candidates::show_candidates;
+use crate::chained::show_chained;
 use crate::backward::{class, enable, general, show_sufficient, show_turned};
 use crate::callers::with_callers;
 use crate::desk::{blank, error, out_step, Desk, Frame};
@@ -1139,6 +1140,25 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
             extra.push(term_of(item, &open_scope(&desk.now().state))?);
         }
         return Ok(show_domain(desk, &extra));
+    }
+    if kind == b"candidates" && ask.len() > 1 {
+        let depth = match atom_at(ask, 1) {
+            Some(number) => crate::syntax::number_of(&number)?,
+            None => return Err(b"candidates takes a depth before what is fixed".to_vec()),
+        };
+        let mut fixed = Vec::new();
+        for item in &ask[2..] {
+            let pair = crate::syntax::list_of(item, b"what is fixed is (PARAMETER TERM), not")?;
+            if pair.len() != 2 {
+                return Err(b"what is fixed is (PARAMETER TERM)".to_vec());
+            }
+            let name = crate::syntax::atom_of(&pair[0], b"a parameter is a name")?.clone();
+            if !desk.now().state.params.iter().any(|binder| binder.name == name) {
+                return Err(b"only a parameter of the problem can be fixed".to_vec());
+            }
+            fixed.push((name, term_of(&pair[1], &open_scope(&desk.now().state))?));
+        }
+        return Ok(show_chained(desk, depth, &fixed));
     }
     if kind == b"candidates" {
         return Ok(show_candidates(desk));

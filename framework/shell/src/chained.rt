@@ -1,0 +1,277 @@
+#![dialect(Rust)]
+
+use crate::candidates::{asked, meets, out_bind};
+use crate::desk::Desk;
+use crate::print::{put, put_number, put_term};
+use crate::syntax::contains;
+use evolve::course::{is_test, setting_of};
+use evolve::roles::{is_hole, spine};
+use evolve::solve::judge;
+use evolve::terms::{fill, replace};
+use evolve::unify::{holes, resolve, unify};
+use evolve::{Know, Setting, State, Step, Term, Verdict};
+
+const REACH: u64 = 64;
+const GOALS: u64 = 16384;
+
+type Known = Vec<(Vec<u8>, Term)>;
+
+struct Search {
+    setting: Setting,
+    goals: u64,
+    most: u64,
+    renamed: u64,
+    found: Vec<(Known, Vec<Term>)>,
+    deeper: bool,
+    tired: bool,
+    full: bool,
+}
+
+fn with(first: Vec<(Term, u64)>, rest: &[(Term, u64)]) -> Vec<(Term, u64)> {
+    let mut all = first;
+    all.extend_from_slice(rest);
+    all
+}
+
+fn unknown(state: &State, term: &Term) -> Term {
+    match term {
+        Term::Var(name) => {
+            let said = state.inputs.iter().chain(state.params.iter()).any(|binder| &binder.name == name)
+                || state.wires.iter().any(|wire| &wire.0 == name);
+            if said {
+                term.clone()
+            } else {
+                Term::Hole(name.clone())
+            }
+        }
+        Term::App(f, a) => Term::App(Box::new(unknown(state, f)), Box::new(unknown(state, a))),
+        _ => term.clone(),
+    }
+}
+
+fn labelled(open: &[Vec<u8>]) -> Known {
+    let mut told: Vec<Vec<u8>> = Vec::new();
+    let mut names = Vec::new();
+    for name in open {
+        let mut stem = name.clone();
+        while stem.last().map_or(false, |byte| *byte >= b'0' && *byte <= b'9') {
+            stem.pop();
+        }
+        if stem.last() == Some(&b'_') {
+            stem.pop();
+        } else {
+            stem = name.clone();
+        }
+        let mut label = stem.clone();
+        let mut time = 1;
+        while contains(&told, &label) {
+            time += 1;
+            label = stem.clone();
+            label.push(b'_');
+            put_number(&mut label, time);
+        }
+        told.push(label.clone());
+        names.push((name.clone(), Term::Hole(label)));
+    }
+    names
+}
+
+impl Search {
+    fn fresh(&mut self, know: &Know) -> Known {
+        self.renamed += 1;
+        let mut names = Vec::new();
+        for binder in &know.binders {
+            let mut name = binder.name.clone();
+            name.push(b'_');
+            put_number(&mut name, self.renamed);
+            names.push((binder.name.clone(), Term::Hole(name)));
+        }
+        names
+    }
+
+    fn holds(&mut self, atom: &Term) -> bool {
+        match judge(self.setting.depth, &self.setting.knows, &self.setting.facts, atom) {
+            Verdict::Proved(_) => true,
+            Verdict::Unfinished => {
+                self.tired = true;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>) {
+        if self.found.len() as u64 >= self.most {
+            self.full = true;
+            return;
+        }
+        if goals.is_empty() {
+            self.keep(known, left);
+            return;
+        }
+        if self.goals == 0 {
+            self.tired = true;
+            return;
+        }
+        self.goals -= 1;
+        let (goal, level) = (resolve(known, &goals[0].0, REACH), goals[0].1);
+        let rest = &goals[1..];
+        let mut open = Vec::new();
+        holes(&goal, &mut open);
+        if open.is_empty() {
+            if self.holds(&goal) {
+                self.look(rest, known, left);
+            }
+            return;
+        }
+        if is_test(&goal) {
+            let mut more = left.clone();
+            more.push(goal);
+            self.look(rest, known, &more);
+            return;
+        }
+        let facts = self.setting.facts.clone();
+        for fact in &facts {
+            let mut grown = known.clone();
+            if unify(&mut grown, &goal, &fact.0) {
+                self.look(rest, &grown, left);
+            }
+        }
+        let knows = self.setting.knows.clone();
+        for know in knows.iter() {
+            for conclusion in &know.conclusions {
+                if is_hole(&spine(conclusion)) {
+                    continue;
+                }
+                let names = self.fresh(know);
+                let mut grown = known.clone();
+                if !unify(&mut grown, &goal, &fill(&names, conclusion)) {
+                    continue;
+                }
+                if level == 0 {
+                    self.deeper = true;
+                    return;
+                }
+                let mut asks = Vec::new();
+                for premise in &know.premises {
+                    asks.push((fill(&names, premise), level - 1));
+                }
+                self.look(&with(asks, rest), &grown, left);
+            }
+        }
+    }
+
+    fn keep(&mut self, known: &Known, left: &Vec<Term>) {
+        let mut still = Vec::new();
+        for atom in left {
+            let now = resolve(known, atom, REACH);
+            let mut open = Vec::new();
+            holes(&now, &mut open);
+            if !open.is_empty() {
+                still.push(now);
+            } else if !self.holds(&now) {
+                return;
+            }
+        }
+        self.found.push((known.clone(), still));
+    }
+}
+
+pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u8> {
+    let state = &desk.now().state;
+    let mut named = Vec::new();
+    for binder in &state.params {
+        named.push((binder.name.clone(), Term::Hole(binder.name.clone())));
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(candidates\n  (depth ");
+    put_number(&mut out, depth);
+    out.push(b')');
+    let mut goals = Vec::new();
+    for atom in &asked(state) {
+        goals.push((replace(&named, atom), depth));
+    }
+    if goals.is_empty() {
+        put(&mut out, b")\n");
+        return out;
+    }
+    let mut search = Search {
+        setting: setting_of(&desk.library, state, desk.depth),
+        goals: GOALS,
+        most: desk.budget,
+        renamed: 0,
+        found: Vec::new(),
+        deeper: false,
+        tired: false,
+        full: false,
+    };
+    let mut held = Vec::new();
+    for pair in fixed {
+        held.push((pair.0.clone(), unknown(state, &pair.1)));
+    }
+    search.look(&goals, &held, &Vec::new());
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for (known, left) in &search.found {
+        let mut steps = Vec::new();
+        let mut open = Vec::new();
+        for binder in &state.params {
+            let value = resolve(known, &Term::Hole(binder.name.clone()), REACH);
+            holes(&value, &mut open);
+            steps.push(Step::Bind(binder.name.clone(), value));
+        }
+        let mut text = Vec::new();
+        if open.is_empty() && left.is_empty() {
+            for step in &steps {
+                out_bind(&mut text, step);
+            }
+            if contains(&seen, &text) || !meets(desk, &steps) {
+                continue;
+            }
+            put(&mut out, b"\n  (log");
+        } else {
+            for atom in left {
+                holes(atom, &mut open);
+            }
+            let labels = labelled(&open);
+            for step in &steps {
+                if let Step::Bind(name, value) = step {
+                    put(&mut text, b" (");
+                    put(&mut text, name);
+                    text.push(b' ');
+                    put_term(&mut text, &fill(&labels, value), b"");
+                    text.push(b')');
+                }
+            }
+            put(&mut text, b" (opens");
+            for label in &labels {
+                text.push(b' ');
+                put_term(&mut text, &label.1, b"");
+            }
+            text.push(b')');
+            if !left.is_empty() {
+                put(&mut text, b" (needs");
+                for atom in left {
+                    text.push(b' ');
+                    put_term(&mut text, &fill(&labels, atom), b"");
+                }
+                text.push(b')');
+            }
+            if contains(&seen, &text) {
+                continue;
+            }
+            put(&mut out, b"\n  (shape");
+        }
+        put(&mut out, &text);
+        out.push(b')');
+        seen.push(text);
+    }
+    for (stopped, word) in [(search.deeper, &b"depth"[..]), (search.full, b"budget"), (search.tired, b"goals")] {
+        if stopped {
+            put(&mut out, b"\n  (stopped ");
+            put(&mut out, word);
+            out.push(b')');
+        }
+    }
+    put(&mut out, b")\n");
+    out
+}
