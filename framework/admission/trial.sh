@@ -63,7 +63,7 @@ expect() {
 }
 
 mkdir -p "$trial/seed" "$trial/bin"
-cp -R "$root/evolve" "$root/framework" "$root/library" "$root/.github" "$trial/seed/"
+bash "$root/framework/scenarios/tree.sh" "$trial/seed"
 rm -rf "$trial/seed/library/finder_in_place"
 cd "$trial/seed"
 git init -q -b main .
