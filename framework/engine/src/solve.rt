@@ -1,6 +1,6 @@
 use crate::numbers::{decide, reflexive};
 use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
-use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, REFLEXIVE};
+use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, NOT, REFLEXIVE};
 
 ghost { use Rattle.evolve.specs.Solve as twin };
 
@@ -269,7 +269,25 @@ pub fn judge(fuel: u64, knows: &[Know], facts: &[(Term, Term)], atom: &Term) -> 
                 Verdict::Refuted
             }
         }
-        None => verdict_of(prove(fuel, knows, facts, atom)),
+        None => match prove(fuel, knows, facts, atom) {
+            Some(found) => Verdict::Proved(found),
+            None => against(prove(fuel, knows, facts, &denial(atom))),
+        },
+    }
+}
+
+pub fn denial(atom: &Term) -> Term
+    ensures { result ≡ twin.denial atom.now }
+{
+    Term::App(Box::new(Term::Op(NOT)), Box::new(atom.clone()))
+}
+
+fn against(proof: Option<Term>) -> Verdict
+    ensures { result ≡ twin.against proof }
+{
+    match proof {
+        Some(_) => Verdict::Refuted,
+        None => Verdict::Unknown,
     }
 }
 

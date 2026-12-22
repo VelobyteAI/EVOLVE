@@ -11,6 +11,45 @@ use evolve::terms::{fill, fit};
 use evolve::{Know, Library, Role, Term};
 use std::rc::Rc;
 
+pub fn is_revoked(revoked: &[Vec<u8>], name: &Vec<u8>) -> bool {
+    contains(revoked, name) || contains(revoked, &evolve::lower::package_of(name))
+}
+
+pub fn contains_named(packages: &[Package], name: &Vec<u8>) -> bool {
+    for package in packages {
+        if &package.name == name {
+            return true;
+        }
+        for decl in &package.decls {
+            let known = match decl {
+                Decl::Mean(mean) => &mean.name,
+                Decl::Know(know) => &know.name,
+                Decl::Impl(choice) => &choice.name,
+            };
+            if known == name {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn allowed(library: &Library, revoked: &[Vec<u8>]) -> Library {
+    let mut knows = Vec::new();
+    for know in library.knows.iter() {
+        if !is_revoked(revoked, &know.name) {
+            knows.push(know.clone());
+        }
+    }
+    let mut impls = Vec::new();
+    for choice in library.impls.iter() {
+        if !is_revoked(revoked, &choice.name) {
+            impls.push(choice.clone());
+        }
+    }
+    Library { means: library.means.clone(), knows: Rc::new(knows), impls: Rc::new(impls) }
+}
+
 pub fn library_with(base: &Library, packages: &[Package]) -> Library {
     let mut means = base.means.clone();
     let mut knows = base.knows.as_ref().clone();

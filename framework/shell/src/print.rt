@@ -152,6 +152,9 @@ pub fn put_package(out: &mut Vec<u8>, package: &Package) {
                 put_term(out, &choice.pattern, home);
                 out.push(b' ');
                 put_term(out, &choice.sort, home);
+                if choice.total {
+                    put(out, b" total");
+                }
             }
         }
         out.push(b')');
@@ -281,6 +284,23 @@ pub fn put_refusal(out: &mut Vec<u8>, refusal: &Refusal, state: Option<&State>) 
             put(out, one);
             out.push(b' ');
             put(out, other);
+            out.push(b')');
+        }
+        Refusal::NotTotal(name) => {
+            put(out, b"(not-known-to-end ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::OuterParam(name) => {
+            put(out, b"(bind-this-outside-the-slice ");
+            put(out, name);
+            out.push(b')');
+        }
+        Refusal::OtherNames => put(out, b"(this-body-has-other-names)"),
+        Refusal::OpenFact => put(out, b"(a-fact-cannot-wait-for-a-parameter)"),
+        Refusal::NoFunction(term) => {
+            put(out, b"(no-function-can-be-made-here ");
+            put_term(out, term, b"");
             out.push(b')');
         }
         Refusal::NoChoice => put(out, b"(no-choice-of-parameters-is-left)"),

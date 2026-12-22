@@ -74,6 +74,10 @@ main() {
       git checkout -q "$head" -- "library/$package"
     done
     tree="$(git write-tree)"
+    if ! reply="$(sandbox ./evolve lint 2>&1)"; then
+      report "refused" "$reply"
+      return 1
+    fi
     status=0
     reply="$(sandbox ./evolve admit --eligible "${packages[@]}" 2>&1)" || status=$?
     if [ "$status" -eq 3 ]; then

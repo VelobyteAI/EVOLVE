@@ -32,6 +32,8 @@ usage:
   evolve identity NAME                            print the identity of a declaration, as PACKAGE.NAME
   evolve locate IDENTITY                          find the declaration with this identity
   evolve faster PACKAGE                           measure its implementations against the ones in use
+  evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
+  evolve lint                                     check the form of the sources in seconds
   evolve adopt OUT|none                           build this home's engine around a realized `chosen`, or the default
   evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
   evolve rollback SLOT                            return a slot to the program that was live before
@@ -45,6 +47,7 @@ questions for ask:
   uses NAME  admit PACKAGE  closure PACKAGE
 
 options:
+  -L DIR       add a library of your own, beside the one here (also EVOLVE_LIBRARY=DIR:DIR)
   --depth N    how many rule applications a derivation may nest (default 6)
   --budget N   how many joint parameter choices to list (default 64)
   --forms N    how many equal forms of a term the novelty check explores (default 64)
@@ -65,17 +68,35 @@ reserved() {
 }
 
 package_dir() {
-  if [ "$1" = evolve ]; then
-    printf '%s\n' "$root/framework/engine"
-  else
-    printf '%s\n' "$root/library/$1"
-  fi
+  local place
+  case "$1" in
+    call) printf '%s\n' "$root/framework/call" ;;
+    evolve) printf '%s\n' "$root/framework/engine" ;;
+    *)
+      for place in "${libraries[@]}"; do
+        if [ -d "$place/$1" ]; then
+          printf '%s\n' "$place/$1"
+          return 0
+        fi
+      done
+      printf '%s\n' "$root/library/$1"
+      ;;
+  esac
 }
 
 package_names() {
-  printf 'evolve\n'
-  [ ! -d "$root/library" ] || find "$root/library" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
-    | sed 's|.*/||' | LC_ALL=C sort
+  local place
+  printf 'call\nevolve\n'
+  for place in "${libraries[@]}"; do
+    [ ! -d "$place" ] || find -L "$place" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
+      | sed 's|.*/||' | LC_ALL=C sort
+  done
+}
+
+check_libraries() {
+  local twice
+  twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
+  [ -z "$twice" ] || fail "the package $twice is in more than one library"
 }
 
 open_toolchain() {
@@ -100,6 +121,7 @@ crate() {
   shift 3
   [ -z "${built[$name]:-}" ] || return 0
   stamp="$(stamp_of "$source" "$@")"
+  toolchain_place "$work" "$name" "$source"
   if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
     || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
     open_toolchain
@@ -119,7 +141,7 @@ adopted_finder() {
   cp -R "$from/crates" "$home/finder/crates"
   while read -r kind name deps; do
     [[ "$kind $name $deps" =~ ^[a-z0-9_\ ]+$ ]] || fail "$from/order is malformed"
-    [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != cli ] || continue
+    [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != call ] && [ "$name" != cli ] || continue
     crate lib "$name" "$home/finder/crates/$name" $deps
     finder+=("$name")
   done < "$from/order"
@@ -131,6 +153,7 @@ build_engine() {
   mkdir -p "$work" "$home/bin" "$home/stamps"
   local stamp
   local -a finder=()
+  crate lib call "$root/framework/call"
   crate lib evolve "$root/framework/engine"
   if [ -n "${EVOLVE_FINDER:-}" ]; then
     adopted_finder "$EVOLVE_FINDER"
@@ -148,7 +171,8 @@ build_engine() {
   stamp="$(cat "$home/stamps/engine")"
   if [ ! -x "$engine" ] || [ "$(cat "$home/stamps/engine.linked" 2>/dev/null || true)" != "$stamp" ]; then
     open_toolchain
-    install -m 0755 "$(toolchain_link engine evolve "${finder[@]}" shell cli engine)" "$engine.next"
+    linked="$(toolchain_link engine evolve "${finder[@]}" shell cli engine)"
+    install -m 0755 "$linked" "$engine.next"
     mv -f "$engine.next" "$engine"
     printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
   fi
@@ -165,6 +189,7 @@ library_text() {
 opening() {
   printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
   library_text
+  [ ! -s "$home/revoked" ] || sed 's/.*/(revoke &)/' "$home/revoked"
   [ -z "${problem_file:-}" ] || cat "$problem_file"
   [ -z "${log_file:-}" ] || cat "$log_file"
 }
@@ -275,7 +300,7 @@ keep() {
 }
 
 realize() {
-  local name="$1" out="$2" reply package
+  local name="$1" out="$2" reply package linked
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
   [ "$name" = chosen ] || ! reserved "$name" || fail "the name $name is reserved"
   [ ! -e "$(package_dir "$name")" ] || fail "$name is the name of a package"
@@ -310,18 +335,20 @@ realize() {
     crate bin "${name}_program" "$out/crates/${name}_program" "${deps[@]}" "$name" cli
     printf '%s\n' "bin ${name}_program ${deps[*]} $name cli" >> "$out/order"
     open_toolchain
-    install -m 0755 "$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")" "$out/$name.run"
+    linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
+    install -m 0755 "$linked" "$out/$name.run"
   fi
   cp "$problem_file" "$out/problem"
   [ -z "$log_file" ] || cp "$log_file" "$out/log"
   library_text > "$out/library"
   ask_engine plan > "$out/plan"
+  ask_engine entries | tr -d '()' | tr ' ' '\n' | sed '1d;/^$/d' > "$out/entries"
   (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
   printf '%s\n' "$reply"
 }
 
 rebuild() {
-  local out dest="$2" kind name deps last=""
+  local out dest="$2" kind name deps last="" linked
   out="$(cd "$1" && pwd -P)"
   [ ! -e "$dest" ] || fail "$dest already exists"
   (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
@@ -334,7 +361,8 @@ rebuild() {
   done < "$out/order"
   if [ -n "$last" ]; then
     read -r name deps <<< "$last"
-    install -m 0755 "$(toolchain_link "$name" $deps "$name")" "$dest/${name%_program}.run"
+    linked="$(toolchain_link "$name" $deps "$name")"
+    install -m 0755 "$linked" "$dest/${name%_program}.run"
     if cmp -s "$dest/${name%_program}.run" "$out/${name%_program}.run"; then
       printf '(rebuilt %s same)\n' "${name%_program}"
     else
@@ -457,6 +485,24 @@ faster() {
   [ "${#rivals[@]}" -eq 0 ] || gained=1
 }
 
+permitted() {
+  local entry
+  [ -s "$home/revoked" ] || return 0
+  while IFS= read -r entry; do
+    if grep -qxF -e "$entry" -e "${entry%%.*}" "$home/revoked"; then
+      fail "$entry has been revoked here"
+    fi
+  done < "$1"
+}
+
+revoke() {
+  [[ "$1" =~ ^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)?$ ]] || fail "revoke and restore take PACKAGE or PACKAGE.NAME"
+  mkdir -p "$home"
+  { [ ! -f "$home/revoked" ] || grep -vxF -e "$1" "$home/revoked" || true; [ "$2" = restore ] || printf '%s\n' "$1"; } \
+    > "$home/revoked.next"
+  mv -f "$home/revoked.next" "$home/revoked"
+}
+
 slot_of() {
   [[ "$1" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a slot is named in lowercase letters, digits and underscores"
   printf '%s\n' "$home/slots/$1"
@@ -472,10 +518,12 @@ activate() {
   slot="$(slot_of "$3")"
   (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
   [ -x "$out/$name.run" ] || fail "$out holds no executable $name"
+  permitted "$out/entries"
   sha="$(sha256sum "$out/$name.run" | cut -d' ' -f1)"
   mkdir -p "$slot"
   install -m 0555 "$out/$name.run" "$slot/$sha.next"
   mv -f "$slot/$sha.next" "$slot/$sha.run"
+  cp "$out/entries" "$slot/$sha.entries"
   printf '%s\n' "$sha" >> "$slot/history"
   point "$slot" "$sha"
   printf '(live %s %s)\n' "$3" "$sha"
@@ -486,8 +534,9 @@ rollback() {
   slot="$(slot_of "$1")"
   [ -f "$slot/history" ] && [ "$(wc -l < "$slot/history")" -ge 2 ] || fail "$1 has no earlier program"
   sed '$d' "$slot/history" > "$slot/history.next"
+  sha="$(tail -n 1 "$slot/history.next")"
+  permitted "$slot/$sha.entries"
   mv -f "$slot/history.next" "$slot/history"
-  sha="$(tail -n 1 "$slot/history")"
   point "$slot" "$sha"
   printf '(live %s %s)\n' "$1" "$sha"
 }
@@ -505,7 +554,7 @@ lane() {
     package="${BASH_REMATCH[1]}"
     [[ "$path" != library/*/specs/Lemmas/* ]] \
       || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
-    if [ "$package" = evolve ] || reserved "$package"; then
+    if [ "$package" = evolve ] || [ "$package" = call ] || reserved "$package"; then
       printf 'review the package name %s is reserved\n' "$package"
       return 0
     fi
@@ -531,6 +580,8 @@ lane() {
 
 problem_file=""
 log_file=""
+libraries=("$root/library")
+IFS=: read -r -a given_libraries <<< "${EVOLVE_LIBRARY:-}"
 depth=6
 budget=64
 forms=64
@@ -540,6 +591,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     -p) problem_file="$2"; shift 2 ;;
     -l) log_file="$2"; shift 2 ;;
+    -L) given_libraries+=("$2"); shift 2 ;;
     --depth) depth="$2"; shift 2 ;;
     --budget) budget="$2"; shift 2 ;;
     --forms) forms="$2"; shift 2 ;;
@@ -548,6 +600,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
+for place in "${given_libraries[@]}"; do
+  [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }
+done
+check_libraries
 [[ "$depth$budget$forms" =~ ^[0-9]+$ ]] || fail "depth, budget and forms are numbers"
 [ -z "$problem_file" ] || [ -f "$problem_file" ] || fail "no problem file $problem_file"
 [ -z "$log_file" ] || [ -f "$log_file" ] || fail "no log file $log_file"
@@ -620,6 +676,7 @@ case "${args[0]}" in
   run)
     [ "${#args[@]}" -eq 3 ] || fail "run needs OUT NAME"
     (cd "${args[1]}" && sha256sum -c --quiet record) || fail "${args[1]} differs from its record"
+    permitted "${args[1]}/entries"
     [ -x "${args[1]}/${args[2]}.run" ] || fail "${args[1]} holds no executable ${args[2]}: only a problem from bytes to bytes gets one"
     exec "${args[1]}/${args[2]}.run"
     ;;
@@ -658,6 +715,13 @@ case "${args[0]}" in
     faster "${args[1]}"
     [ -n "$gained" ] || exit 3
     ;;
+  revoke | restore)
+    [ "${#args[@]}" -eq 2 ] || fail "${args[0]} needs PACKAGE or PACKAGE.NAME"
+    revoke "${args[1]}" "${args[0]}"
+    ;;
+  lint)
+    bash "$root/framework/lint.sh"
+    ;;
   adopt)
     [ "${#args[@]}" -eq 2 ] || fail "adopt needs OUT or none"
     mkdir -p "$home"
@@ -683,6 +747,7 @@ case "${args[0]}" in
     [ "${#args[@]}" -eq 2 ] || fail "live needs a slot"
     slot="$(slot_of "${args[1]}")"
     [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
+    permitted "$slot/$(tail -n 1 "$slot/history").entries"
     exec "$slot/live"
     ;;
   lane)

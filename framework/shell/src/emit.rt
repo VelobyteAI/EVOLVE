@@ -3,20 +3,73 @@
 use crate::print::{local_name, put, put_number};
 use crate::syntax::{contains, Decl, Package};
 use evolve::course::{hole_name, result_name, rule_named, setting_of};
-use evolve::lower::{package_of, Lowered};
+use evolve::lower::{arity, package_of, parts_of, Line, Lowered};
 use evolve::solve::judge;
 use evolve::terms::replace;
 use evolve::wires::flatten;
-use evolve::{Binder, Library, Line, Refusal, Setting, State, Term, Verdict};
+use evolve::{Binder, Library, Refusal, Setting, State, Term, Verdict};
 
 const CLAUSE: u8 = 0;
 const PROOF: u8 = 1;
 const STATEMENT: u8 = 2;
 const PROGRAM: u8 = 3;
+const MEANING: u8 = 4;
 
 pub struct Page {
     pub text: Vec<u8>,
     pub cites: Vec<Vec<u8>>,
+    functions: Vec<(Vec<u8>, u64, u64)>,
+    bare: Vec<Vec<u8>>,
+}
+
+fn blank() -> Page {
+    Page { text: Vec::new(), cites: Vec::new(), functions: Vec::new(), bare: Vec::new() }
+}
+
+fn note_functions(page: &mut Page, binders: &[Binder]) {
+    page.functions = Vec::new();
+    let mut index = 0;
+    for binder in binders {
+        let count = arity(&binder.sort);
+        if count > 0 {
+            page.functions.push((binder.name.clone(), index, count));
+            cite(page, b"call".to_vec());
+        }
+        index += 1;
+    }
+}
+
+fn function_named(page: &Page, name: &[u8]) -> Option<(u64, u64)> {
+    for known in &page.functions {
+        if known.0.as_slice() == name {
+            return Some((known.1, known.2));
+        }
+    }
+    None
+}
+
+fn meaning_of(page: &mut Page, name: &[u8], mode: u8) -> bool {
+    let (index, count) = match function_named(page, name) {
+        Some(found) => found,
+        None => return false,
+    };
+    say(page, "(");
+    if mode == PROOF {
+        say(page, "g.");
+    }
+    say(page, "F");
+    put_number(&mut page.text, index);
+    say(page, "-Call");
+    put_number(&mut page.text, count);
+    say(page, ".meaning ");
+    if mode == PROOF {
+        say(page, "known.args.");
+    } else if mode == MEANING {
+        say(page, "self.");
+    }
+    put(&mut page.text, name);
+    say(page, ".now)");
+    true
 }
 
 fn say(page: &mut Page, text: &str) {
@@ -55,7 +108,7 @@ fn sign(code: u8) -> Option<&'static str> {
 
 fn symbol(page: &mut Page, name: &Vec<u8>, mode: u8) {
     cite(page, package_of(name));
-    if mode == CLAUSE || mode == PROGRAM {
+    if mode == CLAUSE || mode == PROGRAM || mode == MEANING {
         say(page, "of_");
         put(&mut page.text, &package_of(name));
         say(page, ".");
@@ -82,6 +135,9 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
     match term {
         Term::Num(value) => put_number(&mut page.text, *value),
         Term::Hole(name) => {
+            if mode == CLAUSE && meaning_of(page, name, mode) {
+                return;
+            }
             put(&mut page.text, name);
             if mode == CLAUSE {
                 say(page, ".now");
@@ -95,6 +151,15 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
                     say(page, "output");
                 } else {
                     say(page, "result");
+                }
+            } else if meaning_of(page, name, mode) {
+            } else if mode == MEANING {
+                if contains(&page.bare, name) {
+                    put(&mut page.text, name);
+                } else {
+                    say(page, "self.");
+                    put(&mut page.text, name);
+                    say(page, ".now");
                 }
             } else if mode == PROOF {
                 say(page, "known.args.");
@@ -121,6 +186,8 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
                 say(page, "(λ the-left the-right. (the-left ");
                 say(page, mark);
                 say(page, " the-right))");
+            } else if *code == evolve::NOT {
+                say(page, "(λ the-claim. (¬ the-claim))");
             } else {
                 say(page, "⊤");
             }
@@ -141,6 +208,12 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
                 }
             }
             if let Term::Op(code) = &**f {
+                if *code == evolve::NOT {
+                    say(page, "(¬ ");
+                    antt(page, b, mode);
+                    say(page, ")");
+                    return;
+                }
                 if let Some(mark) = sign(*code) {
                     say(page, "(λ the-right. (");
                     antt(page, b, mode);
@@ -248,6 +321,87 @@ fn product(page: &mut Page, atoms: &[Term], mode: u8) {
     }
 }
 
+fn call_type(page: &mut Page, sort: &Term) -> bool {
+    let mut from = Vec::new();
+    let to = parts_of(sort, &mut from);
+    if from.len() > 3 {
+        return false;
+    }
+    cite(page, b"call".to_vec());
+    say(page, "call::Call");
+    put_number(&mut page.text, from.len() as u64);
+    say(page, "<");
+    for one in &from {
+        if !rust_type(page, one) {
+            return false;
+        }
+        say(page, ", ");
+    }
+    let fine = rust_type(page, &to);
+    say(page, ">");
+    fine
+}
+
+fn generics(page: &mut Page, binders: &[Binder], lifetime: &str, bounds: bool) -> bool {
+    let mut opened = false;
+    if lifetime.len() > 0 {
+        say(page, "<");
+        say(page, lifetime);
+        opened = true;
+    }
+    let mut index = 0;
+    for binder in binders {
+        if arity(&binder.sort) > 0 {
+            say(page, if opened { ", " } else { "<" });
+            opened = true;
+            say(page, "F");
+            put_number(&mut page.text, index);
+            if bounds {
+                say(page, ": ");
+                if !call_type(page, &binder.sort) {
+                    return false;
+                }
+            }
+        }
+        index += 1;
+    }
+    if opened {
+        say(page, ">");
+    }
+    true
+}
+
+fn argument_type(page: &mut Page, sort: &Term, index: u64) -> bool {
+    if arity(sort) > 0 {
+        say(page, "F");
+        put_number(&mut page.text, index);
+        return true;
+    }
+    rust_type(page, sort)
+}
+
+fn parameters(page: &mut Page, binders: &[Binder], ahead: &str) -> bool {
+    if !generics(page, binders, "", true) {
+        return false;
+    }
+    say(page, "(");
+    say(page, ahead);
+    let mut index = 0;
+    for binder in binders {
+        if index > 0 {
+            say(page, ", ");
+        }
+        put(&mut page.text, &binder.name);
+        say(page, ": &");
+        if !argument_type(page, &binder.sort, index) {
+            return false;
+        }
+        index += 1;
+    }
+    say(page, ")");
+    true
+}
+
 fn unsupported(what: &str, name: &[u8]) -> Vec<u8> {
     let mut message = what.as_bytes().to_vec();
     message.push(b' ');
@@ -256,7 +410,7 @@ fn unsupported(what: &str, name: &[u8]) -> Vec<u8> {
 }
 
 pub fn bound_source(package: &Package) -> Result<Page, Vec<u8>> {
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
+    let mut page = blank();
     say(&mut page, "#![targets(\"x86_64-linux\")]\n");
     let mut packages: Vec<Vec<u8>> = Vec::new();
     for decl in &package.decls {
@@ -274,22 +428,18 @@ pub fn bound_source(package: &Package) -> Result<Page, Vec<u8>> {
     for decl in &package.decls {
         if let Decl::Impl(choice) = decl {
             let local = local_name(&choice.name);
-            say(&mut page, "\npub fn ");
-            put(&mut page.text, &local);
-            say(&mut page, "(");
-            let mut first = true;
-            for binder in &choice.binders {
-                if !first {
-                    say(&mut page, ", ");
-                }
-                first = false;
-                put(&mut page.text, &binder.name);
-                say(&mut page, ": &");
-                if !rust_type(&mut page, &binder.sort) {
-                    return Err(unsupported("this impl takes an argument whose sort has no Rattle type:", &choice.name));
-                }
+            note_functions(&mut page, &choice.binders);
+            say(&mut page, "\n");
+            if choice.total {
+                say(&mut page, "#[total]\n");
             }
-            say(&mut page, ") -> ");
+            say(&mut page, "pub fn ");
+            put(&mut page.text, &local);
+            if !parameters(&mut page, &choice.binders, "") {
+                return Err(unsupported("this impl takes an argument whose sort has no Rattle type:", &choice.name));
+            }
+            let mut first = true;
+            say(&mut page, " -> ");
             if !rust_type(&mut page, &choice.sort) {
                 return Err(unsupported("this impl returns a sort that has no Rattle type:", &choice.name));
             }
@@ -335,7 +485,7 @@ fn telescope(page: &mut Page, binders: &[Binder]) {
 }
 
 pub fn bound_specs(package: &Package) -> Page {
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
+    let mut page = blank();
     prelude(&mut page);
     for decl in &package.decls {
         match decl {
@@ -376,7 +526,7 @@ pub fn bound_specs(package: &Package) -> Page {
 }
 
 pub fn bound_proofs() -> Page {
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
+    let mut page = blank();
     say(&mut page, "from RattleGenerated.Prelude use ThisTarget\n");
     say(&mut page, "mod proofs ⦃this_target : ThisTarget⦄ where\n\n");
     say(&mut page, "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n");
@@ -384,6 +534,10 @@ pub fn bound_proofs() -> Page {
 }
 
 fn step_name(page: &mut Page, line: &Line) {
+    if let Line::Apply(variable, _, _) = line {
+        say(page, "call-");
+        put(&mut page.text, variable);
+    }
     if let Line::Call(variable, name, _, _, _) = line {
         put(&mut page.text, &local_name(name));
         say(page, "-");
@@ -397,9 +551,14 @@ fn cone(lines: &[Line], roots: &[Vec<u8>]) -> Vec<Vec<u8>> {
     let mut index = lines.len();
     while index > 0 {
         index -= 1;
-        if let Line::Call(variable, _, arguments, _, _) = &lines[index] {
+        let (variable, arguments) = match &lines[index] {
+            Line::Call(variable, _, arguments, _, _) => (variable, arguments),
+            Line::Apply(variable, _, arguments) => (variable, arguments),
+            _ => continue,
+        };
+        {
             if contains(&needed, variable) {
-                let mut name = Page { text: Vec::new(), cites: Vec::new() };
+                let mut name = blank();
                 step_name(&mut name, &lines[index]);
                 equations.push(name.text);
                 for argument in arguments {
@@ -452,6 +611,32 @@ fn proof(page: &mut Page, term: &Term, library: &Library, hyps: usize) -> bool {
                 put_number(&mut page.text, *index);
             }
         }
+        true
+    } else if code == evolve::TURNED {
+        if arguments.len() != 4 {
+            return false;
+        }
+        say(page, "(subst (λ hole. ");
+        antt(page, &arguments[0], PROOF);
+        say(page, ") ");
+        let forth = match &arguments[1] {
+            Term::Num(way) => *way == 1,
+            _ => return false,
+        };
+        if forth {
+            say(page, "(sym ");
+        }
+        if !proof(page, &arguments[2], library, hyps) {
+            return false;
+        }
+        if forth {
+            say(page, ")");
+        }
+        say(page, " ");
+        if !proof(page, &arguments[3], library, hyps) {
+            return false;
+        }
+        say(page, ")");
         true
     } else if code == evolve::BY {
         if arguments.len() < 2 {
@@ -580,187 +765,316 @@ fn ensured(state: &State) -> Vec<Term> {
     atoms
 }
 
-fn signature(page: &mut Page, state: &State, name: &[u8]) -> Result<(), Vec<u8>> {
-    say(page, "pub fn ");
-    put(&mut page.text, name);
+fn child(name: &[u8], variable: &[u8]) -> Vec<u8> {
+    let mut full = name.to_vec();
+    full.push(b'_');
+    full.extend_from_slice(variable);
+    full
+}
+
+fn packages_of(lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
+    for atom in &ensured(&lowered.state) {
+        packages_in(atom, found);
+    }
+    for hyp in &lowered.state.hyps {
+        packages_in(hyp, found);
+    }
+    for line in &lowered.lines {
+        if let Line::Function(_, _, inner) = line {
+            packages_of(inner, found);
+        }
+    }
+}
+
+pub fn realized_source(lowered: &Lowered, name: &[u8]) -> Result<Page, Vec<u8>> {
+    let mut page = blank();
+    say(&mut page, "#![targets(\"x86_64-linux\")]\n");
+    let mut packages: Vec<Vec<u8>> = Vec::new();
+    packages_of(lowered, &mut packages);
+    if packages.len() > 0 {
+        say(&mut page, "\n");
+    }
+    ghost_uses(&mut page, &packages);
+    function(&mut page, lowered, name, true)?;
+    Ok(page)
+}
+
+fn made_function(page: &mut Page, state: &State, variable: &[u8], count: u64, inner: &Lowered, name: &[u8]) -> Result<(), Vec<u8>> {
+    let full = child(name, variable);
+    let held = &state.inputs;
+    let last = inner.state.inputs.len();
+    let own = &inner.state.inputs[last - count as usize..];
+    let lifetime = if held.len() > 0 { "'a" } else { "" };
+    function(page, inner, &full, false)?;
+    note_functions(page, held);
+    say(page, "\n#[derive(Drop)]\nstruct Fn_");
+    put(&mut page.text, &full);
+    generics(page, held, lifetime, true);
+    say(page, " {\n");
+    let mut index = 0;
+    for binder in held {
+        say(page, "    ");
+        put(&mut page.text, &binder.name);
+        say(page, ": &'a ");
+        if !argument_type(page, &binder.sort, index) {
+            return Err(unsupported("this input has a sort with no Rattle type:", &binder.name));
+        }
+        say(page, ",\n");
+        index += 1;
+    }
+    say(page, "}\n\nimpl");
+    generics(page, held, lifetime, true);
+    say(page, " call::Call");
+    put_number(&mut page.text, count);
+    say(page, "<");
+    cite(page, b"call".to_vec());
+    for binder in own {
+        if !rust_type(page, &binder.sort) {
+            return Err(unsupported("this function takes a sort with no Rattle type:", &binder.name));
+        }
+        say(page, ", ");
+    }
+    if !rust_type(page, &inner.state.sort) {
+        return Err(unsupported("this function returns a sort with no Rattle type:", &full));
+    }
+    say(page, "> for Fn_");
+    put(&mut page.text, &full);
+    generics(page, held, lifetime, false);
+    say(page, " {\n    ghost meaning = { λ self");
+    page.bare = Vec::new();
+    for binder in own {
+        say(page, " ");
+        put(&mut page.text, &binder.name);
+        page.bare.push(binder.name.clone());
+    }
+    say(page, ". ");
+    antt(page, &inner.state.goal, MEANING);
+    say(page, " };\n\n");
+    if state.total {
+        say(page, "    #[total]\n");
+    }
+    say(page, "    fn call(&self");
+    for binder in own {
+        say(page, ", ");
+        put(&mut page.text, &binder.name);
+        say(page, ": &");
+        rust_type(page, &binder.sort);
+    }
+    say(page, ") -> ");
+    rust_type(page, &inner.state.sort);
+    say(page, " {\n        ");
+    put(&mut page.text, &full);
     say(page, "(");
     let mut first = true;
-    for binder in &state.inputs {
+    for binder in &inner.state.inputs {
         if !first {
             say(page, ", ");
         }
         first = false;
+        if !contains(&page.bare, &binder.name) {
+            say(page, "self.");
+        }
         put(&mut page.text, &binder.name);
-        say(page, ": &");
-        if !rust_type(page, &binder.sort) {
-            return Err(unsupported("this input has a sort with no Rattle type:", &binder.name));
+    }
+    say(page, ")\n    }\n}\n");
+    Ok(())
+}
+
+fn passed(page: &mut Page, state: &State, arguments: &[Vec<u8>]) {
+    let mut first = true;
+    for argument in arguments {
+        if !first {
+            say(page, ", ");
+        }
+        first = false;
+        let mut is_input = false;
+        for binder in &state.inputs {
+            if binder.name.as_slice() == argument.as_slice() {
+                is_input = true;
+            }
+        }
+        if !is_input {
+            say(page, "&");
+        }
+        put(&mut page.text, argument);
+    }
+}
+
+fn function(page: &mut Page, lowered: &Lowered, name: &[u8], public: bool) -> Result<(), Vec<u8>> {
+    let state = &lowered.state;
+    for line in &lowered.lines {
+        if let Line::Function(variable, count, inner) = line {
+            made_function(page, state, variable, *count, inner, name)?;
         }
     }
-    say(page, ") -> ");
+    note_functions(page, &state.inputs);
+    let atoms = ensured(state);
+    say(page, "\n");
+    if state.total {
+        say(page, "#[total]\n");
+    }
+    if public {
+        say(page, "pub ");
+    }
+    say(page, "fn ");
+    put(&mut page.text, name);
+    if !parameters(page, &state.inputs, "") {
+        return Err(unsupported("an input has a sort with no Rattle type for", name));
+    }
+    say(page, " -> ");
     if !rust_type(page, &state.sort) {
         return Err(unsupported("the yield has a sort with no Rattle type for", name));
     }
     say(page, "\n");
-    Ok(())
-}
-
-pub fn realized_source(lowered: &Lowered, name: &[u8]) -> Result<Page, Vec<u8>> {
-    let state = &lowered.state;
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
-    say(&mut page, "#![targets(\"x86_64-linux\")]\n\n");
-    let atoms = ensured(state);
-    let mut packages: Vec<Vec<u8>> = Vec::new();
-    for atom in &atoms {
-        packages_in(atom, &mut packages);
-    }
-    for hyp in &state.hyps {
-        packages_in(hyp, &mut packages);
-    }
-    ghost_uses(&mut page, &packages);
-    if packages.len() > 0 {
-        say(&mut page, "\n");
-    }
-    signature(&mut page, state, name)?;
     if state.hyps.len() > 0 {
-        say(&mut page, "    requires { ");
-        product(&mut page, &state.hyps, CLAUSE);
-        say(&mut page, " }\n");
+        say(page, "    requires { ");
+        product(page, &state.hyps, CLAUSE);
+        say(page, " }\n");
     }
-    say(&mut page, "    ensures { ");
-    product(&mut page, &atoms, CLAUSE);
-    say(&mut page, " }\n{\n");
+    say(page, "    ensures { ");
+    product(page, &atoms, CLAUSE);
+    say(page, " }\n{\n");
     for line in &lowered.lines {
         match line {
             Line::Literal(variable, value) => {
-                say(&mut page, "    let ");
+                say(page, "    let ");
                 put(&mut page.text, variable);
-                say(&mut page, ": u64 = ");
+                say(page, ": u64 = ");
                 put_number(&mut page.text, *value);
-                say(&mut page, ";\n");
+                say(page, ";\n");
+            }
+            Line::Function(variable, _, _) => {
+                say(page, "    let ");
+                put(&mut page.text, variable);
+                say(page, " = Fn_");
+                put(&mut page.text, &child(name, variable));
+                say(page, " {");
+                let mut first = true;
+                for binder in &state.inputs {
+                    say(page, if first { " " } else { ", " });
+                    first = false;
+                    put(&mut page.text, &binder.name);
+                }
+                say(page, " };\n");
+            }
+            Line::Apply(variable, called, arguments) => {
+                say(page, "    let ");
+                put(&mut page.text, variable);
+                say(page, " = ");
+                put(&mut page.text, called);
+                say(page, ".call(");
+                passed(page, state, arguments);
+                say(page, ");\n");
             }
             Line::Call(variable, choice, arguments, _, _) => {
-                say(&mut page, "    let ");
+                say(page, "    let ");
                 put(&mut page.text, variable);
-                say(&mut page, " = ");
-                cite(&mut page, package_of(choice));
+                say(page, " = ");
+                cite(page, package_of(choice));
                 put(&mut page.text, &package_of(choice));
-                say(&mut page, "_bound::");
+                say(page, "_bound::");
                 put(&mut page.text, &local_name(choice));
-                say(&mut page, "(");
-                let mut first = true;
-                for argument in arguments {
-                    if !first {
-                        say(&mut page, ", ");
-                    }
-                    first = false;
-                    let mut is_input = false;
-                    for binder in &state.inputs {
-                        if binder.name.as_slice() == argument.as_slice() {
-                            is_input = true;
-                        }
-                    }
-                    if !is_input {
-                        say(&mut page, "&");
-                    }
-                    put(&mut page.text, argument);
-                }
-                say(&mut page, ");\n");
+                say(page, "(");
+                passed(page, state, arguments);
+                say(page, ");\n");
             }
         }
     }
-    say(&mut page, "    ");
+    say(page, "    ");
     put(&mut page.text, &lowered.result);
-    say(&mut page, "\n}\n");
-    Ok(page)
+    say(page, "\n}\n");
+    Ok(())
 }
 
 pub fn realized_proofs(library: &Library, lowered: &Lowered, name: &[u8], depth: u64) -> Result<Page, Refusal> {
-    let state = &lowered.state;
-    let setting = setting_of(library, state, depth);
-    let hyps = state.hyps.len();
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
+    let mut page = blank();
     say(&mut page, "from RattleGenerated.Prelude use ThisTarget\n");
     say(&mut page, "mod proofs ⦃this_target : ThisTarget⦄ where\n\n");
-    say(&mut page, "from Rattle.");
+    say(&mut page, "use Rattle.");
     put(&mut page.text, name);
-    say(&mut page, ".crate.needs use ");
-    for line in &lowered.lines {
-        if let Line::Call(_, _, _, proofs, _) = line {
-            if proofs.len() > 0 {
-                put(&mut page.text, name);
-                say(&mut page, "-");
-                step_name(&mut page, line);
-                say(&mut page, "-requires-goal, ");
-            }
-        }
-    }
-    put(&mut page.text, name);
-    say(&mut page, "-returns-goal\n");
+    say(&mut page, ".crate.needs as needs\n");
+    say(&mut page, "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n");
     prelude(&mut page);
     say(&mut page, "from std.Path use ap, refl, subst, sym, ◌∙◌\n");
+    function_proofs(&mut page, library, lowered, name, depth)?;
+    Ok(page)
+}
+
+fn goal(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
+    say(page, "\npub ");
+    goal_name(page, name, step, last);
+    let open = page.functions.len() > 0;
+    say(page, if open { " {𝓁} : (g : _) → needs." } else { " {𝓁} : needs." });
+    goal_name(page, name, step, last);
+    say(page, if open { "-goal {𝓁} g\n" } else { "-goal {𝓁}\n" });
+    goal_name(page, name, step, last);
+    say(page, if open { " g known =\n    " } else { " known =\n    " });
+}
+
+fn goal_name(page: &mut Page, name: &[u8], step: Option<&Line>, last: &str) {
+    put(&mut page.text, name);
+    if let Some(line) = step {
+        say(page, "-");
+        step_name(page, line);
+    }
+    say(page, last);
+}
+
+fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: &[u8], depth: u64) -> Result<(), Refusal> {
+    let state = &lowered.state;
+    for line in &lowered.lines {
+        if let Line::Function(variable, _, inner) = line {
+            function_proofs(page, library, inner, &child(name, variable), depth)?;
+        }
+    }
+    note_functions(page, &state.inputs);
+    let setting = setting_of(library, state, depth);
+    let hyps = state.hyps.len();
     for line in &lowered.lines {
         if let Line::Call(_, _, arguments, proofs, _) = line {
             if proofs.len() > 0 {
-                say(&mut page, "\npub ");
-                put(&mut page.text, name);
-                say(&mut page, "-");
-                step_name(&mut page, line);
-                say(&mut page, "-requires {𝓁} : ");
-                put(&mut page.text, name);
-                say(&mut page, "-");
-                step_name(&mut page, line);
-                say(&mut page, "-requires-goal {𝓁}\n");
-                put(&mut page.text, name);
-                say(&mut page, "-");
-                step_name(&mut page, line);
-                say(&mut page, "-requires known =\n    ");
-                rewritten(&mut page, &cone(&lowered.lines, arguments));
-                say(&mut page, "(");
+                goal(page, name, Some(line), "-requires");
+                rewritten(page, &cone(&lowered.lines, arguments));
+                say(page, "(");
                 let mut first = true;
                 for found in proofs {
                     if !first {
-                        say(&mut page, ", ");
+                        say(page, ", ");
                     }
                     first = false;
-                    if !proof(&mut page, found, library, hyps) {
+                    if !proof(page, found, library, hyps) {
                         return Err(Refusal::Unproved(found.clone()));
                     }
                 }
-                say(&mut page, ")\n");
+                say(page, ")\n");
             }
         }
     }
-    say(&mut page, "\npub ");
-    put(&mut page.text, name);
-    say(&mut page, "-returns {𝓁} : ");
-    put(&mut page.text, name);
-    say(&mut page, "-returns-goal {𝓁}\n");
-    put(&mut page.text, name);
-    say(&mut page, "-returns known =\n    ");
+    goal(page, name, None, "-returns");
     let mut roots = Vec::new();
     roots.push(lowered.result.clone());
-    rewritten(&mut page, &cone(&lowered.lines, &roots));
+    rewritten(page, &cone(&lowered.lines, &roots));
     let last = replace(&flatten(&state.wires), &state.out);
-    say(&mut page, "(");
+    say(page, "(");
     let mut first = true;
     if state.ensure.len() == 0 {
         if state.moves.len() == 0 {
-            say(&mut page, "refl");
+            say(page, "refl");
         } else {
-            say(&mut page, "sym ");
-            chain(&mut page, library, &setting, state)?;
+            say(page, "sym ");
+            chain(page, library, &setting, state)?;
         }
     }
     for atom in &state.ensure {
         if !first {
-            say(&mut page, ", ");
+            say(page, ", ");
         }
         first = false;
         let mut at_last = Vec::new();
         at_last.push((result_name(), last.clone()));
         let direct = replace(&at_last, atom);
         if let Verdict::Proved(found) = judge(depth, &setting.knows, &setting.facts, &direct) {
-            if !proof(&mut page, &found, library, hyps) {
+            if !proof(page, &found, library, hyps) {
                 return Err(Refusal::Unproved(direct));
             }
         } else {
@@ -769,25 +1083,25 @@ pub fn realized_proofs(library: &Library, lowered: &Lowered, name: &[u8], depth:
             let original = replace(&at_goal, atom);
             let found = proved(&setting, &original)?;
             if state.moves.len() == 0 {
-                if !proof(&mut page, &found, library, hyps) {
+                if !proof(page, &found, library, hyps) {
                     return Err(Refusal::Unproved(original));
                 }
             } else {
                 let mut at_hole = Vec::new();
                 at_hole.push((result_name(), Term::Var(hole_name())));
-                say(&mut page, "subst (λ hole. ");
-                antt(&mut page, &replace(&at_hole, atom), PROOF);
-                say(&mut page, ") ");
-                chain(&mut page, library, &setting, state)?;
-                say(&mut page, " ");
-                if !proof(&mut page, &found, library, hyps) {
+                say(page, "subst (λ hole. ");
+                antt(page, &replace(&at_hole, atom), PROOF);
+                say(page, ") ");
+                chain(page, library, &setting, state)?;
+                say(page, " ");
+                if !proof(page, &found, library, hyps) {
                     return Err(Refusal::Unproved(original));
                 }
             }
         }
     }
-    say(&mut page, ")\n");
-    Ok(page)
+    say(page, ")\n");
+    Ok(())
 }
 
 pub fn is_filter(state: &State) -> bool {
@@ -805,7 +1119,7 @@ fn is_bytes(sort: &Term) -> bool {
 }
 
 pub fn program_source(state: &State, name: &[u8]) -> Page {
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
+    let mut page = blank();
     let atoms = ensured(state);
     say(&mut page, "ghost { from Rattle.cli.specs.Filter use Exits, OnCourse };\n");
     say(&mut page, "ghost { from Rattle.std.specs.System.Io use Own, all_calls };\n");
@@ -830,7 +1144,7 @@ pub fn program_source(state: &State, name: &[u8]) -> Page {
 }
 
 pub fn program_proofs(name: &[u8]) -> Page {
-    let mut page = Page { text: Vec::new(), cites: Vec::new() };
+    let mut page = blank();
     say(&mut page, "from RattleGenerated.Prelude use ThisTarget\n");
     say(&mut page, "mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where\n");
     say(&mut page, "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n");

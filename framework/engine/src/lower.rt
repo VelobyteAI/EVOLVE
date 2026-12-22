@@ -1,22 +1,33 @@
 #![dialect(Rust)]
 
-use crate::course::{holder, impl_named, rewrite, same_site, setting_of, settle, sides, wire_index};
+use crate::course::{holder, impl_named, opened, rewrite, same_site, setting_of, settle, sides, wire_index};
 use crate::sites::part;
 use crate::solve::judge;
 use crate::terms::{fill, replace, same_name};
 use crate::wires::fit_in;
-use crate::{Impl, Library, Line, Refusal, Setting, Site, State, Term, Verdict};
+use crate::{Impl, Library, Refusal, Setting, Site, State, Term, Verdict, FN};
 
+#[derive(Clone, Drop)]
+pub enum Line {
+    Call(Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<Term>, Vec<Term>),
+    Literal(Vec<u8>, u64),
+    Apply(Vec<u8>, Vec<u8>, Vec<Vec<u8>>),
+    Function(Vec<u8>, u64, Box<Lowered>),
+}
+
+#[derive(Clone, Drop)]
 pub struct Lowered {
     pub state: State,
     pub lines: Vec<Line>,
     pub result: Vec<u8>,
+    pub idle: Vec<Site>,
 }
 
 struct Work {
     lines: Vec<Line>,
     built: Vec<(u64, Vec<u8>)>,
     counter: u64,
+    used: Vec<Site>,
 }
 
 pub fn package_of(name: &Vec<u8>) -> Vec<u8> {
@@ -72,10 +83,10 @@ fn premises_hold(
     Ok((proofs, atoms))
 }
 
-pub fn default_impl(library: &Library, setting: &Setting, term: &Term) -> Option<Impl> {
+pub fn default_impl(library: &Library, setting: &Setting, term: &Term, total: bool) -> Option<Impl> {
     let owner = owner_of(term);
     for choice in library.impls.as_ref() {
-        if owned(&owner, &choice.name) {
+        if owned(&owner, &choice.name) && (choice.total || !total) {
             if let Some(bindings) =
                 fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, term, Vec::new())
             {
@@ -222,8 +233,120 @@ fn value_at(
             work.lines.push(Line::Literal(variable.clone(), *value));
             Ok(variable)
         }
-        _ => node_at(library, setting, state, work, site, &term),
+        _ => match applied(state, &term) {
+            Some((name, count)) => {
+                let mut arguments = Vec::new();
+                let mut index = count;
+                while index > 0 {
+                    index -= 1;
+                    let mut spot = site.clone();
+                    let mut up = 0;
+                    while up < index {
+                        spot.path.push(0u8);
+                        up += 1;
+                    }
+                    spot.path.push(1u8);
+                    arguments.push(value_at(library, setting, state, work, &spot)?);
+                }
+                let variable = fresh(work);
+                work.lines.push(Line::Apply(variable.clone(), name, arguments));
+                Ok(variable)
+            }
+            None => node_at(library, setting, state, work, site, &term),
+        },
     }
+}
+
+pub fn arity(sort: &Term) -> u64 {
+    if let Term::App(f, to) = sort {
+        if let Term::App(op, _) = &**f {
+            if let Term::Op(code) = &**op {
+                if *code == FN {
+                    return arity(to) + 1;
+                }
+            }
+        }
+    }
+    0
+}
+
+pub fn parts_of(sort: &Term, from: &mut Vec<Term>) -> Term {
+    if let Term::App(f, to) = sort {
+        if let Term::App(op, one) = &**f {
+            if let Term::Op(code) = &**op {
+                if *code == FN {
+                    from.push((**one).clone());
+                    return parts_of(to, from);
+                }
+            }
+        }
+    }
+    sort.clone()
+}
+
+fn applied(state: &State, term: &Term) -> Option<(Vec<u8>, u64)> {
+    let mut count = 0;
+    let mut rest = term;
+    while let Term::App(f, _) = rest {
+        count += 1;
+        rest = f;
+    }
+    if let Term::Var(name) = rest {
+        for binder in &state.inputs {
+            if same_name(&binder.name, name) && count > 0 && arity(&binder.sort) == count {
+                return Some((name.clone(), count));
+            }
+        }
+    }
+    None
+}
+
+fn function_at(
+    library: &Library,
+    setting: &Setting,
+    state: &State,
+    work: &mut Work,
+    site: &Site,
+    sort: &Term,
+) -> Result<Vec<u8>, Refusal> {
+    let term = match holder(state, site.wire) {
+        Some(held) => match part(&held, &site.path) {
+            Some(found) => found,
+            None => return Err(Refusal::NoSite),
+        },
+        None => return Err(Refusal::NoSite),
+    };
+    if let Term::Var(name) = &term {
+        if is_input(state, name) {
+            return Ok(name.clone());
+        }
+    }
+    let variable = fresh(work);
+    let mut inner = None;
+    for body in &state.bodies {
+        if same_site(&body.site, site) {
+            work.used.push(site.clone());
+            inner = Some(body.state.clone());
+        }
+    }
+    let count = arity(sort);
+    let inner = match inner {
+        Some(found) => found,
+        None => {
+            let mut names = Vec::new();
+            for index in 0..count {
+                let mut name = variable.clone();
+                name[0] = 120u8;
+                name.push(95u8);
+                name.push(97u8 + index as u8);
+                names.push(name);
+            }
+            opened(state, site, &term, sort, &names)?
+        }
+    };
+    let lowered = lower(library, &inner, setting.depth)?;
+    work.lines.push(Line::Function(variable.clone(), count, Box::new(lowered)));
+    Ok(variable)
 }
 
 fn node_at(
@@ -236,10 +359,13 @@ fn node_at(
 ) -> Result<Vec<u8>, Refusal> {
     let choice = match pick_at(state, site) {
         Some(name) => match impl_named(&library.impls, &name) {
-            Some(found) => found,
+            Some(found) => {
+                work.used.push(site.clone());
+                found
+            }
             None => return Err(Refusal::NoImpl(name)),
         },
-        None => match default_impl(library, setting, term) {
+        None => match default_impl(library, setting, term, state.total) {
             Some(found) => found,
             None => return Err(Refusal::NoCover(site.clone(), term.clone())),
         },
@@ -257,7 +383,12 @@ fn node_at(
             Some(found) => found,
             None => return Err(Refusal::Unbound(binder.name.clone())),
         };
-        arguments.push(value_at(library, setting, state, work, &spot)?);
+        let sort = fill(&bindings, &binder.sort);
+        if arity(&sort) > 0 {
+            arguments.push(function_at(library, setting, state, work, &spot, &sort)?);
+        } else {
+            arguments.push(value_at(library, setting, state, work, &spot)?);
+        }
     }
     let variable = if site.path.len() == 0 && (site.wire as usize) < state.wires.len() {
         state.wires[site.wire as usize].0.clone()
@@ -268,19 +399,39 @@ fn node_at(
     Ok(variable)
 }
 
-pub fn plan(library: &Library, state: &State, depth: u64) -> Result<(Vec<Line>, Vec<u8>), Refusal> {
+fn plan(library: &Library, state: &State, depth: u64) -> Result<(Vec<Line>, Vec<u8>, Vec<Site>), Refusal> {
     if state.params.len() > 0 {
         return Err(Refusal::Unbound(state.params[0].name.clone()));
     }
     settle(library, state, depth)?;
     let setting = setting_of(library, state, depth);
-    let mut work = Work { lines: Vec::new(), built: Vec::new(), counter: 0 };
+    let mut work = Work { lines: Vec::new(), built: Vec::new(), counter: 0, used: Vec::new() };
     let top = Site { wire: state.wires.len() as u64, path: Vec::new() };
     let result = value_at(library, &setting, state, &mut work, &top)?;
     if is_input(state, &result) {
         return Err(Refusal::BareInput);
     }
-    Ok((work.lines, result))
+    let mut idle = Vec::new();
+    for pick in &state.picks {
+        if !reached(&work.used, &pick.0) {
+            idle.push(pick.0.clone());
+        }
+    }
+    for body in &state.bodies {
+        if !reached(&work.used, &body.site) {
+            idle.push(body.site.clone());
+        }
+    }
+    Ok((work.lines, result, idle))
+}
+
+fn reached(used: &[Site], site: &Site) -> bool {
+    for known in used {
+        if same_site(known, site) {
+            return true;
+        }
+    }
+    false
 }
 
 fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64) -> Option<State> {
@@ -335,14 +486,14 @@ fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) 
                 return Some(next);
             }
             let setting = setting_of(library, state, depth);
-            if default_impl(library, &setting, &term).is_none() {
+            if default_impl(library, &setting, &term, state.total).is_none() {
                 return unfold(library, state, site, &term, depth);
             }
             None
         }
         Term::Sym(_) => {
             let setting = setting_of(library, state, depth);
-            if default_impl(library, &setting, &term).is_none() {
+            if default_impl(library, &setting, &term, state.total).is_none() {
                 return unfold(library, state, site, &term, depth);
             }
             None
@@ -356,7 +507,7 @@ pub fn lower(library: &Library, state: &State, depth: u64) -> Result<Lowered, Re
     let mut fuel: u64 = 256;
     loop {
         match plan(library, &current, depth) {
-            Ok((lines, result)) => return Ok(Lowered { state: current, lines, result }),
+            Ok((lines, result, idle)) => return Ok(Lowered { state: current, lines, result, idle }),
             Err(Refusal::NoCover(site, term)) => {
                 if fuel == 0 {
                     return Err(Refusal::Endless(site));

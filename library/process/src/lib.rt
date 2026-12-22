@@ -1,0 +1,39 @@
+#![targets("x86_64-linux")]
+
+#[derive(Drop)]
+pub struct Turn {
+    pub state: Vec<u8>,
+    pub out: Vec<u8>,
+}
+
+#[total]
+pub fn turn_of(state: &Vec<u8>, out: &Vec<u8>) -> Turn
+    ensures { result ≡ specs.turn state.now out.now }
+{
+    Turn { state: state.clone(), out: out.clone() }
+}
+
+#[total]
+pub fn serve_loop<F: call::Call2<Vec<u8>, Vec<u8>, Turn>>(step: &F, state: &Vec<u8>, events: &rows::Rows) -> Vec<u8>
+    ensures { result ≡ specs.serve (F-Call2.meaning step.now) state.now events.now }
+{
+    let mut now = state.clone();
+    let mut out = Vec::new();
+    for event in events {
+        let turned = step.call(&now, event);
+        out.extend_from_slice(&turned.out);
+        now = turned.state;
+    }
+    out
+}
+
+#[total]
+pub fn settle_loop<F: call::Call2<Vec<u8>, Vec<u8>, Turn>>(step: &F, state: &Vec<u8>, events: &rows::Rows) -> Vec<u8>
+    ensures { result ≡ specs.settle (F-Call2.meaning step.now) state.now events.now }
+{
+    let mut now = state.clone();
+    for event in events {
+        now = step.call(&now, event).state;
+    }
+    now
+}

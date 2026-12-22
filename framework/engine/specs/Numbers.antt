@@ -1,7 +1,7 @@
 from Rattle.evolve.specs.Terms use same_term
 from Rattle.evolve.types use App, Holds, Hole, Num, Op, Reading, Stuck, Sym, Term, Truth, Var, Waits, Whole
 from RattleGenerated.Prelude use
-    Bool, None, Option, Some, cond, eqb, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+    Bool, None, Option, Some, cond, eqb, false, leb, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 
 abbrev pub whole_if_small : ℕ → Reading
 whole_if_small n = cond (ltb n (2 ^ 64)) (Whole n) Stuck
@@ -43,5 +43,20 @@ reflexive atom =
       | other ↦ false
     ]
 
+abbrev pub decide_plain : Term → Option Bool
+decide_plain atom =
+    elim (read atom) [ Truth holds ↦ Some holds | other ↦ cond (reflexive atom) (Some true) None ]
+
+abbrev pub denied : Term → Option Term
+denied atom =
+    elim atom [
+      | App f a ↦ elim f [ Op code ↦ cond (eqb code 13) (Some a) None | other ↦ None ]
+      | other ↦ None
+    ]
+
 abbrev pub decide : Term → Option Bool
-decide atom = elim (read atom) [ Truth holds ↦ Some holds | other ↦ cond (reflexive atom) (Some true) None ]
+decide atom =
+    elim (denied atom) [
+      | Some inner ↦ elim (decide_plain inner) [ Some holds ↦ Some (not holds) | None ↦ None ]
+      | None ↦ decide_plain atom
+    ]

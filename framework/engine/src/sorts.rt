@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
-use crate::terms::{lookup, same_term};
-use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, PROP, SUB};
+use crate::terms::{fill, lookup, same_term};
+use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SUB};
 
 fn arrow(from: Term, to: Term) -> Term {
     Term::App(Box::new(Term::App(Box::new(Term::Op(FN)), Box::new(from))), Box::new(to))
@@ -40,6 +40,8 @@ pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
                 Some(arrow(nat.clone(), arrow(nat.clone(), nat)))
             } else if *code == LE || *code == LT {
                 Some(arrow(nat.clone(), arrow(nat, Term::Op(PROP))))
+            } else if *code == NOT {
+                Some(arrow(Term::Op(PROP), Term::Op(PROP)))
             } else {
                 None
             }
@@ -78,4 +80,20 @@ pub fn clashes(library: &Library, state: &State, value: &Term, wanted: &Term) ->
         Some(found) => settled(&found) && settled(wanted) && !same_term(&found, wanted),
         None => false,
     }
+}
+
+pub fn misplaced(
+    library: &Library,
+    state: &State,
+    binders: &[Binder],
+    bindings: &[(Vec<u8>, Term)],
+) -> Option<Vec<u8>> {
+    for binder in binders {
+        if let Some(value) = lookup(bindings, &binder.name) {
+            if clashes(library, state, &value, &fill(bindings, &binder.sort)) {
+                return Some(binder.name.clone());
+            }
+        }
+    }
+    None
 }

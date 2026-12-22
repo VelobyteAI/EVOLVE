@@ -1,19 +1,20 @@
 #![dialect(Rust)]
 
-use crate::backward::{class, enable, general, show_sufficient};
+use crate::backward::{class, enable, general, show_sufficient, show_turned};
 use crate::desk::{blank, error, out_step, Desk, Frame};
 use crate::emit::{is_filter, program_proofs, program_source, realized_proofs, realized_source};
 use crate::packages::{about, ordered};
 use crate::print::{
     put, put_binders, put_bindings, put_need, put_number, put_refusal, put_site, put_term,
 };
-use crate::syntax::{atom_of, contains, fault, open_scope, site_of, step_of, term_of, word, Sexp};
+use crate::syntax::{atom_of, body_of, contains, fault, open_scope, site_of, step_of, term_of, word, Sexp};
 use board::Board;
-use evolve::course::{apart, domain, holder, impl_named, is_test, review, rule_named, setting_of, sides, Domain};
-use evolve::lower::{lower, package_of, Lowered};
+use evolve::course::{apart, body_at, domain, holder, impl_named, is_test, review, rule_named, setting_of, sides, Domain};
+use evolve::lower::{lower, package_of, Line, Lowered};
 use evolve::sites::{part, walk};
+use evolve::sorts::misplaced;
 use evolve::terms::{fill, lookup, mentions, replace};
-use evolve::{Binder, Library, Line, Match, Refusal, Setting, Site, State, Term, Verdict};
+use evolve::{Binder, Library, Match, Refusal, Setting, Site, State, Term, Verdict};
 use std::collections::BTreeMap;
 
 pub struct Offer {
@@ -116,36 +117,133 @@ fn show_check(library: &Library, state: &State, depth: u64) -> Vec<u8> {
     out
 }
 
+fn put_lines(out: &mut Vec<u8>, lowered: &Lowered, margin: &[u8]) {
+    for line in &lowered.lines {
+        put(out, margin);
+        put(out, b"(let ");
+        let (variable, called, arguments) = match line {
+            Line::Literal(variable, value) => {
+                put(out, variable);
+                out.push(b' ');
+                put_number(out, *value);
+                out.push(b')');
+                continue;
+            }
+            Line::Function(variable, count, inner) => {
+                put(out, variable);
+                put(out, b" (function");
+                let last = inner.state.inputs.len();
+                for binder in &inner.state.inputs[last - *count as usize..] {
+                    out.push(b' ');
+                    put(out, &binder.name);
+                }
+                let mut deeper = margin.to_vec();
+                put(&mut deeper, b"  ");
+                put_lines(out, inner, &deeper);
+                put(out, &deeper);
+                put(out, b"(result ");
+                put(out, &inner.result);
+                put(out, b")))");
+                continue;
+            }
+            Line::Call(variable, choice, arguments, _, _) => (variable, choice, arguments),
+            Line::Apply(variable, name, arguments) => (variable, name, arguments),
+        };
+        put(out, variable);
+        put(out, b" (");
+        put(out, called);
+        for argument in arguments {
+            out.push(b' ');
+            put(out, argument);
+        }
+        put(out, b"))");
+    }
+}
+
 fn show_plan(lowered: &Lowered, before: usize) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, b"(plan");
-    for line in &lowered.lines {
-        match line {
-            Line::Literal(variable, value) => {
-                put(&mut out, b"\n  (let ");
-                put(&mut out, variable);
-                out.push(b' ');
-                put_number(&mut out, *value);
-                out.push(b')');
-            }
-            Line::Call(variable, choice, arguments, _, _) => {
-                put(&mut out, b"\n  (let ");
-                put(&mut out, variable);
-                put(&mut out, b" (");
-                put(&mut out, choice);
-                for argument in arguments {
-                    out.push(b' ');
-                    put(&mut out, argument);
-                }
-                put(&mut out, b"))");
-            }
-        }
-    }
+    put_lines(&mut out, lowered, b"\n  ");
     put(&mut out, b"\n  (result ");
     put(&mut out, &lowered.result);
-    put(&mut out, b")\n  (unfolded ");
+    out.push(b')');
+    for site in &lowered.idle {
+        put(&mut out, b"\n  (idle ");
+        put_site(&mut out, site, &lowered.state);
+        out.push(b')');
+    }
+    put(&mut out, b"\n  (unfolded ");
     put_number(&mut out, (lowered.state.moves.len() - before) as u64);
     put(&mut out, b"))\n");
+    out
+}
+
+fn add_entry(found: &mut Vec<Vec<u8>>, name: &Vec<u8>) {
+    if !contains(found, name) {
+        found.push(name.clone());
+    }
+}
+
+fn entries_in(proof: &Term, found: &mut Vec<Vec<u8>>) {
+    if let Term::App(f, a) = proof {
+        if let (Term::Op(code), Term::Sym(name)) = (&**f, &**a) {
+            if *code == evolve::BY {
+                add_entry(found, name);
+                return;
+            }
+        }
+        entries_in(f, found);
+        entries_in(a, found);
+    }
+}
+
+fn entries_of(desk: &Desk, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
+    let state = &lowered.state;
+    let setting = setting_of(&desk.library, state, desk.depth);
+    let mut atoms = state.duties.clone();
+    for made in &state.moves {
+        add_entry(found, &made.rule);
+        atoms.extend_from_slice(&made.premises);
+    }
+    let last = replace(&setting.flat, &state.out);
+    for atom in &state.ensure {
+        let mut result = Vec::new();
+        result.push((evolve::course::result_name(), last.clone()));
+        atoms.push(replace(&result, atom));
+        result[0].1 = state.goal.clone();
+        atoms.push(replace(&result, atom));
+    }
+    for atom in &atoms {
+        if let Verdict::Proved(proof) =
+            evolve::solve::judge(desk.depth, &setting.knows, &setting.facts, atom)
+        {
+            entries_in(&proof, found);
+        }
+    }
+    for line in &lowered.lines {
+        match line {
+            Line::Call(_, choice, _, proofs, _) => {
+                add_entry(found, choice);
+                for proof in proofs {
+                    entries_in(proof, found);
+                }
+            }
+            Line::Function(_, _, inner) => entries_of(desk, inner, found),
+            _ => {}
+        }
+    }
+}
+
+fn show_entries(desk: &Desk, lowered: &Lowered) -> Vec<u8> {
+    let mut found = Vec::new();
+    entries_of(desk, lowered, &mut found);
+    let mut out = Vec::new();
+    put(&mut out, b"(entries");
+    for name in &found {
+        out.push(b' ');
+        put(&mut out, name);
+    }
+    put(&mut out, b")\n");
     out
 }
 
@@ -202,7 +300,7 @@ fn within(board: &Board, path: &[u8]) -> Option<Board> {
     }
 }
 
-pub fn offers_in(frame: &Frame, scope: &Option<Site>) -> Vec<Offer> {
+pub fn offers_in(library: &Library, frame: &Frame, scope: &Option<Site>) -> Vec<Offer> {
     let mut found = Vec::new();
     match scope {
         Some(site) => {
@@ -218,6 +316,10 @@ pub fn offers_in(frame: &Frame, scope: &Option<Site>) -> Vec<Offer> {
             }
         }
     }
+    found.retain(|offer| {
+        let (binders, _) = terms_of_match(library, &offer.found);
+        misplaced(library, &frame.state, &binders, &offer.found.bindings).is_none()
+    });
     found
 }
 
@@ -349,7 +451,7 @@ fn texts(desk: &mut Desk, place: usize, scope: &Option<Site>) -> Vec<Vec<u8>> {
     let frame = desk.frames[place].clone();
     let setting = setting_of(&desk.library, &frame.state, desk.depth);
     let mut found = Vec::new();
-    for offer in &offers_in(&frame, scope) {
+    for offer in &offers_in(&desk.library, &frame, scope) {
         found.push(offer_text(&mut desk.memo, &desk.library, &setting, &frame.state, offer));
     }
     found
@@ -388,6 +490,8 @@ pub fn everywhere(library: &Library) -> Vec<Match> {
                         found.push(Match { kind: 0, rule: rule.name.clone(), conclusion, anchor, bindings });
                     }
                 }
+            } else if evolve::roles::arguments(atom).iter().all(evolve::roles::is_hole) {
+                found.push(Match { kind: 0, rule: rule.name.clone(), conclusion, anchor: 0, bindings: Vec::new() });
             }
             conclusion += 1;
         }
@@ -428,7 +532,7 @@ fn show_audit(desk: &mut Desk) -> Vec<u8> {
     let setting = desk.setting();
     let mut memo = blank();
     let mut fresh = Vec::new();
-    for offer in &offers_in(&frame, &None) {
+    for offer in &offers_in(&desk.library, &frame, &None) {
         fresh.push(offer_text(&mut memo, &desk.library, &setting, &frame.state, offer));
     }
     let mut out = Vec::new();
@@ -510,12 +614,66 @@ fn show_domain(desk: &Desk, extra: &[Term]) -> Vec<u8> {
         }
         out.push(b')');
     }
+    if symbolic.len() > 0 && extra.len() == 0 && held(desk, &[]) == b"empty" {
+        put(&mut out, b"\n  (empty)");
+    }
     if extra.len() > 0 {
         put(&mut out, b"\n  ");
         put_eligible(&mut out, desk, extra);
     }
     put(&mut out, b")\n");
     out
+}
+
+fn emptied(desk: &Desk, atoms: &[Term]) -> bool {
+    let setting = desk.setting();
+    let mut index = 0;
+    while index < atoms.len() {
+        let mut facts = setting.facts.clone();
+        let mut other = 0;
+        while other < atoms.len() {
+            if other != index {
+                facts.push((atoms[other].clone(), Term::Op(evolve::GIVEN)));
+            }
+            other += 1;
+        }
+        if let Verdict::Refuted = evolve::solve::judge(setting.depth, &setting.knows, &facts, &atoms[index]) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn held(desk: &Desk, extra: &[Term]) -> &'static [u8] {
+    let setting = desk.setting();
+    let mut known = Vec::new();
+    for need in &review(&desk.library, &desk.now().state, desk.depth) {
+        known.push(need.atom.clone());
+    }
+    if emptied(desk, &known) {
+        return b"empty";
+    }
+    let mut facts = setting.facts.clone();
+    for atom in &known {
+        facts.push((atom.clone(), Term::Op(evolve::GIVEN)));
+    }
+    let mut every = true;
+    for atom in extra {
+        let asked = replace(&setting.flat, atom);
+        if let Verdict::Proved(_) = evolve::solve::judge(setting.depth, &setting.knows, &facts, &asked) {
+        } else {
+            every = false;
+        }
+        known.push(asked);
+    }
+    if every {
+        b"guaranteed"
+    } else if emptied(desk, &known) {
+        b"excluded"
+    } else {
+        b"unresolved"
+    }
 }
 
 pub fn put_eligible(out: &mut Vec<u8>, desk: &Desk, extra: &[Term]) {
@@ -530,7 +688,9 @@ pub fn put_eligible(out: &mut Vec<u8>, desk: &Desk, extra: &[Term]) {
     }
     put(out, b"(eligible ");
     if open {
-        put(out, b"symbolic)");
+        put(out, b"symbolic ");
+        put(out, held(desk, extra));
+        out.push(b')');
         return;
     }
     put_number(out, some.choices.len() as u64);
@@ -619,6 +779,17 @@ fn packages_of(term: &Term, found: &mut Vec<Vec<u8>>) {
     }
 }
 
+fn show_revoked(desk: &Desk) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"(revoked");
+    for name in &desk.revoked {
+        out.push(b' ');
+        put(&mut out, name);
+    }
+    put(&mut out, b")\n");
+    out
+}
+
 fn show_cites(desk: &Desk) -> Vec<u8> {
     let state = &desk.now().state;
     let mut needed = Vec::new();
@@ -703,6 +874,9 @@ fn program(desk: &Desk, ask: &[Sexp], word: &[u8]) -> Vec<u8> {
         Ok(found) => found,
         Err(refusal) => return unmet(&refusal, &state),
     };
+    if word == b"entries" {
+        return show_entries(desk, &lowered);
+    }
     if word == b"plan" {
         return show_plan(&lowered, state.moves.len());
     }
@@ -831,6 +1005,20 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
         let atom = term_of(&ask[1], &open_scope(&desk.now().state))?;
         return Ok(show_sufficient(desk, &atom));
     }
+    if kind == b"within" && ask.len() > 3 {
+        let (site, names, _) = body_of(&ask[1], &ask[2], &desk.now().state)?;
+        return match body_at(&desk.library, &desk.now().state, &site, &names) {
+            Ok(inner) => desk.inside(inner, &ask[3..]),
+            Err(refusal) => Ok(crate::desk::refused(0, &refusal)),
+        };
+    }
+    if kind == b"turned" && ask.len() == 2 {
+        let atom = term_of(&ask[1], &open_scope(&desk.now().state))?;
+        return Ok(show_turned(desk, &atom));
+    }
+    if kind == b"revoked" {
+        return Ok(show_revoked(desk));
+    }
     if kind == b"class" && ask.len() == 2 {
         let site = site_of(&ask[1], &desk.now().state)?;
         return class(desk, &site);
@@ -841,7 +1029,7 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     if kind == b"general" {
         return Ok(general(desk));
     }
-    if kind == b"plan" || kind == b"realize" || kind == b"emit" {
+    if kind == b"plan" || kind == b"entries" || kind == b"realize" || kind == b"emit" {
         return Ok(program(desk, ask, kind));
     }
     Err(fault(b"this ask is not known or not complete:", kind))

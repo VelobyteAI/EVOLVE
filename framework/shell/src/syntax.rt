@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use evolve::{Binder, Impl, Know, Mean, Problem, Site, State, Step, Term};
+use evolve::{Binder, Impl, Know, Mean, Problem, Site, State, Step, Term, Turn};
 
 pub enum Sexp {
     Atom(Vec<u8>),
@@ -124,6 +124,8 @@ pub fn builtin(name: &[u8]) -> Option<u8> {
         Some(evolve::SUB)
     } else if name == b"div" {
         Some(evolve::DIV)
+    } else if name == b"not" {
+        Some(evolve::NOT)
     } else if name == b"mod" {
         Some(evolve::MOD)
     } else {
@@ -158,6 +160,8 @@ pub fn builtin_name(code: u8) -> Vec<u8> {
         word(b"div")
     } else if code == evolve::MOD {
         word(b"mod")
+    } else if code == evolve::NOT {
+        word(b"not")
     } else if code == evolve::COMPUTED {
         word(b"computed")
     } else if code == evolve::GIVEN {
@@ -357,14 +361,15 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
         }
         Ok(Decl::Know(Know { name: qualified(package, name), binders, premises, conclusions }))
     } else if kind.as_slice() == b"impl" {
-        if items.len() != 6 {
-            return Err(fault(b"an impl is (impl NAME (BINDERS) (PREMISES) PATTERN SORT):", name));
+        let total = items.len() == 7 && atom_of(&items[6], b"an impl ends with the word total")?.as_slice() == b"total";
+        if items.len() != 6 && !total {
+            return Err(fault(b"an impl is (impl NAME (BINDERS) (PREMISES) PATTERN SORT) and may end with total:", name));
         }
         let binders = binders_of(&items[2], &mut scope, true)?;
         let premises = terms_of(&items[3], &scope)?;
         let pattern = term_of(&items[4], &scope)?;
         let sort = term_of(&items[5], &scope)?;
-        Ok(Decl::Impl(Impl { name: qualified(package, name), binders, premises, pattern, sort }))
+        Ok(Decl::Impl(Impl { name: qualified(package, name), binders, premises, pattern, sort, total }))
     } else {
         Err(fault(b"a declaration is a mean, a know or an impl, not", kind))
     }
@@ -516,7 +521,26 @@ pub fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
         Some(found) => terms_of(&rest_as_list(found), &scope)?,
         None => Vec::new(),
     };
-    Ok(Problem { inputs, params, assume, require, wires, out, sort, ensure })
+    let mut total = false;
+    if let Some(found) = field(items, b"promise") {
+        for promised in &found[1..] {
+            let name = atom_of(promised, b"a promise is a word")?;
+            if name.as_slice() != b"total" {
+                return Err(fault(b"what can be promised is total, not", name));
+            }
+            total = true;
+        }
+    }
+    for item in &items[1..] {
+        let mut known = false;
+        for name in [&b"inputs"[..], b"params", b"wires", b"assume", b"require", b"yield", b"ensure", b"promise"] {
+            known = known || head_is(item, name);
+        }
+        if !known {
+            return Err(word(b"a problem holds inputs, params, wires, assume, require, yield, ensure and promise"));
+        }
+    }
+    Ok(Problem { inputs, params, assume, require, wires, out, sort, ensure, total })
 }
 
 pub fn site_of(sexp: &Sexp, state: &State) -> Result<Site, Vec<u8>> {
@@ -540,19 +564,57 @@ pub fn site_of(sexp: &Sexp, state: &State) -> Result<Site, Vec<u8>> {
             return Err(fault(b"this site names no wire:", name));
         }
     }
-    let mut path = Vec::new();
-    if items.len() == 2 {
-        for byte in atom_of(&items[1], b"a path is a run of 0 and 1")? {
-            if *byte == b'0' {
-                path.push(0u8);
-            } else if *byte == b'1' {
-                path.push(1u8);
-            } else {
-                return Err(word(b"a path is a run of 0 and 1"));
-            }
-        }
-    }
+    let path = if items.len() == 2 { path_of(&items[1])? } else { Vec::new() };
     Ok(Site { wire, path })
+}
+
+fn path_of(sexp: &Sexp) -> Result<Vec<u8>, Vec<u8>> {
+    let mut path = Vec::new();
+    let written = atom_of(sexp, b"a path is a run of 0 and 1")?;
+    if written.as_slice() == b"here" {
+        return Ok(path);
+    }
+    for byte in written {
+        if *byte != b'0' && *byte != b'1' {
+            return Err(word(b"a path is a run of 0 and 1"));
+        }
+        path.push(*byte - b'0');
+    }
+    Ok(path)
+}
+
+fn given_in(items: &[Sexp], scope: &Scope) -> Result<Vec<(Vec<u8>, Term)>, Vec<u8>> {
+    let mut given = Vec::new();
+    for item in items {
+        let pair = list_of(item, b"a binding is a name and a term, not")?;
+        if pair.len() != 2 {
+            return Err(word(b"a binding is a name and a term"));
+        }
+        let name = atom_of(&pair[0], b"a binding starts with a binder name")?;
+        given.push((name.clone(), term_of(&pair[1], scope)?));
+    }
+    Ok(given)
+}
+
+fn forth_of(sexp: &Sexp) -> Result<bool, Vec<u8>> {
+    let way = atom_of(sexp, b"a rewrite goes forth or back")?;
+    if way.as_slice() == b"forth" {
+        Ok(true)
+    } else if way.as_slice() == b"back" {
+        Ok(false)
+    } else {
+        Err(fault(b"a rewrite goes forth or back, not", way))
+    }
+}
+
+pub fn turn_of(items: &[Sexp], scope: &Scope) -> Result<Turn, Vec<u8>> {
+    Ok(Turn {
+        path: path_of(&items[0])?,
+        rule: atom_of(&items[1], b"an equation is named")?.clone(),
+        conclusion: number_of(atom_of(&items[2], b"the index of a conclusion is a number")?)?,
+        forth: forth_of(&items[3])?,
+        given: given_in(&items[4..], scope)?,
+    })
 }
 
 pub fn open_scope(state: &State) -> Scope {
@@ -569,6 +631,26 @@ pub fn open_scope(state: &State) -> Scope {
     scope
 }
 
+pub fn body_of(at: &Sexp, named: &Sexp, state: &State) -> Result<(Site, Vec<Vec<u8>>, State), Vec<u8>> {
+    let site = site_of(at, state)?;
+    let mut names = Vec::new();
+    for item in list_of(named, b"the names of a body are a list, not")? {
+        let name = atom_of(item, b"a body names its arguments")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this name is reserved or malformed:", name));
+        }
+        names.push(name.clone());
+    }
+    if let Some(body) = evolve::course::known_body(state, &site) {
+        return Ok((site, names, body.state));
+    }
+    let mut inner = state.clone();
+    for name in &names {
+        inner.inputs.push(Binder { name: name.clone(), sort: Term::Op(evolve::TYPE) });
+    }
+    Ok((site, names, inner))
+}
+
 pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
     let items = list_of(sexp, b"a step is a list, not")?;
     if items.len() < 2 {
@@ -583,25 +665,8 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         let site = site_of(&items[1], state)?;
         let rule = atom_of(&items[2], b"a rewrite names its rule")?;
         let index = number_of(atom_of(&items[3], b"a rewrite gives the index of the conclusion")?)?;
-        let way = atom_of(&items[4], b"a rewrite goes forth or back")?;
-        let forth = if way.as_slice() == b"forth" {
-            true
-        } else if way.as_slice() == b"back" {
-            false
-        } else {
-            return Err(fault(b"a rewrite goes forth or back, not", way));
-        };
-        let mut given = Vec::new();
-        let mut index_of_binding = 5;
-        while index_of_binding < items.len() {
-            let pair = list_of(&items[index_of_binding], b"a binding is a name and a term, not")?;
-            if pair.len() != 2 {
-                return Err(word(b"a binding is a name and a term"));
-            }
-            let name = atom_of(&pair[0], b"a binding starts with a binder name")?;
-            given.push((name.clone(), term_of(&pair[1], &scope)?));
-            index_of_binding += 1;
-        }
+        let forth = forth_of(&items[4])?;
+        let given = given_in(&items[5..], &scope)?;
         Ok(Step::Rewrite(site, rule.clone(), index, forth, given))
     } else if kind.as_slice() == b"bind" {
         if items.len() != 3 {
@@ -630,6 +695,17 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
             return Err(fault(b"this wire name is reserved or malformed:", name));
         }
         Ok(Step::Share(name.clone(), site_of(&items[2], state)?))
+    } else if kind.as_slice() == b"within" {
+        if items.len() != 4 {
+            return Err(word(b"a within is (within SITE (NAMES) STEP)"));
+        }
+        let (site, names, inner) = body_of(&items[1], &items[2], state)?;
+        Ok(Step::Within(site, names, Box::new(step_of(&items[3], &inner)?)))
+    } else if kind.as_slice() == b"derive" {
+        if items.len() < 6 {
+            return Err(word(b"a derive is (derive ATOM PATH RULE INDEX forth|back BINDINGS)"));
+        }
+        Ok(Step::Derive(term_of(&items[1], &scope)?, turn_of(&items[2..], &scope)?))
     } else if kind.as_slice() == b"slice" {
         let mut steps = Vec::new();
         let mut index = 1;
@@ -639,7 +715,7 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         }
         Ok(Step::Slice(steps))
     } else {
-        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share or a slice, not", kind))
+        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share, a derive, a within or a slice, not", kind))
     }
 }
 

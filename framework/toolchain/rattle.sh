@@ -68,6 +68,11 @@ toolchain_antt() {
   done < <(cd "$toolchain_work/$base" && find -L . -type f -name '*.antt' | sed 's|^\./||' | LC_ALL=C sort)
 }
 
+toolchain_place() {
+  mkdir -p "$1"
+  ln -sfn "$(cd "$3" && pwd)" "$1/$2"
+}
+
 toolchain_crate() {
   local kind="$1" name="$2" source="$3" dep spec=--antt
   shift 3
@@ -75,7 +80,6 @@ toolchain_crate() {
   [ "$kind" = lib ] || { root="$name/src/main.rt"; spec=--spec; }
   rm -rf "$toolchain_work/$toolchain_out/$name"
   mkdir -p "$toolchain_work/$toolchain_out/$name"
-  ln -sfn "$(cd "$source" && pwd)" "$toolchain_work/$name"
   local -a interfaces=() layouts=() contracts=() specs=() proofs=()
   for dep in "$@"; do
     interfaces+=(--interface "$toolchain_out/$dep/$dep.rti")

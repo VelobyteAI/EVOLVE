@@ -1,5 +1,5 @@
 use crate::terms::same_term;
-use crate::{Reading, Term, ADD, DIV, LE, LT, MOD, MUL, SAME, SUB};
+use crate::{Reading, Term, ADD, DIV, LE, LT, MOD, MUL, NOT, SAME, SUB};
 
 ghost { use Rattle.evolve.specs.Numbers as twin };
 
@@ -83,8 +83,8 @@ pub fn reflexive(atom: &Term) -> bool
     }
 }
 
-pub fn decide(atom: &Term) -> Option<bool>
-    ensures { result ≡ twin.decide atom.now }
+fn decide_plain(atom: &Term) -> Option<bool>
+    ensures { result ≡ twin.decide_plain atom.now }
 {
     match read(atom) {
         Reading::Truth(holds) => Some(holds),
@@ -95,5 +95,39 @@ pub fn decide(atom: &Term) -> Option<bool>
                 None
             }
         }
+    }
+}
+
+pub fn denied(atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.denied atom.now }
+{
+    match atom {
+        Term::App(f, a) => {
+            let head: &Term = f;
+            match head {
+                Term::Op(code) => {
+                    if *code == NOT {
+                        let inner: &Term = a;
+                        Some(inner.clone())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn decide(atom: &Term) -> Option<bool>
+    ensures { result ≡ twin.decide atom.now }
+{
+    match denied(atom) {
+        Some(inner) => match decide_plain(&inner) {
+            Some(holds) => Some(!holds),
+            None => None,
+        },
+        None => decide_plain(atom),
     }
 }

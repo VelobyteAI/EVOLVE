@@ -28,10 +28,12 @@ pub const MUL: u8 = 9;
 pub const SUB: u8 = 10;
 pub const DIV: u8 = 11;
 pub const MOD: u8 = 12;
+pub const NOT: u8 = 13;
 pub const COMPUTED: u8 = 100;
 pub const GIVEN: u8 = 101;
 pub const BY: u8 = 102;
 pub const REFLEXIVE: u8 = 103;
+pub const TURNED: u8 = 104;
 
 #[derive(Clone, Drop)]
 pub enum Term {
@@ -80,6 +82,7 @@ pub struct Impl {
     pub premises: Vec<Term>,
     pub pattern: Term,
     pub sort: Term,
+    pub total: bool,
 }
 
 #[derive(Clone, Drop)]
@@ -170,6 +173,16 @@ pub struct Problem {
     pub out: Term,
     pub sort: Term,
     pub ensure: Vec<Term>,
+    pub total: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct Turn {
+    pub path: Vec<u8>,
+    pub rule: Vec<u8>,
+    pub conclusion: u64,
+    pub forth: bool,
+    pub given: Vec<(Vec<u8>, Term)>,
 }
 
 #[derive(Clone, Drop)]
@@ -180,6 +193,8 @@ pub enum Step {
     Pick(Site, Vec<u8>),
     Share(Vec<u8>, Site),
     Slice(Vec<Step>),
+    Derive(Term, Turn),
+    Within(Site, Vec<Vec<u8>>, Box<Step>),
 }
 
 #[derive(Clone, Drop)]
@@ -206,6 +221,16 @@ pub struct State {
     pub ensure: Vec<Term>,
     pub moves: Vec<Move>,
     pub picks: Vec<(Site, Vec<u8>)>,
+    pub derived: Vec<(Term, Term)>,
+    pub total: bool,
+    pub bodies: Vec<Body>,
+}
+
+#[derive(Clone, Drop)]
+pub struct Body {
+    pub site: Site,
+    pub names: Vec<Vec<u8>>,
+    pub state: State,
 }
 
 #[derive(Clone, Drop)]
@@ -230,12 +255,11 @@ pub enum Refusal {
     Circular(Vec<u8>),
     WrongSort(Vec<u8>),
     TwoPicks(Vec<u8>, Vec<u8>),
-}
-
-#[derive(Clone, Drop)]
-pub enum Line {
-    Call(Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<Term>, Vec<Term>),
-    Literal(Vec<u8>, u64),
+    NotTotal(Vec<u8>),
+    OpenFact,
+    NoFunction(Term),
+    OtherNames,
+    OuterParam(Vec<u8>),
 }
 
 pub type Roles = Vec<Role>;

@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use crate::sites::{part, swap};
 use crate::solve::{all, first, judge, prove};
-use crate::sorts::clashes;
+use crate::sorts::{clashes, misplaced};
 use crate::terms::{fill, has_term, lookup, replace, same_name, same_term};
-use crate::unify::{hidden, unify};
+use crate::unify::{concludes, hidden};
 use crate::wires::{fit_in, flatten};
 use crate::roles::{index_of, of_impl, of_know};
 use crate::{
-    Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Verdict, BY, GIVEN,
+    Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Turn, Verdict, BY, GIVEN,
     SAME,
 };
 
@@ -72,6 +72,12 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
     facts
 }
 
+pub fn facts_with(hyps: &[Term], derived: &[(Term, Term)], knows: &[Know], depth: u64) -> Vec<(Term, Term)> {
+    let mut facts = derived.to_vec();
+    facts.append(&mut facts_of(hyps, knows, depth));
+    facts
+}
+
 pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
     let mut free = Vec::new();
     for binder in &state.params {
@@ -80,7 +86,7 @@ pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
     Setting {
         knows: library.knows.clone(),
         impls: library.impls.clone(),
-        facts: facts_of(&state.hyps, &library.knows, depth),
+        facts: facts_with(&state.hyps, &state.derived, &library.knows, depth),
         wires: state.wires.clone(),
         flat: flatten(&state.wires),
         free,
@@ -164,12 +170,56 @@ pub fn wire_index(state: &State, name: &Vec<u8>) -> Option<u64> {
     None
 }
 
-pub fn taken(state: &State, name: &Vec<u8>) -> bool {
+pub fn taken_here(state: &State, name: &Vec<u8>) -> bool {
     has_binder(&state.inputs, name)
         || has_binder(&state.params, name)
         || wire_index(state, name).is_some()
         || same_name(name, &result_name())
         || same_name(name, &hole_name())
+}
+
+pub fn taken(state: &State, name: &Vec<u8>) -> bool {
+    if taken_here(state, name) {
+        return true;
+    }
+    for body in &state.bodies {
+        for argument in &body.names {
+            if same_name(argument, name) {
+                return true;
+            }
+        }
+        if taken(&body.state, name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn owed(state: &State) -> Vec<Term> {
+    let mut atoms = state.duties.clone();
+    for made in &state.moves {
+        atoms.extend_from_slice(&made.premises);
+    }
+    atoms
+}
+
+fn waiting(state: &State, params: &[Binder], but: Option<&Site>) -> Vec<Term> {
+    let mut found = Vec::new();
+    for atom in owed(state) {
+        if mentions(&atom, params) {
+            found.push(atom);
+        }
+    }
+    for body in &state.bodies {
+        let mut here = false;
+        if let Some(site) = but {
+            here = same_site(&body.site, site);
+        }
+        if !here {
+            found.append(&mut waiting(&body.state, params, None));
+        }
+    }
+    found
 }
 
 pub fn mentions(term: &Term, names: &[Binder]) -> bool {
@@ -229,6 +279,9 @@ pub fn start(problem: &Problem) -> Result<State, Refusal> {
         ensure: problem.ensure.clone(),
         moves: Vec::new(),
         picks: Vec::new(),
+        derived: Vec::new(),
+        total: problem.total,
+        bodies: Vec::new(),
     };
     for binder in &problem.inputs {
         if taken(&state, &binder.name) {
@@ -301,16 +354,9 @@ fn checked(setting: &Setting, atom: &Term) -> Result<(), Refusal> {
 
 pub fn settle(library: &Library, state: &State, depth: u64) -> Result<(), Refusal> {
     let setting = setting_of(library, state, depth);
-    for duty in &state.duties {
-        if !mentions(duty, &state.params) {
-            checked(&setting, duty)?;
-        }
-    }
-    for made in &state.moves {
-        for premise in &made.premises {
-            if !mentions(premise, &state.params) {
-                checked(&setting, premise)?;
-            }
+    for atom in &owed(state) {
+        if !mentions(atom, &state.params) {
+            checked(&setting, atom)?;
         }
     }
     Ok(())
@@ -366,12 +412,10 @@ pub fn rewrite(
             return Err(Refusal::Unbound(name));
         }
         let value = replace(&setting.flat, &entry.1);
-        for declared in &rule.binders {
-            if same_name(&declared.name, &entry.0) && clashes(library, state, &value, &declared.sort) {
-                return Err(Refusal::WrongSort(entry.0.clone()));
-            }
-        }
         bindings.push((entry.0.clone(), value));
+    }
+    if let Some(name) = misplaced(library, state, &rule.binders, &bindings) {
+        return Err(Refusal::WrongSort(name));
     }
     let mut found: Vec<(Vec<u8>, Term)> = Vec::new();
     let mut ready: Vec<Term> = Vec::new();
@@ -463,6 +507,12 @@ pub fn rewrite(
         }
     }
     next.picks = kept;
+    next.bodies = Vec::new();
+    for body in &state.bodies {
+        if !below(site, &body.site) {
+            next.bodies.push(body.clone());
+        }
+    }
     Ok(next)
 }
 
@@ -487,7 +537,7 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
         return Err(Refusal::Circular(name.clone()));
     }
     let mut change = Vec::new();
-    change.push((name.clone(), value));
+    change.push((name.clone(), value.clone()));
     let mut next = state.clone();
     next.params = Vec::new();
     for binder in &state.params {
@@ -529,6 +579,14 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
             found: made.found.clone(),
         });
     }
+    next.bodies = Vec::new();
+    for body in &state.bodies {
+        let mut changed = body.clone();
+        if has_binder(&body.state.params, name) {
+            changed.state = bind(library, &body.state, name, &value, depth)?;
+        }
+        next.bodies.push(changed);
+    }
     settle(library, &next, depth)?;
     Ok(next)
 }
@@ -548,6 +606,9 @@ fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u6
         Some(found) => found,
         None => return Err(Refusal::NoImpl(name.clone())),
     };
+    if state.total && !choice.total {
+        return Err(Refusal::NotTotal(name.clone()));
+    }
     let setting = setting_of(library, state, depth);
     let held = match holder(state, site.wire) {
         Some(term) => term,
@@ -557,8 +618,13 @@ fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u6
         Some(term) => term,
         None => return Err(Refusal::NoSite),
     };
-    if fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, &subject, Vec::new()).is_none() {
-        return Err(Refusal::NoFit);
+    match fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, &subject, Vec::new()) {
+        Some(bindings) => {
+            if let Some(name) = misplaced(library, state, &choice.binders, &bindings) {
+                return Err(Refusal::WrongSort(name));
+            }
+        }
+        None => return Err(Refusal::NoFit),
     }
     let mut next = state.clone();
     next.picks = Vec::new();
@@ -569,6 +635,214 @@ fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u6
     }
     next.picks.push((site.clone(), name.clone()));
     Ok(next)
+}
+
+pub fn turned(setting: &Setting, atom: &Term, turn: &Turn) -> Result<(Term, Term), Refusal> {
+    let rule = match rule_named(&setting.knows, &turn.rule) {
+        Some(found) => found,
+        None => return Err(Refusal::NoRule(turn.rule.clone())),
+    };
+    if turn.conclusion >= rule.conclusions.len() as u64 {
+        return Err(Refusal::NoConclusion);
+    }
+    let (left, right) = match sides(&rule.conclusions[turn.conclusion as usize]) {
+        Some(pair) => pair,
+        None => return Err(Refusal::NotEquation),
+    };
+    let (pattern, target) = if turn.forth { (left, right) } else { (right, left) };
+    let subject = match part(atom, &turn.path) {
+        Some(term) => term,
+        None => return Err(Refusal::NoSite),
+    };
+    let mut bindings = match crate::terms::fit(&pattern, &subject, Vec::new()) {
+        Some(found) => found,
+        None => return Err(Refusal::NoFit),
+    };
+    for entry in &turn.given {
+        if !has_binder(&rule.binders, &entry.0) || lookup(&bindings, &entry.0).is_some() {
+            return Err(Refusal::NotBinder(entry.0.clone()));
+        }
+        bindings.push((entry.0.clone(), replace(&setting.flat, &entry.1)));
+    }
+    let solution = match first(setting.depth, &setting.knows, &setting.facts, &rule.premises, bindings, Vec::new()) {
+        Some(found) => found,
+        None => return Err(Refusal::Unproved(atom.clone())),
+    };
+    for binder in &rule.binders {
+        if lookup(&solution.0, &binder.name).is_none() {
+            return Err(Refusal::Unbound(binder.name.clone()));
+        }
+    }
+    let holed = match swap(atom, &turn.path, &Term::Var(hole_name())) {
+        Some(term) => term,
+        None => return Err(Refusal::NoSite),
+    };
+    let equation = match crate::solve::cite(&rule, turn.conclusion, &solution.0, &solution.1) {
+        Some(proof) => proof,
+        None => return Err(Refusal::NoConclusion),
+    };
+    let named = Term::App(Box::new(Term::Op(crate::TURNED)), Box::new(holed));
+    let way = Term::App(Box::new(named), Box::new(Term::Num(if turn.forth { 1 } else { 0 })));
+    let proof = Term::App(Box::new(way), Box::new(equation));
+    match swap(atom, &turn.path, &fill(&solution.0, &target)) {
+        Some(term) => Ok((term, proof)),
+        None => Err(Refusal::NoSite),
+    }
+}
+
+pub fn known_body(state: &State, site: &Site) -> Option<crate::Body> {
+    for body in &state.bodies {
+        if same_site(&body.site, site) {
+            let mut found = body.clone();
+            found.state.params = state.params.clone();
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn own_body(library: &Library, state: &State, site: &Site, names: &[Vec<u8>]) -> Result<State, Refusal> {
+    if let Some(body) = known_body(state, site) {
+        if body.names.as_slice() != names {
+            return Err(Refusal::OtherNames);
+        }
+        return Ok(body.state);
+    }
+    let term = match holder(state, site.wire) {
+        Some(held) => match part(&held, &site.path) {
+            Some(found) => found,
+            None => return Err(Refusal::NoSite),
+        },
+        None => return Err(Refusal::NoSite),
+    };
+    let sort = match crate::sorts::sort_of(library, state, &term) {
+        Some(found) => found,
+        None => return Err(Refusal::NoFunction(term)),
+    };
+    opened(state, site, &term, &sort, names)
+}
+
+pub fn body_at(library: &Library, state: &State, site: &Site, names: &[Vec<u8>]) -> Result<State, Refusal> {
+    let mut inner = own_body(library, state, site, names)?;
+    inner.duties.append(&mut waiting(state, &state.params, Some(site)));
+    Ok(inner)
+}
+
+pub fn opened(state: &State, site: &Site, term: &Term, sort: &Term, names: &[Vec<u8>]) -> Result<State, Refusal> {
+    let mut from = Vec::new();
+    let to = crate::lower::parts_of(sort, &mut from);
+    if from.len() == 0 || from.len() > 3 || from.len() != names.len() || state.hyps.len() > 0 {
+        return Err(Refusal::NoFunction(term.clone()));
+    }
+    let mut inner = state.clone();
+    inner.moves = Vec::new();
+    inner.ensure = Vec::new();
+    inner.derived = Vec::new();
+    inner.duties = Vec::new();
+    inner.sort = to;
+    inner.out = term.clone();
+    let mut index = 0;
+    for name in names {
+        if taken_here(&inner, name) {
+            return Err(Refusal::NameTaken(name.clone()));
+        }
+        inner.inputs.push(Binder { name: name.clone(), sort: from[index].clone() });
+        inner.out = Term::App(Box::new(inner.out), Box::new(Term::Var(name.clone())));
+        index += 1;
+    }
+    inner.goal = replace(&flatten(&state.wires), &inner.out);
+    let last = state.wires.len() as u64;
+    let ahead = vec![0u8; names.len()];
+    inner.picks = Vec::new();
+    for pick in &state.picks {
+        if pick.0.wire < last {
+            inner.picks.push(pick.clone());
+        }
+        if below(site, &pick.0) {
+            inner.picks.push((lifted(&ahead, last, site, &pick.0), pick.1.clone()));
+        }
+    }
+    inner.bodies = Vec::new();
+    for body in &state.bodies {
+        if below(site, &body.site) && !same_site(site, &body.site) {
+            let mut moved = body.clone();
+            moved.site = lifted(&ahead, last, site, &body.site);
+            inner.bodies.push(moved);
+        }
+    }
+    Ok(inner)
+}
+
+fn lifted(ahead: &[u8], last: u64, site: &Site, spot: &Site) -> Site {
+    let mut path = ahead.to_vec();
+    path.extend_from_slice(&spot.path[site.path.len()..]);
+    Site { wire: last, path }
+}
+
+fn outward(step: &Step) -> Option<&Step> {
+    match step {
+        Step::Bind(_, _) => Some(step),
+        Step::Within(_, _, inner) => outward(inner),
+        _ => None,
+    }
+}
+
+fn within(
+    library: &Library,
+    state: &State,
+    site: &Site,
+    names: &[Vec<u8>],
+    step: &Step,
+    depth: u64,
+) -> Result<State, Refusal> {
+    if let Some(bound) = outward(step) {
+        return apply(library, state, bound, depth);
+    }
+    let own = own_body(library, state, site, names)?.duties.len();
+    let inner = body_at(library, state, site, names)?;
+    let ahead = inner.duties.len();
+    let mut changed = apply(library, &inner, step, depth)?;
+    for binder in &state.params {
+        if !has_binder(&changed.params, &binder.name) {
+            return Err(Refusal::OuterParam(binder.name.clone()));
+        }
+    }
+    for binder in &changed.params {
+        if !has_binder(&state.params, &binder.name) && taken(state, &binder.name) {
+            return Err(Refusal::NameTaken(binder.name.clone()));
+        }
+    }
+    let mut duties = changed.duties[..own].to_vec();
+    duties.extend_from_slice(&changed.duties[ahead..]);
+    changed.duties = duties;
+    let mut next = state.clone();
+    next.params = changed.params.clone();
+    next.bodies = Vec::new();
+    for body in &state.bodies {
+        if !same_site(&body.site, site) {
+            next.bodies.push(body.clone());
+        }
+    }
+    next.bodies.push(crate::Body { site: site.clone(), names: names.to_vec(), state: changed });
+    Ok(next)
+}
+
+fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64) -> Result<State, Refusal> {
+    let setting = setting_of(library, state, depth);
+    let goal = replace(&setting.flat, atom);
+    if mentions(&goal, &state.params) {
+        return Err(Refusal::OpenFact);
+    }
+    let (enough, step) = turned(&setting, &goal, turn)?;
+    match judge(depth, &setting.knows, &setting.facts, &enough) {
+        Verdict::Proved(proof) => {
+            let mut next = state.clone();
+            next.derived.push((goal, Term::App(Box::new(step), Box::new(proof))));
+            Ok(next)
+        }
+        Verdict::Refuted => Err(Refusal::Refuted(enough)),
+        _ => Err(Refusal::Unproved(enough)),
+    }
 }
 
 fn shared(flat: &[(Vec<u8>, Term)], whole: &Term, name: &Vec<u8>, term: &Term) -> Term {
@@ -631,6 +905,17 @@ fn share(state: &State, name: &Vec<u8>, site: &Site) -> Result<State, Refusal> {
             next.picks.push((spot, earlier.1.clone()));
         }
     }
+    next.bodies = Vec::new();
+    for body in &state.bodies {
+        let mut placed = body.clone();
+        placed.site = moved(state, &flat, &whole, site.wire, &body.site);
+        for other in &next.bodies {
+            if same_site(&other.site, &placed.site) {
+                return Err(Refusal::OtherNames);
+            }
+        }
+        next.bodies.push(placed);
+    }
     Ok(next)
 }
 
@@ -668,6 +953,8 @@ pub fn same_program(left: &State, right: &State) -> bool {
     if left.wires.len() != right.wires.len()
         || left.params.len() != right.params.len()
         || left.picks.len() != right.picks.len()
+        || left.derived.len() != right.derived.len()
+        || left.bodies.len() != right.bodies.len()
         || !same_term(&left.out, &right.out)
         || !same_atoms(&left.duties, &right.duties)
     {
@@ -687,6 +974,20 @@ pub fn same_program(left: &State, right: &State) -> bool {
         let mut found = false;
         for other in &right.params {
             if same_name(&binder.name, &other.name) && same_term(&binder.sort, &other.sort) {
+                found = true;
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    for body in &left.bodies {
+        let mut found = false;
+        for other in &right.bodies {
+            if same_name(&held_name(left, &body.site), &held_name(right, &other.site))
+                && same_path(&body.site.path, &other.site.path)
+                && same_program(&body.state, &other.state)
+            {
                 found = true;
             }
         }
@@ -745,6 +1046,7 @@ fn after(taken: &Step, step: &Step) -> Step {
         }
         Step::Pick(site, name) => Step::Pick(shifted(site), name.clone()),
         Step::Share(name, site) => Step::Share(name.clone(), shifted(site)),
+        Step::Within(site, names, inner) => Step::Within(shifted(site), names.clone(), inner.clone()),
         Step::Slice(steps) => {
             let mut moved = Vec::new();
             for one in steps {
@@ -806,6 +1108,8 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
         Step::Pick(site, name) => pick(library, state, site, name, depth),
         Step::Share(name, site) => share(state, name, site),
         Step::Slice(steps) => slice(library, state, steps, depth),
+        Step::Within(site, names, inner) => within(library, state, site, names, inner, depth),
+        Step::Derive(atom, turn) => derive(library, state, atom, turn, depth),
     }
 }
 
@@ -831,14 +1135,9 @@ pub fn replay(library: &Library, problem: &Problem, log: &[Step], depth: u64) ->
 pub fn review(library: &Library, state: &State, depth: u64) -> Vec<Need> {
     let setting = setting_of(library, state, depth);
     let mut needs = Vec::new();
-    let mut atoms: Vec<Term> = Vec::new();
-    for duty in &state.duties {
-        atoms.push(duty.clone());
-    }
-    for made in &state.moves {
-        for premise in &made.premises {
-            atoms.push(premise.clone());
-        }
+    let mut atoms = owed(state);
+    for body in &state.bodies {
+        atoms.append(&mut waiting(&body.state, &state.params, None));
     }
     for atom in &atoms {
         let verdict = if mentions(atom, &state.params) {
@@ -873,14 +1172,16 @@ impl Domain {
     }
 }
 
-pub fn others(knows: &[Know], atom: &Term, found: &mut Vec<Vec<u8>>) {
-    for rule in knows {
+pub fn others(library: &Library, state: &State, asked: &[Binder], atom: &Term, found: &mut Vec<Vec<u8>>) {
+    let goal = hidden(atom);
+    for rule in library.knows.iter() {
         if rule.binders.len() == 0 {
             continue;
         }
         for conclusion in &rule.conclusions {
-            let mut known = Vec::new();
-            if unify(&mut known, conclusion, &hidden(atom)) && !crate::terms::has_name(found, &rule.name) {
+            if concludes(library, state, asked, rule, conclusion, &goal).is_some()
+                && !crate::terms::has_name(found, &rule.name)
+            {
                 found.push(rule.name.clone());
             }
         }
@@ -953,7 +1254,7 @@ pub fn domain(
     let mut more = Vec::new();
     for atom in &goals {
         if !is_test(atom) {
-            others(&library.knows, atom, &mut more);
+            others(library, state, &state.params, atom, &mut more);
         }
     }
     let choices = if goals.len() == 0 {

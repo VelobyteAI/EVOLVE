@@ -1,0 +1,44 @@
+#![targets("x86_64-linux")]
+
+pub type Rows = Vec<Vec<u8>>;
+
+#[total]
+pub fn rows_scan(x: &Vec<u8>) -> Rows
+    ensures { result ≡ specs.rows x.now }
+{
+    let mut done = Vec::new();
+    let mut row = Vec::new();
+    for &b in x {
+        if b == 10 {
+            done.push(row);
+            row = Vec::new();
+        } else {
+            row.push(b);
+        }
+    }
+    done.push(row);
+    done
+}
+
+#[total]
+pub fn joined_loop(x: &Rows) -> Vec<u8>
+    ensures { result ≡ specs.joined x.now }
+{
+    let mut out = Vec::new();
+    for row in x {
+        out.extend_from_slice(row);
+        out.push(10);
+    }
+    out
+}
+
+#[total]
+pub fn each_loop<F: call::Call1<Vec<u8>, Vec<u8>>>(f: &F, x: &Rows) -> Rows
+    ensures { result ≡ specs.each (F-Call1.meaning f.now) x.now }
+{
+    let mut out = Vec::new();
+    for row in x {
+        out.push(f.call(row));
+    }
+    out
+}

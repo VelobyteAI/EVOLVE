@@ -115,11 +115,20 @@ all_options rec facts later options = gather (λ option. all rec facts later opt
 abbrev pub verdict_of : Option Term → Verdict
 verdict_of proof = elim proof [ Some found ↦ Proved found | None ↦ Unknown ]
 
+abbrev pub denial : Term → Term
+denial atom = App (Op 13) atom
+
+abbrev pub against : Option Term → Verdict
+against proof = elim proof [ Some found ↦ Refuted | None ↦ Unknown ]
+
 abbrev pub judge : ℕ → List Know → List (Term × Term) → Term → Verdict
 judge fuel knows facts atom =
     cond (is_ground atom)
       (elim (decide atom) [
         | Some holds ↦ cond holds (verdict_of (prove fuel knows facts atom)) Refuted
-        | None ↦ verdict_of (prove fuel knows facts atom)
+        | None ↦ elim (prove fuel knows facts atom) [
+            | Some found ↦ Proved found
+            | None ↦ against (prove fuel knows facts (denial atom))
+          ]
       ])
       Waiting

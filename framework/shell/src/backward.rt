@@ -4,12 +4,13 @@ use crate::answers::{inlined, offers_in, put_eligible, put_way, terms_of_match};
 use crate::desk::Desk;
 use crate::print::{put, put_bindings, put_need, put_number, put_site, put_term};
 use crate::syntax::{atom_of, list_of, number_of, open_scope, site_of, step_of, term_of, word, Sexp};
-use evolve::course::{holder, rule_named, setting_of, sides};
+use evolve::course::{holder, rule_named, setting_of, sides, turned};
 use evolve::novelty::{at, computed, forms_of};
-use evolve::sites::part;
+use evolve::sites::{part, walk};
+use evolve::solve::judge;
 use evolve::terms::{fill, lookup, mentions, replace, same_name, same_term};
 use evolve::unify::{holes, resolve, sufficient, unify, Way};
-use evolve::{Match, Need, Site, State, Step, Term, Verdict};
+use evolve::{Match, Need, Site, State, Step, Term, Turn, Verdict};
 
 const REACH: u64 = 64;
 const NEAR: u64 = 16;
@@ -43,10 +44,73 @@ fn put_ways(out: &mut Vec<u8>, ways: &[Way], margin: &[u8]) {
     }
 }
 
+fn put_turns(out: &mut Vec<u8>, desk: &Desk, atom: &Term, all: bool, margin: &[u8]) {
+    let setting = desk.setting();
+    let goal = replace(&setting.flat, atom);
+    let mut scene = desk.scene();
+    scene.wires = Vec::new();
+    scene.flat = Vec::new();
+    scene.reach = 0;
+    for path in walk(&goal, &Vec::new()) {
+        let subject = match part(&goal, &path) {
+            Some(term) => term,
+            None => continue,
+        };
+        for found in &evolve::find_here(&scene, &subject) {
+            if !crate::answers::is_rewrite(&desk.library, found) {
+                continue;
+            }
+            let turn = Turn {
+                path: path.clone(),
+                rule: found.rule.clone(),
+                conclusion: found.conclusion,
+                forth: found.anchor == 0,
+                given: Vec::new(),
+            };
+            let enough = match turned(&setting, &goal, &turn) {
+                Ok(pair) => pair.0,
+                Err(_) => continue,
+            };
+            let verdict = judge(setting.depth, &setting.knows, &setting.facts, &enough);
+            let proved = if let Verdict::Proved(_) = &verdict { true } else { false };
+            if !all && !proved {
+                continue;
+            }
+            put(out, margin);
+            put(out, b"(derive ");
+            put_term(out, &goal, b"");
+            out.push(b' ');
+            if path.len() == 0 {
+                put(out, b"here");
+            }
+            for step in &path {
+                out.push(b'0' + *step);
+            }
+            out.push(b' ');
+            put(out, &found.rule);
+            out.push(b' ');
+            put_number(out, found.conclusion);
+            put(out, if turn.forth { b" forth" } else { b" back" });
+            put(out, b" (needs ");
+            put_need(out, &Need { atom: enough, verdict });
+            put(out, b"))");
+        }
+    }
+}
+
+pub fn show_turned(desk: &Desk, atom: &Term) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"(turned");
+    put_turns(&mut out, desk, atom, true, b"\n  ");
+    put(&mut out, b")\n");
+    out
+}
+
 pub fn show_sufficient(desk: &Desk, atom: &Term) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, b"(sufficient");
     put_ways(&mut out, &sufficient(&desk.library, &desk.now().state, atom, desk.depth), b"\n  ");
+    put_turns(&mut out, desk, atom, false, b"\n  ");
     put(&mut out, b")\n");
     out
 }
@@ -79,7 +143,7 @@ pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
         given.push((bound.clone(), term_of(&pair[1], &open_scope(&desk.now().state))?));
     }
     let mut chosen = None;
-    for offer in &offers_in(desk.now(), &Some(site.clone())) {
+    for offer in &offers_in(&desk.library, desk.now(), &Some(site.clone())) {
         if offer.site.path.len() == site.path.len() && is_way(desk, &offer.found, &name, conclusion, &way) {
             chosen = Some(offer.found.clone());
         }
@@ -129,6 +193,7 @@ pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
                 waiting.push(need.atom.clone());
             }
             put_ways(&mut out, &sufficient(&desk.library, &desk.now().state, &need.atom, desk.depth), b"\n    ");
+            put_turns(&mut out, desk, &need.atom, false, b"\n    ");
         }
         out.push(b')');
     }
@@ -193,7 +258,7 @@ fn families(desk: &Desk, place: usize, site: &Site, rule: &Vec<u8>, index: u64, 
     let before = &desk.frames[place - 1];
     let setting = setting_of(&desk.library, &before.state, desk.depth);
     let forms = forms_of(&desk.library, &at(&before.state, made), made, desk.depth, NEAR).0;
-    for offer in &offers_in(before, &Some(site.clone())) {
+    for offer in &offers_in(&desk.library, before, &Some(site.clone())) {
         let found = &offer.found;
         if offer.site.path.len() != site.path.len() || !crate::answers::is_rewrite(&desk.library, found) {
             continue;

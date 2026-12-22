@@ -23,7 +23,7 @@ fi
 cases() {
   local group
   for group in "${groups[@]}"; do
-    find "$here/$group" -maxdepth 1 \( -name '*.ask' -o -name '*.session' \) | LC_ALL=C sort
+    find "$here/$group" -maxdepth 1 \( -name '*.ask' -o -name '*.session' -o -name '*.sh' \) | LC_ALL=C sort
   done
 }
 
@@ -31,7 +31,12 @@ answer() {
   local every="$1" file="$2" case="${2%.*}" function question
   function="$(name_of "$case" | tr / _)"
   local -a options=(-p "$(dirname "$case")/problem") words=()
+  [ ! -d "$(dirname "$case")/library" ] || options+=(-L "$(dirname "$case")/library")
   [ ! -f "$case.log" ] || options+=(-l "$case.log")
+  if [ "$file" = "$case.sh" ]; then
+    [ -z "$every" ] || EVOLVE="$root/evolve" OUT="$out" bash "$file" || true
+    return 0
+  fi
   if [ "$file" = "$case.session" ]; then
     "$root/evolve" session "${options[@]}" < "$file" || true
     return 0

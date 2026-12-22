@@ -1,0 +1,25 @@
+from Rattle.functions.specs use compose
+from RattleGenerated.Prelude use List, [], cond, eqb, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use ap, refl
+
+abbrev pub Rows : Type 0
+Rows = List (List ℕ)
+
+abbrev pub split : List ℕ → List ℕ → Rows
+split row [] = [ row ]
+split row (b ∷ r) = cond (eqb b 10) (row ∷ split [] r) (split (row ++ [ b ]) r)
+
+abbrev pub rows : List ℕ → Rows
+rows x = split [] x
+
+abbrev pub joined : Rows → List ℕ
+joined [] = []
+joined (row ∷ rest) = row ++ ([ 10 ] ++ joined rest)
+
+abbrev pub each : (List ℕ → List ℕ) → Rows → Rows
+each f [] = []
+each f (row ∷ rest) = f row ∷ each f rest
+
+pub each_fuse : (f g : List ℕ → List ℕ) → (x : Rows) → each f (each g x) ≡ each (compose f g) x
+each_fuse f g [] = refl
+each_fuse f g (row ∷ rest) = ap (λ more. f (g row) ∷ more) (each_fuse f g rest)

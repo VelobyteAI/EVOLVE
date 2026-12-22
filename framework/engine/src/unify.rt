@@ -2,8 +2,9 @@
 
 use crate::course::setting_of;
 use crate::solve::judge;
+use crate::sorts::clashes;
 use crate::terms::{lookup, replace, same_name, same_term};
-use crate::{Library, Need, State, Term, Verdict};
+use crate::{Binder, Know, Library, Need, State, Term, Verdict};
 
 pub struct Way {
     pub rule: Vec<u8>,
@@ -123,6 +124,35 @@ fn shown(term: &Term) -> Term {
     }
 }
 
+pub fn concludes(
+    library: &Library,
+    state: &State,
+    asked: &[Binder],
+    rule: &Know,
+    conclusion: &Term,
+    goal: &Term,
+) -> Option<Vec<(Vec<u8>, Term)>> {
+    let mut known = Vec::new();
+    if !unify(&mut known, conclusion, goal) {
+        return None;
+    }
+    let mut holding = Vec::new();
+    for binder in &rule.binders {
+        holding.push((Term::Hole(binder.name.clone()), binder.sort.clone()));
+    }
+    for binder in asked {
+        holding.push((Term::Hole(marked(&binder.name)), binder.sort.clone()));
+    }
+    for pair in &holding {
+        let value = shown(&resolve(&known, &pair.0, REACH));
+        let wanted = shown(&resolve(&known, &pair.1, REACH));
+        if clashes(library, state, &value, &wanted) {
+            return None;
+        }
+    }
+    Some(known)
+}
+
 pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> Vec<Way> {
     let setting = setting_of(library, state, depth);
     let unknown = unknowns(state);
@@ -131,8 +161,7 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
     for rule in library.knows.as_ref() {
         let mut index: u64 = 0;
         for conclusion in &rule.conclusions {
-            let mut known = Vec::new();
-            if unify(&mut known, conclusion, &goal) {
+            if let Some(known) = concludes(library, state, &state.params, rule, conclusion, &goal) {
                 let mut sets = Vec::new();
                 for entry in &unknown {
                     let value = resolve(&known, &entry.1, REACH);

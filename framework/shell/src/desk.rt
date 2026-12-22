@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::answers::answer;
-use crate::packages::{library_with, roles_with};
+use crate::packages::{allowed, contains_named, library_with, roles_with};
 use crate::print::{put, put_number, put_refusal, put_sexp, put_term};
 use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
@@ -39,6 +39,7 @@ pub struct Desk {
     pub packages: Vec<Package>,
     arrived: usize,
     pub library: Library,
+    pub revoked: Vec<Vec<u8>>,
     roles: Vec<Role>,
     pub index: Rc<Index>,
     pub frames: Vec<Rc<Frame>>,
@@ -62,6 +63,7 @@ pub fn open() -> Desk {
         packages: Vec::new(),
         arrived: 0,
         library: Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) },
+        revoked: Vec::new(),
         roles: Vec::new(),
         index: indexed(&[]),
         frames: Vec::new(),
@@ -199,7 +201,7 @@ fn grown(frame: &Frame, extra: &Rc<Index>) -> Frame {
 
 fn cites_given(proof: &Term) -> bool {
     match proof {
-        Term::Op(code) => *code == evolve::GIVEN,
+        Term::Op(code) => *code == evolve::GIVEN || *code == evolve::TURNED,
         Term::App(f, a) => cites_given(f) || cites_given(a),
         _ => false,
     }
@@ -220,12 +222,8 @@ impl Memo {
     fn align(&mut self, setting: &Setting) {
         let mut hyps = Vec::new();
         for fact in &setting.facts {
-            if let Term::App(op, _) = &fact.1 {
-                if let Term::Op(code) = &**op {
-                    if *code == evolve::GIVEN {
-                        hyps.push(fact.0.clone());
-                    }
-                }
+            if cites_given(&fact.1) {
+                hyps.push(fact.0.clone());
             }
         }
         let mut same = hyps.len() == self.hyps.len();
@@ -342,6 +340,11 @@ impl Desk {
             }
             return Err(message);
         }
+        if self.revoked.len() > 0 {
+            self.arrived = self.packages.len();
+            self.resettle();
+            return Ok(());
+        }
         let fresh = &self.packages[self.arrived..];
         let roles = roles_with(fresh);
         let extra = indexed(&roles);
@@ -367,11 +370,60 @@ impl Desk {
         Ok(())
     }
 
+    fn resettle(&mut self) -> Vec<u8> {
+        let whole = library_with(
+            &Library { means: Vec::new(), knows: Rc::new(Vec::new()), impls: Rc::new(Vec::new()) },
+            &self.packages,
+        );
+        self.library = allowed(&whole, &self.revoked);
+        let mut roles = Vec::new();
+        for role in roles_with(&self.packages) {
+            if !crate::packages::is_revoked(&self.revoked, &role.rule) {
+                roles.push(role);
+            }
+        }
+        self.roles = roles;
+        self.index = indexed(&self.roles);
+        self.memo = blank();
+        let mut marks = Vec::new();
+        for mark in &self.marks {
+            if let Ok((frames, _)) = self.replayed(mark.1[0].problem.clone(), &mark.1, None, false) {
+                marks.push((mark.0.clone(), frames));
+            }
+        }
+        self.marks = marks;
+        if self.frames.len() == 0 {
+            return Vec::new();
+        }
+        let problem = self.now().problem.clone();
+        self.follow(problem, None, false)
+    }
+
+    fn revoke(&mut self, name: &Vec<u8>, holds: bool) -> Result<Vec<u8>, Vec<u8>> {
+        if holds {
+            if !contains_named(&self.packages, name) {
+                return Err(fault(b"there is no package or entry", name));
+            }
+            if !has_name(&self.revoked, name) {
+                self.revoked.push(name.clone());
+            }
+        } else {
+            let mut rest = Vec::new();
+            for known in &self.revoked {
+                if !same_name(known, name) {
+                    rest.push(known.clone());
+                }
+            }
+            self.revoked = rest;
+        }
+        Ok(self.resettle())
+    }
+
     fn begin(&mut self, problem: Problem) {
         self.marks = Vec::new();
         self.frames = Vec::new();
         self.memo = blank();
-        self.stopped = match self.replayed(Rc::new(problem), &[], None) {
+        self.stopped = match self.replayed(Rc::new(problem), &[], None, true) {
             Ok((frames, _)) => {
                 self.frames = frames;
                 None
@@ -380,7 +432,7 @@ impl Desk {
         };
     }
 
-    fn attempt(&self, from: &Frame, sexp: &Sexp, near: &Frame) -> Result<Result<Frame, Refusal>, Vec<u8>> {
+    fn attempt(&self, from: &Frame, sexp: &Sexp, near: Option<&Frame>) -> Result<Result<Frame, Refusal>, Vec<u8>> {
         let step = step_of(sexp, &from.state)?;
         let next = match apply(&self.library, &from.state, &step, self.depth) {
             Ok(found) => found,
@@ -388,7 +440,7 @@ impl Desk {
         };
         let mut made = from.state.moves.len();
         let full = explicit(sexp, &next, &mut made);
-        Ok(Ok(framed(&self.index, &from.problem, Some(near), next, Some(Rc::new(full)))))
+        Ok(Ok(framed(&self.index, &from.problem, near, next, Some(Rc::new(full)))))
     }
 
     fn replayed(
@@ -396,11 +448,12 @@ impl Desk {
         problem: Rc<Problem>,
         frames: &[Rc<Frame>],
         swapped: Option<(usize, &[Sexp])>,
+        reuse: bool,
     ) -> Result<(Vec<Rc<Frame>>, Vec<u8>), Refusal> {
         let mut lost = Vec::new();
         let begun = start(&problem)?;
         settle(&self.library, &begun, self.depth)?;
-        let old = if frames.len() > 0 { Some(&*frames[0]) } else { None };
+        let old = if reuse && frames.len() > 0 { Some(&*frames[0]) } else { None };
         let mut made = Vec::new();
         made.push(Rc::new(framed(&self.index, &problem, old, begun, None)));
         let mut position = 1;
@@ -422,7 +475,7 @@ impl Desk {
             }
             for step in &steps {
                 let from = made[made.len() - 1].clone();
-                let reason = match self.attempt(&from, step, &frames[position]) {
+                let reason = match self.attempt(&from, step, if reuse { Some(&*frames[position]) } else { None }) {
                     Ok(Ok(frame)) => {
                         made.push(Rc::new(frame));
                         continue;
@@ -450,8 +503,8 @@ impl Desk {
         Ok((made, lost))
     }
 
-    fn follow(&mut self, problem: Rc<Problem>, swapped: Option<(usize, &[Sexp])>) -> Vec<u8> {
-        match self.replayed(problem, &self.frames, swapped) {
+    fn follow(&mut self, problem: Rc<Problem>, swapped: Option<(usize, &[Sexp])>, reuse: bool) -> Vec<u8> {
+        match self.replayed(problem, &self.frames, swapped, reuse) {
             Ok((frames, lost)) => {
                 self.frames = frames;
                 let mut scanned = 0;
@@ -481,7 +534,7 @@ impl Desk {
     fn take(&mut self, steps: &[Sexp], quiet: bool) -> Result<Vec<u8>, Vec<u8>> {
         let mut out = Vec::new();
         for step in steps {
-            match self.attempt(self.now(), step, self.now())? {
+            match self.attempt(self.now(), step, Some(self.now()))? {
                 Ok(frame) => {
                     let scanned = frame.scanned;
                     self.frames.push(Rc::new(frame));
@@ -561,7 +614,7 @@ impl Desk {
             }
             problem.assume = rest;
         }
-        Ok(self.follow(Rc::new(problem), None))
+        Ok(self.follow(Rc::new(problem), None, true))
     }
 
     fn command(&mut self, form: &Sexp) -> Result<Vec<u8>, Vec<u8>> {
@@ -582,6 +635,10 @@ impl Desk {
         }
         if kind.as_slice() == b"limits" {
             return self.limits(items);
+        }
+        if (kind.as_slice() == b"revoke" || kind.as_slice() == b"restore") && items.len() == 2 {
+            let name = atom_of(&items[1], b"what is revoked is a package or an entry")?;
+            return self.revoke(name, kind.as_slice() == b"revoke");
         }
         if kind.as_slice() == b"problem" {
             let problem = problem_of(items)?;
@@ -622,7 +679,7 @@ impl Desk {
         if kind.as_slice() == b"instead" && items.len() > 1 {
             let place = self.placed(&items[1])?;
             let problem = self.now().problem.clone();
-            return Ok(self.follow(problem, Some((place, &items[2..]))));
+            return Ok(self.follow(problem, Some((place, &items[2..])), true));
         }
         if kind.as_slice() == b"mark" && items.len() == 2 {
             let name = atom_of(&items[1], b"a mark is a name")?;
@@ -709,6 +766,15 @@ impl Desk {
         self.handle(&rest)
     }
 
+    pub fn inside(&mut self, inner: State, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
+        let frame = framed(&self.index, &self.now().problem, None, inner, None);
+        let outer = std::mem::take(&mut self.frames);
+        self.frames.push(Rc::new(frame));
+        let reply = answer(self, ask);
+        self.frames = outer;
+        reply
+    }
+
     pub fn anew(&self) -> Frame {
         framed(&self.index, &self.now().problem, None, self.now().state.clone(), None)
     }
@@ -743,6 +809,21 @@ fn written(term: &Term) -> Sexp {
     }
 }
 
+fn count_moves(step: &Sexp) -> usize {
+    if head_is(step, b"rewrite") {
+        return 1;
+    }
+    let mut count = 0;
+    if head_is(step, b"slice") {
+        if let Sexp::List(items) = step {
+            for item in items {
+                count += count_moves(item);
+            }
+        }
+    }
+    count
+}
+
 fn explicit(step: &Sexp, next: &State, made: &mut usize) -> Sexp {
     let mut full = copy(step);
     if head_is(step, b"slice") {
@@ -752,6 +833,16 @@ fn explicit(step: &Sexp, next: &State, made: &mut usize) -> Sexp {
             for item in &items[1..] {
                 parts.push(explicit(item, next, made));
             }
+            full = Sexp::List(parts);
+        }
+    } else if head_is(step, b"within") {
+        if let (Sexp::List(items), Some(body)) = (step, next.bodies.last()) {
+            let mut last = body.state.moves.len().saturating_sub(count_moves(&items[3]));
+            let mut parts = Vec::new();
+            for item in &items[..3] {
+                parts.push(copy(item));
+            }
+            parts.push(explicit(&items[3], &body.state, &mut last));
             full = Sexp::List(parts);
         }
     } else if head_is(step, b"rewrite") {

@@ -84,6 +84,7 @@ EOF
 chmod +x "$trial/bin/gh"
 
 adds() { package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
+comments() { adds; printf '%s a remark\n' -- >> library/trial_adds/specs/Lib.antt; }
 mixes() { adds; printf '\n' >> evolve; }
 repeats() { package trial_repeats twice_twice '(text.twice x)' '(text.twice x)' 'twice x' 'twice x'; }
 lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
@@ -114,6 +115,7 @@ if [ "$part" = measured ]; then
   exit "$failed"
 fi
 propose mixed mixes
+propose commented comments
 propose repeated repeats
 propose false lies
 propose helped helps
@@ -123,6 +125,7 @@ propose added adds
 
 before="$(git -C "$trial/origin.git" rev-parse main)"
 expect mixed false 0 'left for review'
+expect commented false 1 'has a comment'
 expect repeated false 0 'twice_twice known'
 expect false false 1 'refused'
 expect helped false 1 'refused'
