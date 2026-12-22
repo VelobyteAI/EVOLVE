@@ -96,8 +96,8 @@ is never taken as a sign that something is new.
 
 | Gain | Claims | You prove in `gains/Lib.antt` |
 | --- | --- | --- |
-| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It speaks only in words the library had before. | Another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. | That its premises can hold, if it has any. They speak neither of the meaning it computes nor of the package's own. No earlier `impl` has the meaning, and no earlier equation has it as the head of a side. |
+| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion and speaks only in words the library had before. | That its premises can hold, if it has any, and another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
+| `(gain NAME first IMPL)` | Nothing computed this meaning, which the library had before. The term is the meaning with an input for each argument. | Nothing, without premises. With them, that they can hold where no earlier conditional `impl` served. They speak neither of the meaning nor of the package's own. |
 | `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective. | Nothing. It is measured there, for equal outputs. |
 | `(gain NAME covers RECAST)` | A recast with conditions serves settings of the old entry that no recast served before. | That not every setting under its conditions lies under those of an earlier recast of that entry. |
 | `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
@@ -110,13 +110,23 @@ A `recast` without conditions `retires` its entry and needs no claim, since the 
 was still offered. A recast with conditions needs `covers`, unless another recast of
 the package rests on it.
 
-What takes the old entry's place matters too: the rules and implementations that the
-steps end up using, whatever words they are in. If the library had them all, the
-recast decides an admission. If the package brings some along, they may be the old
-entry under a new name, so then it decides only by taking away more conclusions than
-it puts in their place, where an `impl` counts as one. What only proves that a case
-or a premise holds is not counted. A replacement that itself goes back to the old
-entry is `circular`.
+A recast decides an admission only if it brings nothing that could be the old entry
+under a new name. That is so in three cases:
+
+- Everything under `BY` was in the library before.
+- Every case ends in one earlier recast of the same entry. This is how independent
+  conditional work is joined, and the package may bring what tells the cases apart.
+- The package takes away more conclusions than there are in all of its own entries
+  under `BY`, where an `impl` counts as one.
+
+A `covers` claim decides only in the first case, and with conditions in words that
+the library had. A condition that the steps do not need is refused. So is a
+replacement that goes back to the old entry, as `circular`. An `impl` that is
+replaced by more than one call is left for a person, since it may have been the
+faster way.
+
+Every meaning that the package brings has to be shown `distinct`, or be named by one of
+its equations, and be spoken of.
 
 New vocabulary is not yet a gain. Anyone can define a word, and `distinct` cannot
 rule out that it is an old one in disguise. So `distinct` supports what the package

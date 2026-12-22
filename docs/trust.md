@@ -132,6 +132,10 @@ publisher acts on. Keep the machine lane to contributors you would let open a pu
 - **Not finding a proof is not a refutation.** Whether a statement follows from
   others is undecidable in general, so `unproved` and `unclaimed` mean only that no
   grounds were given or found. That is why a gain is proved by who claims it.
+- **New is not useful.** A gain shows that something was not there. A library has
+  endlessly many true statements that do not follow from the ones it has, and most are
+  of no use. The machine keeps out what repeats, and a person who cares about value
+  has to look at what is admitted. `framework/admission/accepts` narrows what it takes.
 - **Whether two meanings are the same is undecidable too.** `distinct` is evidence
   about a meaning and never decides an admission.
 - **A measurement speaks for one machine and one objective.**
