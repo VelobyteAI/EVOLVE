@@ -10,8 +10,8 @@ come out, what must always hold. It answers with implementations that meet it, t
 from a library that only grows.
 
 - **The library accumulates.** People and agents contribute implementations, rewrites
-  and facts by pull request. A machine checks the proof and that something was gained,
-  and merges.
+  and facts by pull request. A machine checks the proof, asks what was gained, and merges
+  what it can decide by itself.
 - **What is in it is true.** An entry is proved once, when it is admitted. From then on
   any program can use it wherever it fits, and a search can combine entries without
   asking a prover anything. Whatever it puts together is correct by construction.
@@ -97,8 +97,8 @@ form
 
     ∀θ. (P₁ ∧ … ∧ Pₙ) ⇒ (Q₁ ∧ … ∧ Qₘ)
 
-so one entry can cover a whole family of settings. `./evolve admit NAME` runs the check
-that a pull request gets. The machine merges a package with one entry in words that the
+so one entry can cover a whole family of settings. `./evolve admit --eligible NAME` runs
+the check that a pull request gets. The machine merges a package with one entry in words that the
 library has, if it is proved and adds something. Everything else is proved too, and a
 person decides. [Contributing](CONTRIBUTING.md) says how, and
 [Admission](docs/admission.md) how the machine works.
