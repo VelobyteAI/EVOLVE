@@ -35,6 +35,8 @@ usage:
   evolve owes PACKAGE                             print what the package has to prove of the gains it claims
   evolve faster PACKAGE                           measure its implementations against the ones in use
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
+  evolve keep FILE                                save this home's finished proofs, to start another home from
+  evolve kept FILE                                start this home from finished proofs that you trust
   evolve lint                                     check the form of the sources in seconds
   evolve adopt OUT|none                           build this home's engine around a realized `chosen`, or the default
   evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
@@ -288,6 +290,42 @@ crate() {
     printf '%s\n' "$stamp" > "$home/stamps/$name"
   fi
   built[$name]="$source"
+}
+
+keep_proofs() {
+  local file="$1" name
+  local -a parts=()
+  [ ! -e "$file" ] || fail "$file already exists"
+  hold_home
+  while IFS= read -r name; do
+    [ ! -f "$work/$toolchain_out/$name/$name.theorem" ] || parts+=("stamps/$name" "work/$toolchain_out/$name")
+  done < <(cd "$home/stamps" && ls)
+  [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
+  printf '%s\n' "$toolchain_release_sha" > "$home/kept"
+  tar --zstd -cf "$file.part" -C "$home" kept "${parts[@]}"
+  mv "$file.part" "$file"
+  printf '(kept %s)\n' "$((${#parts[@]} / 2))"
+}
+
+start_from() {
+  local file="$1" fresh
+  [ -f "$file" ] || fail "no file $file"
+  hold_home
+  [ -z "$(ls "$home/stamps" 2> /dev/null)" ] || fail "this home already holds proofs"
+  fresh="$home/fresh"
+  rm -rf "$fresh"
+  mkdir -p "$fresh" "$work/$toolchain_out"
+  tar --zstd -xf "$file" -C "$fresh"
+  if [ "$(cat "$fresh/kept")" != "$toolchain_release_sha" ]; then
+    rm -rf "$fresh"
+    printf '(kept 0 (another toolchain))\n'
+    return 0
+  fi
+  mv "$fresh/work/$toolchain_out"/* "$work/$toolchain_out/"
+  mkdir -p "$home/stamps"
+  mv "$fresh"/stamps/* "$home/stamps/"
+  rm -rf "$fresh"
+  printf '(kept %s)\n' "$(ls "$home/stamps" | wc -l)"
 }
 
 adopted_finder() {
@@ -1116,6 +1154,14 @@ case "${args[0]}" in
     [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
     permitted "$slot/$(tail -n 1 "$slot/history").entries"
     exec "$slot/live"
+    ;;
+  keep)
+    [ "${#args[@]}" -eq 2 ] || fail "keep needs a file to write"
+    keep_proofs "${args[1]}"
+    ;;
+  kept)
+    [ "${#args[@]}" -eq 2 ] || fail "kept needs a file to read"
+    start_from "${args[1]}"
     ;;
   init)
     [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"

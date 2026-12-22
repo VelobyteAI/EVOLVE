@@ -51,6 +51,7 @@ jobs:
     outputs:
       home: ${{ steps.pick.outputs.home }}
       pulls: ${{ steps.pick.outputs.pulls }}
+      known: ${{ steps.known.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,6 +73,52 @@ jobs:
           fi
           printf 'home=%s\n' "$home" >> "$GITHUB_OUTPUT"
           printf 'pulls=%s\n' "$(cat "$RUNNER_TEMP/pulls")" >> "$GITHUB_OUTPUT"
+      - name: See whether the proofs of this commit are kept
+        id: known
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/../kept-proofs
+          key: evolve-proofs-${{ github.sha }}
+          lookup-only: true
+  keep:
+    needs: pick
+    if: needs.pick.outputs.known != 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    concurrency:
+      group: evolve-keep
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      ENGINE: ${{ inputs.engine }}
+      EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
+      EVOLVE_HOME: ${{ runner.temp }}/evolve
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Take the proofs that a run on the home branch finished
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/../kept-proofs
+          key: evolve-proofs-${{ github.sha }}
+          restore-keys: evolve-proofs-
+      - name: Fetch the pinned toolchain
+        if: inputs.toolchain == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$ENGINE/evolve" toolchain "$RUNNER_TEMP/toolchain" VelobyteAI/EVOLVE'
+      - name: Prove what is new on this branch
+        run: |
+          if [ -f ../kept-proofs ]; then "$ENGINE/evolve" kept ../kept-proofs; rm ../kept-proofs; fi
+          "$ENGINE/evolve" check
+          "$ENGINE/evolve" keep ../kept-proofs
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/../kept-proofs
+          key: evolve-proofs-${{ github.sha }}
   library:
     needs: pick
     if: needs.pick.outputs.pulls != '[]'

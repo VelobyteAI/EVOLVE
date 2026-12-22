@@ -125,6 +125,11 @@ decide() {
     git checkout -q "$head" -- "$shelf/$package"
   done
   tree="$(git write-tree)"
+  if [ -f "${EVOLVE_KEPT:-}" ]; then
+    cp "$EVOLVE_KEPT" "$scratch/proofs"
+    sandbox "$gate/evolve" kept "$scratch/proofs"
+    rm "$scratch/proofs"
+  fi
   if ! reply="$(sandbox "$gate/evolve" lint 2>&1)"; then
     settle refused "$reply"
     return 0

@@ -115,6 +115,12 @@ against drift, and not against someone who can rewrite the record.
 
 ## What is trusted
 
+- **Whoever gives you finished proofs.** `evolve kept FILE` believes that the proofs in the
+  file are the prover's. It compares each with the exact sources, the packages under it
+  and the toolchain, so a proof of something else never counts, but it cannot tell a
+  proof from a forgery that carries the right hashes. Leave the file out and everything
+  is proved from nothing.
+
 | Part | What a fault there could do |
 | --- | --- |
 | Rattle and AnTT at the pinned release, every file of which is checked against the pinned manifest before a build, and all that [their threat model](https://github.com/anthropics/rattle) trusts | Accept a false proof, or build a program other than the one proved |

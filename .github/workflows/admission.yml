@@ -66,6 +66,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           submodules: true
+      - name: Take the proofs that a run on the home branch finished
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/../kept-proofs
+          key: evolve-proofs-${{ github.sha }}
+          restore-keys: evolve-proofs-
       - name: Provide the sandbox
         run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
       - name: Fetch the pinned toolchain
@@ -84,6 +90,7 @@ jobs:
           HOME_BRANCH: ${{ inputs.home }}
           ENGINE: ${{ inputs.engine }}
           ASKED: ${{ inputs.asked && 'asked' || '' }}
+          EVOLVE_KEPT: ${{ github.workspace }}/../kept-proofs
         run: |
           bash "$ENGINE/framework/admission/admit.sh" decide "$RUNNER_TEMP/decision" "$HOME_BRANCH" "$PULL" "$ASKED"
           printf 'decision=%s\n' "$(base64 -w0 "$RUNNER_TEMP/decision")" >> "$GITHUB_OUTPUT"

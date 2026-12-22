@@ -50,6 +50,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Take the proofs that a run on the home branch finished
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/../kept-proofs
+          key: evolve-proofs-${{ github.sha }}
+          restore-keys: evolve-proofs-
       - name: Provide the sandbox
         run: command -v bwrap > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap; }
       - name: Fetch the pinned toolchain
@@ -61,7 +67,21 @@ jobs:
         env:
           EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
           EVOLVE_HOME: ${{ runner.temp }}/evolve
-        run: ${{ matrix.command }}
+        run: |
+          if [ -f ../kept-proofs ]; then ./evolve kept ../kept-proofs; rm ../kept-proofs; fi
+          ${{ matrix.command }}
+      - name: Finish the proofs to keep
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.command == './evolve check'
+        env:
+          EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
+          EVOLVE_HOME: ${{ runner.temp }}/evolve
+        run: ./evolve keep ../kept-proofs
+      - name: Keep the proofs for later runs
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.command == './evolve check'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/../kept-proofs
+          key: evolve-proofs-${{ github.sha }}
   framework:
     needs: [report, part]
     if: always()
