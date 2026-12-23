@@ -171,7 +171,8 @@ adds is one more choice, and it changes nothing until you select it.
 The comment says for each package which contracts have a [candidate](guide.md#ask) that cannot be
 built without it, or that none was found yet. That is a remark and not a condition, so shared machinery and
 small parts can come first and what uses them later. If there is such a candidate, it is
-realized before the merge, so Rattle has proved a whole program with the package in it. The
+realized before the merge, and the comment says whether Rattle proved that whole program. If not, the package
+is merged all the same, since it is proved itself, and nobody can build a program that Rattle refuses. The
 check looks only at selections that the package takes part in, so it does not slow
 down as the library grows.
 
