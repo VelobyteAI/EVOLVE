@@ -477,9 +477,9 @@ if [ "$part" = hosted ]; then
   propose served steady
   propose crowded crowd
   propose parted part
-  propose bumped bumps
   propose shown shows_use mirror kept_pass
   propose misshown shows_use likewise nothing
+  propose bumped bumps
   expect twinned false 0 'plans_twin is plans under other names'
   expect false false 0 'refused'
   expect rewritten false 0 'contract/plan is changed, not added'
