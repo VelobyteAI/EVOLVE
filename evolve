@@ -395,6 +395,7 @@ keep_proofs() {
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
   [ -n "$wanted" ] || [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
   [ ! -d "$home/disclosed" ] || parts+=(disclosed)
+  [ ! -d "$home/linked" ] || parts+=(linked)
   tar --zstd -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
   printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
@@ -413,7 +414,7 @@ start_from() {
     printf '(kept 0 (another toolchain))\n'
     return 0
   fi
-  mkdir -p "$home/stamps" "$home/disclosed"
+  mkdir -p "$home/stamps" "$home/disclosed" "$home/linked"
   for name in $(ls "$fresh/stamps"); do
     [ ! -f "$home/stamps/$name" ] || continue
     rm -rf "${work:?}/$toolchain_out/$name"
@@ -421,7 +422,9 @@ start_from() {
     mv "$fresh/stamps/$name" "$home/stamps/$name"
     added=$((added + 1))
   done
-  [ ! -d "$fresh/disclosed" ] || find "$fresh/disclosed" -type f -exec mv -n -t "$home/disclosed" {} +
+  while IFS= read -r name; do
+    [ -e "$home/$name" ] || mv "$fresh/$name" "$home/$name"
+  done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' \) -printf '%P\n')
   [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$added"
@@ -682,15 +685,20 @@ prove_package() {
 }
 
 verify_package() {
-  local name="$1"
+  local name="$1" stamp
   prove_package "$name"
   local -a below=()
   bound_below "$name"
   local -a crates=("${below[@]}")
   crate lib cli "$root/framework/filter"
   crate bin witness "$root/framework/witness" cli
-  open_toolchain
-  toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
+  stamp="$(stamp_of "$root/framework/witness" "${crates[@]}" "${name}_bound" cli witness)"
+  if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$stamp" ]; then
+    open_toolchain
+    toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
+    mkdir -p "$home/linked"
+    printf '%s\n' "$stamp" > "$home/linked/$name"
+  fi
   attest "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
   attest "${name}_bound" "$home/bound/${name}_bound" "${crates[@]}"
 }
