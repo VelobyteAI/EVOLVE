@@ -54,7 +54,7 @@ jobs:
       - name: Take the proofs that a run on the home branch finished
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ github.workspace }}/../kept-proofs
+          path: ${{ runner.temp }}/kept-proofs
           key: evolve-proofs-${{ github.sha }}
           restore-keys: evolve-proofs-
       - name: Provide the sandbox
@@ -69,20 +69,28 @@ jobs:
           EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
           EVOLVE_HOME: ${{ runner.temp }}/evolve
         run: |
-          if [ -f ../kept-proofs ]; then ./evolve kept ../kept-proofs; rm ../kept-proofs; fi
+          if [ -f "$RUNNER_TEMP/kept-proofs" ]; then ./evolve kept "$RUNNER_TEMP/kept-proofs"; rm "$RUNNER_TEMP/kept-proofs"; fi
           ${{ matrix.command }}
       - name: Finish the proofs to keep
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.command == './evolve check'
         env:
           EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
           EVOLVE_HOME: ${{ runner.temp }}/evolve
-        run: ./evolve keep ../kept-proofs
+        run: ./evolve keep "$RUNNER_TEMP/kept-proofs"
       - name: Keep the proofs for later runs
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.command == './evolve check'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ github.workspace }}/../kept-proofs
+          path: ${{ runner.temp }}/kept-proofs
           key: evolve-proofs-${{ github.sha }}
+      - name: Make sure that they are kept
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.command == './evolve check'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/kept-proofs
+          key: evolve-proofs-${{ github.sha }}
+          lookup-only: true
+          fail-on-cache-miss: true
   framework:
     needs: [report, part]
     if: always()
