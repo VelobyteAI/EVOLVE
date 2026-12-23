@@ -162,15 +162,18 @@ which is why there is a file to commit.
 | `run PROBLEM LOG COST [MARGIN] [advisory]` | What your repository runs on, and the program that measures it. See [below](#let-it-improve-by-your-own-measure). Any number of lines. |
 | `author LOGIN` | Someone whose pull requests are decided unasked, beside everyone with write access. `author *` means anyone. |
 
-**The contract is the judge.** The question is not what a package adds to EVOLVE's
-library. A pull request is merged if every package in it is proved, if at least one
-contract has a [candidate](guide.md) that it did not have, if every package in it is
-needed for one, and if no contract lost a candidate. For each package, a candidate that
-needs it is realized, so Rattle has proved a whole program with every package in it.
-New meanings, many entries and several packages at once are fine. Nothing
-is asked about speed: a package that was merged changes nothing until you select from it.
-A renamed copy counts as new. A contract without parameters gets no candidates, so
-implementations for it wait for a person.
+**The contract is the boundary, not a filter.** A pull request is merged if it only adds
+packages, if every package in it is proved, and if the selections that your `run` lines name
+still hold beside it. How many candidates a contract has never decides anything. A package that
+is an exact copy of another under new names is left for a person. Nothing is asked about speed or use. What a merged package
+adds is one more choice, and it changes nothing until you select it.
+
+The comment says for each package which contracts have a [candidate](guide.md#ask) that cannot be
+built without it, or that none was found yet. That is a remark and not a condition, so shared machinery and
+small parts can come first and what uses them later. If there is such a candidate, it is
+realized before the merge, so Rattle has proved a whole program with the package in it. The
+check looks only at selections that the package takes part in, so it does not slow
+down as the library grows.
 
 ### Let it improve by your own measure
 
@@ -228,8 +231,8 @@ left for a person.
 
 A machine merges what is proved and says for itself what it is good for: it joins two
 things that turn out equal, splits one into pieces, retires an old entry, or brings a case
-that holds. It never searches for a use. In a repository with a contract of its own the
-contract decides instead, as above.
+that holds. It never searches for a use. In a repository with a contract of its own it does
+not ask for a use at all, as above.
 
 What a machine cannot tell is whether something will matter. A split into pieces that
 nobody ever uses is merged, and so is an old thing in a new form that the cheap check for
