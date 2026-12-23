@@ -297,6 +297,18 @@ splits() {
     printf '#[total]\npub fn both_run(x: &Vec<u8>, y: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ specs.both x.now y.now }\n{\n    text::join_copy(x, y)\n}\n'
   } > library/halved/src/lib.rt
 }
+idles() {
+  computes nop '' text twice 'x.clone()'
+  rm -r library/nop/case
+  mkdir -p library/nop/specs
+  printf '(package nop\n  (use text)\n  (mean pass () (fn Bytes Bytes))\n  (know clean_passes ((x Bytes)) () ((same (text.clean x) (pass (text.fold (text.squeeze x))))))\n  (impl pass_run ((x Bytes)) () (pass x) Bytes total))\n' > library/nop/package.evolve
+  {
+    printf 'from Rattle.text.specs use clean, fold, squeeze\nfrom Rattle.text_parts.specs use clean_splits\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌\n\n'
+    printf 'abbrev pub pass : List ℕ → List ℕ\npass x = x\n\npub clean_passes : (x : List ℕ) → clean x ≡ pass (fold (squeeze x))\nclean_passes x = clean_splits x\n'
+  } > library/nop/specs/Lib.antt
+  sed -i 's/(use text)/(use text text_parts)/' library/nop/package.evolve
+  printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn pass_run(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ specs.pass x.now }\n{\n    x.clone()\n}\n' > library/nop/src/lib.rt
+}
 restructures() {
   mkdir -p library/trial_at_least/specs
   printf '(package trial_at_least\n  (use order)\n  (recast again order.at_least () (order.at_most)))\n' > library/trial_at_least/package.evolve
@@ -539,6 +551,7 @@ propose crowded crowds
 propose rivalled rivals
 propose smuggled carried
 propose by_case cased
+propose idling idles
 propose commented comments
 propose repeated repeats
 propose false lies
@@ -573,6 +586,7 @@ expect about_itself false 0 'nothing shows what'
 expect crowded false 0 'under other names'
 expect rivalled false 0 'the case can be built without'
 expect by_case true 0 'once is needed by the case of whole'
+expect idling false 0 'nothing shows what nop is good for'
 expect smuggled false 0 'nothing shows what words is good for'
 expect added true 0 'publication is paused'
 expect added false 0 'no longer targets main' elsewhere
