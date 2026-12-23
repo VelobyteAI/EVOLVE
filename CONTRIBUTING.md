@@ -1,6 +1,6 @@
 # Contribute to the library
 
-A contribution is one new package under `library/<name>/`. It adds mathematical
+A contribution is one new package under `library/<name>/`, or a few that belong together. It adds mathematical
 vocabulary, proved knowledge, implementations, or any mix of the three. Nobody
 edits the framework to make room for it: the engine reads every package entry and
 offers the new work wherever it applies.
