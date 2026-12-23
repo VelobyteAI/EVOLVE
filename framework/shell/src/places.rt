@@ -1,0 +1,326 @@
+#![dialect(Rust)]
+
+use crate::candidates::asked;
+use crate::chained::{labelled, unknown, Known, Names, REACH};
+use crate::desk::Desk;
+use crate::print::{put, put_number, put_term};
+use crate::syntax::contains;
+use evolve::course::{is_test, setting_of};
+use evolve::roles::{is_hole, spine};
+use evolve::solve::judge;
+use evolve::terms::{fill, lookup, replace};
+use evolve::unify::{holes, resolve, unify};
+use evolve::{Setting, Term, Verdict};
+
+const GOALS: u64 = 16384;
+
+type Goal = (Term, u64);
+
+struct Branch {
+    known: Known,
+    opens: Vec<Goal>,
+    needs: Vec<Term>,
+}
+
+struct Place {
+    goals: Vec<Goal>,
+    key: Vec<u8>,
+}
+
+struct Map {
+    setting: Setting,
+    names: Names,
+    left: u64,
+    places: Vec<Place>,
+    deeper: bool,
+    tired: bool,
+}
+
+fn open_in(terms: &[Term]) -> Vec<Vec<u8>> {
+    let mut open = Vec::new();
+    for term in terms {
+        holes(term, &mut open);
+    }
+    open
+}
+
+fn terms_of(goals: &[Goal]) -> Vec<Term> {
+    goals.iter().map(|goal| goal.0.clone()).collect()
+}
+
+fn key_of(terms: &[Term]) -> Vec<u8> {
+    let mut numbered = Vec::new();
+    for (index, name) in open_in(terms).iter().enumerate() {
+        let mut short = b"#".to_vec();
+        put_number(&mut short, index as u64);
+        numbered.push((name.clone(), Term::Hole(short)));
+    }
+    let mut key = Vec::new();
+    for term in terms {
+        put_term(&mut key, &fill(&numbered, term), b"");
+        key.push(b' ');
+    }
+    key
+}
+
+impl Map {
+    fn holds(&mut self, atom: &Term) -> bool {
+        match judge(self.setting.depth, &self.setting.knows, &self.setting.facts, atom) {
+            Verdict::Proved(_) => true,
+            Verdict::Unfinished => {
+                self.tired = true;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn ways(&mut self, goal: &Goal, known: &Known) -> Vec<(Known, Vec<Goal>)> {
+        let mut found = Vec::new();
+        for fact in &self.setting.facts {
+            let mut grown = known.clone();
+            if unify(&mut grown, &goal.0, &fact.0) {
+                found.push((grown, Vec::new()));
+            }
+        }
+        let knows = self.setting.knows.clone();
+        for know in knows.iter() {
+            if know.binders.is_empty() && know.premises.is_empty() {
+                continue;
+            }
+            for conclusion in &know.conclusions {
+                if is_hole(&spine(conclusion)) {
+                    continue;
+                }
+                let names = self.names.fresh(know);
+                let mut grown = known.clone();
+                if !unify(&mut grown, &goal.0, &fill(&names, conclusion)) {
+                    continue;
+                }
+                if goal.1 == 0 {
+                    self.deeper = true;
+                    return found;
+                }
+                let mut premises = Vec::new();
+                for premise in &know.premises {
+                    premises.push((fill(&names, premise), goal.1 - 1));
+                }
+                found.push((grown, premises));
+            }
+        }
+        found
+    }
+
+    fn split(&mut self, goals: &[Goal], known: &Known, found: &mut Vec<Branch>) {
+        if self.left == 0 {
+            self.tired = true;
+            return;
+        }
+        self.left -= 1;
+        let mut live: Vec<Goal> = Vec::new();
+        for goal in goals {
+            let now = resolve(known, &goal.0, REACH);
+            if open_in(std::slice::from_ref(&now)).is_empty() {
+                if !self.holds(&now) {
+                    return;
+                }
+            } else {
+                live.push((now, goal.1));
+            }
+        }
+        let mut chosen: Option<(usize, usize)> = None;
+        for (index, goal) in live.iter().enumerate() {
+            if is_test(&goal.0) {
+                continue;
+            }
+            let mine = open_in(std::slice::from_ref(&goal.0));
+            let shared = live.iter().enumerate().any(|(other, rest)| {
+                other != index && open_in(std::slice::from_ref(&rest.0)).iter().any(|name| contains(&mine, name))
+            });
+            if shared && chosen.map_or(true, |best| mine.len() < best.1) {
+                chosen = Some((index, mine.len()));
+            }
+        }
+        match chosen {
+            None => {
+                let mut branch = Branch { known: known.clone(), opens: Vec::new(), needs: Vec::new() };
+                for goal in live {
+                    if is_test(&goal.0) {
+                        branch.needs.push(goal.0);
+                    } else {
+                        branch.opens.push(goal);
+                    }
+                }
+                found.push(branch);
+            }
+            Some((index, _)) => {
+                let goal = live.remove(index);
+                for (grown, mut premises) in self.ways(&goal, known) {
+                    premises.extend_from_slice(&live);
+                    self.split(&premises, &grown, found);
+                }
+            }
+        }
+    }
+
+    fn place_of(&mut self, goals: Vec<Goal>) -> usize {
+        let key = key_of(&terms_of(&goals));
+        for (index, place) in self.places.iter().enumerate() {
+            if place.key == key {
+                return index;
+            }
+        }
+        self.places.push(Place { goals, key });
+        self.places.len() - 1
+    }
+
+    fn branches(&mut self, goals: &[Goal]) -> Vec<Branch> {
+        let mut found = Vec::new();
+        if goals.len() == 1 {
+            for (grown, premises) in self.ways(&goals[0], &Vec::new()) {
+                self.split(&premises, &grown, &mut found);
+            }
+        } else {
+            self.split(goals, &Vec::new(), &mut found);
+        }
+        found
+    }
+
+    fn show(&mut self, index: usize) -> Vec<u8> {
+        let goals = self.places[index].goals.clone();
+        let terms = terms_of(&goals);
+        let asked = open_in(&terms);
+        let titles = labelled(&asked);
+        let mut out = Vec::new();
+        put(&mut out, b"\n  (place ");
+        put_number(&mut out, index as u64 + 1);
+        for term in &terms {
+            out.push(b' ');
+            put_term(&mut out, &fill(&titles, term), b"");
+        }
+        let mut whole: Vec<Vec<u8>> = Vec::new();
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        for branch in self.branches(&goals) {
+            let mut values = Vec::new();
+            for name in &asked {
+                values.push(resolve(&branch.known, &Term::Hole(name.clone()), REACH));
+            }
+            let mut spoken = values.clone();
+            spoken.extend(terms_of(&branch.opens));
+            spoken.extend_from_slice(&branch.needs);
+            let labels = labelled(&open_in(&spoken));
+            let mut text = Vec::new();
+            if labels.is_empty() && asked.len() == 1 {
+                put_term(&mut text, &values[0], b"");
+                if !contains(&whole, &text) {
+                    whole.push(text);
+                }
+                continue;
+            }
+            for (name, value) in titles.iter().zip(values.iter()) {
+                put(&mut text, b" (");
+                put_term(&mut text, &name.1, b"");
+                text.push(b' ');
+                put_term(&mut text, &fill(&labels, value), b"");
+                text.push(b')');
+            }
+            let mut free = open_in(&values);
+            for goal in &branch.opens {
+                let names = open_in(std::slice::from_ref(&goal.0));
+                free.retain(|name| !contains(&names, name));
+                put(&mut text, b" (from");
+                for name in &names {
+                    text.push(b' ');
+                    put_term(&mut text, &fill(&labels, &Term::Hole(name.clone())), b"");
+                }
+                text.push(b' ');
+                let place = self.place_of(vec![goal.clone()]);
+                put_number(&mut text, place as u64 + 1);
+                text.push(b')');
+            }
+            for need in &branch.needs {
+                let names = open_in(std::slice::from_ref(need));
+                free.retain(|name| !contains(&names, name));
+                put(&mut text, b" (needs ");
+                put_term(&mut text, &fill(&labels, need), b"");
+                text.push(b')');
+            }
+            for name in &free {
+                put(&mut text, b" (any ");
+                put_term(&mut text, &fill(&labels, &Term::Hole(name.clone())), b"");
+                if let Some(sort) = lookup(&self.names.sorts, name) {
+                    text.push(b' ');
+                    put_term(&mut text, &fill(&labels, &resolve(&branch.known, &sort, REACH)), b"");
+                }
+                text.push(b')');
+            }
+            if !contains(&parts, &text) {
+                parts.push(text);
+            }
+        }
+        if !whole.is_empty() {
+            put(&mut out, b"\n    (values");
+            for text in &whole {
+                out.push(b' ');
+                put(&mut out, text);
+            }
+            out.push(b')');
+        }
+        for text in &parts {
+            put(&mut out, b"\n    (fit");
+            put(&mut out, text);
+            out.push(b')');
+        }
+        out.push(b')');
+        out
+    }
+}
+
+pub fn show_places(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u8> {
+    let state = &desk.now().state;
+    let mut named = Vec::new();
+    for binder in &state.params {
+        let value = match lookup(fixed, &binder.name) {
+            Some(term) => unknown(state, &term),
+            None => Term::Hole(binder.name.clone()),
+        };
+        named.push((binder.name.clone(), value));
+    }
+    let mut goals = Vec::new();
+    for atom in &asked(state) {
+        goals.push((replace(&named, atom), depth));
+    }
+    let mut map = Map {
+        setting: setting_of(&desk.library, state, desk.depth),
+        names: Names { renamed: 0, sorts: Vec::new() },
+        left: GOALS.saturating_mul(1 + desk.budget / 64),
+        places: Vec::new(),
+        deeper: false,
+        tired: false,
+    };
+    goals.retain(|goal| !open_in(std::slice::from_ref(&goal.0)).is_empty());
+    let mut text = Vec::new();
+    if !goals.is_empty() {
+        map.place_of(goals);
+    }
+    let mut index = 0;
+    while index < map.places.len() {
+        let shown = map.show(index);
+        put(&mut text, &shown);
+        index += 1;
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(parts\n  (depth ");
+    put_number(&mut out, depth);
+    out.push(b')');
+    for (stopped, word) in [(map.deeper, &b"depth"[..]), (map.tired, b"goals")] {
+        if stopped {
+            put(&mut out, b"\n  (stopped ");
+            put(&mut out, word);
+            out.push(b')');
+        }
+    }
+    put(&mut out, &text);
+    put(&mut out, b")\n");
+    out
+}

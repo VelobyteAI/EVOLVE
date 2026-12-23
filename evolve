@@ -51,6 +51,7 @@ usage:
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
+  evolve stands BASE HEAD                         say whether what was proved on BASE is proved on HEAD, or what changed
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
 
 questions for ask:
@@ -332,6 +333,7 @@ branch_off() {
     ln -s "$(cd "$work/$toolchain_out/$name" && pwd -P)" "$1/work/$toolchain_out/$name"
     cp "$home/stamps/$name" "$1/stamps/$name"
   done < <(finished)
+  [ ! -d "$home/disclosed" ] || cp -a "$home/disclosed" "$1/"
   [ ! -f "$home/configured.key" ] || cp -a "$home/configured" "$home/configured.key" "$1/"
 }
 
@@ -346,6 +348,7 @@ keep_proofs() {
   [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
   [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
+  [ ! -d "$home/disclosed" ] || parts+=(disclosed)
   tar --zstd -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
   printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
@@ -368,6 +371,7 @@ start_from() {
   mv "$fresh/work/$toolchain_out"/* "$work/$toolchain_out/"
   mkdir -p "$home/stamps"
   mv "$fresh"/stamps/* "$home/stamps/"
+  [ ! -d "$fresh/disclosed" ] || mv "$fresh/disclosed" "$home/"
   [ ! -f "$fresh/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$(ls "$home/stamps" | wc -l)"
@@ -612,7 +616,7 @@ prove_package() {
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
   done
   bound_effects "$bound" "$name"
-  crate lib "${name}_bound" "$bound" "${crates[@]}"
+  written_crate lib "${name}_bound" "$bound" "${crates[@]}"
   proved[$name]=1
 }
 
@@ -658,14 +662,18 @@ disclose() {
 }
 
 written_crate() {
-  local dir="$3" status round message="$home/message"
+  local proofs="$3/proofs/Lib.antt" status round message="$home/message" known
+  known="$home/disclosed/$(sha256sum < "$proofs" | cut -d' ' -f1)"
+  [ ! -f "$known" ] || cp "$known" "$proofs"
   for round in 1 2 3 4; do
     set +e
     (set -e; crate "$@") > "$message" 2>&1
     status=$?
     set -e
     [ "$status" -ne 0 ] || break
-    disclose "$dir/proofs/Lib.antt" "$message" || { cat "$message" >&2; exit 1; }
+    disclose "$proofs" "$message" || { cat "$message" >&2; exit 1; }
+    mkdir -p "$home/disclosed"
+    cp "$proofs" "$known"
   done
   crate "$@"
 }
@@ -1189,6 +1197,28 @@ lane() {
   printf 'machine %s\n' "${packages[*]}"
 }
 
+stands() {
+  local base="$1" head="$2" status path inside place="" said
+  local -a watched=(evolve.host .gitmodules)
+  if [ -z "$host" ]; then
+    said="$(lane "$base" "$head")"
+    [[ "$said" == machine\ * ]] || printf '%s\n' "${said#review }"
+    return 0
+  fi
+  place="$(realpath --relative-to "$host" "$root")"
+  while read -r said; do watched+=("$said"); done < <(host_says contract | cut -d' ' -f1; host_says run | cut -d' ' -f1-3 | tr ' ' '\n')
+  while IFS=$'\t' read -r status path; do
+    inside="${path#"$shelf"/}"
+    if [ "$inside" != "$path" ]; then
+      [ "$status" = A ] && ! git -C "$repository" cat-file -e "$base:$shelf/${inside%%/*}" 2> /dev/null && continue
+    elif [ "$path" != "$place" ] && [[ "$path" != "$place"/* && " ${watched[*]} " != *" $path "* ]]; then
+      continue
+    fi
+    printf '%s changed\n' "$path"
+    return 0
+  done < <(git -C "$repository" diff --no-renames --name-status "$base" "$head")
+}
+
 problem_file=""
 log_file=""
 libraries=("$root/library")
@@ -1220,7 +1250,7 @@ done
 for place in "${given_libraries[@]}"; do
   [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }
 done
-[ "${args[0]}" = lane ] || check_libraries
+[ "${args[0]}" = lane ] || [ "${args[0]}" = stands ] || check_libraries
 [[ "$depth$budget$forms" =~ ^[0-9]+$ ]] || fail "depth, budget and forms are numbers"
 [ -z "$problem_file" ] || [ -f "$problem_file" ] || fail "no problem file $problem_file"
 [ -z "$log_file" ] || [ -f "$log_file" ] || fail "no log file $log_file"
@@ -1424,6 +1454,11 @@ case "${args[0]}" in
   lane)
     [ "${#args[@]}" -eq 3 ] || fail "lane needs BASE HEAD"
     lane "${args[1]}" "${args[2]}"
+    ;;
+  stands)
+    [ "${#args[@]}" -eq 3 ] || fail "stands needs BASE HEAD"
+    said="$(stands "${args[1]}" "${args[2]}")"
+    [ -z "$said" ] || { printf '%s\n' "$said"; exit 1; }
     ;;
   toolchain)
     [ "${#args[@]}" -eq 3 ] || fail "toolchain needs DEST REPOSITORY"

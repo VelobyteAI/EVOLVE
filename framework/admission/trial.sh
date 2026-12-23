@@ -134,6 +134,9 @@ case "$*" in
   *"/permission "*)
     if grep -qx stranger "$TRIAL/author"; then printf 'read\n'; else printf 'write\n'; fi
     ;;
+  *"--jq .state")
+    printf 'open\n'
+    ;;
   *"--jq .head.sha")
     cat "$TRIAL_PULL"
     ;;
@@ -293,6 +296,7 @@ early() {
   printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Three : ℕ → Type 0\nThree n = n ≡ 3\n\npub three_3 : Three 3\nthree_3 = refl\n' > packages/early/specs/Lib.antt
 }
 notes() { printf 'notes\n' > notes; }
+opens_to_all() { printf 'author *\n' >> evolve.host; }
 idle() {
   mkdir -p packages/idle/specs
   printf '(package idle\n  (use plans)\n  (mean Odd () (fn Nat Prop))\n  (know odd_5 () () ((Odd 5))))\n' > packages/idle/package.evolve
@@ -406,8 +410,12 @@ if [ "$part" = hosted ]; then
   propose rewritten_meanwhile notes
   grep -q 'no candidate that needs idle was found yet' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
   expect served false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse rewritten_meanwhile)"
-  grep -q 'decided again' "$trial/served.log" || { printf 'DIFFERS  a package was merged beside something it was not verified with\n'; failed=1; }
-  expect parted false 0 'admitted as'
+  ! grep -q 'decided again' "$trial/served.log" || { printf 'DIFFERS  a package was verified again though nothing that it rests on changed\n'; failed=1; }
+  git checkout -q main
+  git pull -q "$trial/origin.git" main
+  propose opened_meanwhile opens_to_all
+  expect parted false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse opened_meanwhile)"
+  grep -q 'decided again' "$trial/parted.log" || { printf 'DIFFERS  a package was merged beside a host that it was not verified with\n'; failed=1; }
   grep -q '(quiet serves contract/whole)' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
   rm -rf "$trial"
