@@ -63,6 +63,7 @@ options:
   --depth N    how many rule applications a derivation may nest (default 6)
   --budget N   how many joint parameter choices to list (default 64)
   --forms N    how many equal forms of a term the novelty check explores (default 64)
+  --unproved   make fetch put packages at DIR, which must not exist, to be read before anything is run
   --eligible   make admit stop with status 3, before any proof, unless every package is eligible
 
 environment:
@@ -767,9 +768,11 @@ fetch() {
     [ -z "$list" ] || cut -d' ' -f1,2 <<< "$list" | tr ' ' @
     return 0
   fi
-  build_engine
+  [ -z "$unproved" ] || [ ! -e "$place" ] || fail "$place already exists, and what is not proved goes to a place of its own"
+  [ -n "$unproved" ] || build_engine
   known=" $(package_names | tr '\n' ' ')"
   [ ! -d "$place" ] || known+="$(find -L "$place" -mindepth 1 -maxdepth 1 -printf '%f ')"
+  mkdir -p "$home"
   scratch="$(mktemp -d "$home/fetch.XXXXXX")"
   mkdir -p "$scratch/tmp" "$scratch.library"
   trap 'rm -rf "'"$scratch"'" "'"$scratch.library"'"' EXIT
@@ -804,6 +807,12 @@ fetch() {
     done
   done
   [ "${#names[@]}" -gt 0 ] || return 0
+  if [ -n "$unproved" ]; then
+    mkdir -p "$(dirname "$place")"
+    mv -nT "$scratch.library" "$place"
+    for name in "${names[@]}"; do printf '(not proved %s@%s)\n' "$name" "${taken[$name]}"; done
+    return 0
+  fi
   bash "$root/framework/lint.sh" "$scratch.library" >&2 || fail "nothing was added"
   if [ -d "$place" ] && [[ " ${libraries[*]} " != *" $(cd "$place" && pwd -P) "* ]]; then
     libraries+=("$(cd "$place" && pwd -P)")
@@ -815,7 +824,7 @@ fetch() {
   keep_proofs "$scratch/proofs" > /dev/null
   sdk="$(cd "$(sdk_place)" && pwd -P)"
   cd "$root"
-  EVOLVE_HOST="" sandbox true || fail "bubblewrap is missing or cannot start a namespace here, so what others wrote cannot be checked in isolation"
+  EVOLVE_HOST="" sandbox true || fail "$(sandbox_help)"
   EVOLVE_HOST="" sandbox "$root/evolve" kept "$scratch/proofs" > /dev/null
   for other in "${views[@]}"; do seen+=(--ro-bind "$other" "$other"); done
   seen+=(--setenv EVOLVE_LIBRARY "$(IFS=:; printf '%s' "${views[*]}")")
@@ -1182,6 +1191,7 @@ depth=6
 budget=64
 forms=64
 eligible=""
+unproved=""
 args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -1192,6 +1202,7 @@ while [ "$#" -gt 0 ]; do
     --budget) budget="$2"; shift 2 ;;
     --forms) forms="$2"; shift 2 ;;
     --eligible) eligible=1; shift ;;
+    --unproved) unproved=1; shift ;;
     *) args+=("$1"); shift ;;
   esac
 done
