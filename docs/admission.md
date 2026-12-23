@@ -117,7 +117,18 @@ of [what any repository can have](#let-it-improve-by-your-own-measure).
 
 If the new one wins, it is merged and is what EVOLVE runs on from then on. Since every change has to
 lower the cost by a tenth, two configurations cannot replace each other in turns. The
-history is `git log -p evolve.config`, and the message of each merge holds the costs.
+history is `git log -p evolve.config`, and the message of each merge holds the costs in
+milliseconds. Others read it, so its form is kept:
+
+```
+Admit evolve.config (#44)
+
+Verified against 66d64aa7ce878cdf43504cdf1de10f3d2aeb5ef3 by the admission workflow.
+
+(heat (draw 138335) (old 810) (new 274))
+(heat (draw 234126) (old 978) (new 298))
+```
+
 `./evolve race OLD NEW` does the same at home.
 
 A change to the race itself or to what it draws from is reviewed by a person.
