@@ -259,7 +259,7 @@ cased() {
   mkdir -p library/once/specs library/whole/specs library/whole/case
   printf '(package once\n  (use text)\n  (mean once () (fn Bytes Bytes))\n  (impl run ((x Bytes)) () (once x) Bytes total))\n' > library/once/package.evolve
   printf 'from Rattle.text.specs use twice\nfrom RattleGenerated.Prelude use List, ℕ\n\nabbrev pub once : List ℕ → List ℕ\nonce x = twice x\n' > library/once/specs/Lib.antt
-  printf '(package whole\n  (use hasher once text_facts)\n  (know digest_once ((x Bytes)) ((text_facts.Tight x)) ((same (hasher.digest x) (once.once (once.once x))))))\n' > library/whole/package.evolve
+  printf '(package whole\n  (use hasher once text_facts)\n  (know digest_once ((x Bytes)) ((text_facts.Tight x)) ((mirror (hasher.digest x) (once.once (once.once x))))))\n' > library/whole/package.evolve
   {
     printf 'from Rattle.hasher.specs use digest\nfrom Rattle.once.specs use once\nfrom Rattle.text_facts.specs use Tight\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\n'
     printf 'pub digest_once : (x : List ℕ) → Tight x → digest x ≡ once (once x)\ndigest_once x _ = refl\n'
@@ -271,7 +271,7 @@ selfish() {
   mkdir -p library/words/specs library/talk/specs
   printf '(package words\n  (use text)\n  (mean one () (fn Bytes Bytes))\n  (mean other () (fn Bytes Bytes)))\n' > library/words/package.evolve
   printf 'from RattleGenerated.Prelude use List, ℕ\n\nabbrev pub one : List ℕ → List ℕ\none x = x\n\nabbrev pub other : List ℕ → List ℕ\nother x = x\n' > library/words/specs/Lib.antt
-  printf '(package talk\n  (use words)\n  (know one_other ((x Bytes)) () ((same (words.one x) (words.other x)))))\n' > library/talk/package.evolve
+  printf '(package talk\n  (use words)\n  (know one_other ((x Bytes)) () ((mirror (words.one x) (words.other x)))))\n' > library/talk/package.evolve
   printf 'from Rattle.words.specs use one, other\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\npub one_other : (x : List ℕ) → one x ≡ other x\none_other x = refl\n' > library/talk/specs/Lib.antt
 }
 crowds() {
@@ -290,7 +290,7 @@ splits() {
   computes halved '' text twice 'x.clone()'
   rm -r library/halved/case
   mkdir -p library/halved/specs
-  printf '(package halved\n  (use text)\n  (mean keep () (fn Bytes Bytes))\n  (mean both () (fn Bytes (fn Bytes Bytes)))\n  (know twice_halves ((x Bytes)) () ((same (text.twice x) (both x (keep x)))))\n  (impl keep_run ((x Bytes)) () (keep x) Bytes total)\n  (impl both_run ((x Bytes) (y Bytes)) () (both x y) Bytes total))\n' > library/halved/package.evolve
+  printf '(package halved\n  (use text)\n  (mean keep () (fn Bytes Bytes))\n  (mean both () (fn Bytes (fn Bytes Bytes)))\n  (know twice_halves ((x Bytes)) () ((mirror (text.twice x) (both x (keep x)))))\n  (impl keep_run ((x Bytes)) () (keep x) Bytes total)\n  (impl both_run ((x Bytes) (y Bytes)) () (both x y) Bytes total))\n' > library/halved/package.evolve
   {
     printf 'from Rattle.text.specs use join, twice\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌\nfrom std.Path use refl\n\n'
     printf 'abbrev pub keep : List ℕ → List ℕ\nkeep x = x\n\nabbrev pub both : List ℕ → List ℕ → List ℕ\nboth x y = join x y\n\n'
@@ -305,7 +305,7 @@ idles() {
   computes nop '' text twice 'x.clone()'
   rm -r library/nop/case
   mkdir -p library/nop/specs
-  printf '(package nop\n  (use text)\n  (mean pass () (fn Bytes Bytes))\n  (know clean_passes ((x Bytes)) () ((same (text.clean x) (pass (text.fold (text.squeeze x))))))\n  (impl pass_run ((x Bytes)) () (pass x) Bytes total))\n' > library/nop/package.evolve
+  printf '(package nop\n  (use text)\n  (mean pass () (fn Bytes Bytes))\n  (know clean_passes ((x Bytes)) () ((mirror (text.clean x) (pass (text.fold (text.squeeze x))))))\n  (impl pass_run ((x Bytes)) () (pass x) Bytes total))\n' > library/nop/package.evolve
   {
     printf 'from Rattle.text.specs use clean, fold, squeeze\nfrom Rattle.text_parts.specs use clean_splits\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌\n\n'
     printf 'abbrev pub pass : List ℕ → List ℕ\npass x = x\n\npub clean_passes : (x : List ℕ) → clean x ≡ pass (fold (squeeze x))\nclean_passes x = clean_splits x\n'
@@ -384,18 +384,18 @@ idle() {
   printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Odd : ℕ → Type 0\nOdd n = n ≡ 5\n\npub odd_5 : Odd 5\nodd_5 = refl\n' > packages/idle/specs/Lib.antt
 }
 cased() {
-  mkdir -p packages/same/specs packages/same/proofs packages/same/src packages/same/case
-  printf '(package same\n  (mean same () (fn Nat Nat))\n  (impl same_pass ((n Nat)) () (same n) Nat total))\n' > packages/same/package.evolve
-  printf 'from RattleGenerated.Prelude use ℕ\n\nabbrev pub same : ℕ → ℕ\nsame n = n\n' > packages/same/specs/Lib.antt
-  printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn same_pass(n: &u64) -> u64\n    ensures { result ≡ specs.same n.now }\n{\n    *n\n}\n' > packages/same/src/lib.rt
-  cp packages/plans/proofs/Lib.antt packages/same/proofs/
-  printf '(problem\n  (inputs (view Nat))\n  (yield (same.same view) Nat)\n  (promise total))\n' > packages/same/case/problem
-  printf '(log (pick (yield) same.same_pass))\n' > packages/same/case/log
+  mkdir -p packages/mirror/specs packages/mirror/proofs packages/mirror/src packages/mirror/case
+  printf '(package mirror\n  (mean mirror () (fn Nat Nat))\n  (impl mirror_pass ((n Nat)) () (mirror n) Nat total))\n' > packages/mirror/package.evolve
+  printf 'from RattleGenerated.Prelude use ℕ\n\nabbrev pub mirror : ℕ → ℕ\nsame n = n\n' > packages/mirror/specs/Lib.antt
+  printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn mirror_pass(n: &u64) -> u64\n    ensures { result ≡ specs.mirror n.now }\n{\n    *n\n}\n' > packages/mirror/src/lib.rt
+  cp packages/plans/proofs/Lib.antt packages/mirror/proofs/
+  printf '(problem\n  (inputs (view Nat))\n  (yield (mirror.mirror view) Nat)\n  (promise total))\n' > packages/mirror/case/problem
+  printf '(log (pick (yield) mirror.mirror_pass))\n' > packages/mirror/case/log
 }
 miscased() {
   cased
-  mv packages/same packages/likewise
-  sed -i -e 's/same_pass/likewise_pass/g' -e 's/\bsame\b/likewise/g' packages/likewise/package.evolve packages/likewise/specs/Lib.antt packages/likewise/src/lib.rt packages/likewise/case/problem
+  mv packages/mirror packages/likewise
+  sed -i -e 's/mirror_pass/likewise_pass/g' -e 's/\bmirror\b/likewise/g' packages/likewise/package.evolve packages/likewise/specs/Lib.antt packages/likewise/src/lib.rt packages/likewise/case/problem
   printf '(log (pick (yield) likewise.other))\n' > packages/likewise/case/log
 }
 part() {
@@ -484,7 +484,7 @@ if [ "$part" = hosted ]; then
   expect false false 0 'refused'
   expect rewritten false 0 'contract/plan is changed, not added'
   expect bumped false 0 'tools/evolve is changed, not added'
-  expect cased true 0 '(same serves packages/same/case/problem)'
+  expect cased true 0 '(mirror serves packages/mirror/case/problem)'
   grep -q '(realized served_1' "$trial/cased.log" || { printf 'DIFFERS  the case of a package is not realized\n'; failed=1; }
   expect miscased true 0 '(the case of likewise does not hold)'
   printf 'stranger\n' > "$trial/author"

@@ -176,7 +176,11 @@ is an exact copy of another under new names is left for a person. Nothing is ask
 adds is one more choice, and it changes nothing until you select it.
 
 The comment says for each package which contracts have a [candidate](guide.md#ask) that cannot be
-built without it, or that none was found yet. That is a remark and not a condition, so shared machinery and
+built without it. If none was found, it says whether the search had tried everything it can or stopped at a limit.
+The search never invents a function, for instance, so a package may well have a use that it cannot find. Show that use by
+bringing it along: `case/problem` and `case/log` in the package are a selection that needs it, as in
+[Contributing](../CONTRIBUTING.md#show-what-it-is-good-for), and it is then treated like a candidate.
+All of this is a remark and not a condition, so shared machinery and
 small parts can come first and what uses them later. If there is such a candidate, it is
 realized before the merge, and the comment says whether Rattle proved that whole program. If not, the package
 is merged all the same, since it is proved itself, and nobody can build a program that Rattle refuses. The
