@@ -390,6 +390,7 @@ impl Search {
 fn completed(desk: &Desk, steps: &[Step], known: &Known, used: &[Term]) -> Option<Vec<u8>> {
     let mut whole = steps.to_vec();
     if !meets(desk, &whole) {
+        whole = Vec::new();
         for atom in used {
             let stated = resolve(known, atom, REACH);
             let mut open = Vec::new();
@@ -398,11 +399,12 @@ fn completed(desk: &Desk, steps: &[Step], known: &Known, used: &[Term]) -> Optio
                 whole.push(Step::State(stated));
             }
         }
+        whole.extend_from_slice(steps);
         if !meets(desk, &whole) {
             return None;
         }
-        let mut place = steps.len();
-        while place < whole.len() {
+        let mut place = 0;
+        while place + steps.len() < whole.len() {
             let mut fewer = whole.clone();
             fewer.remove(place);
             if meets(desk, &fewer) {
