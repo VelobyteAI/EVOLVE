@@ -5,7 +5,7 @@ use crate::chained::{show_chained, Wish};
 use crate::backward::{class, enable, general, show_sufficient, show_turned};
 use crate::callers::with_callers;
 use crate::desk::{blank, error, out_step, Desk, Frame};
-use crate::emit::{is_filter, program_proofs, program_source, realized_proofs, realized_source};
+use crate::emit::{is_filter, program_proofs, program_source, realized_invariants, realized_proofs, realized_source};
 use crate::packages::{about, ordered};
 use crate::places::show_places;
 use crate::print::{
@@ -1066,13 +1066,16 @@ fn program(desk: &Desk, ask: &[Sexp], word: &[u8]) -> Vec<u8> {
                 Err(refusal) => unmet(&refusal, &lowered.state),
             };
         }
+        if file.as_slice() == b"invariants" {
+            return realized_invariants(&desk.library, &lowered, &name).text;
+        }
         if file.as_slice() == b"program_source" && is_filter(&lowered.state) {
             return program_source(&lowered.state, &name).text;
         }
         if file.as_slice() == b"program_proofs" && is_filter(&lowered.state) {
             return program_proofs(&name).text;
         }
-        return error(b"emit knows the files source, proofs, program_source and program_proofs");
+        return error(b"emit knows the files source, proofs, invariants, program_source and program_proofs");
     }
     error(b"this ask is not known")
 }

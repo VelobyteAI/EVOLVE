@@ -1,0 +1,77 @@
+(plan
+  (let e_1 (function pace
+    (let e_4 (copy pace))
+    (let e_1 (seeds.paced_open e_4))
+    (let e_2 (seeds.paced_open pace))
+    (let e_3 (counters.chain_open e_1 e_2))
+    (result e_3)))
+  (let e_2 (openers.both_open e_1 one other))
+  (result e_2)
+  (unfolded 0))
+#![targets("x86_64-linux")]
+
+ghost { use Rattle.machine.specs as of_machine };
+ghost { use Rattle.openers.specs as of_openers };
+ghost { use Rattle.counters.specs as of_counters };
+ghost { use Rattle.seeds.specs as of_seeds };
+
+#[total]
+fn e1_opened_doubled_e_1<level l>(pace: seeds::Pace) -> impl machine::Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { (of_openers.Ready pace) }
+    ensures { ((result-Machine.meaning result) ≡ (of_counters.chain (of_seeds.paced pace) (of_seeds.paced pace))) }
+{
+    let e_4 = exact_copy::exact_copy(&pace);
+    let e_1 = seeds_bound::paced_open(e_4);
+    let e_2 = seeds_bound::paced_open(pace);
+    let e_3 = counters_bound::chain_open(e_1, e_2);
+    e_3
+}
+
+#[total]
+pub fn opened_doubled<level l>(one: seeds::Pace, other: seeds::Pace) -> impl machine::Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { (of_openers.Ready one) × (of_openers.Ready other) }
+    ensures { (of_machine.Small (result-Machine.meaning result)) }
+{
+    let e_2 = openers_bound::both_open(e1_opened_doubled_e_1, one, other);
+    e_2
+}
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.opened_doubled.crate.needs as needs
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from RattleGenerated.Prelude use List, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub e1_opened_doubled_e_1-returns {(𝓁 ≥ 1)} : needs.e1_opened_doubled_e_1-returns-goal {𝓁}
+e1_opened_doubled_e_1-returns known =
+    let made-e_4 : known.exact_copy-e_4.result ≡ known.args.pace = rw (known.exact_copy-e_4.ensures.value) refl in
+    let whole-e_1 : (part-0 : Rattle.seeds.specs.Pace) → part-0 ≡ known.args.pace → (Rattle.seeds.specs.paced part-0) ≡ (Rattle.seeds.specs.paced known.args.pace) =
+        λ part-0 is-0. ap (λ hole. (Rattle.seeds.specs.paced hole)) is-0 in
+    let whole-e_3 : (part-0 : Rattle.machine.specs.Machine) → (part-1 : Rattle.machine.specs.Machine) → part-0 ≡ (Rattle.seeds.specs.paced known.args.pace) → part-1 ≡ (Rattle.seeds.specs.paced known.args.pace) → (Rattle.counters.specs.chain part-0 part-1) ≡ (Rattle.counters.specs.chain (Rattle.seeds.specs.paced known.args.pace) (Rattle.seeds.specs.paced known.args.pace)) =
+        λ part-0 part-1 is-0 is-1. ap (λ hole. (Rattle.counters.specs.chain hole part-1)) is-0 ∙ ap (λ hole. (Rattle.counters.specs.chain (Rattle.seeds.specs.paced known.args.pace) hole)) is-1 in
+    known.chain_open-e_3.ensures.value ∙ whole-e_3 _ _ (known.paced_open-e_1.ensures.value ∙ whole-e_1 _ made-e_4) (known.paced_open-e_2.ensures.value) ∙ (refl)
+
+pub opened_doubled-both_open-e_2-requires-clause-given {(𝓁 ≥ 1)} : needs.opened_doubled-both_open-e_2-requires-clause-given-goal {𝓁}
+opened_doubled-both_open-e_2-requires-clause-given known =
+    (known.requires.0, known.requires.1)
+
+pub opened_doubled-returns {(𝓁 ≥ 1)} : needs.opened_doubled-returns-goal {𝓁}
+opened_doubled-returns known =
+    subst (λ hole. (Rattle.machine.specs.Small hole)) (sym (known.both_open-e_2.ensures.value)) ((Rattle.openers_bound.specs.both_small-law (λ pace. (Rattle.counters.specs.chain (Rattle.seeds.specs.paced pace) (Rattle.seeds.specs.paced pace))) known.args.one known.args.other (Rattle.openers_bound.specs.Makes_small-every (λ pace. (Rattle.counters.specs.chain (Rattle.seeds.specs.paced pace) (Rattle.seeds.specs.paced pace))) (λ each each-given. (Rattle.counters_bound.specs.chain_small-law (Rattle.seeds.specs.paced each) (Rattle.seeds.specs.paced each) (Rattle.seeds_bound.specs.paced_small-law each)))) known.requires.1))
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use List, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+use Rattle.opened_doubled.crate.given as given
+
+abbrev pub opened_doubled {𝓁} : given.opened_doubled-given {𝓁}
+opened_doubled = record { both_open-e_2-ghosts = λ _. record { make_meant = (λ pace. (Rattle.counters.specs.chain (Rattle.seeds.specs.paced pace) (Rattle.seeds.specs.paced pace))) } }
+(realize opened_doubled
+  (packages machine seeds exact_copy counters openers)
+  (program no))

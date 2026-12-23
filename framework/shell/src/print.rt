@@ -187,6 +187,35 @@ pub fn put_package(out: &mut Vec<u8>, package: &Package) {
                     put(out, b" total");
                 }
             }
+            Decl::Opener(opener) => {
+                put(out, b"opener ");
+                put(out, &local_name(&opener.entry));
+                out.push(b' ');
+                put(out, &opener.argument);
+                put(out, b" (");
+                let mut first = true;
+                for name in &opener.own {
+                    if !first {
+                        out.push(b' ');
+                    }
+                    first = false;
+                    put(out, name);
+                }
+                put(out, b") ");
+                put_terms(out, &opener.facts, home);
+            }
+            Decl::Every(every) => {
+                put(out, b"every ");
+                put(out, &local_name(&every.name));
+                out.push(b' ');
+                put_binders(out, &every.binders, home);
+                out.push(b' ');
+                put_binders(out, &every.own, home);
+                out.push(b' ');
+                put_terms(out, &every.facts, home);
+                out.push(b' ');
+                put_term(out, &every.claim, home);
+            }
         }
         out.push(b')');
     }
@@ -443,6 +472,37 @@ pub fn put_step(out: &mut Vec<u8>, library: &Library, state: &State, step: &Step
         Step::State(atom) => {
             put(out, b"(state ");
             put_term(out, atom, b"");
+        }
+        Step::Every(atom, names, steps) => {
+            put(out, b"(state ");
+            put_term(out, atom, b"");
+            put(out, b" (");
+            let mut first = true;
+            for name in names {
+                if !first {
+                    out.push(b' ');
+                }
+                first = false;
+                put(out, name);
+            }
+            out.push(b')');
+            for one in steps {
+                out.push(b' ');
+                put_step(out, library, state, one, depth);
+            }
+        }
+        Step::Name(named) => {
+            put(out, b"(name ");
+            put(out, &named.name);
+            out.push(b' ');
+            put_binders(out, &named.binders, b"");
+            out.push(b' ');
+            put_term(out, &named.term, b"");
+            let inner = evolve::named::body(named, state.total);
+            for one in &named.steps {
+                out.push(b' ');
+                put_step(out, library, &inner, one, depth);
+            }
         }
         Step::Derive(atom, turn) => {
             put(out, b"(derive ");
