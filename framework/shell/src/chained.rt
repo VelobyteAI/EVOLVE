@@ -5,7 +5,7 @@ use crate::candidates::{asked, meets, out_made};
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_term};
 use crate::syntax::contains;
-use evolve::course::{is_test, setting_of};
+use evolve::course::{apply, is_test, setting_of};
 use evolve::lower::package_of;
 use evolve::roles::{is_hole, spine};
 use evolve::solve::judge;
@@ -378,15 +378,32 @@ fn completed(desk: &Desk, steps: &[Step], known: &Known, used: &[Term]) -> Optio
     let mut whole = steps.to_vec();
     if !meets(desk, &whole) {
         whole = Vec::new();
-        let mut said: Vec<Term> = Vec::new();
+        let mut waiting: Vec<Term> = Vec::new();
         for atom in used {
             let stated = resolve(known, atom, REACH);
             let mut open = Vec::new();
             holes(&stated, &mut open);
-            if open.is_empty() && !has_term(&said, &stated) {
-                said.push(stated.clone());
-                whole.push(Step::State(stated));
+            if open.is_empty() && !has_term(&waiting, &stated) {
+                waiting.push(stated);
             }
+        }
+        let mut state = desk.now().state.clone();
+        let mut grew = true;
+        while grew {
+            grew = false;
+            let mut later = Vec::new();
+            for atom in waiting {
+                let step = Step::State(atom.clone());
+                match apply(&desk.library, &state, &step, desk.depth) {
+                    Ok((next, _)) => {
+                        state = next;
+                        whole.push(step);
+                        grew = true;
+                    }
+                    Err(_) => later.push(atom),
+                }
+            }
+            waiting = later;
         }
         whole.extend_from_slice(steps);
         if !meets(desk, &whole) {
