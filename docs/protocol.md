@@ -176,6 +176,7 @@ see why. A part of it may have no `impl`, for instance. What is open is also tri
 | `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
 | `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
+| `(ask parts DEPTH (PARAMETER TERM)...)` | `(parts (depth N) (stopped ...)... (log STEP...)... (shape (PARAMETER TERM)... (opens NAME...) (needs ATOM...)? (log STEP...)? (values NAME VALUE...)...)...)`: as `(ask candidates DEPTH ...)`, but an open value that only listed facts can give stays open, and `values` names what they give. Each value is allowed by itself. The `log` is one combination that meets all of the problem. It is missing if none of the first 64 does or if a name has no listed value. To see the others, hold the part fixed and ask for `candidates` |
 | `(ask resting PACKAGE DEPTH (PARAMETER TERM)...)` | As `(ask candidates DEPTH (PARAMETER TERM)...)`, but only complete logs that a statement or an implementation of this package takes part in. Paths that cannot lead to the package are not followed, so the number of other selections does not matter much |
 | `(ask standing (log STEP...)...)` | `(standing (log STEP...)...)`: those of the given logs that hold here, meet all of the problem and can be built |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |

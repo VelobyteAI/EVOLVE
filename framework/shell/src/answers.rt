@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::candidates::{show_candidates, show_standing};
-use crate::chained::show_chained;
+use crate::chained::{show_chained, Wish};
 use crate::backward::{class, enable, general, show_sufficient, show_turned};
 use crate::callers::with_callers;
 use crate::desk::{blank, error, out_step, Desk, Frame};
@@ -1157,12 +1157,13 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
         }
         return Ok(show_domain(desk, &extra));
     }
-    if kind == b"candidates" && ask.len() > 1 {
+    if kind == b"parts" || (kind == b"candidates" && ask.len() > 1) {
         let depth = match atom_at(ask, 1) {
             Some(number) => crate::syntax::number_of(&number)?,
-            None => return Err(b"candidates takes a depth before what is fixed".to_vec()),
+            None => return Err(b"candidates and parts take a depth before what is fixed".to_vec()),
         };
-        return Ok(show_chained(desk, depth, &fixed_in(desk, &ask[2..])?, None));
+        let fixed = fixed_in(desk, &ask[2..])?;
+        return Ok(show_chained(desk, &Wish { depth, fixed, package: None, spread: kind == b"parts" }));
     }
     if kind == b"resting" && ask.len() > 2 {
         let package = atom_of(&ask[1], b"resting takes a package and a depth")?;
@@ -1170,7 +1171,8 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
         if crate::packages::kind_of(&desk.packages, package) != b"package" {
             return Err(fault(b"there is no package", package));
         }
-        return Ok(show_chained(desk, depth, &fixed_in(desk, &ask[3..])?, Some(package)));
+        let fixed = fixed_in(desk, &ask[3..])?;
+        return Ok(show_chained(desk, &Wish { depth, fixed, package: Some(package.clone()), spread: false }));
     }
     if kind == b"standing" {
         return show_standing(desk, &ask[1..]);
