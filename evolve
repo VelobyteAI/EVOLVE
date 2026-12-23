@@ -191,12 +191,26 @@ only_first() {
 }
 
 resting_on() {
-  local name="$1" other
-  shift
-  for other in "$@"; do
-    closure_of "$other"
-    [[ " ${closure[*]} " != *" $name "* ]] || printf '%s\n' "$other"
+  local without="" name uses line grew=1
+  local -a lines=()
+  local -A rests=()
+  for name in "$@"; do rests[$name]=1; done
+  while IFS= read -r name; do
+    uses="$(tr '\n' ' ' < "$(package_dir "$name")/package.evolve")"
+    uses="${uses#*(use}"
+    lines+=("$name ${uses%%)*}")
+  done < <(package_names)
+  while [ -n "$grew" ]; do
+    grew=""
+    for line in "${lines[@]}"; do
+      name="${line%% *}"
+      [ -z "${rests[$name]:-}" ] || continue
+      for uses in ${line#* }; do
+        [ -z "${rests[$uses]:-}" ] || { rests[$name]=1 grew=1; break; }
+      done
+    done
   done
+  printf '%s\n' "${!rests[@]}" | LC_ALL=C sort
 }
 
 spares() {
@@ -211,8 +225,7 @@ spares() {
 
 credit() {
   local name="$1" problem="$2" found="$3" rest own
-  shift 3
-  rest="$(resting_on "$name" "$@")" || exit 1
+  rest="$(resting_on "$name")" || exit 1
   rest="$(standing "$found" "${rest//$'\n'/ }")" || return $?
   own="$(only_first "$found" "$rest")"
   [ -n "$own" ] || return 0
@@ -226,8 +239,38 @@ out_of_time() {
   limits[$2]+=" time"
 }
 
+credit_case() {
+  local name="$1" problem="$shelf/$1/case/problem" problem_file="$host/$shelf/$1/case/problem" other found status=0
+  shift
+  [ -f "$problem_file" ] && [ -f "$host/$shelf/$name/case/log" ] || return 0
+  found="$(standing "$(cat "$host/$shelf/$name/case/log")" "" 2>&1)" || status=$?
+  if [ "$status" -eq 124 ]; then
+    limits[$name]+=" time"
+  elif [ "$status" -ne 0 ] || [ -z "$found" ]; then
+    printf '(the case of %s does not hold%s)\n' "$name" "${found:+: $found}"
+  else
+    for other in "$@"; do credit "$other" "$problem" "$found" || out_of_time $? "$other"; done
+    [ -n "${needed[$name]:-}" ] || printf '(the case of %s holds without it)\n' "$name"
+  fi
+}
+
+try_case_here() {
+  local name="$1" dir="$host/$shelf/$1/case" problem_file log_file
+  local -a samples=()
+  local -A needed=() limits=()
+  holds=""
+  [ -f "$dir/problem" ] && [ -f "$dir/log" ] || { printf '(%s brings no case: it takes case/problem and case/log)\n' "$name"; return 0; }
+  credit_case "$name" "$name"
+  [ "${#samples[@]}" -gt 0 ] || { printf '(so nothing shows that %s is needed)\n' "$name"; return 0; }
+  problem_file="$dir/problem" log_file="$dir/log"
+  rm -rf "$home/case"
+  realize tried "$home/case"
+  printf '(case holds)\n'
+  holds=1
+}
+
 serves() {
-  local contract problem_file depth_here name other reply found ends=$((SECONDS + 240)) status
+  local contract problem_file depth_here name reply found ends=$((SECONDS + 240))
   local -A needed=() limits=()
   samples=()
   while IFS= read -r contract; do
@@ -239,23 +282,11 @@ serves() {
       reply="$(selections candidates "resting $name $depth_here" "")" || { out_of_time $? "$name"; continue; }
       limits[$name]+="$(sed -nE 's/^ *\(stopped ([a-z]+)\)$/ \1/p' <<< "$reply" | tr -d '\n')"
       found="$(logs_in "$reply")"
-      credit "$name" "$contract" "$found" "$@" || out_of_time $? "$name"
+      credit "$name" "$contract" "$found" || out_of_time $? "$name"
     done
   done < <(host_says contract)
   for name in "$@"; do
-    contract="$shelf/$name/case/problem"
-    problem_file="$host/$contract"
-    [ -f "$problem_file" ] && [ -f "$host/$shelf/$name/case/log" ] || continue
-    status=0
-    found="$(standing "$(cat "$host/$shelf/$name/case/log")" "" 2>&1)" || status=$?
-    if [ "$status" -eq 124 ]; then
-      limits[$name]+=" time"
-      continue
-    elif [ "$status" -ne 0 ] || [ -z "$found" ]; then
-      printf '(the case of %s does not hold%s)\n' "$name" "${found:+: $found}"
-      continue
-    fi
-    for other in "$@"; do credit "$other" "$contract" "$found" "$@" || out_of_time $? "$other"; done
+    credit_case "$name" "$@"
   done
   for name in "$@"; do
     if [ -n "${needed[$name]:-}" ]; then
@@ -1269,7 +1300,7 @@ try_case() {
   [ -f "$dir/log" ] || { printf '(%s brings no case)\n' "$name"; return 0; }
   if [ -f "$dir/problem" ]; then
     problem_file="$dir/problem"
-    for without in "$apart" "$name"; do
+    for without in "$(resting_on $apart | tr '\n' ' ')" "$(resting_on "$name" | tr '\n' ' ')"; do
       for log_file in "" "$dir/log"; do
         status=0
         can_build || status=$?
@@ -1277,7 +1308,7 @@ try_case() {
           printf '(the case can be built without %s)\n' "$name"
           return 0
         elif [ "$status" -eq 2 ] && [ -z "$log_file" ]; then
-          printf '(the problem of the case cannot be stated without %s)\n' "$without"
+          printf '(the problem of the case cannot be stated without %s)\n' "${without% }"
           return 0
         fi
       done
@@ -1626,7 +1657,7 @@ case "${args[0]}" in
   case)
     [ "${#args[@]}" -eq 2 ] || fail "case needs a package"
     build_engine
-    try_case "${args[1]}"
+    if [ -n "$host" ] && [ -d "$host/$shelf/${args[1]}" ]; then try_case_here "${args[1]}"; else try_case "${args[1]}"; fi
     [ -n "$holds" ] || exit 3
     ;;
   revoke | restore)
