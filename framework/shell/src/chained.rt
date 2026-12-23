@@ -25,8 +25,16 @@ struct Aim {
     ways: Vec<Term>,
 }
 
+pub struct Wish {
+    pub depth: u64,
+    pub fixed: Vec<(Vec<u8>, Term)>,
+    pub package: Option<Vec<u8>>,
+    pub spread: bool,
+}
+
 struct Search {
     aim: Option<Aim>,
+    spread: bool,
     setting: Setting,
     goals: u64,
     most: u64,
@@ -189,6 +197,48 @@ impl Search {
         self.proof(atom).is_some()
     }
 
+    fn is_listed(&mut self, goal: &Term) -> bool {
+        let knows = self.setting.knows.clone();
+        for know in knows.iter() {
+            if know.binders.is_empty() && know.premises.is_empty() {
+                continue;
+            }
+            for conclusion in &know.conclusions {
+                let names = self.fresh(know);
+                if !is_hole(&spine(conclusion)) && unify(&mut Vec::new(), goal, &fill(&names, conclusion)) {
+                    return false;
+                }
+            }
+        }
+        self.setting.facts.iter().any(|fact| unify(&mut Vec::new(), goal, &fact.0))
+    }
+
+    fn choices(&mut self, hole: &Vec<u8>, left: &[Term]) -> Vec<Term> {
+        let mut mine = Vec::new();
+        for atom in left {
+            let mut open = Vec::new();
+            holes(atom, &mut open);
+            if open.len() == 1 && &open[0] == hole {
+                mine.push(atom.clone());
+            }
+        }
+        let mut found = Vec::new();
+        for atom in &mine {
+            for fact in &self.setting.facts.clone() {
+                let mut known = Vec::new();
+                if !unify(&mut known, atom, &fact.0) {
+                    continue;
+                }
+                let value = resolve(&known, &Term::Hole(hole.clone()), REACH);
+                let given = vec![(hole.clone(), value.clone())];
+                if !has_term(&found, &value) && mine.iter().all(|other| self.holds(&resolve(&given, other, REACH))) {
+                    found.push(value);
+                }
+            }
+        }
+        found
+    }
+
     fn values(&self, known: &Known) -> Vec<Term> {
         let mut values = Vec::new();
         for binder in &self.asked {
@@ -235,7 +285,7 @@ impl Search {
             }
             return;
         }
-        if is_test(&goal) {
+        if is_test(&goal) || (self.spread && open.len() == 1 && self.is_listed(&goal)) {
             let mut more = left.clone();
             more.push(goal);
             self.look(rest, known, &more, met);
@@ -296,7 +346,9 @@ impl Search {
         if self.aim.is_none() || (still.is_empty() && open.is_empty()) {
             self.found.push((known.clone(), still));
         }
-        self.supply(known, left);
+        if !self.spread {
+            self.supply(known, left);
+        }
     }
 
     fn supply(&mut self, known: &Known, left: &Vec<Term>) {
@@ -333,32 +385,66 @@ impl Search {
     }
 }
 
-pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)], package: Option<&Vec<u8>>) -> Vec<u8> {
+fn example(desk: &Desk, steps: &[Step], choices: &[(Vec<u8>, Vec<Term>)]) -> Option<Vec<u8>> {
+    let mut ways: Vec<Known> = vec![Vec::new()];
+    for (name, values) in choices {
+        let mut more = Vec::new();
+        for way in &ways {
+            for value in values {
+                if (more.len() as u64) < REACH {
+                    let mut grown = way.clone();
+                    grown.push((name.clone(), value.clone()));
+                    more.push(grown);
+                }
+            }
+        }
+        ways = more;
+    }
+    for way in &ways {
+        let mut bound = Vec::new();
+        for step in steps {
+            if let Step::Bind(name, value) = step {
+                bound.push(Step::Bind(name.clone(), resolve(way, value, REACH)));
+            }
+        }
+        if meets(desk, &bound) {
+            let mut text = Vec::new();
+            for step in &bound {
+                out_bind(&mut text, step);
+            }
+            return Some(text);
+        }
+    }
+    None
+}
+
+pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
     let state = &desk.now().state;
     let mut named = Vec::new();
     for binder in &state.params {
         named.push((binder.name.clone(), Term::Hole(binder.name.clone())));
     }
     let mut out = Vec::new();
-    put(&mut out, b"(candidates\n  (depth ");
-    put_number(&mut out, depth);
+    put(&mut out, if wish.spread { b"(parts\n  (depth " } else { b"(candidates\n  (depth " });
+    put_number(&mut out, wish.depth);
     out.push(b')');
     let mut goals = Vec::new();
     for atom in &asked(state) {
-        goals.push((replace(&named, atom), depth));
+        goals.push((replace(&named, atom), wish.depth));
     }
     if goals.is_empty() {
         put(&mut out, b")\n");
         return out;
     }
     let mut setting = setting_of(&desk.library, state, desk.depth);
-    let aim = package.map(|name| Aim::at(name, &setting));
+    let aim = wish.package.as_ref().map(|name| Aim::at(name, &setting));
     if let Some(aim) = &aim {
         setting.facts = first_those(setting.facts, |fact| aim.met_by(&fact.1));
         setting.knows = Rc::new(first_those((*setting.knows).clone(), |know| package_of(&know.name) == aim.package));
     }
     let mut search = Search {
         aim,
+        spread: wish.spread,
         setting,
         goals: GOALS,
         most: desk.budget,
@@ -372,7 +458,7 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)], package:
         full: false,
     };
     let mut held = Vec::new();
-    for pair in fixed {
+    for pair in &wish.fixed {
         held.push((pair.0.clone(), unknown(state, &pair.1)));
     }
     search.look(&goals, &held, &Vec::new(), false);
@@ -384,7 +470,7 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)], package:
         }
     }
     let mut seen: Vec<Vec<u8>> = Vec::new();
-    for (known, left) in &search.found {
+    for (known, left) in &std::mem::take(&mut search.found) {
         let mut steps = Vec::new();
         let mut open = Vec::new();
         for binder in &state.params {
@@ -437,6 +523,33 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)], package:
                 continue;
             }
             put(&mut out, b"\n  (shape");
+            seen.push(text.clone());
+            if wish.spread {
+                let mut choices = Vec::new();
+                let mut every = true;
+                for label in &labels {
+                    let values = search.choices(&label.0, left);
+                    every = every && !values.is_empty();
+                    choices.push((label.0.clone(), values));
+                }
+                if let (true, Some(log)) = (every, example(desk, &steps, &choices)) {
+                    put(&mut text, b"\n    (log");
+                    put(&mut text, &log);
+                    text.push(b')');
+                }
+                for (choice, label) in choices.iter().zip(labels.iter()) {
+                    if choice.1.is_empty() {
+                        continue;
+                    }
+                    put(&mut text, b"\n    (values ");
+                    put_term(&mut text, &label.1, b"");
+                    for value in &choice.1 {
+                        text.push(b' ');
+                        put_term(&mut text, value, b"");
+                    }
+                    text.push(b')');
+                }
+            }
         }
         put(&mut out, &text);
         out.push(b')');
