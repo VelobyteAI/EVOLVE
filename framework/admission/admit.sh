@@ -182,22 +182,24 @@ certified() {
 }
 
 beside() {
-  local onto="$1" package shelf index made
-  if [ "$onto" = "$base" ]; then
-    printf '%s\n' "$tree"
-    return 0
+  local onto="$1" name shelf index made
+  if [ "$onto" != "$base" ]; then
+    git merge-base --is-ancestor "$base" "$onto" || return 1
+    "$gate/evolve" stands "$base" "$onto" >&2 || return 1
   fi
-  git merge-base --is-ancestor "$base" "$onto" || return 1
-  "$gate/evolve" stands "$base" "$onto" >&2 || return 1
   shelf="$("$gate/evolve" host library)" || return 1
   index="$(mktemp -u)"
   GIT_INDEX_FILE="$index" git read-tree "$onto" || return 1
-  for package in $(field packages); do
-    [ "$(git cat-file -t "$head:$shelf/$package" 2> /dev/null)" = tree ] \
-      && GIT_INDEX_FILE="$index" git read-tree --prefix="$shelf/$package/" "$head:$shelf/$package" || { rm -f "$index"; return 1; }
+  for name in $(field packages); do
+    if [ "$(git cat-file -t "$head:$shelf/$name" 2> /dev/null)" = tree ]; then
+      GIT_INDEX_FILE="$index" git read-tree --prefix="$shelf/$name/" "$head:$shelf/$name"
+    else
+      [ "$onto" = "$base" ] && git ls-tree "$head" -- "$name" | GIT_INDEX_FILE="$index" git update-index --index-info
+    fi || { rm -f "$index"; return 1; }
   done
   made="$(GIT_INDEX_FILE="$index" git write-tree)" || return 1
   rm -f "$index"
+  [ "$onto" != "$base" ] || [ "$made" = "$tree" ] || return 1
   printf '%s\n' "$made"
 }
 
