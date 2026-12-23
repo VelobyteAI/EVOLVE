@@ -829,8 +829,9 @@ charge() {
 }
 
 race() {
-  local old="$1" new="$2" draw="$3" side number round turn place heat best worst
+  local old="$1" new="$2" draw="${3:-}" side number round turn place heat best worst
   local -a sides=(old new) old_costs=() new_costs=()
+  better=""
   [ -f "$old" ] && [ -f "$new" ] || fail "race needs two configurations"
   hold_home
   rm -rf "$home/race"
@@ -860,10 +861,11 @@ race() {
     printf '(heat (draw %s) (work %s) (old %s) (new %s))\n' "$draw" "$number" "$best" "$worst"
     if [ "$((worst * 10))" -gt "$((best * 9))" ]; then
       printf '(not better)\n'
-      return 3
+      return 0
     fi
   done
   printf '(better)\n'
+  better=1
 }
 
 form_of() {
@@ -910,7 +912,8 @@ try_case() {
   local name="$1" dir other without="" problem_file="" log_file="" status
   local -a rivals=()
   dir="$(package_dir "$name")/case"
-  [ -f "$dir/log" ] || { printf '(%s brings no case)\n' "$name"; return 3; }
+  holds=""
+  [ -f "$dir/log" ] || { printf '(%s brings no case)\n' "$name"; return 0; }
   if [ -f "$dir/problem" ]; then
     problem_file="$dir/problem"
     without="$name"
@@ -919,10 +922,10 @@ try_case() {
       can_build || status=$?
       if [ "$status" -eq 0 ]; then
         printf '(the case can be built without %s)\n' "$name"
-        return 3
+        return 0
       elif [ "$status" -eq 2 ] && [ -z "$log_file" ]; then
         printf '(the problem of the case cannot be stated without %s)\n' "$name"
-        return 3
+        return 0
       fi
     done
     without=""
@@ -931,6 +934,7 @@ try_case() {
     rm -rf "$home/case"
     realize tried "$home/case"
     printf '(case holds)\n'
+    holds=1
     return 0
   fi
   closure_of "$name"
@@ -943,11 +947,11 @@ try_case() {
     rivals=("$home/baseline")
   fi
   for other in "${rivals[@]}"; do
-    status=0
-    race "$other" "$dir/log" || status=$?
-    [ "$status" -eq 0 ] || return "$status"
+    race "$other" "$dir/log"
+    [ -n "$better" ] || return 0
   done
   printf '(case holds)\n'
+  holds=1
 }
 
 permitted() {
@@ -1164,9 +1168,8 @@ case "${args[0]}" in
       printf '%s' "$replies"
     fi
     if [ -n "$eligible" ] && [ -z "$host" ] && [[ "$replies" == *"(verdict case)"* ]]; then
-      status=0
-      try_case "${args[1]}" || status=$?
-      [ "$status" -eq 0 ] || exit "$status"
+      try_case "${args[1]}"
+      [ -n "$holds" ] || exit 3
     fi
     printf '(verified %s)\n' "${args[@]:1}"
     ;;
@@ -1221,9 +1224,8 @@ case "${args[0]}" in
   case)
     [ "${#args[@]}" -eq 2 ] || fail "case needs a package"
     build_engine
-    status=0
-    try_case "${args[1]}" || status=$?
-    exit "$status"
+    try_case "${args[1]}"
+    [ -n "$holds" ] || exit 3
     ;;
   artifacts)
     [ "${#args[@]}" -eq 2 ] && [[ "${args[1]}" =~ ^[a-z][a-z0-9_]*$ ]] || fail "artifacts needs a crate"
@@ -1266,6 +1268,7 @@ case "${args[0]}" in
   race)
     [ "${#args[@]}" -eq 3 ] || [ "${#args[@]}" -eq 4 ] || fail "race needs OLD NEW and may take a draw"
     race "${args[1]}" "${args[2]}" "${args[3]:-}"
+    [ -n "$better" ] || exit 3
     ;;
   keep)
     [ "${#args[@]}" -eq 2 ] || fail "keep needs a file to write"
