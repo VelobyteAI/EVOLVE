@@ -671,6 +671,7 @@ pub fn with_value(step: &Step, change: &[(Vec<u8>, Term)]) -> Step {
             }
             Step::Derive(replace(change, atom), next)
         }
+        Step::State(atom) => Step::State(replace(change, atom)),
         _ => step.clone(),
     }
 }
@@ -1007,6 +1008,23 @@ fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64
     }
 }
 
+fn stated(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<State, Refusal> {
+    let setting = setting_of(library, state, depth);
+    if let Some(name) = unknown_name(state, &[], atom) {
+        return Err(Refusal::Unbound(name));
+    }
+    let goal = replace(&setting.flat, atom);
+    match judge(depth, &setting.knows, &setting.facts, &goal) {
+        Verdict::Proved(proof) => {
+            let mut next = state.clone();
+            next.derived.push((goal, proof));
+            Ok(next)
+        }
+        Verdict::Refuted => Err(Refusal::Refuted(goal)),
+        _ => Err(Refusal::Unproved(goal)),
+    }
+}
+
 fn shared(flat: &[(Vec<u8>, Term)], whole: &Term, name: &Vec<u8>, term: &Term) -> Term {
     if same_term(&replace(flat, term), whole) {
         return Term::Var(name.clone());
@@ -1308,6 +1326,7 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
         Step::Pick(site, name) => (pick(library, state, site, name, depth)?, step.clone()),
         Step::Share(name, site) => (share(state, name, site)?, step.clone()),
         Step::Derive(atom, turn) => (derive(library, state, atom, turn, depth)?, step.clone()),
+        Step::State(atom) => (stated(library, state, atom, depth)?, step.clone()),
         Step::Slice(steps) => slice(library, state, steps, depth)?,
         Step::Within(site, names, inner) => within(library, state, site, names, inner, depth)?,
     };
