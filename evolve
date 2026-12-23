@@ -333,6 +333,7 @@ branch_off() {
     ln -s "$(cd "$work/$toolchain_out/$name" && pwd -P)" "$1/work/$toolchain_out/$name"
     cp "$home/stamps/$name" "$1/stamps/$name"
   done < <(finished)
+  [ ! -d "$home/disclosed" ] || cp -a "$home/disclosed" "$1/"
   [ ! -f "$home/configured.key" ] || cp -a "$home/configured" "$home/configured.key" "$1/"
 }
 
@@ -347,6 +348,7 @@ keep_proofs() {
   [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
   [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
+  [ ! -d "$home/disclosed" ] || parts+=(disclosed)
   tar --zstd -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
   printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
@@ -369,6 +371,7 @@ start_from() {
   mv "$fresh/work/$toolchain_out"/* "$work/$toolchain_out/"
   mkdir -p "$home/stamps"
   mv "$fresh"/stamps/* "$home/stamps/"
+  [ ! -d "$fresh/disclosed" ] || mv "$fresh/disclosed" "$home/"
   [ ! -f "$fresh/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$(ls "$home/stamps" | wc -l)"
@@ -613,7 +616,7 @@ prove_package() {
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
   done
   bound_effects "$bound" "$name"
-  crate lib "${name}_bound" "$bound" "${crates[@]}"
+  written_crate lib "${name}_bound" "$bound" "${crates[@]}"
   proved[$name]=1
 }
 
@@ -659,14 +662,18 @@ disclose() {
 }
 
 written_crate() {
-  local dir="$3" status round message="$home/message"
+  local proofs="$3/proofs/Lib.antt" status round message="$home/message" known
+  known="$home/disclosed/$(sha256sum < "$proofs" | cut -d' ' -f1)"
+  [ ! -f "$known" ] || cp "$known" "$proofs"
   for round in 1 2 3 4; do
     set +e
     (set -e; crate "$@") > "$message" 2>&1
     status=$?
     set -e
     [ "$status" -ne 0 ] || break
-    disclose "$dir/proofs/Lib.antt" "$message" || { cat "$message" >&2; exit 1; }
+    disclose "$proofs" "$message" || { cat "$message" >&2; exit 1; }
+    mkdir -p "$home/disclosed"
+    cp "$proofs" "$known"
   done
   crate "$@"
 }

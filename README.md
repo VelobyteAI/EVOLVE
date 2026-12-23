@@ -68,10 +68,10 @@ is best.
 - **One step at a time.** `offers` lists what fits the program as it is now. It does not
   follow a rewrite with another one. Take a step and ask again, and the answer is about
   the new program. `undo`, `mark` and `back` let a search try many paths.
-- **Whole selections.** If the contract leaves parts open, `parts` lists each way to put
-  the library's parts together, with the settings each one takes, and `candidates` lists
-  every setting by itself. Both are a convenience with a limit, in no order of
-  quality. They never invent a part and never say which one is best.
+- **Whole selections.** If the contract leaves parts open, `parts` lists each open
+  place once, with what the library has for it, and `candidates` lists whole
+  selections. Both are a convenience, in no order of
+  quality, and say first if a list is not complete. They never invent a part and never say which one is best.
 - **Measuring is yours too.** EVOLVE says that a program is right, not that it is fast.
 
 [The guide](docs/guide.md#keep-a-program-open) shows the session that a search talks to.
