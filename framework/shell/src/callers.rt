@@ -80,6 +80,15 @@ fn copier() -> Vec<u8> {
     out
 }
 
+fn copied() -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"\nuse Rattle.exact_copy.crate.needs as needs\n\n");
+    put(&mut out, b"pub exact_copy-returns {\xf0\x9d\x93\x81} : needs.exact_copy-returns-goal {\xf0\x9d\x93\x81}\n");
+    put(&mut out, b"exact_copy-returns generics known =\n    generics.T-Clone-exact (Unit {\xf0\x9d\x93\x81}) ");
+    put(&mut out, b"known.args.it.now known.clone.result known.clone.ensures.value\n");
+    out
+}
+
 pub fn caller(name: &[u8], file: &[u8]) -> Vec<u8> {
     if !is_ours(name) {
         return error(b"a caller is named call and the number of its arguments");
@@ -90,10 +99,13 @@ pub fn caller(name: &[u8], file: &[u8]) -> Vec<u8> {
             None => copier(),
         };
     }
+    if file == b"proofs" {
+        return if name == COPIER { copied() } else { Vec::new() };
+    }
     if file == b"package" {
         let mut out = Vec::new();
         put_package(&mut out, &Package { name: name.to_vec(), uses: Vec::new(), decls: Vec::new() });
         return out;
     }
-    error(b"a caller has the files source and package")
+    error(b"a caller has the files source, proofs and package")
 }
