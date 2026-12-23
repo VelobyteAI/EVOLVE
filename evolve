@@ -1140,17 +1140,19 @@ try_case() {
   [ -f "$dir/log" ] || { printf '(%s brings no case)\n' "$name"; return 0; }
   if [ -f "$dir/problem" ]; then
     problem_file="$dir/problem"
-    without="$apart"
-    for log_file in "" "$dir/log"; do
-      status=0
-      can_build || status=$?
-      if [ "$status" -eq 0 ]; then
-        printf '(the case can be built without %s)\n' "$name"
-        return 0
-      elif [ "$status" -eq 2 ] && [ -z "$log_file" ]; then
-        printf '(the problem of the case cannot be stated without %s)\n' "$name"
-        return 0
-      fi
+    for without in "$apart" "$name"; do
+      for log_file in "" "$dir/log"; do
+        status=0
+        can_build || status=$?
+        if [ "$status" -eq 0 ]; then
+          printf '(the case can be built without %s)\n' "$name"
+          return 0
+        elif [ "$status" -eq 2 ] && [ -z "$log_file" ]; then
+          printf '(the problem of the case cannot be stated without %s)\n' "$without"
+          return 0
+        fi
+      done
+      [ "$apart" != "$name" ] || break
     done
     without=""
     log_file="$dir/log"

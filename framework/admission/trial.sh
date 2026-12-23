@@ -248,6 +248,13 @@ selfish() {
   printf '(package talk\n  (use words)\n  (know one_other ((x Bytes)) () ((same (words.one x) (words.other x)))))\n' > library/talk/package.evolve
   printf 'from Rattle.words.specs use one, other\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\npub one_other : (x : List ℕ) → one x ≡ other x\none_other x = refl\n' > library/talk/specs/Lib.antt
 }
+crowds() {
+  computes folder '' text fold 'text::fold_loop(x)'
+  cp -r library/folder library/folder_beside
+  sed -i -e 's/package folder/package folder_beside/' -e 's/(impl run/(impl walk/' library/folder_beside/package.evolve
+  sed -i 's/pub fn run/pub fn walk/' library/folder_beside/src/lib.rt
+  sed -i 's/folder\.run/folder_beside.walk/' library/folder_beside/case/log
+}
 opened() { computes folder '' text fold 'text::fold_loop(x)'; }
 splits() {
   computes halved '' text twice 'x.clone()'
@@ -502,6 +509,7 @@ propose mixed mixes
 propose in_pieces pieced
 propose with_padding padded
 propose about_itself selfish
+propose crowded crowds
 propose commented comments
 propose repeated repeats
 propose false lies
@@ -533,6 +541,7 @@ expect shadowed false 0 'the package name evolve is reserved'
 expect in_pieces true 0 'publication is paused'
 expect with_padding false 0 'nothing shows what padding is good for'
 expect about_itself false 0 'nothing shows what'
+expect crowded false 0 'under other names'
 expect added true 0 'publication is paused'
 expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
