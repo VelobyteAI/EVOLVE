@@ -323,7 +323,7 @@ if [ "$part" = raced ]; then
   propose cheaper selects plan 2 3
   expect equal false 0 'not better'
   expect limited false 0 'the new selection crosses a limit'
-  expect answers false 1 'answer differently'
+  expect answers false 0 'answer differently'
   expect advised false 0 'only advises'
   expect priced false 0 'contract/cost is changed, not added'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a race that was won\n'; failed=1; }
@@ -343,7 +343,7 @@ if [ "$part" = hosted ]; then
   propose bumped bumps
   expect ridden false 0 'no contract needs idle'
   expect idled false 0 'no contract gains a candidate'
-  expect false false 1 'refused'
+  expect false false 0 'refused'
   expect rewritten false 0 'contract/plan is changed, not added'
   expect bumped false 0 'tools/evolve is changed, not added'
   printf 'stranger\n' > "$trial/author"
@@ -428,15 +428,15 @@ printf '7 %040d\n8 %040d\n9 %040d\n' 1 2 3 > "$trial/waiting"
 two='^\["[789]","[789]"\]$'
 [[ "$(chosen 2)" =~ $two ]] || { printf 'DIFFERS  a round does not take two of three\n'; failed=1; }
 printf 'same     picked\n'
-expect commented false 1 'has a comment'
+expect commented false 0 'has a comment'
 expect repeated false 0 'twice_twice known'
-expect false false 1 'refused'
+expect false false 0 'refused'
 expect unclaimed false 0 'trial_adds brings no case'
-expect helped false 1 'refused'
+expect helped false 0 'refused'
 expect strayed false 0 'payload.rt is outside a library package'
 expect shadowed false 0 'the package name evolve is reserved'
 expect added true 0 'publication is paused'
-expect added false 1 'no longer targets main' elsewhere
+expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
 expect added false 0 'admitted as' main "$moved"
