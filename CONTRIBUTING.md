@@ -12,7 +12,8 @@ library/<name>/
   src/lib.rt          the Rattle implementations that the entry names (leave it out if there are none)
   proofs/             the proofs of those implementations
   lemmas/             proofs that other packages may import (optional)
-  gains/Lib.antt      the proofs that the package adds what it claims to add
+  case/log            a selection that shows what the package is good for
+  case/problem        the problem that it builds, unless it is EVOLVE's own engine
 ```
 
 ## Declare
@@ -116,62 +117,32 @@ the engine writes the theorem or the function that shows the old entry:
 (recast NAME ENTRY (CONDITIONS) (BY...) (STEPS)...)
 ```
 
-## Say what it adds
+## Show what it is good for
 
-The burden is yours: a package says what it adds to the library that is there, and
-the checker decides whether that is true. A search that finds no earlier derivation
-is never taken as a sign that something is new.
+That a package is true does not make it useful, and nobody searches for a use on your
+behalf. A package is merged by machine if one of these holds:
 
-| Gain | Claims | You prove in `gains/Lib.antt` |
-| --- | --- | --- |
-| `(gain NAME beyond KNOW (MEANS))` | No derivation from the statements that are there gives this one, however long. It has one conclusion, uses each of its binders, speaks only in words the library had before, and does not give the value of a named meaning at one point. | For each premise, that the statement is false without it, that the premises can hold, and that they fix no binder to one value. Then another reading of the named meanings under which every earlier statement about them still holds and this one fails. |
-| `(gain NAME first IMPL)` | It is the first `impl` of this meaning, which the library had before, that is `total` and has no premises. The term is the meaning with an input for each argument. If the library can compute it through its equations, the `impl` is `covered`. | Nothing. |
-| `(gain NAME faster IMPL OBJECTIVE)` | It is faster on that objective, by a tenth or more, than every `impl` of the meaning that can run there. | Nothing. It is measured there, for equal outputs. |
-| `(gain NAME covers RECAST)` | A recast serves an old `impl` exactly where the old term and the new one agree, and no recast served that before, of this `impl` or of another for the same term. | That they do not agree everywhere, that where they agree each condition holds, and that not every such setting lies under the conditions of an earlier recast. |
-| `(gain NAME distinct MEAN)` | The package's own meaning is not a constant, not one of its arguments and none of the earlier meanings of its sort. | Each of those. |
+| Kind | What the machine sees |
+| --- | --- |
+| `joins` | A `know` without premises says that two terms are equal, in words the library had before, for inputs of any value. Two groups of equal things become one. |
+| `splits` | A `know` without premises says that a term the library had is equal to a combination of at least two pieces, and each new piece has an `impl`. It need not be faster, and nobody has to know yet what the pieces are good for. |
+| `retires` | A `recast` without conditions shows that an old entry follows from newer ones. For an `impl` every case has to end in one earlier recast of it, since the old one may have been the faster way. |
+| A case | The package brings a selection under `case/` that needs it. |
 
-These proofs settle what a search cannot. If a condition is impossible, only narrows or
-restates what was covered, or was never needed, the proof does not exist.
+A case is one of two things:
 
-A `recast` without conditions `retires` its entry and needs no claim, since the entry
-was still offered.
+- **`case/problem` and `case/log`**: a problem in words the library had before, which could
+  not be built without the package and is built and proved with it.
+- **`case/log` alone**: a selection for EVOLVE's own engine, as in `evolve.config`. It has
+  to beat the default engine in [a race](docs/admission.md). If the package uses another
+  one that brings such a case, it has to beat that one instead, so a wrapper around
+  somebody's work gains nothing. It does not have to be the best there is: another way
+  that beats the default is worth having, since others can build on it.
 
-A machine admits **one package with one entry**: one `know`, one `impl` or one
-`recast`, and that entry is the gain. Nothing else can come along unseen. What needs
-more goes in steps, each a package of its own, or is left for a person. The kinds that
-may decide are listed in `framework/admission/accepts`, and the list is the owner's to
-change.
+`./evolve case <name>` tries it.
 
-- `beyond`, `first` and `faster` decide. An `impl` that is partial or has premises is
-  left for a person unless it is faster, so that it cannot hold the place of a whole
-  one.
-- `covers` decides if everything under `BY` was in the library before.
-- `retires` decides for a `know` whose place is taken by entries that were there. For
-  an `impl` it decides if every case ends in one earlier recast of the same entry,
-  which is how independent conditional work is joined. Otherwise a person looks, since
-  the old one may have been the faster way.
-- **A new meaning is left for a person.** Anyone can define a word, and what it hides
-  from a machine is unbounded: an old function, an old fact, a second copy of the
-  library. `distinct` helps the person. A meaning waits once. As soon as it is in the
-  library, whatever is said in it is decided like anything else.
-
-A replacement that goes back to the old entry is `circular`.
-
-`./evolve owes <name>` prints the exact statements. A `know` stands on its own
-`beyond`, or on meanings shown `distinct` that each of its conclusions speaks of, or,
-if only its premises speak of them, on being used by a recast of the package. An
-`impl` stands on computing such a meaning, or on its own `first` or `faster`. If the
-library moves before your package is admitted, you may owe more.
-
-```
-(package text_parts
-  (use text)
-  (know clean_splits ((x Bytes)) () ((same (text.clean x) (text.fold (text.squeeze x)))))
-  (gain splits beyond clean_splits (text.clean)))
-```
-
-Reading `text.clean` as the function that returns nothing keeps every earlier
-statement about it and breaks `clean_splits`, so nothing that was there implies it.
+The two directions cannot undo each other. To split a term or to join two only adds an
+equation, both forms stay, and an equation that is there already is `known`.
 
 ## Verify
 
@@ -188,45 +159,28 @@ reach a verdict on a program linked with all of them.
 ```
 (admit text_parts
   (know clean_splits new)
+  (decided by joins)
   (verdict eligible))
-(admit text_fused
-  (mean squeeze_fold new)
-  (know fuse name)
-  (impl squeeze_fold_pass covered)
-  (verdict measure))
+(admit finder_in_place
+  (impl find_in_place covered)
+  (decided by nothing)
+  (verdict case))
 ```
 
-- `known` marks a `know` that the library already gives: the engine derives it
-  from what is there, or it is an equation whose two sides the library's rewrites
-  already join. Restating, flipping, specializing or chaining known statements
-  adds nothing.
-- `name` marks an equation that only gives a name of the package to something. It
-  adds nothing by itself, and everything else in the package is judged with the
-  name taken away.
-- `vacuous` marks a declaration whose conditions on numbers no value was found to
-  meet. The search is small, so a person may know better.
-- `unshown` marks a `recast` whose steps do not get to the old entry, with the
-  reason. `circular` marks one that rests on the entry itself, or whose admission would
-  undo a recast that is there. A recast that shows no more than another is `known`.
-- `covered` marks an `impl` of something the library can already compute: its
-  term, or a form of it that the library's rewrites reach. A second way to compute
-  a term is a claim of improvement, and has to show it. `squeeze_fold_pass` is
-  covered because `fuse` says that its term is `text.fold (text.squeeze x)`, which
-  `text` already computes.
-- `unclaimed` marks a `know` or `impl` that no gain grounds. A gain whose claim is
-  false on its face is `refused`, and `(owes N)` counts the proofs that the others need.
-- `eligible` means that every `know`, `impl` and `recast` is new and that there is at
-  least one, and `(decided by KIND...)` names an accepted gain. The proofs of the gains
-  have to hold as well. `measure` means that some `impl` claims to be faster and nothing else stands against
-  it. Anything
-  else is `review`.
+- `known` marks what the library already gives: the engine derives it from what is there,
+  or the library's rewrites already join its two sides. The search has limits. What slips
+  through can be joined later, by the next contribution.
+- `name` marks an equation that only gives a name of the package to something.
+- `vacuous` marks a declaration whose conditions on numbers no value was found to meet.
+- `unshown` marks a new meaning that no `splits` needs, an `impl` of an old term, or a
+  `recast` whose steps do not get to the old entry. `covered` marks an `impl` of something
+  the library can already compute. Both can still be shown by a case.
+- `circular` marks a `recast` that rests on the entry itself. `unmeasured` marks one that
+  would replace an `impl` by something that may be slower.
+- `eligible` can be merged. `case` can be if the case holds. Anything else is `review`.
 
-`./evolve faster <name>` settles `measure`. Each `impl` that claims it is realized in
-the place of every other one, for each objective under `framework/objectives` that its
-term fits. The sides take turns for five rounds, in an order that changes. It passes if
-the outputs are the same, its slowest run on the objective it named beats the fastest
-of every other by a tenth, and it is not slower in the same sense anywhere else. Objectives belong to
-the framework. If none fits, open an issue or a reviewed change that adds one.
+A package that is another one under other names is turned away. So is one that comes with
+a second package.
 
 A package is judged against the packages that do not use it, and packages that are
 proposed together are judged together. Two packages in turn can give a term a second
@@ -235,18 +189,14 @@ to a known one. That is new knowledge, and the default stays what it was.
 
 ## What a pull request may contain
 
-A pull request that only adds new packages, with only `package.evolve`,
-`src/lib.rt`, `specs/**.antt`, `proofs/**.antt`, `lemmas/**.antt` and `gains/**.antt` as plain
-files, is verified and merged by machine when each package is `eligible`, or is
-`measure` and shows its gain, within ten minutes. A package whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells you which way a change goes before
-you open it.
+A pull request that adds one new package, with only `package.evolve`, `src/lib.rt`,
+`specs/**.antt`, `proofs/**.antt`, `lemmas/**.antt`, `case/problem` and `case/log` as plain files,
+is decided by machine. So is one that changes `evolve.config` and nothing else. A package
+whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells
+you which way a change goes before you open it.
 
-Everything else waits for a maintainer: a change to an existing package, to
-`framework/`, to the workflows or to this file, a package that is `known`, one that
-is `covered` without a measured gain, and a pull request that mixes the two kinds. A failed check blocks the
-machine path and never widens it.
+Everything else waits for a maintainer: a change to an existing package, to `framework/`,
+to the workflows or to this file. A failed check blocks the machine path and never widens
+it.
 
 Source files carry no comments.
-
-Contributions are under the [Apache License 2.0](LICENSE.md). There is no
-contributor agreement and nothing is uploaded.

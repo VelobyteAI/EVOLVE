@@ -3,7 +3,6 @@
 use crate::callers::caller_of;
 use crate::print::{local_name, put, put_number};
 use crate::recasts::{old_of, only, promised, recasts_of, shown, Old, Part, Shown};
-use crate::gains::{arguments_of, owed_name, Ground, Owed};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::carry::{carried, is_ghost, is_held, is_kind, passed as taken, Carry};
 use evolve::course::impl_of;
@@ -38,7 +37,6 @@ pub struct Page {
     bare: Vec<Vec<u8>>,
     home: Vec<u8>,
     law: bool,
-    reads: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 fn blank(library: &Library) -> Page {
@@ -51,7 +49,6 @@ fn blank(library: &Library) -> Page {
         bare: Vec::new(),
         home: Vec::new(),
         law: false,
-        reads: Vec::new(),
     }
 }
 
@@ -204,22 +201,7 @@ fn sign(code: u8) -> Option<&'static str> {
     }
 }
 
-fn lookup_name(reads: &[(Vec<u8>, Vec<u8>)], name: &Vec<u8>) -> Option<Vec<u8>> {
-    for known in reads {
-        if &known.0 == name {
-            return Some(known.1.clone());
-        }
-    }
-    None
-}
-
 fn symbol(page: &mut Page, name: &Vec<u8>, mode: u8) {
-    let otherwise = lookup_name(&page.reads, name);
-    if let Some(local) = otherwise {
-        say(page, "the-given.");
-        put(&mut page.text, &local);
-        return;
-    }
     cite(page, package_of(name));
     if mode == CLAUSE || mode == PROGRAM || mode == MEANING {
         say(page, "of_");
@@ -822,7 +804,7 @@ pub fn bound_specs(package: &Package, library: &Library, depth: u64) -> Result<P
                 symbol(&mut page, &know.name, STATEMENT);
                 say(&mut page, "\n");
             }
-            Decl::Impl(_) | Decl::Recast(_) | Decl::Gain(_) => {}
+            Decl::Impl(_) | Decl::Recast(_) => {}
         }
     }
     for size in &sizes {
@@ -2074,153 +2056,5 @@ pub fn program_proofs(name: &[u8]) -> Page {
     say(&mut page, "main-returns-then-write_output-ne0 known _ ends = record { plain = tt; io = rw (only_own ends) grind }\n\n");
     say(&mut page, "pub main-returns : needs.main-returns-goal\n");
     say(&mut page, "main-returns known _ ends = record { plain = tt; io = rw (only_own ends) grind }\n");
-    page
-}
-
-fn statement(page: &mut Page, know: &Know) {
-    telescope(page, &know.binders);
-    for premise in &know.premises {
-        antt(page, premise, STATEMENT);
-        say(page, " → ");
-    }
-    product(page, &know.conclusions, STATEMENT);
-}
-
-fn applied_to(name: &Vec<u8>, binders: &[Binder]) -> Term {
-    let mut term = Term::Sym(name.clone());
-    for binder in binders {
-        term = Term::App(Box::new(term), Box::new(Term::Hole(binder.name.clone())));
-    }
-    term
-}
-
-fn equal_or_both(page: &mut Page, left: &Term, right: &Term, is_prop: bool) {
-    if !is_prop {
-        antt(page, left, STATEMENT);
-        say(page, " ≡ ");
-        antt(page, right, STATEMENT);
-        return;
-    }
-    say(page, "(");
-    antt(page, left, STATEMENT);
-    say(page, " → ");
-    antt(page, right, STATEMENT);
-    say(page, ") × (");
-    antt(page, right, STATEMENT);
-    say(page, " → ");
-    antt(page, left, STATEMENT);
-    say(page, ")");
-}
-
-pub fn gains_specs(package: &Package, grounds: &[Ground]) -> Page {
-    let mut page = blank(&crate::packages::bare());
-    say(&mut page, "pub mod Given\n\n");
-    prelude(&mut page);
-    say(&mut page, "from RattleGenerated.Prelude use ◌⊎◌\n");
-    say(&mut page, "use Rattle.");
-    put(&mut page.text, &package.name);
-    say(&mut page, "_gain.specs.Given as the-given\n");
-    for ground in grounds {
-        for owed in &ground.owes {
-            let local = owed_name(ground, owed);
-            say(&mut page, "\npub ");
-            put(&mut page.text, &local);
-            say(&mut page, "-owed : ");
-            match owed {
-                Owed::Varies(mean) => {
-                    let (binders, to) = arguments_of(mean);
-                    let is_prop = if let Term::Op(evolve::PROP) = to { true } else { false };
-                    say(&mut page, "(c : ");
-                    antt(&mut page, &to, STATEMENT);
-                    say(&mut page, ") → (");
-                    telescope(&mut page, &binders);
-                    let term = applied_to(&mean.name, &binders);
-                    equal_or_both(&mut page, &term, &Term::Hole(b"c".to_vec()), is_prop);
-                    say(&mut page, ") → ⊥");
-                }
-                Owed::Moves(mean, place) => {
-                    let (binders, to) = arguments_of(mean);
-                    let is_prop = if let Term::Op(evolve::PROP) = to { true } else { false };
-                    say(&mut page, "(");
-                    telescope(&mut page, &binders);
-                    let term = applied_to(&mean.name, &binders);
-                    equal_or_both(&mut page, &term, &Term::Hole(binders[*place].name.clone()), is_prop);
-                    say(&mut page, ") → ⊥");
-                }
-                Owed::Apart(mean, other) => {
-                    let (binders, to) = arguments_of(mean);
-                    say(&mut page, "(");
-                    telescope(&mut page, &binders);
-                    let left = applied_to(&mean.name, &binders);
-                    let right = applied_to(&other.name, &binders);
-                    let is_prop = if let Term::Op(evolve::PROP) = to { true } else { false };
-                    equal_or_both(&mut page, &left, &right, is_prop);
-                    say(&mut page, ") → ⊥");
-                }
-                Owed::Reads(mean) => {
-                    telescope(&mut page, &mean.binders);
-                    antt(&mut page, &mean.sort, STATEMENT);
-                    page.reads.push((mean.name.clone(), local.clone()));
-                }
-                Owed::Exact(binders, premises, condition, _) => {
-                    telescope(&mut page, binders);
-                    for premise in premises {
-                        antt(&mut page, premise, STATEMENT);
-                        say(&mut page, " → ");
-                    }
-                    antt(&mut page, condition, STATEMENT);
-                }
-                Owed::Free(binders, premises, place) => {
-                    say(&mut page, "(the-one : ");
-                    antt(&mut page, &binders[*place].sort, STATEMENT);
-                    say(&mut page, ") → (");
-                    telescope(&mut page, binders);
-                    for premise in premises {
-                        antt(&mut page, premise, STATEMENT);
-                        say(&mut page, " → ");
-                    }
-                    say(&mut page, "(");
-                    put(&mut page.text, &binders[*place].name);
-                    say(&mut page, " ≡ the-one)) → ⊥");
-                }
-                Owed::Needs(binders, premises, statement, _) => {
-                    say(&mut page, "(");
-                    telescope(&mut page, binders);
-                    for premise in premises {
-                        antt(&mut page, premise, STATEMENT);
-                        say(&mut page, " → ");
-                    }
-                    antt(&mut page, statement, STATEMENT);
-                    say(&mut page, ") → ⊥");
-                }
-                Owed::Opens(binders, premises, taken) => {
-                    say(&mut page, "(");
-                    telescope(&mut page, binders);
-                    for premise in premises {
-                        antt(&mut page, premise, STATEMENT);
-                        say(&mut page, " → ");
-                    }
-                    for (place, conditions) in taken.iter().enumerate() {
-                        say(&mut page, if place == 0 { "(" } else { " ⊎ (" });
-                        product(&mut page, conditions, STATEMENT);
-                        say(&mut page, ")");
-                    }
-                    say(&mut page, if taken.len() == 0 { "⊥) → ⊥" } else { ") → ⊥" });
-                }
-                Owed::Keeps(know) => statement(&mut page, know),
-                Owed::Fails(know) => {
-                    say(&mut page, "(");
-                    statement(&mut page, know);
-                    say(&mut page, ") → ⊥");
-                }
-            }
-            say(&mut page, "\n");
-            put(&mut page.text, &local);
-            say(&mut page, "-owed = the-given.");
-            put(&mut page.text, &local);
-            say(&mut page, "\n");
-        }
-        page.reads = Vec::new();
-    }
     page
 }

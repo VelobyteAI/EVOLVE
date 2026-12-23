@@ -62,11 +62,6 @@ statements. A premise is refuted when `(not PREMISE)` has a derivation.
 (impl NAME (BINDER...) (PREMISE...) TERM SORT)
 (impl NAME (BINDER...) (PREMISE...) TERM SORT total)
 (recast NAME ENTRY (CONDITION...) (ENTRY...) (STEP...)...)
-(gain NAME distinct MEAN)
-(gain NAME beyond KNOW (MEAN...))
-(gain NAME first IMPL)
-(gain NAME faster IMPL OBJECTIVE)
-(gain NAME covers RECAST)
 ```
 
 A `recast` starts from the left side of a `same` conclusion and its steps have to
@@ -176,7 +171,8 @@ The reply to any question about a log that cannot be replayed is
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
 | `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
 | `(ask candidates)` | `(candidates (family RULE INDEX (count N) (open BINDER...)? (log STEP...)...)...)`: for each statement whose conclusion is the problem's first `ensure` about a parameter, every selection whose values the library lists, which meets all of the problem and which can be built. `open` names binders without a listed value. Nothing is ranked, and statements are not chained |
-| `(ask candidates DEPTH (PARAMETER TERM)...)` | `(candidates (depth N) (log STEP...)... (shape (PARAMETER TERM)... (opens NAME...) (needs ATOM...)?)... (stopped depth\|budget\|goals)...)`: selections made by letting up to `DEPTH` statements rest on each other, so that parts are combined into wholes. A `log` is complete. A `shape` leaves the names under `opens` to the caller, and what they still have to satisfy is under `needs`. What is open is also tried with the inputs of the problem that have its sort. `(PARAMETER TERM)` holds a part of the choice fixed; a new name in it stands for what is looked for. `stopped` says that there may be more beyond the depth, beyond the number of choices given by `--budget`, or beyond the goals that were tried |
+| `(ask candidates DEPTH (PARAMETER TERM)...)` | `(candidates (depth N) (log STEP...)... (shape (PARAMETER TERM)... (opens NAME...) (needs ATOM...)?)... (stopped depth\|budget\|goals)...)`: selections made by letting up to `DEPTH` statements rest on each other, so that parts are combined into wholes. A `log` is complete. A `shape` leaves the names under `opens` to the caller, and what they still have to satisfy is under `needs`. A `refused` one was found, but is not accepted as a log: ask for its `plan` to
+see why. A part of it may have no `impl`, for instance. What is open is also tried with the inputs of the problem that have its sort. `(PARAMETER TERM)` holds a part of the choice fixed; a new name in it stands for what is looked for. `stopped` says that there may be more beyond the depth, beyond the number of choices given by `--budget`, or beyond the goals that were tried |
 | `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
 | `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
@@ -196,7 +192,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
-| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|unclaimed\|vacuous\|circular\|unshown REASON)... (gain NAME KIND ENTRY (owes N)\|refused REASON)... (decided by KIND...\|nothing) (verdict eligible\|measure\|review))` |
+| `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|unclaimed\|vacuous\|circular\|unshown REASON)... | `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|vacuous\|circular\|unmeasured\|unshown REASON)... (decided by joins\|splits\|retires...\|nothing) (verdict eligible\|case\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
 

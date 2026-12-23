@@ -20,7 +20,7 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_
 
 package() {
   mkdir -p "library/$1/specs"
-  printf '(package %s\n  (use text)\n  (know %s ((x Bytes)) () ((same %s %s)))\n  (gain claim beyond %s (text.join)))\n' "$1" "$2" "$3" "$4" "$2" > "library/$1/package.evolve"
+  printf '(package %s\n  (use text)\n  (know %s ((x Bytes)) () ((same %s %s))))\n' "$1" "$2" "$3" "$4" > "library/$1/package.evolve"
   {
     printf 'from Rattle.text.specs use fold, join, twice\n'
     printf 'from RattleGenerated.Prelude use List, ℕ, ◌≡◌\n'
@@ -75,6 +75,9 @@ mkdir -p "$trial/seed" "$trial/bin"
 bash "$root/framework/scenarios/tree.sh" "$trial/seed"
 [ "$part" = configured ] || rm -rf "$trial/seed/library/finder_in_place"
 cd "$trial/seed"
+mkdir -p library/hasher/specs
+printf '(package hasher\n  (use text)\n  (mean digest () (fn Bytes Bytes)))\n' > library/hasher/package.evolve
+printf 'from Rattle.text.specs use twice\nfrom RattleGenerated.Prelude use List, ℕ\n\nabbrev pub digest : List ℕ → List ℕ\ndigest x = twice (twice x)\n' > library/hasher/specs/Lib.antt
 git init -q -b main .
 git add -A
 git commit -q -m base
@@ -165,25 +168,12 @@ chmod +x "$trial/bin/curl"
 
 adds() {
   package trial_adds twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'
-  mkdir -p library/trial_adds/gains
-  cat > library/trial_adds/gains/Lib.antt << 'EOF'
-from Rattle.text.specs use twice
-from Rattle.text_facts.specs use Tight
-from RattleGenerated.Prelude use List, [], ℕ, ◌∷◌, ◌≡◌
-from std.Path use refl
-
-abbrev pub claim-text-join : List ℕ → List ℕ → List ℕ
-claim-text-join x y = []
-
-pub claim-keeps-text_facts-join_keeps_tight : (x : List ℕ) → (y : List ℕ) → Tight x → Tight y → Tight (claim-text-join x y)
-claim-keeps-text_facts-join_keeps_tight x y one two = refl
-
-pub claim-fails : ((x : List ℕ) → twice x ≡ claim-text-join x x) → ⊥
-claim-fails all = grind only (all [ 0 ])
-EOF
 }
-silent() { adds; sed -i -e '/^  (gain /d' -e 's/^  (know .*/&)/' library/trial_adds/package.evolve; }
-owing() { adds; rm -r library/trial_adds/gains; }
+silent() {
+  adds
+  sed -i 's/((x Bytes)) () (/((x Bytes)) ((text_facts.Tight x)) (/; s/(use text)/(use text text_facts)/' library/trial_adds/package.evolve
+  sed -i -e '/^from std.Path/a from Rattle.text_facts.specs use Tight' -e 's/→ twice x/→ Tight x → twice x/' -e 's/^twice_joins x =/twice_joins x _ =/' library/trial_adds/specs/Lib.antt
+}
 comments() { adds; printf '%s a remark\n' -- >> library/trial_adds/specs/Lib.antt; }
 mixes() { adds; printf '\n' >> evolve; }
 repeats() { package trial_repeats twice_twice '(text.twice x)' '(text.twice x)' 'twice x' 'twice x'; }
@@ -191,6 +181,34 @@ lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x'
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
+computes() {
+  mkdir -p "library/$1/src" "library/$1/proofs" "library/$1/case"
+  printf '(package %s\n  (use text%s)\n  (impl run ((x Bytes)) () (%s.%s x) Bytes total))\n' "$1" "$2" "$3" "$4" > "library/$1/package.evolve"
+  {
+    printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.%s.specs as of_given };\n\n#[total]\npub fn run(x: &Vec<u8>) -> Vec<u8>\n' "$3"
+    printf '    ensures { result ≡ of_given.%s x.now }\n{\n    %s\n}\n' "$4" "$5"
+  } > "library/$1/src/lib.rt"
+  printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' > "library/$1/proofs/Lib.antt"
+  printf '(problem\n  (inputs (input Bytes))\n  (yield (%s.%s input) Bytes)\n  (promise total))\n' "$3" "$4" > "library/$1/case/problem"
+  printf '(log (pick (yield) %s.run))\n' "$1" > "library/$1/case/log"
+}
+opens() { computes digester ' hasher' hasher digest 'text::twice_copy(&text::twice_copy(x))'; }
+opened() { computes folder '' text fold 'text::fold_loop(x)'; }
+splits() {
+  computes halved '' text twice 'x.clone()'
+  rm -r library/halved/case
+  mkdir -p library/halved/specs
+  printf '(package halved\n  (use text)\n  (mean keep () (fn Bytes Bytes))\n  (mean both () (fn Bytes (fn Bytes Bytes)))\n  (know twice_halves ((x Bytes)) () ((same (text.twice x) (both x (keep x)))))\n  (impl keep_run ((x Bytes)) () (keep x) Bytes total)\n  (impl both_run ((x Bytes) (y Bytes)) () (both x y) Bytes total))\n' > library/halved/package.evolve
+  {
+    printf 'from Rattle.text.specs use join, twice\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌\nfrom std.Path use refl\n\n'
+    printf 'abbrev pub keep : List ℕ → List ℕ\nkeep x = x\n\nabbrev pub both : List ℕ → List ℕ → List ℕ\nboth x y = join x y\n\n'
+    printf 'pub twice_halves : (x : List ℕ) → twice x ≡ both x (keep x)\ntwice_halves x = refl\n'
+  } > library/halved/specs/Lib.antt
+  {
+    printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn keep_run(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ specs.keep x.now }\n{\n    x.clone()\n}\n\n'
+    printf '#[total]\npub fn both_run(x: &Vec<u8>, y: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ specs.both x.now y.now }\n{\n    text::join_copy(x, y)\n}\n'
+  } > library/halved/src/lib.rt
+}
 restructures() {
   mkdir -p library/trial_at_least/specs
   printf '(package trial_at_least\n  (use order)\n  (recast again order.at_least () (order.at_most)))\n' > library/trial_at_least/package.evolve
@@ -201,10 +219,15 @@ copies_again() {
   mv library/finder_copy library/finder_again
   sed -i -e 's/finder_copy/finder_again/' -e 's/(use evolve)/(use evolve finder_in_place)/' library/finder_again/package.evolve
   sed -i 's/evolve::find_here(/finder_in_place::find_in_place(/' library/finder_again/src/lib.rt
+  sed -i 's/finder_copy/finder_again/' library/finder_again/case/log
+}
+renames() {
+  cp -R "$root/library/finder_in_place" library/finder_twin
+  sed -i -e 's/finder_in_place/finder_twin/g' -e 's/find_in_place/find_twin/g' library/finder_twin/package.evolve library/finder_twin/src/lib.rt library/finder_twin/proofs/*.antt library/finder_twin/case/log
 }
 folds() {
   mkdir -p library/fold_copy/src library/fold_copy/proofs
-  printf '(package fold_copy\n  (use text)\n  (impl fold_again ((x Bytes)) () (text.fold x) Bytes total)\n  (gain copy faster fold_again fold))\n' > library/fold_copy/package.evolve
+  printf '(package fold_copy\n  (use text)\n  (impl fold_again ((x Bytes)) () (text.fold x) Bytes total))\n' > library/fold_copy/package.evolve
   {
     printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.text.specs as of_text };\n\n'
     printf '#[total]\npub fn fold_again(x: &Vec<u8>) -> Vec<u8>\n    ensures { result ≡ of_text.fold x.now }\n{\n    text::fold_loop(x)\n}\n'
@@ -214,7 +237,9 @@ folds() {
 gains() { cp -R "$root/library/finder_in_place" library/; }
 copies() {
   mkdir -p library/finder_copy/src library/finder_copy/proofs
-  printf '(package finder_copy\n  (use evolve)\n  (impl find_again ((scene evolve.Scene) (subject evolve.Term)) () (evolve.find scene subject) evolve.Matches)\n  (gain copy faster find_again find))\n' > library/finder_copy/package.evolve
+  printf '(package finder_copy\n  (use evolve)\n  (impl find_again ((scene evolve.Scene) (subject evolve.Term)) () (evolve.find scene subject) evolve.Matches))\n' > library/finder_copy/package.evolve
+  mkdir -p library/finder_copy/case
+  printf '(log (pick (yield) finder_copy.find_again))\n' > library/finder_copy/case/log
   {
     printf '#![targets("x86_64-linux")]\n\nghost { use Rattle.evolve.specs as of_evolve };\n\n'
     printf 'pub fn find_again(scene: &evolve::Scene, subject: &evolve::Term) -> evolve::Matches\n'
@@ -321,10 +346,12 @@ if [ "$part" = measured ]; then
   propose gained gains
   propose again copies_again
   propose folded folds
-  expect copied false 0 'no gain shown finder_copy.find_again'
+  propose renamed renames
+  expect copied false 0 '(not better)'
   expect gained false 0 'admitted as'
-  expect folded false 0 'no gain shown fold_copy.fold_again'
-  expect again false 0 'no gain shown finder_again.find_again'
+  expect folded false 0 'fold_copy brings no case'
+  expect again false 0 '(not better)'
+  expect renamed false 0 'finder_twin is finder_in_place under other names'
   git -C "$trial/origin.git" cat-file -e main:library/finder_in_place/package.evolve \
     || { printf 'DIFFERS  the measured improvement is not on main\n'; failed=1; }
   rm -rf "$trial"
@@ -335,12 +362,14 @@ chosen() {
     bash framework/admission/admit.sh pick "$trial/pulls" main "$1") | tr -d '\n'
 }
 propose restructured restructures
+propose case_opens opens
+propose case_known opened
+propose split splits
 propose mixed mixes
 propose commented comments
 propose repeated repeats
 propose false lies
 propose unclaimed silent
-propose unproved owing
 propose helped helps
 propose strayed strays
 propose shadowed shadows
@@ -359,8 +388,7 @@ printf 'same     picked\n'
 expect commented false 1 'has a comment'
 expect repeated false 0 'twice_twice known'
 expect false false 1 'refused'
-expect unclaimed false 0 'twice_joins unclaimed'
-expect unproved false 1 'owes proofs of its gains'
+expect unclaimed false 0 'trial_adds brings no case'
 expect helped false 1 'refused'
 expect strayed false 0 'payload.rt is outside a library package'
 expect shadowed false 0 'the package name evolve is reserved'
@@ -370,7 +398,10 @@ expect added false 1 'no longer targets main' elsewhere
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
 expect added false 0 'admitted as' main "$moved"
 expect restructured false 0 'admitted as'
+expect case_known false 0 'can be built without folder'
+expect split false 0 'admitted as'
+expect case_opens false 0 'admitted as'
 git -C "$trial/origin.git" cat-file -e main:library/trial_adds/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
-[ "$(git -C "$trial/origin.git" rev-parse main~2)" = "$moved" ] || { printf 'DIFFERS  the admission does not sit on the base that moved under it\n'; failed=1; }
+[ "$(git -C "$trial/origin.git" rev-parse main~4)" = "$moved" ] || { printf 'DIFFERS  the admission does not sit on the base that moved under it\n'; failed=1; }
 rm -rf "$trial"
 exit "$failed"

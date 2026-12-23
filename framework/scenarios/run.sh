@@ -7,17 +7,20 @@ out="$(mktemp -d "${TMPDIR:-/tmp}/evolve-scenarios.XXXXXX")"
 tree="$out/tree"
 record=""
 adopt=""
+share=1/1
 failed=0
 groups=()
 for word in "$@"; do
   case "$word" in
     --record) record=1 ;;
     --adopt) adopt=1 ;;
+    [1-9]/[1-9]) share="$word" ;;
     *) groups+=("$word") ;;
   esac
 done
 if [ "${#groups[@]}" -eq 0 ]; then
-  mapfile -t groups < <(find "$here" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort)
+  mapfile -t groups < <(find "$here" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort \
+    | sed -n "$((${share%/*} % ${share#*/}))~${share#*/}p")
   adopt=1
 fi
 

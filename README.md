@@ -19,8 +19,8 @@ two ends with a library of implementations that meet the contract.
 - **It becomes better organized.** Knowledge can be merged, split and generalized after it
   was admitted. An old entry steps aside only when Rattle has proved that newer ones give
   everything it gave, and it keeps working by name.
-- **It becomes faster.** A claim of speed is measured against everything in use and has to
-  win by a tenth.
+- **It becomes faster.** A new configuration races the one in use on work drawn at random, and
+  has to win by a tenth, twice.
 
 **Alone or with others.** You can keep all of it to yourself. If you take part in the
 community, an optimization that somebody finds for a contract that you share is to become
@@ -63,9 +63,8 @@ EVOLVE spends its time finding which entries fit where. That finder has a contra
 any other, `evolve.find`, and its implementation is an entry of the library.
 
 [`library/finder_in_place`](library/finder_in_place) is another implementation of the same
-contract. It is proved to give the same matches, and it is about 22 times faster than
-the default on [the objective](framework/objectives/find) that finders are measured on
-(58 ms and 1.28 s, medians on the runner that decides pull requests).
+contract. It is proved to give the same matches, and it is about 20 times faster than
+the default on a large library (0.12 s and 2.3 s of processor time).
 
 [`evolve.config`](evolve.config) says which entries EVOLVE itself runs on. A pull request
 may change just that file. Nothing in it has to be proved again, because everything it
@@ -131,9 +130,9 @@ form
     ∀θ. (P₁ ∧ … ∧ Pₙ) ⇒ (Q₁ ∧ … ∧ Qₘ)
 
 so one entry can cover a whole family of settings. `./evolve admit --eligible NAME` runs
-the check that a pull request gets. The machine merges a package with one entry in words that the
-library has, if it is proved and adds something. Everything else is proved too, and a
-person decides. [Contributing](CONTRIBUTING.md) says how, and
+the check that a pull request gets. The machine merges a package that is proved and
+shows what it is good for: it joins two things that turn out equal, splits one into pieces,
+retires an old entry, or brings a case that could not be built or was slower without it. [Contributing](CONTRIBUTING.md) says how, and
 [Admission](docs/admission.md) how the machine works.
 
 **Bring it into your repository.** With EVOLVE as a submodule, your repository gets the
@@ -178,7 +177,7 @@ trust and about what has never been tried. EVOLVE is an early preview.
 | `framework/engine` | Terms, matching, the index, the solver, selection, lowering and novelty, as the Rattle crate `evolve`, with the laws of the index. |
 | `framework/board` | The matches of a program, how they follow a change, and the laws of that. |
 | `framework/shell` | The session, the language of its forms and replies, and the Rattle and AnTT that realization writes. |
-| `framework/objectives` | What a claim of speed is measured on. |
+| `evolve.config`, `framework/race` | What EVOLVE itself runs on, and the libraries of random size that two configurations race on. |
 | `framework/chosen` | The finder that the engine is built with by default. |
 | `framework/filter` | Reading standard input and writing standard output, from Rattle's examples. |
 | `framework/main`, `framework/witness` | The engine's program, and the program that admission links a package with. |

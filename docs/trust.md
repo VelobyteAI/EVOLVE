@@ -36,18 +36,10 @@ running functions compute what these theorems are about. That the recasts handed
 them are the ones that were shown is the session's doing and has no proof. Nothing is
 deleted, and a retired entry can still be used by name.
 
-**Of what a contribution adds.** The proofs of its gains, against the library it was
-judged with. `beyond` is exact: a statement that fails under a reading in which all
-earlier statements hold follows from them by no derivation. It treats meanings as
-names, so it says nothing about what unfolding their definitions would give.
-`covers` is exact too: its proof says that not every setting under the recast's
-conditions lies under those of an earlier recast of the same entry. So an impossible
-condition, a narrower one and an old one in other words have no such proof, whether
-or not the engine recognizes them. A `first` implementation with premises proves in
-the same way that they can hold. `distinct` compares a meaning with constants, with its own arguments and with each
-earlier one of the same sort. It does not rule out that a combination of earlier ones
-equals it, which is why it never decides an admission by itself. These proofs are checked at admission and not afterwards,
-since a larger library changes what they are about.
+**Of what a contribution adds.** That it joins, splits or retires something is read off
+statements that are proved. That a case could not be built before rests on the engine's
+search, and that it can be built now is proved. That one engine is faster than another is
+measured. None of the three makes anything count as true.
 
 **Of discovery.** The functions that index the library, match a site and keep the
 board are proved equal to their specifications, and about those specifications
@@ -94,8 +86,8 @@ against drift, and not against someone who can rewrite the record.
 - **That a program ends, unless it was promised.** Without `(promise total)` a
   contract holds if the function returns. With it, Rattle proves that the function
   ends and does not panic. Neither rules out running out of stack or memory.
-- **That a program is fast.** The engine ranks nothing. `evolve faster` compares two
-  implementations on one objective, on one machine, and says nothing beyond that.
+- **That a program is fast.** The engine ranks nothing. `evolve race` compares two
+  engines on work drawn at random, on one machine, and says nothing beyond that.
 - **That the session keeps its books right.** Replaying, sharing, slices, backward
   questions and the memory of verdicts are Rattle without a specification. A
   fault there can show a wrong offer, and Rattle still refuses to build from it.
@@ -141,15 +133,15 @@ publisher acts on. Keep the machine lane to contributors you would let open a pu
 **Limits that no change here removes.**
 
 - **Not finding a proof is not a refutation.** Whether a statement follows from
-  others is undecidable in general, so `unproved` and `unclaimed` mean only that no
-  grounds were given or found. That is why a gain is proved by who claims it.
-- **New is not useful.** A gain shows that something was not there. A library has
+  others is undecidable in general, so `unproved` means only that no
+  proof was found, and that something is new means only that the engine did not derive it.
+- **New is not useful.** A library has
   endlessly many true statements that do not follow from the ones it has, and most are
-  of no use. The machine keeps out what repeats, and a person who cares about value
-  has to look at what is admitted. `framework/admission/accepts` narrows what it takes.
-- **Whether two meanings are the same is undecidable too.** `distinct` is evidence
-  about a meaning and never decides an admission.
-- **A measurement speaks for one machine and one objective.**
+  of no use. The machine keeps out what repeats, and takes a true equation without asking
+  what it is for.
+- **Whether two meanings are the same is undecidable too.** The check
+  for copies compares the text with the names taken out, and no more.
+- **A measurement speaks for one machine and what was drawn.**
 
 **Boundaries that are trusted.** A fault here hides an offer or misroutes a pull
 request, and cannot make a statement or a program pass Rattle.
@@ -184,8 +176,7 @@ nothing in the framework has to change.
   relies on what the caller assumes.
 - An executable for a problem other than one input of bytes, a result of bytes and
   no assumption. Every other problem is realized as a proved function.
-- An objective that comes with the library. What counts as one is the framework's
-  to say.
+- A race for anything but EVOLVE's own engine.
 
 **Choices worth knowing.**
 
@@ -204,9 +195,8 @@ nothing in the framework has to change.
 
 ## What has not been exercised
 
-- A pull request from a fork has not been through admission. On GitHub the machine
-  admitted a package, then one that builds on it from a branch that was behind, and
-  refused a false proof, a missing proof of a gain and a condition that never holds.
+- On GitHub the machine admitted packages, one of them from a fork, and refused a false
+  proof and a condition that never holds. All of them came from the owner's accounts.
 - One other project of the same owner builds on EVOLVE. Its program calls three
   functions that EVOLVE realized, and Rattle's verdict on the whole accepted the
   crates that EVOLVE compiled. It was run on a small fixed set of requests, and not

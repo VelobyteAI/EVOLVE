@@ -13,15 +13,6 @@ pub enum Decl {
     Know(Know),
     Impl(Impl),
     Recast(Recast),
-    Gain(Gain),
-}
-
-#[derive(Clone)]
-pub struct Gain {
-    pub name: Vec<u8>,
-    pub kind: Vec<u8>,
-    pub subject: Vec<u8>,
-    pub rest: Vec<Vec<u8>>,
 }
 
 pub struct Recast {
@@ -417,7 +408,7 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
     if items.len() < 2 {
         return Err(word(b"a declaration needs a kind and a name"));
     }
-    let kind = atom_of(&items[0], b"a declaration starts with mean, know, impl, recast or gain")?;
+    let kind = atom_of(&items[0], b"a declaration starts with mean, know, impl or recast")?;
     let name = atom_of(&items[1], b"a declaration is named after its kind")?;
     if !is_plain_name(name) {
         return Err(fault(b"this declaration name is reserved or malformed:", name));
@@ -471,31 +462,8 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
             steps.push(part);
         }
         Ok(Decl::Recast(Recast { name: qualified(package, name), entry, conditions, by, steps }))
-    } else if kind.as_slice() == b"gain" {
-        if items.len() != 4 && items.len() != 5 {
-            return Err(fault(b"a gain is (gain NAME KIND ENTRY) and may end with what it is shown by:", name));
-        }
-        let claim = atom_of(&items[2], b"a gain is distinct, beyond, first, faster or covers")?.clone();
-        let mut rest = Vec::new();
-        if claim.as_slice() == b"beyond" && items.len() == 5 {
-            for item in list_of(&items[4], b"a statement goes beyond the library when these are read otherwise:")? {
-                rest.push(entry_name(item, package)?);
-            }
-        } else if claim.as_slice() == b"faster" && items.len() == 5 {
-            let objective = atom_of(&items[4], b"an objective is a name")?;
-            if !is_plain_name(objective) {
-                return Err(fault(b"an objective is a plain name, not", objective));
-            }
-            rest.push(objective.clone());
-        } else if items.len() == 5 || !(claim.as_slice() == b"distinct" || claim.as_slice() == b"first" || claim.as_slice() == b"covers") {
-            return Err(fault(
-                b"a gain is distinct MEAN, beyond KNOW (MEANS), first IMPL, faster IMPL OBJECTIVE or covers RECAST, not",
-                &claim,
-            ));
-        }
-        Ok(Decl::Gain(Gain { name: qualified(package, name), kind: claim, subject: entry_name(&items[3], package)?, rest }))
     } else {
-        Err(fault(b"a declaration is a mean, a know, an impl, a recast or a gain, not", kind))
+        Err(fault(b"a declaration is a mean, a know, an impl or a recast, not", kind))
     }
 }
 
@@ -911,7 +879,7 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                 Decl::Mean(mean) => means.push(mean.name.clone()),
                 Decl::Know(know) => entries.push((know.name.clone(), know.binders.clone())),
                 Decl::Impl(choice) => entries.push((choice.name.clone(), choice.binders.clone())),
-                Decl::Recast(_) | Decl::Gain(_) => {}
+                Decl::Recast(_) => {}
             }
         }
     }
@@ -957,7 +925,6 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                     all_known(&know.premises, package, &means)?;
                     all_known(&know.conclusions, package, &means)?;
                 }
-                Decl::Gain(_) => {}
                 Decl::Recast(recast) => {
                     if named_recasts.contains(&recast.entry) {
                         return Err(fault(b"recast the entry itself, not a recast of it:", &recast.entry));
