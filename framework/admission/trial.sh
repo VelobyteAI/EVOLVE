@@ -168,6 +168,7 @@ case "$*" in
     git merge -q --squash "$head" > /dev/null
     git commit -q -m squash
     git push -q "$TRIAL/origin.git" HEAD:main
+    printf '%s\n' "$@" | sed -n '/^commit_title=/,/^--jq$/p' | sed -e 's/^commit_title=//' -e 's/^commit_message=//' -e '/^-f$/d' -e '/^--jq$/d' > "$TRIAL/message"
     git rev-parse HEAD
     ;;
 esac
@@ -367,6 +368,13 @@ default_finder() { printf '(log)\n' > evolve.config; }
 if [ "$part" = configured ]; then
   propose tuned faster_finder
   expect tuned false 0 'admitted as'
+  said="$(cat "$trial/message")"
+  form='^Admit evolve\.config \(#7\)
+Verified against [0-9a-f]{40} by the admission workflow\.
+
+\(heat \(draw [0-9]+\) \(old [0-9]+\) \(new [0-9]+\)\)
+\(heat \(draw [0-9]+\) \(old [0-9]+\) \(new [0-9]+\)\)$'
+  [[ "$said" =~ $form ]] || { printf 'DIFFERS  the merge of a configuration says:\n%s\n' "$said"; failed=1; }
   git checkout -q main
   git pull -q "$trial/origin.git" main
   before="$(git -C "$trial/origin.git" rev-parse main)"
