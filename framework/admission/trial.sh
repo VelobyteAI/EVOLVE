@@ -116,6 +116,10 @@ EOF
 fi
 git clone -q --bare . "$trial/origin.git"
 git clone -q "$trial/origin.git" "$trial/merge"
+if [ "$part" != hosted ] && [ "$part" != raced ]; then
+  printf '#!/usr/bin/env bash\n[ "$1" != refs/heads/main ] || [ -n "${TRIAL_MERGES:-}" ] || { echo "changes go through a pull request"; exit 1; }\n' > "$trial/origin.git/hooks/update"
+  chmod +x "$trial/origin.git/hooks/update"
+fi
 
 cat > "$trial/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -167,7 +171,7 @@ case "$*" in
     git checkout -q --detach "$(git ls-remote "$TRIAL/origin.git" refs/heads/main | cut -f1)"
     git merge -q --squash "$head" > /dev/null
     git commit -q -m squash
-    git push -q "$TRIAL/origin.git" HEAD:main
+    TRIAL_MERGES=1 git push -q "$TRIAL/origin.git" HEAD:main
     printf '%s\n' "$@" | sed -n '/^commit_title=/,/^--jq$/p' | sed -e 's/^commit_title=//' -e 's/^commit_message=//' -e '/^-f$/d' -e '/^--jq$/d' > "$TRIAL/message"
     git rev-parse HEAD
     ;;
@@ -283,6 +287,12 @@ steady() {
   } > packages/steady/src/lib.rt
   cp packages/plans/proofs/Lib.antt packages/steady/proofs/
 }
+early() {
+  mkdir -p packages/early/specs
+  printf '(package early\n  (use plans)\n  (mean Three () (fn Nat Prop))\n  (know three_3 () () ((Three 3))))\n' > packages/early/package.evolve
+  printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Three : ℕ → Type 0\nThree n = n ≡ 3\n\npub three_3 : Three 3\nthree_3 = refl\n' > packages/early/specs/Lib.antt
+}
+notes() { printf 'notes\n' > notes; }
 idle() {
   mkdir -p packages/idle/specs
   printf '(package idle\n  (use plans)\n  (mean Odd () (fn Nat Prop))\n  (know odd_5 () () ((Odd 5))))\n' > packages/idle/package.evolve
@@ -383,9 +393,18 @@ if [ "$part" = hosted ]; then
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a certificate\n'; failed=1; }
   printf 'true\n' > "$trial/certified"
   expect crowded false 0 'admitted as'
-  expect idled false 0 'admitted as'
+  git checkout -q main
+  git pull -q "$trial/origin.git" main
+  propose meanwhile early
+  expect idled false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse meanwhile)"
+  ! grep -q 'decided again' "$trial/idled.log" || { printf 'DIFFERS  a package was verified again though only another one was added\n'; failed=1; }
+  git -C "$trial/origin.git" cat-file -e main:packages/early/package.evolve || { printf 'DIFFERS  what was merged meanwhile is lost\n'; failed=1; }
+  git checkout -q main
+  git pull -q "$trial/origin.git" main
+  propose rewritten_meanwhile notes
   grep -q 'no candidate that needs idle was found yet' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
-  expect served false 0 'admitted as'
+  expect served false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse rewritten_meanwhile)"
+  grep -q 'decided again' "$trial/served.log" || { printf 'DIFFERS  a package was merged beside something it was not verified with\n'; failed=1; }
   expect parted false 0 'admitted as'
   grep -q '(quiet serves contract/whole)' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }

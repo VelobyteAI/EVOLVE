@@ -60,7 +60,12 @@ again once that one has landed, or have a maintainer start `admit` with the numb
    sandbox with no network, no credentials and a read-only view of the checkout, and ends
    after twenty minutes. A case that does not hold leaves the package for review.
 4. **Publish.** A second job, which runs nothing from the pull request, takes the
-   decision. If the branch is behind `main` it asks GitHub to update it. It goes on
+   decision. It writes a merge commit of `main` and the head that holds exactly the tree
+   that was verified, and pushes it. GitHub takes a push only if `main` is still the parent of
+   that commit, so looking and merging are one step. If `main` moved and nothing but other
+   packages was added, the new packages are put beside them: a proof is about a package and
+   what it uses, and none of that changed.
+   Where a rule of the repository refuses the push, as in this one, GitHub merges instead. If the branch is behind `main` it asks GitHub to update it. It goes on
    only if `main` is still the one verified against and the head's tree is the tree
    that was verified. It then reports the checks `report` and `framework` on that
    head, merges it by squash, and checks that the merge has that parent and tree.
@@ -245,15 +250,14 @@ Whatever is left for a person is still verified, and both required checks say so
 
 ## Know its limits
 
-- **One base at a time.** A run verifies against one `main`. When many pull
-  requests arrive together, each merge makes the others verify again, which costs
-  seconds each and bounds the lane at roughly one admission per run. A merge
-  queue would lift this, and the workflow does not use one.
-- **Require branches to be up to date.** GitHub's merge names the head and not the
-  base. With `main` requiring up-to-date branches and the checks `report` and
-  `framework`, GitHub itself refuses a merge onto a `main` that moved. Without that
-  rule the job still finds out just after, and fails with
-  `MERGED A TREE THAT WAS NOT VERIFIED`.
+- **A protected branch takes one at a time.** Where only GitHub itself may merge, each
+  merge makes the others verify again, which costs seconds each. Where the publisher may
+  push, packages that arrive together land one after another without that.
+- **Require branches to be up to date, if you protect the branch.** GitHub's merge names the
+  head and not the base. With `main` requiring up-to-date branches and the checks `report` and
+  `framework`, GitHub itself refuses a merge onto a `main` that moved. If a rule keeps
+  the publisher from pushing and this one is missing, the job finds out only just after, and fails with
+  `MERGED A TREE THAT WAS NOT VERIFIED`. A branch without rules needs none of this.
 - **Protect every branch, or keep only `main`.** An author can point a pull request at
   another branch. The publisher looks before each step and refuses, but GitHub's merge
   does not name the branch, so a change in that instant lands the verified package on
