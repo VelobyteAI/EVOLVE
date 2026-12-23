@@ -1744,6 +1744,27 @@ fn speaks_of_result(term: &Term) -> bool {
     }
 }
 
+fn is_made(lines: &[Line], variable: &[u8]) -> bool {
+    lines.iter().any(|line| match line {
+        Line::Call(made, _, _, _, _) => made.as_slice() == variable,
+        Line::Apply(made, _, _) => made.as_slice() == variable,
+        _ => false,
+    })
+}
+
+fn computed_step(page: &mut Page, lines: &[Line], variable: &Vec<u8>, term: &Term) {
+    let equations = cone(page, lines, std::slice::from_ref(variable));
+    say(page, "let made-");
+    put(&mut page.text, variable);
+    say(page, " : known.");
+    put(&mut page.text, &equations[0]);
+    say(page, ".result ≡ ");
+    antt(page, term, PROOF);
+    say(page, " = ");
+    rewritten(page, &equations);
+    say(page, "refl in\n    ");
+}
+
 fn held_call(page: &Page, lines: &[Line], variable: &[u8]) -> Option<(Line, evolve::Impl, Vec<(Binder, Vec<u8>)>)> {
     for line in lines {
         if let Line::Call(made, name, arguments, _, _) = line {
@@ -1751,7 +1772,7 @@ fn held_call(page: &Page, lines: &[Line], variable: &[u8]) -> Option<(Line, evol
                 let choice = impl_of(&page.library, name)?;
                 let mut parts = Vec::new();
                 for (binder, argument) in taken(&page.library, &choice).iter().zip(arguments.iter()) {
-                    if is_held(&page.library, &binder.sort) {
+                    if is_held(&page.library, &binder.sort) || is_made(lines, argument) {
                         parts.push((binder.clone(), argument.clone()));
                     }
                 }
@@ -1789,7 +1810,11 @@ fn held_steps(page: &mut Page, lines: &[Line], variable: &[u8], term: &Term) -> 
             Some(found) => found,
             None => return Err(Refusal::Unbound(binder.name.clone())),
         };
-        held_steps(page, lines, argument, &value)?;
+        if is_held(&page.library, &binder.sort) {
+            held_steps(page, lines, argument, &value)?;
+        } else {
+            computed_step(page, lines, argument, &value);
+        }
         values.push(value);
     }
     let shape = |done: usize, hole: Option<usize>| {
@@ -1867,10 +1892,15 @@ fn held_equation(page: &mut Page, lines: &[Line], variable: &[u8]) {
         for _ in &parts {
             say(page, " _");
         }
-        for (_, argument) in &parts {
-            say(page, " (");
-            held_equation(page, lines, argument);
-            say(page, ")");
+        for (binder, argument) in &parts {
+            if is_held(&page.library, &binder.sort) {
+                say(page, " (");
+                held_equation(page, lines, argument);
+                say(page, ")");
+            } else {
+                say(page, " made-");
+                put(&mut page.text, argument);
+            }
         }
     } else {
         say(page, "refl");
