@@ -303,7 +303,31 @@ part() {
   } > packages/quiet/src/lib.rt
   cp packages/plans/proofs/Lib.antt packages/quiet/proofs/
 }
-rides() { steady; idle; }
+crowd() {
+  local value
+  mkdir -p packages/crowd/specs packages/crowd/proofs packages/crowd/src
+  {
+    printf '(package crowd\n  (use plans)\n  (mean Wide () (fn Nat Prop))\n  (mean spread () (fn Nat (fn Nat (fn Nat Nat))))\n'
+    for value in {1..30}; do printf '  (know wide_%s () () ((Wide %s)))\n' "$value" "$value"; done
+    printf '  (know spreads ((a Nat) (b Nat) (v Nat)) ((Wide a) (Wide b)) ((plans.Fits v (spread a b v))))\n'
+    printf '  (impl spread_pass ((a Nat) (b Nat) (v Nat)) ((Wide a) (Wide b)) (spread a b v) Nat total))\n'
+  } > packages/crowd/package.evolve
+  {
+    printf 'from Rattle.plans.specs use Fits\nfrom RattleGenerated.Prelude use ℕ, ◌≤◌\n\n'
+    printf 'abbrev pub Wide : ℕ → Type 0\nWide n = n ≤ 99\n\nabbrev pub spread : ℕ → ℕ → ℕ → ℕ\nspread a b v = 3\n\n'
+    for value in {1..30}; do printf 'pub wide_%s : Wide %s\nwide_%s = omega\n\n' "$value" "$value" "$value"; done
+    printf 'pub spreads : (a : ℕ) → (b : ℕ) → (v : ℕ) → Wide a → Wide b → Fits v (spread a b v)\nspreads a b v one other = omega\n'
+  } > packages/crowd/specs/Lib.antt
+  {
+    printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn spread_pass(a: &u64, b: &u64, v: &u64) -> u64\n'
+    printf '    requires { specs.Wide a.now × specs.Wide b.now }\n    ensures { result ≡ specs.spread a.now b.now v.now }\n{\n    3\n}\n'
+  } > packages/crowd/src/lib.rt
+  cp packages/plans/proofs/Lib.antt packages/crowd/proofs/
+}
+twins() {
+  cp -R packages/plans packages/plans_twin
+  sed -i 's/plans/plans_twin/g' packages/plans_twin/package.evolve
+}
 overflows() {
   steady
   sed -i 's/(Even 6)/(Even 12)/' packages/limits_more/package.evolve
@@ -321,6 +345,7 @@ if [ "$part" = raced ]; then
   propose advised selects advised 2 3
   propose priced sed -i 's/100/1/' contract/cost
   propose cheaper selects plan 2 3
+  propose beside idle
   expect equal false 0 'not better'
   expect limited false 0 'the new selection crosses a limit'
   expect answers false 0 'answer differently'
@@ -328,21 +353,22 @@ if [ "$part" = raced ]; then
   expect priced false 0 'contract/cost is changed, not added'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a race that was won\n'; failed=1; }
   expect cheaper false 0 'admitted as'
+  expect beside false 0 'admitted as'
   rm -rf "$trial"
   exit "$failed"
 fi
 if [ "$part" = hosted ]; then
   printf 'friend\n' > "$trial/author"
   before="$(git -C "$trial/origin.git" rev-parse main)"
-  propose ridden rides
+  propose twinned twins
   propose idled idle
   propose false overflows
   propose rewritten rewrites
   propose served steady
+  propose crowded crowd
   propose parted part
   propose bumped bumps
-  expect ridden false 0 'no contract needs idle'
-  expect idled false 0 'no contract gains a candidate'
+  expect twinned false 0 'plans_twin is plans under other names'
   expect false false 0 'refused'
   expect rewritten false 0 'contract/plan is changed, not added'
   expect bumped false 0 'tools/evolve is changed, not added'
@@ -356,9 +382,12 @@ if [ "$part" = hosted ]; then
   expect served false 0 'has no certificate yet'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a certificate\n'; failed=1; }
   printf 'true\n' > "$trial/certified"
+  expect crowded false 0 'admitted as'
+  expect idled false 0 'admitted as'
+  grep -q 'no candidate that needs idle was found yet' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
   expect served false 0 'admitted as'
   expect parted false 0 'admitted as'
-  grep -q 'serves contract/whole' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
+  grep -q '(quiet serves contract/whole)' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
   rm -rf "$trial"
   exit "$failed"

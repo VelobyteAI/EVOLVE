@@ -32,7 +32,7 @@ having been run.
 | | Today |
 | --- | --- |
 | Prove and merge contributions by machine in this repository | Works, also for pull requests from outside |
-| Search the library for a contract, and build what you select | Works, also for parts with memory that are joined into a whole |
+| Ask the library what fits a contract, and build what you select | Works, also for parts with memory that are joined into a whole |
 | Bring EVOLVE into your own repository with one command | Works in our trial. The first repository is moving to it |
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | The receiving side is live. No signed run has arrived yet |
 | A second independent check that contributed code is not hostile | Planned |
@@ -56,6 +56,23 @@ is knowing which one is right, and not finding out twice.
 
 So the question stops being "is this optimization safe here?" and becomes "which of the
 safe ones do I want?"
+
+## You bring the search
+
+EVOLVE does not look for the best program. It holds the parts, says which of them fit
+where, and proves that what you put together is right. The search is yours: an agent, a
+search algorithm or a person decides what to try, measures it on real work and keeps what
+is best.
+
+- **One step at a time.** `offers` lists what fits the program as it is now. It does not
+  follow a rewrite with another one. Take a step and ask again, and the answer is about
+  the new program. `undo`, `mark` and `back` let a search try many paths.
+- **Whole selections.** If the contract leaves parts open, `candidates` lists ways to fill
+  them from what the library holds. It is a convenience with a limit, in no order of
+  quality. It never invents a part and never says which one is best.
+- **Measuring is yours too.** EVOLVE says that a program is right, not that it is fast.
+
+[The guide](docs/guide.md#keep-a-program-open) shows the session that a search talks to.
 
 ## The first program it improves is itself
 
@@ -119,7 +136,7 @@ printf ' A b ' | ./evolve run out tidy
 
 The program runs one loop where the contract reads like two. A contract does not have to
 name a computation. It can ask for any result with a property, and `./evolve ask
-candidates` then lists every selection that the library can justify.
+candidates` then lists selections that the library can justify, up to a limit.
 [The guide](docs/guide.md) goes through all of it.
 
 ## Add to the library
@@ -144,8 +161,8 @@ git submodule add https://github.com/VelobyteAI/EVOLVE evolve
 evolve/evolve init library/programs contract/plan
 ```
 
-Your problems are the contract. A pull request whose packages are proved and give one of
-them a new way to be met is merged.
+Your problems are the contract. A pull request that only adds proved packages is merged, and
+each one is a new choice for whoever selects.
 If you add a program that says what a run costs, pull requests can also change what your
 repository runs on, and are merged when it costs less by your own measure.
 [Admission](docs/admission.md#use-it-in-another-repository) has the details and the

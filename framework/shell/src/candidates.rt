@@ -1,8 +1,8 @@
 #![dialect(Rust)]
 
 use crate::desk::{out_step, Desk};
-use crate::print::{put, put_number, put_term};
-use crate::syntax::contains;
+use crate::print::{put, put_number, put_sexp, put_term};
+use crate::syntax::{contains, head_is, list_of, step_of, word, Sexp};
 use evolve::course::{apply, result_name, review, setting_of};
 use evolve::roles::{is_hole, spine};
 use evolve::solve::{all, judge};
@@ -59,32 +59,72 @@ pub fn asked(state: &State) -> Vec<Term> {
 }
 
 pub fn meets(desk: &Desk, steps: &[Step]) -> bool {
-    let mut state = desk.now().state.clone();
-    let promised = asked(&state);
-    let mut values = Vec::new();
+    let first = &desk.now().state;
+    let mut state = first.clone();
     for step in steps {
-        if let Step::Bind(name, value) = step {
-            values.push((name.clone(), value.clone()));
-        }
         state = match apply(&desk.library, &state, step, desk.depth) {
             Ok((next, _)) => next,
             Err(_) => return false,
         };
     }
-    for need in &review(&desk.library, &state, desk.depth) {
+    done(desk, first, &state, steps)
+}
+
+fn done(desk: &Desk, first: &State, state: &State, steps: &[Step]) -> bool {
+    let mut values = Vec::new();
+    for step in steps {
+        if let Step::Bind(name, value) = step {
+            values.push((name.clone(), value.clone()));
+        }
+    }
+    for need in &review(&desk.library, state, desk.depth) {
         match need.verdict {
             Verdict::Proved(_) => {}
             _ => return false,
         }
     }
-    if evolve::lower::lower(&desk.library, &state, desk.depth).is_err() {
+    if evolve::lower::lower(&desk.library, state, desk.depth).is_err() {
         return false;
     }
-    let setting = setting_of(&desk.library, &state, desk.depth);
-    promised.iter().all(|atom| match judge(desk.depth, &setting.knows, &setting.facts, &replace(&values, atom)) {
+    let setting = setting_of(&desk.library, state, desk.depth);
+    asked(first).iter().all(|atom| match judge(desk.depth, &setting.knows, &setting.facts, &replace(&values, atom)) {
         Verdict::Proved(_) => true,
         _ => false,
     })
+}
+
+fn stands(desk: &Desk, log: &[Sexp]) -> bool {
+    let first = &desk.now().state;
+    let mut state = first.clone();
+    let mut steps = Vec::new();
+    for sexp in log {
+        let step = match step_of(sexp, &state) {
+            Ok(found) => found,
+            Err(_) => return false,
+        };
+        state = match apply(&desk.library, &state, &step, desk.depth) {
+            Ok((next, _)) => next,
+            Err(_) => return false,
+        };
+        steps.push(step);
+    }
+    done(desk, first, &state, &steps)
+}
+
+pub fn show_standing(desk: &Desk, logs: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
+    let mut out = Vec::new();
+    put(&mut out, b"(standing");
+    for log in logs {
+        if !head_is(log, b"log") {
+            return Err(word(b"standing takes logs"));
+        }
+        if stands(desk, &list_of(log, b"a log is a list, not")?[1..]) {
+            put(&mut out, b"\n  ");
+            put_sexp(&mut out, log);
+        }
+    }
+    put(&mut out, b")\n");
+    Ok(out)
 }
 
 fn family(desk: &Desk, know: &Know, index: usize, goal: &Term) -> Option<Family> {

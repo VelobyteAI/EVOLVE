@@ -1,22 +1,32 @@
 #![dialect(Rust)]
 
+use crate::answers::entries_in;
 use crate::candidates::{asked, meets, out_bind};
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_term};
 use crate::syntax::contains;
 use evolve::course::{is_test, setting_of};
+use evolve::lower::package_of;
 use evolve::roles::{is_hole, spine};
 use evolve::solve::judge;
-use evolve::terms::{fill, replace, same_term};
+use evolve::terms::{fill, has_term, replace, same_term};
 use evolve::unify::{holes, resolve, unify};
 use evolve::{Binder, Know, Setting, State, Step, Term, Verdict};
+use std::rc::Rc;
 
 const REACH: u64 = 64;
 const GOALS: u64 = 16384;
 
 type Known = Vec<(Vec<u8>, Term)>;
 
+struct Aim {
+    package: Vec<u8>,
+    symbols: Vec<Term>,
+    ways: Vec<Term>,
+}
+
 struct Search {
+    aim: Option<Aim>,
     setting: Setting,
     goals: u64,
     most: u64,
@@ -50,6 +60,73 @@ fn unknown(state: &State, term: &Term) -> Term {
         Term::App(f, a) => Term::App(Box::new(unknown(state, f)), Box::new(unknown(state, a))),
         _ => term.clone(),
     }
+}
+
+fn speaks(term: &Term, symbols: &[Term]) -> bool {
+    match term {
+        Term::App(f, a) => speaks(f, symbols) || speaks(a, symbols),
+        _ => has_term(symbols, term),
+    }
+}
+
+impl Aim {
+    fn at(package: &Vec<u8>, setting: &Setting) -> Aim {
+        let mut aim = Aim { package: package.clone(), symbols: Vec::new(), ways: Vec::new() };
+        for choice in setting.impls.iter() {
+            if &package_of(&choice.name) == package {
+                aim.symbols.push(spine(&choice.pattern));
+            }
+        }
+        for fact in &setting.facts {
+            if aim.met_by(&fact.1) || speaks(&fact.0, &aim.symbols) {
+                aim.ways.push(spine(&fact.0));
+            }
+        }
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for know in setting.knows.iter() {
+                let leads = aim.states(know) || know.premises.iter().any(|premise| aim.leads(premise));
+                for conclusion in &know.conclusions {
+                    let head = spine(conclusion);
+                    if leads && !has_term(&aim.ways, &head) {
+                        aim.ways.push(head);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        aim
+    }
+
+    fn states(&self, know: &Know) -> bool {
+        package_of(&know.name) == self.package
+            || know.premises.iter().chain(know.conclusions.iter()).any(|atom| speaks(atom, &self.symbols))
+    }
+
+    fn met_by(&self, proof: &Term) -> bool {
+        let mut entries = Vec::new();
+        entries_in(proof, &mut entries);
+        entries.iter().any(|name| package_of(name) == self.package)
+    }
+
+    fn leads(&self, goal: &Term) -> bool {
+        let head = spine(goal);
+        is_hole(&head) || has_term(&self.ways, &head)
+    }
+}
+
+fn first_those<T>(all: Vec<T>, wanted: impl Fn(&T) -> bool) -> Vec<T> {
+    let (mut first, mut rest) = (Vec::new(), Vec::new());
+    for one in all {
+        if wanted(&one) {
+            first.push(one);
+        } else {
+            rest.push(one);
+        }
+    }
+    first.append(&mut rest);
+    first
 }
 
 fn labelled(open: &[Vec<u8>]) -> Known {
@@ -97,20 +174,45 @@ impl Search {
         names
     }
 
-    fn holds(&mut self, atom: &Term) -> bool {
+    fn proof(&mut self, atom: &Term) -> Option<Term> {
         match judge(self.setting.depth, &self.setting.knows, &self.setting.facts, atom) {
-            Verdict::Proved(_) => true,
+            Verdict::Proved(found) => Some(found),
             Verdict::Unfinished => {
                 self.tired = true;
-                false
+                None
             }
-            _ => false,
+            _ => None,
         }
     }
 
-    fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>) {
+    fn holds(&mut self, atom: &Term) -> bool {
+        self.proof(atom).is_some()
+    }
+
+    fn values(&self, known: &Known) -> Vec<Term> {
+        let mut values = Vec::new();
+        for binder in &self.asked {
+            values.push(resolve(known, &Term::Hole(binder.name.clone()), REACH));
+        }
+        values
+    }
+
+    fn astray(&self, goals: &[(Term, u64)], known: &Known, met: bool) -> bool {
+        match &self.aim {
+            Some(aim) => {
+                !met && !goals.iter().any(|goal| aim.leads(&goal.0))
+                    && !self.values(known).iter().any(|value| speaks(value, &aim.symbols))
+            }
+            None => false,
+        }
+    }
+
+    fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, met: bool) {
         if self.found.len() as u64 >= self.most {
             self.full = true;
+            return;
+        }
+        if self.astray(goals, known, met) {
             return;
         }
         if goals.is_empty() {
@@ -127,26 +229,32 @@ impl Search {
         let mut open = Vec::new();
         holes(&goal, &mut open);
         if open.is_empty() {
-            if self.holds(&goal) {
-                self.look(rest, known, left);
+            if let Some(proof) = self.proof(&goal) {
+                let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&proof));
+                self.look(rest, known, left, met);
             }
             return;
         }
         if is_test(&goal) {
             let mut more = left.clone();
             more.push(goal);
-            self.look(rest, known, &more);
+            self.look(rest, known, &more, met);
             return;
         }
         let facts = self.setting.facts.clone();
         for fact in &facts {
             let mut grown = known.clone();
             if unify(&mut grown, &goal, &fact.0) {
-                self.look(rest, &grown, left);
+                let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&fact.1));
+                self.look(rest, &grown, left, met);
             }
         }
         let knows = self.setting.knows.clone();
         for know in knows.iter() {
+            if know.binders.is_empty() && know.premises.is_empty() {
+                continue;
+            }
+            let met = met || self.aim.as_ref().map_or(false, |aim| package_of(&know.name) == aim.package);
             for conclusion in &know.conclusions {
                 if is_hole(&spine(conclusion)) {
                     continue;
@@ -164,7 +272,7 @@ impl Search {
                 for premise in &know.premises {
                     asks.push((fill(&names, premise), level - 1));
                 }
-                self.look(&with(asks, rest), &grown, left);
+                self.look(&with(asks, rest), &grown, left, met);
             }
         }
     }
@@ -181,14 +289,20 @@ impl Search {
                 return;
             }
         }
-        self.found.push((known.clone(), still));
+        let mut open = Vec::new();
+        for value in &self.values(known) {
+            holes(value, &mut open);
+        }
+        if self.aim.is_none() || (still.is_empty() && open.is_empty()) {
+            self.found.push((known.clone(), still));
+        }
         self.supply(known, left);
     }
 
     fn supply(&mut self, known: &Known, left: &Vec<Term>) {
         let mut open = Vec::new();
-        for binder in &self.asked {
-            holes(&resolve(known, &Term::Hole(binder.name.clone()), REACH), &mut open);
+        for value in &self.values(known) {
+            holes(value, &mut open);
         }
         let mut ways = vec![known.clone()];
         for hole in &open {
@@ -219,7 +333,7 @@ impl Search {
     }
 }
 
-pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u8> {
+pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)], package: Option<&Vec<u8>>) -> Vec<u8> {
     let state = &desk.now().state;
     let mut named = Vec::new();
     for binder in &state.params {
@@ -237,8 +351,15 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u
         put(&mut out, b")\n");
         return out;
     }
+    let mut setting = setting_of(&desk.library, state, desk.depth);
+    let aim = package.map(|name| Aim::at(name, &setting));
+    if let Some(aim) = &aim {
+        setting.facts = first_those(setting.facts, |fact| aim.met_by(&fact.1));
+        setting.knows = Rc::new(first_those((*setting.knows).clone(), |know| package_of(&know.name) == aim.package));
+    }
     let mut search = Search {
-        setting: setting_of(&desk.library, state, desk.depth),
+        aim,
+        setting,
         goals: GOALS,
         most: desk.budget,
         renamed: 0,
@@ -254,7 +375,14 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u
     for pair in fixed {
         held.push((pair.0.clone(), unknown(state, &pair.1)));
     }
-    search.look(&goals, &held, &Vec::new());
+    search.look(&goals, &held, &Vec::new(), false);
+    for (stopped, word) in [(search.deeper, &b"depth"[..]), (search.full, b"budget"), (search.tired, b"goals")] {
+        if stopped {
+            put(&mut out, b"\n  (stopped ");
+            put(&mut out, word);
+            out.push(b')');
+        }
+    }
     let mut seen: Vec<Vec<u8>> = Vec::new();
     for (known, left) in &search.found {
         let mut steps = Vec::new();
@@ -313,13 +441,6 @@ pub fn show_chained(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u
         put(&mut out, &text);
         out.push(b')');
         seen.push(text);
-    }
-    for (stopped, word) in [(search.deeper, &b"depth"[..]), (search.full, b"budget"), (search.tired, b"goals")] {
-        if stopped {
-            put(&mut out, b"\n  (stopped ");
-            put(&mut out, word);
-            out.push(b')');
-        }
     }
     put(&mut out, b")\n");
     out
