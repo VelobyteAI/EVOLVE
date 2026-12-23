@@ -7,6 +7,43 @@ pub struct Pace {
     pub kept: u64,
 }
 
+#[derive(Clone, Drop)]
+pub struct Table {
+    pub items: Vec<u64>,
+    pub kept: u64,
+}
+
+#[total]
+pub fn weight_of(table: &Table) -> u64
+    ensures { result ≡ specs.weight table.now }
+{
+    table.kept
+}
+
+#[derive(Drop)]
+struct Listed {
+    table: Table,
+}
+
+impl<level l> Machine<l> for Listed where l >= 1 {
+    ghost meaning = { λ it. specs.listed it.table };
+
+    #[total]
+    fn step(&mut self, _event: u64) -> u64 {
+        self.table.kept % 10
+    }
+}
+
+#[total]
+pub fn listed_open<level l>(table: Table) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.listed table }
+{
+    Listed { table }
+}
+
 #[derive(Drop)]
 struct Paced {
     pace: Pace,

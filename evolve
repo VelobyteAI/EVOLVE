@@ -79,7 +79,7 @@ EOF
 
 reserved() {
   case "$1" in
-    chosen | board | shell | cli | engine | witness | *_bound | *_program | call[0-9]*) return 0 ;;
+    chosen | board | shell | cli | engine | witness | *_bound | *_program | call[0-9]* | exact_copy) return 0 ;;
   esac
   toolchain_reserved "$1"
 }
@@ -87,7 +87,7 @@ reserved() {
 package_dir() {
   local place
   case "$1" in
-    call[1-9]*) caller_dir "$1" ;;
+    call[1-9]* | exact_copy) caller_dir "$1" ;;
     evolve) printf '%s\n' "$root/framework/engine" ;;
     *)
       for place in "${libraries[@]}"; do
@@ -109,6 +109,7 @@ caller_dir() {
     ask_engine caller "$1" source > "$dir/src/lib.rt"
     printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\n' > "$dir/proofs/Lib.antt"
     printf 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n' >> "$dir/proofs/Lib.antt"
+    ask_engine caller "$1" proofs >> "$dir/proofs/Lib.antt"
     ask_engine caller "$1" package > "$dir/package.evolve"
   fi
   printf '%s\n' "$dir"
@@ -575,7 +576,7 @@ package_crate() {
 
 screen_package() {
   local name="$1" dir reply
-  [[ ! "$name" =~ ^call[1-9][0-9]*$ ]] || return 0
+  [[ ! "$name" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || return 0
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"

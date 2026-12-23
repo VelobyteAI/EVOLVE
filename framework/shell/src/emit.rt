@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::callers::caller_of;
+use crate::callers::{caller_of, COPIER};
 use crate::print::{local_name, put, put_number};
 use crate::recasts::{old_of, only, promised, recasts_of, shown, Old, Part, Shown};
 use crate::syntax::{contains, Decl, Package, Recast};
@@ -860,6 +860,11 @@ fn step_name(page: &mut Page, line: &Line) {
         say(page, "call-");
         put(&mut page.text, variable);
     }
+    if let Line::Copy(variable, _) = line {
+        put(&mut page.text, COPIER);
+        say(page, "-");
+        put(&mut page.text, variable);
+    }
     if let Line::Call(variable, name, _, _, _) = line {
         put(&mut page.text, &local_name(name));
         say(page, "-");
@@ -874,8 +879,9 @@ fn cone(page: &Page, lines: &[Line], roots: &[Vec<u8>]) -> Vec<Vec<u8>> {
     while index > 0 {
         index -= 1;
         let (variable, arguments) = match &lines[index] {
-            Line::Call(variable, _, arguments, _, _) => (variable, arguments),
-            Line::Apply(variable, _, arguments) => (variable, arguments),
+            Line::Call(variable, _, arguments, _, _) => (variable, arguments.as_slice()),
+            Line::Apply(variable, _, arguments) => (variable, arguments.as_slice()),
+            Line::Copy(variable, of) => (variable, std::slice::from_ref(of)),
             _ => continue,
         };
         {
@@ -1652,6 +1658,18 @@ fn function(page: &mut Page, lowered: &Lowered, name: &[u8], public: bool) -> Re
                 passed(page, state, arguments, false);
                 say(page, ");\n");
             }
+            Line::Copy(variable, of) => {
+                say(page, "    let ");
+                put(&mut page.text, variable);
+                say(page, " = ");
+                put(&mut page.text, COPIER);
+                cite(page, COPIER.to_vec());
+                say(page, "::");
+                put(&mut page.text, COPIER);
+                say(page, "(&");
+                put(&mut page.text, of);
+                say(page, ");\n");
+            }
             Line::Call(variable, choice, arguments, _, _) => {
                 say(page, "    let ");
                 put(&mut page.text, variable);
@@ -1748,6 +1766,7 @@ fn is_made(lines: &[Line], variable: &[u8]) -> bool {
     lines.iter().any(|line| match line {
         Line::Call(made, _, _, _, _) => made.as_slice() == variable,
         Line::Apply(made, _, _) => made.as_slice() == variable,
+        Line::Copy(made, _) => made.as_slice() == variable,
         _ => false,
     })
 }
