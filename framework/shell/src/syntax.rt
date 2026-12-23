@@ -754,6 +754,9 @@ pub fn open_scope(state: &State) -> Scope {
     for wire in &state.wires {
         scope.vars.push(wire.0.clone());
     }
+    for named in &state.named {
+        scope.vars.push(named.name.clone());
+    }
     scope
 }
 
@@ -827,9 +830,41 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         }
         let (site, names, inner) = body_of(&items[1], &items[2], state)?;
         Ok(Step::Within(site, names, Box::new(step_of(&items[3], &inner)?)))
+    } else if kind.as_slice() == b"name" {
+        if items.len() < 4 {
+            return Err(word(b"a name is (name NAME ((ARGUMENT SORT)...) TERM STEPS...)"));
+        }
+        let name = atom_of(&items[1], b"a name starts with it")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this name is reserved or malformed:", name));
+        }
+        let mut own = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: true };
+        let binders = binders_of(&items[2], &mut own, false)?;
+        let term = term_of(&items[3], &own)?;
+        let mut named = evolve::Named { name: name.clone(), binders, term, steps: Vec::new() };
+        let inner = evolve::named::body(&named, state.total);
+        for item in &items[4..] {
+            let step = step_of(item, &inner)?;
+            named.steps.push(step);
+        }
+        Ok(Step::Name(named))
     } else if kind.as_slice() == b"state" {
-        if items.len() != 2 {
-            return Err(word(b"a state is (state ATOM)"));
+        if items.len() > 2 {
+            let mut inner = state.clone();
+            let mut names = Vec::new();
+            for item in list_of(&items[2], b"a state of every value names it, not")? {
+                let name = atom_of(item, b"a state of every value names it")?;
+                if !is_plain_name(name) {
+                    return Err(fault(b"this name is reserved or malformed:", name));
+                }
+                inner.inputs.push(Binder { name: name.clone(), sort: Term::Op(evolve::TYPE) });
+                names.push(name.clone());
+            }
+            let mut steps = Vec::new();
+            for item in &items[3..] {
+                steps.push(step_of(item, &inner)?);
+            }
+            return Ok(Step::Every(term_of(&items[1], &scope)?, names, steps));
         }
         Ok(Step::State(term_of(&items[1], &scope)?))
     } else if kind.as_slice() == b"derive" {

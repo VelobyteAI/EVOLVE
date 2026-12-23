@@ -1,0 +1,213 @@
+#![dialect(Rust)]
+
+use crate::course::{apply, has_binder, setting_of, taken};
+use crate::roles::spine;
+use crate::solve::judge;
+use crate::sorts::sort_of;
+use crate::terms::{fill, fit, lookup, replace};
+use crate::wires::flatten;
+use crate::{Binder, Library, Named, Opener, Refusal, State, Step, Term, Verdict, EVERY, LOCAL, UNDER};
+
+pub fn body(named: &Named, total: bool) -> State {
+    State {
+        inputs: named.binders.clone(),
+        params: Vec::new(),
+        hyps: Vec::new(),
+        duties: Vec::new(),
+        wires: Vec::new(),
+        out: named.term.clone(),
+        goal: named.term.clone(),
+        sort: Term::Op(crate::HELD),
+        ensure: Vec::new(),
+        moves: Vec::new(),
+        picks: Vec::new(),
+        derived: Vec::new(),
+        total,
+        bodies: Vec::new(),
+        named: Vec::new(),
+    }
+}
+
+fn foreign(binders: &[Binder], term: &Term) -> Option<Vec<u8>> {
+    match term {
+        Term::Var(name) => {
+            if has_binder(binders, name) {
+                None
+            } else {
+                Some(name.clone())
+            }
+        }
+        Term::App(f, a) => match foreign(binders, f) {
+            Some(name) => Some(name),
+            None => foreign(binders, a),
+        },
+        _ => None,
+    }
+}
+
+fn returned(library: &Library, named: &Named, total: bool) -> Result<Term, Refusal> {
+    if let Some(name) = foreign(&named.binders, &named.term) {
+        return Err(Refusal::Unbound(name));
+    }
+    match sort_of(library, &body(named, total), &named.term) {
+        Some(sort) => {
+            if crate::carry::is_held(library, &sort) {
+                Ok(sort)
+            } else {
+                Err(Refusal::NoFunction(named.term.clone()))
+            }
+        }
+        None => Err(Refusal::NoFunction(named.term.clone())),
+    }
+}
+
+pub fn name(library: &Library, state: &State, named: &Named) -> Result<State, Refusal> {
+    if taken(state, &named.name) {
+        return Err(Refusal::NameTaken(named.name.clone()));
+    }
+    if named.binders.is_empty() {
+        return Err(Refusal::NoFunction(named.term.clone()));
+    }
+    returned(library, named, state.total)?;
+    let mut next = state.clone();
+    next.named.push(named.clone());
+    Ok(next)
+}
+
+pub fn opened(library: &Library, opener: &Opener, named: &Named, total: bool, depth: u64) -> Result<State, Refusal> {
+    let mut inner = body(named, total);
+    inner.sort = returned(library, named, total)?;
+    let mut given = Vec::new();
+    for (own, binder) in opener.own.iter().zip(named.binders.iter()) {
+        given.push((own.clone(), Term::Var(binder.name.clone())));
+    }
+    for fact in &opener.facts {
+        inner.hyps.push(fill(&given, fact));
+    }
+    for step in &named.steps {
+        inner = match apply(library, &inner, step, depth) {
+            Ok(next) => next.0,
+            Err(refusal) => return Err(Refusal::InBody(Box::new(refusal))),
+        };
+    }
+    Ok(inner)
+}
+
+pub fn unfolded(state: &State, term: &Term) -> Term {
+    let mut arguments = Vec::new();
+    let mut rest = term;
+    while let Term::App(f, a) = rest {
+        arguments.push(unfolded(state, a));
+        rest = f;
+    }
+    arguments.reverse();
+    let mut whole = rest.clone();
+    let mut used = 0;
+    if let Term::Var(name) = rest {
+        if let Some(named) = state.named.iter().find(|one| &one.name == name) {
+            if arguments.len() >= named.binders.len() {
+                let mut change = Vec::new();
+                for (binder, argument) in named.binders.iter().zip(arguments.iter()) {
+                    change.push((binder.name.clone(), argument.clone()));
+                }
+                whole = replace(&change, &named.term);
+                used = named.binders.len();
+            }
+        }
+    }
+    for argument in &arguments[used..] {
+        whole = Term::App(Box::new(whole), Box::new(argument.clone()));
+    }
+    whole
+}
+
+fn under(name: &Vec<u8>, proof: Term) -> Term {
+    let bound = Term::App(Box::new(Term::Op(UNDER)), Box::new(Term::Var(name.clone())));
+    Term::App(Box::new(bound), Box::new(proof))
+}
+
+fn fact_name(own: &Vec<u8>, index: usize) -> Vec<u8> {
+    let mut name = own.clone();
+    name.extend_from_slice(b"-given");
+    for _ in 0..index {
+        name.extend_from_slice(b"-and");
+    }
+    name
+}
+
+pub fn everywhere(
+    library: &Library,
+    state: &State,
+    atom: &Term,
+    names: &[Vec<u8>],
+    steps: &[Step],
+    depth: u64,
+) -> Result<State, Refusal> {
+    let goal = replace(&flatten(&state.wires), atom);
+    let head = match spine(&goal) {
+        Term::Sym(found) => found,
+        _ => return Err(Refusal::NoRule(Vec::new())),
+    };
+    let every = match library.everys.iter().find(|one| one.name == head) {
+        Some(found) => found,
+        None => return Err(Refusal::NoRule(head)),
+    };
+    let mut pattern = Term::Sym(head.clone());
+    for binder in &every.binders {
+        pattern = Term::App(Box::new(pattern), Box::new(Term::Hole(binder.name.clone())));
+    }
+    let mut bindings = match fit(&pattern, &goal, Vec::new()) {
+        Some(found) => found,
+        None => return Err(Refusal::NoFit),
+    };
+    if names.len() != every.own.len() || names.is_empty() {
+        return Err(Refusal::OtherNames);
+    }
+    let mut proved = Term::App(Box::new(Term::Op(EVERY)), Box::new(Term::Sym(head)));
+    for binder in &every.binders {
+        match lookup(&bindings, &binder.name) {
+            Some(value) => proved = Term::App(Box::new(proved), Box::new(value)),
+            None => return Err(Refusal::Unbound(binder.name.clone())),
+        }
+    }
+    let mut inner = state.clone();
+    for (own, given) in every.own.iter().zip(names.iter()) {
+        if taken(&inner, given) {
+            return Err(Refusal::NameTaken(given.clone()));
+        }
+        inner.inputs.push(Binder { name: given.clone(), sort: fill(&bindings, &own.sort) });
+        bindings.push((own.name.clone(), Term::Var(given.clone())));
+    }
+    let mut told = names.to_vec();
+    for (index, fact) in every.facts.iter().enumerate() {
+        let called = fact_name(&names[0], index);
+        let local = Term::App(Box::new(Term::Op(LOCAL)), Box::new(Term::Var(called.clone())));
+        inner.derived.push((unfolded(state, &fill(&bindings, fact)), local));
+        told.push(called);
+    }
+    for step in steps {
+        let plain = match step {
+            Step::State(one) => Step::State(unfolded(state, one)),
+            Step::Derive(one, turn) => Step::Derive(unfolded(state, one), turn.clone()),
+            Step::Every(_, _, _) => step.clone(),
+            _ => return Err(Refusal::Unreadable(b"only facts are stated inside a state".to_vec())),
+        };
+        inner = match apply(library, &inner, &plain, depth) {
+            Ok(next) => next.0,
+            Err(refusal) => return Err(Refusal::InBody(Box::new(refusal))),
+        };
+    }
+    let claim = unfolded(state, &fill(&bindings, &every.claim));
+    let setting = setting_of(library, &inner, depth);
+    let mut proof = match judge(depth, &setting.knows, &setting.facts, &claim) {
+        Verdict::Proved(found) => found,
+        Verdict::Refuted => return Err(Refusal::Refuted(claim)),
+        _ => return Err(Refusal::Unproved(claim)),
+    };
+    for called in told.iter().rev() {
+        proof = under(called, proof);
+    }
+    let mut next = state.clone();
+    next.derived.push((goal, Term::App(Box::new(proved), Box::new(proof))));
+    Ok(next)
+}

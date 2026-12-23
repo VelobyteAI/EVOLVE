@@ -23,7 +23,16 @@ pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
             Some(sort) => Some(sort),
             None => match of_name(&state.params, name) {
                 Some(sort) => Some(sort),
-                None => sort_of(library, state, &lookup(&state.wires, name)?),
+                None => match state.named.iter().find(|one| &one.name == name) {
+                    Some(named) => {
+                        let mut sort = sort_of(library, &crate::named::body(named, state.total), &named.term)?;
+                        for binder in named.binders.iter().rev() {
+                            sort = arrow(binder.sort.clone(), sort);
+                        }
+                        Some(sort)
+                    }
+                    None => sort_of(library, state, &lookup(&state.wires, name)?),
+                },
             },
         },
         Term::Sym(name) => {

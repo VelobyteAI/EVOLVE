@@ -473,6 +473,37 @@ pub fn put_step(out: &mut Vec<u8>, library: &Library, state: &State, step: &Step
             put(out, b"(state ");
             put_term(out, atom, b"");
         }
+        Step::Every(atom, names, steps) => {
+            put(out, b"(state ");
+            put_term(out, atom, b"");
+            put(out, b" (");
+            let mut first = true;
+            for name in names {
+                if !first {
+                    out.push(b' ');
+                }
+                first = false;
+                put(out, name);
+            }
+            out.push(b')');
+            for one in steps {
+                out.push(b' ');
+                put_step(out, library, state, one, depth);
+            }
+        }
+        Step::Name(named) => {
+            put(out, b"(name ");
+            put(out, &named.name);
+            out.push(b' ');
+            put_binders(out, &named.binders, b"");
+            out.push(b' ');
+            put_term(out, &named.term, b"");
+            let inner = evolve::named::body(named, state.total);
+            for one in &named.steps {
+                out.push(b' ');
+                put_step(out, library, &inner, one, depth);
+            }
+        }
         Step::Derive(atom, turn) => {
             put(out, b"(derive ");
             put_term(out, atom, b"");

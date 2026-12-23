@@ -188,6 +188,7 @@ pub fn taken_here(state: &State, name: &Vec<u8>) -> bool {
     has_binder(&state.inputs, name)
         || has_binder(&state.params, name)
         || wire_index(state, name).is_some()
+        || state.named.iter().any(|one| same_name(&one.name, name))
         || same_name(name, &result_name())
         || same_name(name, &hole_name())
 }
@@ -296,6 +297,7 @@ pub fn start(problem: &Problem) -> Result<State, Refusal> {
         derived: Vec::new(),
         total: problem.total,
         bodies: Vec::new(),
+        named: Vec::new(),
     };
     for binder in &problem.inputs {
         if taken(&state, &binder.name) {
@@ -672,6 +674,13 @@ pub fn with_value(step: &Step, change: &[(Vec<u8>, Term)]) -> Step {
             Step::Derive(replace(change, atom), next)
         }
         Step::State(atom) => Step::State(replace(change, atom)),
+        Step::Every(atom, names, steps) => {
+            let mut changed = Vec::new();
+            for one in steps {
+                changed.push(with_value(one, change));
+            }
+            Step::Every(replace(change, atom), names.clone(), changed)
+        }
         _ => step.clone(),
     }
 }
@@ -1327,6 +1336,13 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
         Step::Share(name, site) => (share(state, name, site)?, step.clone()),
         Step::Derive(atom, turn) => (derive(library, state, atom, turn, depth)?, step.clone()),
         Step::State(atom) => (stated(library, state, atom, depth)?, step.clone()),
+        Step::Every(atom, names, steps) => {
+            if let Some(name) = unknown_name(state, &[], atom) {
+                return Err(Refusal::Unbound(name));
+            }
+            (crate::named::everywhere(library, state, atom, names, steps, depth)?, step.clone())
+        }
+        Step::Name(named) => (crate::named::name(library, state, named)?, step.clone()),
         Step::Slice(steps) => slice(library, state, steps, depth)?,
         Step::Within(site, names, inner) => within(library, state, site, names, inner, depth)?,
     };
