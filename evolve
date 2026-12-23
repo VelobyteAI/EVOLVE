@@ -422,8 +422,9 @@ start_from() {
     mv "$fresh/stamps/$name" "$home/stamps/$name"
     added=$((added + 1))
   done
-  [ ! -d "$fresh/disclosed" ] || find "$fresh/disclosed" -type f -exec mv -n -t "$home/disclosed" {} +
-  [ ! -d "$fresh/linked" ] || find "$fresh/linked" -type f -exec mv -n -t "$home/linked" {} +
+  while IFS= read -r name; do
+    [ -e "$home/$name" ] || mv "$fresh/$name" "$home/$name"
+  done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' \) -printf '%P\n')
   [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$added"
