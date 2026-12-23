@@ -1,0 +1,43 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+use seeds::Pace;
+
+ghost { use Rattle.seeds.specs as of_seeds, use Rattle.counters.specs as of_counters };
+
+#[total]
+pub fn through<level l, C: Machine<l> + Drop<l>, F: Fn(Pace) -> C + Drop<l>>(make: F, one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ghost meant: { specs.Pace → specs.Machine }
+    requires ready { specs.Ready one × specs.Ready other }
+    requires able { (pace : specs.Pace) → specs.Ready pace → F-Fn.pre make pace }
+    requires sound { (pace : specs.Pace) (made : C) → F-Fn.post make pace made → C-Machine.meaning made ≡ meant pace }
+    ensures { result-Machine.meaning result ≡ specs.both meant one other }
+{
+    openers::both_open(make, one, other)
+}
+
+#[total]
+fn made_one<level l>(pace: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { specs.Ready pace }
+    ensures { result-Machine.meaning result ≡ (of_counters.delay (of_seeds.digit pace.kept)) }
+{
+    let start = seeds::digit_of(&pace.kept);
+    counters::delay_open(start)
+}
+
+#[total]
+pub fn derived<level l>(one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { specs.Ready one × specs.Ready other }
+    ensures { result-Machine.meaning result ≡ specs.both (λ pace. of_counters.delay (of_seeds.digit pace.kept)) one other }
+{
+    through(made_one, one, other)
+}
