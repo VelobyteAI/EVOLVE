@@ -32,9 +32,9 @@ having been run.
 | | Today |
 | --- | --- |
 | Prove and merge contributions by machine in this repository | Works, also for pull requests from outside |
-| Ask the library what fits a contract, and build what you select | Works, also for parts with memory that are joined into a whole |
-| Bring EVOLVE into your own repository with one command | Works in our trial. The first repository is moving to it |
-| Checks signed by an independent runner ([Graphide](https://graphide.com)) | The receiving side is live. No signed run has arrived yet |
+| Ask the library what fits a contract, and build what you select | Works, also for parts with memory that are joined into a whole, and for a part that is opened afresh for each of many values |
+| Bring EVOLVE into your own repository with one command | Works. [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM) takes in its packages this way |
+| Checks signed by an independent runner ([Graphide](https://graphide.com)) | The first signed runs have arrived and were checked, on a sample repository. No project's own code has come this way yet |
 | A second independent check that contributed code is not hostile | Planned |
 | Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. So far it holds the packages that come with EVOLVE |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
