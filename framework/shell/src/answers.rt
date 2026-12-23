@@ -1011,6 +1011,16 @@ pub fn is_of_library(ask: &[Sexp]) -> bool {
 
 fn program(desk: &Desk, ask: &[Sexp], word: &[u8]) -> Vec<u8> {
     let state = desk.now().state.clone();
+    if word == b"buildable" {
+        let mut fuel = 256;
+        return if crate::worth::buildable(&desk.library, &state, desk.depth, &mut fuel) {
+            b"(buildable yes)\n".to_vec()
+        } else if fuel == 0 {
+            b"(buildable unknown)\n".to_vec()
+        } else {
+            b"(buildable no)\n".to_vec()
+        };
+    }
     let lowered = match lower(&desk.library, &state, desk.depth) {
         Ok(found) => found,
         Err(refusal) => return unmet(&refusal, &state),
@@ -1234,7 +1244,7 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     if kind == b"general" {
         return Ok(general(desk));
     }
-    if kind == b"plan" || kind == b"entries" || kind == b"realize" || kind == b"emit" {
+    if kind == b"plan" || kind == b"buildable" || kind == b"entries" || kind == b"realize" || kind == b"emit" {
         return Ok(program(desk, ask, kind));
     }
     Err(fault(b"this ask is not known or not complete:", kind))

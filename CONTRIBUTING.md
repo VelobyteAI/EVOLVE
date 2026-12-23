@@ -1,6 +1,6 @@
 # Contribute to the library
 
-A contribution is one new package under `library/<name>/`. It adds mathematical
+A contribution is one new package under `library/<name>/`, or a few that belong together. It adds mathematical
 vocabulary, proved knowledge, implementations, or any mix of the three. Nobody
 edits the framework to make room for it: the engine reads every package entry and
 offers the new work wherever it applies.
@@ -198,6 +198,13 @@ A case is one of two things:
 
 `./evolve case <name>` tries it.
 
+Several packages can come in one pull request if they belong together. At least one has to be
+good for something by itself, in words that the library had before. The words of the other new
+packages do not count as known, until those have shown what they are good for themselves. Each of
+the rest has to be needed by one that counts: as the pieces of what it splits, or in its case.
+A law that only mentions a new word does not show what the word is good for. If a single package fails,
+none is merged.
+
 The two directions cannot undo each other. To split a term or to join two only adds an
 equation, both forms stay, and an equation that is there already is `known`.
 
@@ -246,10 +253,9 @@ to a known one. That is new knowledge, and the default stays what it was.
 
 ## What a pull request may contain
 
-A pull request that adds one new package, with only `package.evolve`, `src/**.rt`,
+A pull request that adds up to eight new packages, with only `package.evolve`, `src/**.rt`,
 `specs/**.antt`, `proofs/**.antt`, `lemmas/**.antt`, `case/problem` and `case/log` as plain files,
-is decided by machine. So is one that changes `evolve.config` and nothing else. A package
-whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells
+is decided by machine. So is one that changes `evolve.config` and nothing else. `./evolve lane BASE HEAD` tells
 you which way a change goes before you open it.
 
 Everything else waits for a maintainer: a change to an existing package, to `framework/`,
