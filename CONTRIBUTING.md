@@ -190,6 +190,8 @@ behalf. A package is merged by machine if one of these holds:
 | `retires` | A `recast` without conditions shows that an old entry follows from newer ones. For an `impl` every case has to end in one earlier recast of it, since the old one may have been the faster way. |
 | A case | The package brings a selection under `case/` that needs it. |
 
+A package that rests on `untold`, of which nothing is said, is left for a person here.
+
 A case is one of two things:
 
 - **`case/problem` and `case/log`**: a problem in words the library had before, which could

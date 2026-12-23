@@ -74,6 +74,9 @@ also gets an executable, with a verdict that covers the whole of it:
 - If a call fails, it exits with status 1.
 - It has no undefined behavior.
 
+If `realize` answers `(output untold)`, the second of these says only that it reads all of the input: nothing is
+proved about what it writes.
+
 `evolve run` checks the realization against its record before it starts the
 executable. The record covers the problem, the selection, the plan, the library
 entries, the source of every crate that was proved and the executable. It guards
