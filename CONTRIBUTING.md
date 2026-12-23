@@ -102,6 +102,12 @@ pub trait Maker<level l> where l >= 1, logic l {
 Each implementation of `make` is marked `#[total]`, and the type that it makes needs a name.
 `framework/scenarios/repeated` opens one maker twice.
 
+A part that others may want to copy can say so in its trait, with `fn again(&self) -> Self` that ensures
+`meaning result ≡ meaning self.now`. A struct that derives `Clone` returns `self.clone()`, and one that holds
+other parts calls `again` on each. Do not add the method to a trait that others implement
+already: declare a second held sort for parts that can be copied, and an implementation that turns one into
+the plain sort. The package `copies` in the same scenario shows it.
+
 **Things that only statements speak of.** A sort of sort `Ghost`, such as
 `(mean Terms () Ghost)`, has no Rattle type. A problem can take such a value as an input,
 and then promises what it promises for every one of them. The realized function has it as a
