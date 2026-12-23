@@ -819,6 +819,13 @@ prove_package() {
   proved[$name]=1
 }
 
+bear_witness() {
+  crate lib cli "$root/framework/filter"
+  crate bin witness "$root/framework/witness" cli
+  open_toolchain
+  toolchain_link witness "$@" cli witness > /dev/null
+}
+
 verify_package() {
   local name="$1" stamp
   prove_package "$name"
@@ -929,6 +936,8 @@ realize() {
     open_toolchain
     linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
     install -m 0755 "$linked" "$out/$name.run"
+  else
+    bear_witness "${deps[@]}" "$name"
   fi
   while read -r -a below; do
     attest "${below[1]}" "$out/crates/${below[1]}" "${below[@]:2}"
@@ -967,6 +976,8 @@ rebuild() {
       printf '(rebuilt %s differs)\n' "${name%_program}"
     fi
   else
+    read -r kind name deps < <(tail -n 1 "$out/order")
+    bear_witness $deps "$name"
     printf '(proved again)\n'
   fi
 }
