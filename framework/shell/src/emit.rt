@@ -2239,6 +2239,135 @@ fn takes_part(page: &Page, lines: &[Line], variable: &[u8]) -> bool {
     }
 }
 
+fn asked_of_parts(page: &mut Page, lines: &[Line], line: &Line) -> Result<bool, Refusal> {
+    let (variable, called, arguments, atoms) = match line {
+        Line::Call(variable, called, arguments, _, atoms) => (variable, called, arguments, atoms),
+        _ => return Ok(false),
+    };
+    let library = page.library.clone();
+    let choice = match impl_of(&library, called) {
+        Some(found) => found,
+        None => return Ok(false),
+    };
+    let mut asked = Vec::new();
+    for premise in &choice.premises {
+        evolve::unify::holes(premise, &mut asked);
+    }
+    let mut parts = Vec::new();
+    let mut deep = false;
+    for (binder, argument) in taken(&library, &choice).iter().zip(arguments.iter()) {
+        if contains(&asked, &binder.name) && is_made(lines, argument) {
+            let held = is_held(&library, &binder.sort) || takes_part(page, lines, argument);
+            deep = deep || held;
+            parts.push((binder.clone(), argument.clone(), held));
+        }
+    }
+    if !deep {
+        return Ok(false);
+    }
+    let mut bindings = Vec::new();
+    for (premise, atom) in choice.premises.iter().zip(atoms.iter()) {
+        bindings = match evolve::terms::fit(premise, atom, bindings) {
+            Some(found) => found,
+            None => return Err(Refusal::NoFit),
+        };
+    }
+    let mut values = Vec::new();
+    for (binder, argument, held) in &parts {
+        let value = match evolve::terms::lookup(&bindings, &binder.name) {
+            Some(found) => found,
+            None => return Err(Refusal::Unbound(binder.name.clone())),
+        };
+        if *held {
+            held_steps(page, lines, argument, &value)?;
+        } else {
+            computed_step(page, lines, argument, &value);
+        }
+        values.push(value);
+    }
+    let shape = |done: usize, hole: Option<usize>| {
+        let mut filled = bindings.clone();
+        for (index, (binder, _, _)) in parts.iter().enumerate() {
+            for entry in &mut filled {
+                if entry.0 == binder.name {
+                    if hole == Some(index) {
+                        entry.1 = Term::Var(hole_name());
+                    } else if index >= done {
+                        entry.1 = Term::Var(part_name(index));
+                    }
+                }
+            }
+        }
+        let mut shown = Vec::new();
+        for premise in &choice.premises {
+            shown.push(evolve::terms::fill(&filled, premise));
+        }
+        shown
+    };
+    page.bare = Vec::new();
+    for index in 0..parts.len() {
+        page.bare.push(part_name(index));
+    }
+    say(page, "let asked-");
+    put(&mut page.text, variable);
+    say(page, " : ");
+    for (index, (binder, _, _)) in parts.iter().enumerate() {
+        say(page, "(");
+        put(&mut page.text, &part_name(index));
+        say(page, " : ");
+        antt(page, &evolve::terms::fill(&bindings, &binder.sort), PROOF);
+        say(page, ") → ");
+    }
+    for (index, value) in values.iter().enumerate() {
+        put(&mut page.text, &part_name(index));
+        say(page, " ≡ ");
+        antt(page, value, PROOF);
+        say(page, " → ");
+    }
+    product(page, &shape(parts.len(), None), PROOF);
+    say(page, " → ");
+    product(page, &shape(0, None), PROOF);
+    say(page, " =\n        λ");
+    for index in 0..parts.len() {
+        say(page, " ");
+        put(&mut page.text, &part_name(index));
+    }
+    for index in 0..parts.len() {
+        say(page, " is-");
+        put_number(&mut page.text, index as u64);
+    }
+    say(page, " it. ");
+    for index in 0..parts.len() {
+        say(page, "subst (λ hole. ");
+        product(page, &shape(index, Some(index)), PROOF);
+        say(page, ") (sym is-");
+        put_number(&mut page.text, index as u64);
+        say(page, ") (");
+    }
+    say(page, "it");
+    for _ in 0..parts.len() {
+        say(page, ")");
+    }
+    say(page, " in\n    asked-");
+    page.bare = Vec::new();
+    put(&mut page.text, variable);
+    for _ in &parts {
+        say(page, " _");
+    }
+    for (_, argument, held) in &parts {
+        if *held {
+            say(page, " (");
+            held_equation(page, lines, argument);
+            say(page, ")");
+        } else {
+            say(page, " made-");
+            put(&mut page.text, argument);
+        }
+    }
+    say(page, " ");
+    Ok(true)
+}
+
 fn part_name(index: usize) -> Vec<u8> {
     let mut name = b"part-".to_vec();
     put_number(&mut name, index as u64);
@@ -2392,7 +2521,9 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
                     None => false,
                 };
                 goal(page, name, Some(line), if named { "-requires-clause-given" } else { "-requires" });
-                rewritten(page, &cone(page, &lowered.lines, &premised(library, called, arguments)));
+                if !asked_of_parts(page, &lowered.lines, line)? {
+                    rewritten(page, &cone(page, &lowered.lines, &premised(library, called, arguments)));
+                }
                 say(page, "(");
                 let mut first = true;
                 for found in proofs {
