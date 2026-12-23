@@ -51,7 +51,7 @@ usage:
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
-  evolve stands BASE HEAD                         say whether what was proved on BASE is proved on HEAD, or what changed
+  evolve stands BASE HEAD [FROM PACKAGE...]       say whether what was proved on BASE is proved on HEAD, or what changed
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
 
 questions for ask:
@@ -1324,8 +1324,31 @@ lane() {
   printf 'machine %s\n' "${packages[*]}"
 }
 
+used_at() {
+  git -C "$repository" show "$1:$shelf/$2/package.evolve" 2> /dev/null | tr '\n' ' ' | sed -nE 's/^[^(]*\(package [a-z0-9_]+ +\(use([^)]*)\).*/\1/p'
+}
+
+rests_on() {
+  local base="$1" from="$2" name problem log
+  shift 2
+  local -a queue=()
+  local -A seen=()
+  for name in "$@"; do read -r -a queue <<< "${queue[*]} $name $(used_at "$from" "$name")"; done
+  while read -r problem log _; do
+    mapfile -t -O "${#queue[@]}" queue < <(git -C "$repository" show "$base:$problem" "$base:$log" 2> /dev/null | grep -oE '[a-z][a-z0-9_]*\.' | tr -d .)
+  done < <(host_says run)
+  while [ "${#queue[@]}" -gt 0 ]; do
+    name="${queue[0]}"
+    queue=("${queue[@]:1}")
+    [ -z "${seen[$name]:-}" ] || continue
+    seen[$name]=1
+    read -r -a queue <<< "${queue[*]} $(used_at "$base" "$name")"
+  done
+  printf '%s\n' "${!seen[@]}"
+}
+
 stands() {
-  local base="$1" head="$2" status path inside place="" said
+  local base="$1" head="$2" status path inside place="" said rested=""
   local -a watched=(evolve.host .gitmodules)
   if [ -z "$host" ]; then
     said="$(lane "$base" "$head")"
@@ -1334,9 +1357,12 @@ stands() {
   fi
   place="$(realpath --relative-to "$host" "$root")"
   while read -r said; do watched+=("$said"); done < <(host_says contract | cut -d' ' -f1; host_says run | cut -d' ' -f1-3 | tr ' ' '\n')
+  [ "$#" -lt 4 ] || rested=" $(rests_on "$base" "${@:3}" | tr '\n' ' ')"
   while IFS=$'\t' read -r status path; do
     inside="${path#"$shelf"/}"
     if [ "$inside" != "$path" ]; then
+      [[ ! "$inside" =~ ^[^/]+/[^/]+\.md$ ]] || continue
+      [ -z "$rested" ] || [[ "$rested" == *" ${inside%%/*} "* ]] || continue
       [ "$status" = A ] && ! git -C "$repository" cat-file -e "$base:$shelf/${inside%%/*}" 2> /dev/null && continue
     elif [ "$path" != "$place" ] && [[ "$path" != "$place"/* && " ${watched[*]} " != *" $path "* ]]; then
       continue
@@ -1577,8 +1603,8 @@ case "${args[0]}" in
     lane "${args[1]}" "${args[2]}"
     ;;
   stands)
-    [ "${#args[@]}" -eq 3 ] || fail "stands needs BASE HEAD"
-    said="$(stands "${args[1]}" "${args[2]}")"
+    [ "${#args[@]}" -eq 3 ] || [ "${#args[@]}" -ge 5 ] || fail "stands needs BASE HEAD, and may take the commit that brings packages and their names"
+    said="$(stands "${args[@]:1}")"
     [ -z "$said" ] || { printf '%s\n' "$said"; exit 1; }
     ;;
   toolchain)
