@@ -53,12 +53,12 @@ expect() {
     export EVOLVE_ADMISSION_PAUSED="$paused" TRIAL="$trial" TRIAL_TARGET="$target"
     export TRIAL_PULL="$trial/pull" EVOLVE_ADMISSION_PACE=1 GITHUB_WORKFLOW_REF=trial/trial/.github/workflows/admit.yml@refs/heads/main
     printf '%s\n' "$head" > "$TRIAL_PULL"
-    while :; do
+    for round in 1 2 3 4 5 6; do
       rm -f "$trial/again"
       bash "$gate/framework/admission/admit.sh" decide "$trial/decision" main 7 "${asked:-}"
       [ -z "$moves" ] || { git -C "$trial/origin.git" update-ref refs/heads/main "$moves"; moves=""; }
       git checkout -q --force --detach origin/main
-      bash "$gate/framework/admission/admit.sh" publish "$trial/decision" main 1 || exit 1
+      bash "$gate/framework/admission/admit.sh" publish "$trial/decision" main "$round" || exit 1
       [ -e "$trial/again" ] || break
     done
   ) > "$log" 2>&1 && got=0 || got=$?
@@ -393,7 +393,9 @@ if [ "$part" = hosted ]; then
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a certificate\n'; failed=1; }
   printf 'true\n' > "$trial/certified"
   expect crowded false 0 'admitted as'
+  unset EVOLVE_CERTIFIER
   git checkout -q main
+  git submodule --quiet update --force
   git pull -q "$trial/origin.git" main
   propose meanwhile early
   expect idled false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse meanwhile)"
