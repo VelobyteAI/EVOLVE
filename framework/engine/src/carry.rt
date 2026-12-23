@@ -3,12 +3,13 @@
 use crate::course::impl_of;
 use crate::lower::{arity, numbered, parts_of, Line};
 use crate::roles::spine;
-use crate::{Binder, Impl, Library, State, Term, BYTES, GHOST, HELD, TYPE};
+use crate::{Binder, Impl, Library, Term, BYTES, GHOST, HELD, TYPE};
 
 #[derive(Clone, Copy)]
 pub enum Carry {
     Lent,
     Called(u64),
+    Opened(u64),
     Held,
     Ghost,
     Kind,
@@ -44,7 +45,9 @@ pub fn is_kind(sort: &Term) -> bool {
 
 pub fn carried(library: &Library, sort: &Term) -> Carry {
     let count = arity(sort);
-    if count > 0 {
+    if count > 0 && is_held(library, &parts_of(sort, &mut Vec::new())) {
+        Carry::Opened(count)
+    } else if count > 0 {
         Carry::Called(count)
     } else if is_kind(sort) {
         Carry::Kind
@@ -90,16 +93,16 @@ fn is_whole(library: &Library, sort: &Term) -> bool {
     }
 }
 
-fn needed_in(state: &State, line: &Line, name: &Vec<u8>) -> bool {
+fn needed_in(line: &Line, name: &Vec<u8>) -> bool {
     match line {
         Line::Call(_, _, arguments, _, _) | Line::Apply(_, _, arguments) => arguments.contains(name),
-        Line::Function(_, _, _) => state.inputs.iter().any(|binder| &binder.name == name),
+        Line::Function(_, _, inner) => inner.state.inputs.iter().any(|binder| &binder.name == name),
         Line::Copy(_, of) => of == name,
         Line::Literal(_, _) => false,
     }
 }
 
-pub fn spared(library: &Library, state: &State, lines: Vec<Line>, result: &Vec<u8>, counter: &mut u64) -> Vec<Line> {
+pub fn spared(library: &Library, lines: Vec<Line>, result: &Vec<u8>, counter: &mut u64) -> Vec<Line> {
     let mut made = Vec::new();
     for (place, line) in lines.iter().enumerate() {
         let (variable, name, arguments, proofs, atoms) = match line {
@@ -125,7 +128,7 @@ pub fn spared(library: &Library, state: &State, lines: Vec<Line>, result: &Vec<u
             let of = given[index].clone();
             let later = &of == result
                 || arguments[index + 1..].contains(&of)
-                || lines[place + 1..].iter().any(|next| needed_in(state, next, &of));
+                || lines[place + 1..].iter().any(|next| needed_in(next, &of));
             if later {
                 *counter += 1;
                 let copy = numbered(101u8, *counter);

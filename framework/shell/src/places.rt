@@ -3,14 +3,14 @@
 use crate::candidates::asked;
 use crate::chained::{labelled, unknown, Known, Names, REACH};
 use crate::desk::Desk;
-use crate::print::{put, put_number, put_term};
+use crate::print::{put, put_binders, put_number, put_term};
 use crate::syntax::contains;
 use evolve::course::{is_test, setting_of};
 use evolve::roles::{is_hole, spine};
 use evolve::solve::judge;
 use evolve::terms::{fill, lookup, replace};
 use evolve::unify::{holes, resolve, unify};
-use evolve::{Setting, Term, Verdict};
+use evolve::{Library, Setting, Term, Verdict};
 
 const GOALS: u64 = 16384;
 
@@ -28,6 +28,7 @@ struct Place {
 }
 
 struct Map {
+    library: Library,
     setting: Setting,
     names: Names,
     left: u64,
@@ -202,6 +203,20 @@ impl Map {
             out.push(b' ');
             put_term(&mut out, &fill(&titles, term), b"");
         }
+        for term in &terms {
+            if let Some((own, facts, claim)) = evolve::named::meant(&self.library, &fill(&titles, term)) {
+                put(&mut out, b"\n    (every ");
+                put_binders(&mut out, &own, b"");
+                put(&mut out, b" (given");
+                for fact in &facts {
+                    out.push(b' ');
+                    put_term(&mut out, fact, b"");
+                }
+                put(&mut out, b") ");
+                put_term(&mut out, &claim, b"");
+                out.push(b')');
+            }
+        }
         let mut whole: Vec<Vec<u8>> = Vec::new();
         let mut parts: Vec<Vec<u8>> = Vec::new();
         for branch in self.branches(&goals) {
@@ -295,6 +310,7 @@ pub fn show_places(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u8
         goals.push((replace(&named, atom), depth));
     }
     let mut map = Map {
+        library: desk.library.clone(),
         setting: setting_of(&desk.library, state, desk.depth),
         names: Names { renamed: 0, sorts: Vec::new() },
         left: GOALS.saturating_mul(1 + desk.budget / 64),

@@ -103,6 +103,42 @@ pub trait Maker<level l> where l >= 1, logic l {
 Each implementation of `make` is marked `#[total]`, and the type that it makes needs a name.
 `framework/scenarios/repeated` opens one maker twice.
 
+**A part that is opened afresh for each of many values.** An implementation can also take the
+function that opens the part, and call it as often as it likes. Its sort ends in a held sort, as in
+`(make (fn seeds.Pace machine.Machine))`. Whoever chooses a program names such a function by its
+body, and EVOLVE writes it. The names in the signature follow the argument:
+
+```rattle
+#[total]
+pub fn both_open<level l, C: Machine<l> + Drop<l>, F: Fn(Pace) -> C + Drop<l>>(make: F, one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ghost make_meant: { specs.Pace → specs.Machine }
+    requires given { specs.Ready one × specs.Ready other }
+    requires make_able { (pace : specs.Pace) → specs.Ready pace → F-Fn.pre make pace }
+    requires make_sound { (pace : specs.Pace) (made : C) → F-Fn.post make pace made → C-Machine.meaning made ≡ make_meant pace }
+    ensures { result-Machine.meaning result ≡ specs.both make_meant one other }
+```
+
+`given` holds the premises of the `impl`. Two more declarations go with it:
+
+```
+(opener both_open make (pace) ((Ready pace)))
+(every Makes_small ((make (fn seeds.Pace machine.Machine))) ((pace seeds.Pace)) ((Ready pace)) (machine.Small (make pace)))
+```
+
+The first says what the function may rely on, the second what a statement about it means.
+Rattle checks both against the Rattle function and the definition in AnTT. A selection then reads
+
+```
+(name doubled ((pace seeds.Pace)) (counters.chain (seeds.paced pace) (seeds.paced pace)))
+(state (openers.Makes_small doubled) (each) (state (machine.Small (seeds.paced each))))
+(bind m (openers.both doubled one other))
+```
+
+`framework/scenarios/opened` has all of it.
+
 **Things that only statements speak of.** A sort of sort `Ghost`, such as
 `(mean Terms () Ghost)`, has no Rattle type. A problem can take such a value as an input,
 and then promises what it promises for every one of them. The realized function has it as a

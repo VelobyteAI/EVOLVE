@@ -1,0 +1,65 @@
+(plan
+  (let e_1 (function pace
+    (let e_1 (seeds.paced_open pace))
+    (result e_1)))
+  (let e_2 (openers.both_open e_1 one other))
+  (result e_2)
+  (unfolded 0))
+#![targets("x86_64-linux")]
+
+ghost { use Rattle.machine.specs as of_machine };
+ghost { use Rattle.openers.specs as of_openers };
+ghost { use Rattle.seeds.specs as of_seeds };
+
+#[total]
+fn e1_opened_straight_e_1<level l>(pace: seeds::Pace) -> impl machine::Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { (of_openers.Ready pace) }
+    ensures { ((result-Machine.meaning result) ≡ (of_seeds.paced pace)) }
+{
+    let e_1 = seeds_bound::paced_open(pace);
+    e_1
+}
+
+#[total]
+pub fn opened_straight<level l>(one: seeds::Pace, other: seeds::Pace) -> impl machine::Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { (of_openers.Ready one) × (of_openers.Ready other) }
+    ensures { (of_machine.Small (result-Machine.meaning result)) }
+{
+    let e_2 = openers_bound::both_open(e1_opened_straight_e_1, one, other);
+    e_2
+}
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.opened_straight.crate.needs as needs
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from RattleGenerated.Prelude use List, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub e1_opened_straight_e_1-returns {(𝓁 ≥ 1)} : needs.e1_opened_straight_e_1-returns-goal {𝓁}
+e1_opened_straight_e_1-returns known =
+    known.paced_open-e_1.ensures.value ∙ (refl)
+
+pub opened_straight-both_open-e_2-requires-clause-given {(𝓁 ≥ 1)} : needs.opened_straight-both_open-e_2-requires-clause-given-goal {𝓁}
+opened_straight-both_open-e_2-requires-clause-given known =
+    (known.requires.0, known.requires.1)
+
+pub opened_straight-returns {(𝓁 ≥ 1)} : needs.opened_straight-returns-goal {𝓁}
+opened_straight-returns known =
+    subst (λ hole. (Rattle.machine.specs.Small hole)) (sym (known.both_open-e_2.ensures.value)) ((Rattle.openers_bound.specs.both_small-law (λ pace. (Rattle.seeds.specs.paced pace)) known.args.one known.args.other (Rattle.openers_bound.specs.Makes_small-every (λ pace. (Rattle.seeds.specs.paced pace)) (λ each each-given. (Rattle.seeds_bound.specs.paced_small-law each))) known.requires.1))
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use List, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+use Rattle.opened_straight.crate.given as given
+
+abbrev pub opened_straight {𝓁} : given.opened_straight-given {𝓁}
+opened_straight = record { both_open-e_2-ghosts = λ _. record { make_meant = (λ pace. (Rattle.seeds.specs.paced pace)) } }
+(realize opened_straight
+  (packages machine seeds counters openers)
+  (program no))

@@ -375,6 +375,62 @@ fn function_at(
     Ok(variable)
 }
 
+fn opener_at(
+    library: &Library,
+    setting: &Setting,
+    state: &State,
+    work: &mut Work,
+    site: &Site,
+    sort: &Term,
+    choice: &Impl,
+    argument: &Vec<u8>,
+) -> Result<Vec<u8>, Refusal> {
+    let place = resolve(state, site);
+    let term = match holder(state, place.wire) {
+        Some(held) => match part(&held, &place.path) {
+            Some(found) => found,
+            None => return Err(Refusal::NoSite),
+        },
+        None => return Err(Refusal::NoSite),
+    };
+    let opener = match library.openers.iter().find(|one| one.entry == choice.name && &one.argument == argument) {
+        Some(found) => found,
+        None => return Err(Refusal::NoFunction(term)),
+    };
+    let variable = fresh(work);
+    let mut named = None;
+    if let Term::Var(name) = &term {
+        named = state.named.iter().find(|one| &one.name == name).cloned();
+    }
+    let named = match named {
+        Some(found) => found,
+        None => {
+            let mut from = Vec::new();
+            parts_of(sort, &mut from);
+            let mut binders = Vec::new();
+            let mut whole = term.clone();
+            for one in &from {
+                let mut name = numbered(120u8, work.counter);
+                name.push(95u8);
+                lettered(&mut name, binders.len());
+                whole = Term::App(Box::new(whole), Box::new(Term::Var(name.clone())));
+                binders.push(crate::Binder { name, sort: one.clone() });
+            }
+            crate::Named { name: variable.clone(), binders, term: whole, steps: Vec::new() }
+        }
+    };
+    if work.level == NESTING {
+        return Err(Refusal::Endless(place));
+    }
+    let inner = crate::named::opened(library, opener, &named, state.total, setting.depth)?;
+    let lowered = match lower_at(library, &inner, setting.depth, work.level + 1) {
+        Ok(found) => found,
+        Err(refusal) => return Err(Refusal::InBody(Box::new(refusal))),
+    };
+    work.lines.push(Line::Function(variable.clone(), named.binders.len() as u64, Box::new(lowered)));
+    Ok(variable)
+}
+
 fn node_at(
     library: &Library,
     setting: &Setting,
@@ -410,7 +466,13 @@ fn node_at(
             None => return Err(Refusal::Unbound(binder.name.clone())),
         };
         let sort = fill(&bindings, &binder.sort);
-        if arity(&sort) > 0 {
+        let opens = match crate::carry::carried(library, &sort) {
+            crate::carry::Carry::Opened(_) => true,
+            _ => false,
+        };
+        if opens {
+            arguments.push(opener_at(library, setting, state, work, &spot, &sort, &choice, &binder.name)?);
+        } else if arity(&sort) > 0 {
             arguments.push(function_at(library, setting, state, work, &spot, &sort)?);
         } else {
             arguments.push(value_at(library, setting, state, work, &spot)?);
@@ -441,7 +503,7 @@ fn plan(library: &Library, state: &State, depth: u64, level: u64) -> Result<(Vec
         return Err(Refusal::Spent(name));
     }
     let mut counter = work.counter;
-    let lines = crate::carry::spared(library, state, work.lines, &result, &mut counter);
+    let lines = crate::carry::spared(library, work.lines, &result, &mut counter);
     let mut idle = Vec::new();
     for pick in &state.picks {
         if !reached(&work.used, &pick.0) {

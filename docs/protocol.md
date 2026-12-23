@@ -62,6 +62,8 @@ statements. A premise is refuted when `(not PREMISE)` has a derivation.
 (impl NAME (BINDER...) (PREMISE...) TERM SORT)
 (impl NAME (BINDER...) (PREMISE...) TERM SORT total)
 (recast NAME ENTRY (CONDITION...) (ENTRY...) (STEP...)...)
+(every MEAN ((BINDER SORT)...) ((OWN SORT)...) (FACT...) CLAIM)
+(opener IMPL ARGUMENT (NAME...) (FACT...))
 ```
 
 A `recast` starts from the left side of a `same` conclusion and its steps have to
@@ -113,6 +115,8 @@ name of another package is written in full and needs the package under `use`.
 (within SITE (NAME...) STEP)
 (derive ATOM PATH RULE INDEX forth|back (BINDER TERM)...)
 (state ATOM)
+(state ATOM (NAME...) STEP...)
+(name NAME ((ARGUMENT SORT)...) TERM STEP...)
 (slice STEP...)
 ```
 
@@ -180,7 +184,7 @@ see why. A part of it may have no `impl`, for instance. What is open is also tri
 | `(ask sufficient ATOM)` | `(sufficient (by RULE INDEX (sets (PARAMETER TERM)...) (opens BINDER...) (needs NEED...))...)` |
 | `(ask turned ATOM)` | `(turned (derive ATOM PATH RULE INDEX forth\|back (needs NEED))...)` |
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
-| `(ask parts DEPTH (PARAMETER TERM)...)` | `(parts (depth N) (stopped ...)... (place N ATOM... (values TERM...)? (fit (NAME TERM)... (from NAME... N)... (needs ATOM)... (any NAME SORT)...)...)...)`: each open place once, by the statement that has to hold there. `values` are finished choices for its one open name. A `fit` leaves names open: `from` says at which place each is chosen, `needs` what a test still asks of it, and `any` that nothing is asked. Statements that share an open name are solved together, and what is shown fits all of them. Whether a whole can be built is for `candidates` or `plan` to say |
+| `(ask parts DEPTH (PARAMETER TERM)...)` | `(parts (depth N) (stopped ...)... (place N ATOM... (values TERM...)? (fit (NAME TERM)... (from NAME... N)... (needs ATOM)... (any NAME SORT)...)...)...)`: each open place once, by the statement that has to hold there. `values` are finished choices for its one open name. A `fit` leaves names open: `from` says at which place each is chosen, `needs` what a test still asks of it, and `any` that nothing is asked. `(every ((NAME SORT)...) (given ATOM...) CLAIM)` says what a statement about a function asks for: a problem of its own, whose answer a `name` step takes. Statements that share an open name are solved together, and what is shown fits all of them. Whether a whole can be built is for `candidates` or `plan` to say |
 | `(ask resting PACKAGE DEPTH (PARAMETER TERM)...)` | As `(ask candidates DEPTH (PARAMETER TERM)...)`, but only complete logs that a statement or an implementation of this package takes part in. Paths that cannot lead to the package are not followed, so the number of other selections does not matter much |
 | `(ask standing (log STEP...)...)` | `(standing (log STEP...)...)`: those of the given logs that hold here, meet all of the problem and can be built |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
