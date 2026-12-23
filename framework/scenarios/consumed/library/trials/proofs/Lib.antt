@@ -2,20 +2,3 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
-from Rattle.counters.crate.needs use impl-Machine-for-Chain-A-B-step-returns-goal
-from Rattle.counters.specs use chain
-from Rattle.machine.specs use Machine, advance, answer
-from std.Path use ap, ◌∙◌
-
-pub impl-Machine-for-Chain-A-B-step-returns {𝓁} : impl-Machine-for-Chain-A-B-step-returns-goal {𝓁}
-impl-Machine-for-Chain-A-B-step-returns g known =
-    let a : Machine = g.A-Machine.meaning known.args.self.old.a in
-    let b : Machine = g.B-Machine.meaning known.args.self.old.b in
-    record {
-      state =
-          ap (λ self. chain (g.A-Machine.meaning self.a) (g.B-Machine.meaning self.b)) known.end-self ∙
-          ap (λ m. chain m (g.B-Machine.meaning known.borrow-step-2.new)) known.step-middle.ensures.state ∙
-          ap (λ m. chain (advance a known.args.event) m)
-            (known.step.ensures.state ∙ ap (λ event. advance b event) known.step-middle.ensures.answer);
-      answer = known.step.ensures.answer ∙ ap (λ event. answer b event) known.step-middle.ensures.answer;
-    }
