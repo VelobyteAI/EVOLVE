@@ -1,0 +1,27 @@
+from Rattle.counters.specs use chain, chain_small
+from Rattle.machine.specs use Machine, Small, at
+from RattleGenerated.Prelude use ℕ
+
+pub record Maker : Type 1 where
+  pub one : Machine
+
+abbrev pub made : Maker → Machine
+made source = source.one
+
+abbrev pub quiet : Machine
+quiet = record { State = ℕ; first = 0; step = λ s event. (s, 0) }
+
+abbrev pub quiet_at : ℕ → Machine
+quiet_at s = at quiet s
+
+abbrev pub quiets : Maker
+quiets = record { one = quiet }
+
+abbrev pub twin : Maker → Machine
+twin source = chain source.one source.one
+
+pub quiets_small : Small (made quiets)
+quiets_small s event = omega
+
+pub twin_small : (source : Maker) → Small (made source) → Small (twin source)
+twin_small source small = chain_small source.one source.one small
