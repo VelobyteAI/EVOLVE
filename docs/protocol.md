@@ -199,6 +199,7 @@ see why. A part of it may have no `impl`, for instance. What is open is also tri
 | `(ask revoked)` | `(revoked NAME...)` |
 | `(ask check)` | `(check (params ...) (needs NEED...))` |
 | `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (shown N of M) ELIGIBLE)` |
+| `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library builds the program as it stands. `plan` tries the defaults alone, and `unknown` means that 256 choices did not settle it |
 | `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no))` |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |

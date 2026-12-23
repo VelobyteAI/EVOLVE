@@ -1,11 +1,12 @@
 #![dialect(Rust)]
 
 use crate::syntax::{contains, Decl, Package};
-use evolve::course::sides;
-use evolve::lower::parts_of;
+use evolve::course::{apply, setting_of, sides};
+use evolve::lower::{lower, parts_of};
 use evolve::roles::spine;
 use evolve::terms::same_term;
-use evolve::{Know, Mean, Term};
+use evolve::wires::fit_in;
+use evolve::{Know, Library, Mean, Refusal, State, Step, Term};
 
 pub fn speaks_of(term: &Term, names: &[Vec<u8>]) -> bool {
     match term {
@@ -145,4 +146,28 @@ pub fn is_piece(package: &Package, mean: &Mean, newcomers: &[Package]) -> bool {
         Decl::Mean(other) => is_type(&mean.sort) && speaks_of(&other.sort, name) && is_piece(package, other, newcomers),
         _ => false,
     })
+}
+
+pub fn buildable(library: &Library, state: &State, depth: u64, fuel: &mut u64) -> bool {
+    let (site, term) = match lower(library, state, depth) {
+        Ok(_) => return true,
+        Err(Refusal::NoCover(site, term)) => (site, term),
+        Err(_) => return false,
+    };
+    let setting = setting_of(library, state, depth);
+    for choice in library.impls.iter() {
+        if *fuel == 0 {
+            return false;
+        }
+        if fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, &term, Vec::new()).is_none() {
+            continue;
+        }
+        *fuel -= 1;
+        if let Ok((next, _)) = apply(library, state, &Step::Pick(site.clone(), choice.name.clone()), depth) {
+            if buildable(library, &next, depth, fuel) {
+                return true;
+            }
+        }
+    }
+    false
 }
