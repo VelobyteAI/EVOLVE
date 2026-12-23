@@ -118,10 +118,11 @@ decide() {
   if [[ "$lane" == review\ * ]]; then
     settle review "${lane#review }"
     return 0
-  elif [ "$lane" = config ]; then
-    packages=(evolve.config)
-    cp evolve.config "$scratch/old.config"
-    git checkout -q "$head" -- evolve.config
+  elif [[ "$lane" == config\ * ]]; then
+    packages=("${lane#config }")
+    [[ "${packages[0]}" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || stop "malformed path"
+    cp "${packages[0]}" "$scratch/old.config"
+    git checkout -q "$head" -- "${packages[0]}"
   else
     read -r -a packages <<< "${lane#machine }"
     for package in "${packages[@]}"; do
@@ -139,8 +140,8 @@ decide() {
     settle refused "$reply"
     return 0
   fi
-  if [ "$lane" = config ]; then
-    reply="$(sandbox "$gate/evolve" race "$scratch/old.config" "$PWD/evolve.config" 2>&1)" || status=$?
+  if [[ "$lane" == config\ * ]]; then
+    reply="$(sandbox "$gate/evolve" race "$scratch/old.config" "$PWD/${packages[0]}" 2>&1)" || status=$?
   else
     reply="$(sandbox "$gate/evolve" admit --eligible "${packages[@]}" 2>&1)" || status=$?
   fi
@@ -153,7 +154,7 @@ decide() {
     return 0
   fi
   for package in "${packages[@]}"; do
-    if [ "$lane" = config ]; then package=better; else package="verified $package"; fi
+    if [[ "$lane" == config\ * ]]; then package=better; else package="verified $package"; fi
     if ! grep -qx "($package)" <<< "$reply"; then
       settle refused "the verification did not say: $package"
       return 0

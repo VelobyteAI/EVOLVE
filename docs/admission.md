@@ -112,7 +112,10 @@ builds the engine of both and runs them against each other:
 4. The slowest round of the new one has to cost a tenth less than the fastest round of
    the old one, on this draw and again on a second.
 
-If so, it is merged and is what EVOLVE runs on from then on. Since every change has to
+The work and the cost are one program, `framework/race/cost.sh`. EVOLVE is the first user
+of [what any repository can have](#let-it-improve-by-your-own-measure).
+
+If the new one wins, it is merged and is what EVOLVE runs on from then on. Since every change has to
 lower the cost by a tenth, two configurations cannot replace each other in turns. The
 history is `git log -p evolve.config`, and the message of each merge holds the costs.
 `./evolve race OLD NEW` does the same at home.
@@ -141,6 +144,7 @@ which is why there is a file to commit.
 | --- | --- |
 | `library DIR` | Where your packages live. One line. |
 | `contract PROBLEM [DEPTH]` | A problem with parameters that packages have to serve. `DEPTH` is how many statements may rest on each other to meet it, 3 if it is left out, so a contract for a whole is served by a package with a part. Any number of lines. |
+| `run PROBLEM LOG COST [MARGIN] [advisory]` | What your repository runs on, and the program that measures it. See [below](#let-it-improve-by-your-own-measure). Any number of lines. |
 | `author LOGIN` | Someone whose pull requests are decided unasked, beside everyone with write access. `author *` means anyone. |
 
 **The contract is the judge.** The question is not what a package adds to EVOLVE's
@@ -153,6 +157,45 @@ is asked about speed: a package that was merged changes nothing until you select
 A renamed copy counts as new. A contract without parameters gets no candidates, so
 implementations for it wait for a person.
 
+### Let it improve by your own measure
+
+The contract is the boundary that nothing can cross. What is better inside it is yours to
+say. Add a line to `evolve.host`:
+
+```
+run contract/plan contract/plan.log tools/cost
+```
+
+`contract/plan.log` is the selection that your repository runs on, and `tools/cost` is an
+executable of yours in any language. A pull request that changes only the log is then a
+race between two selections that are both proved. EVOLVE realizes both, calls your
+program on them in turns, five times each on two random draws, and merges the new one if
+its worst cost is a tenth lower than the best of the old one, both times.
+
+```
+tools/cost OUT DRAW
+```
+
+- `OUT` is the realized program. The function is named after the problem, here `plan`. The
+  directory is writable and stays between calls, so what is slow to build is built once.
+  `evolve artifacts CRATE` finds the compiled files of that side.
+- `DRAW` is a number. Choose the work with it, so that nobody can prepare for it.
+- The first line of the output is the cost, a whole number, and lower is better. How
+  several things count together is up to you. What follows on later lines has to be the
+  same for both, for example the replies.
+- An exit other than 0 says that a limit was crossed, for memory or quality for example.
+  That selection has lost.
+
+It runs in the same sandbox as the proofs: no network, no credentials and a read-only
+checkout. All measurements together get fifteen minutes. A number after the program is
+another margin in percent: take more if your measurements vary, and less if they do not.
+
+**A cost can be wrong.** What is faster on one machine can be slower on another. End the
+line with `advisory` until you trust it: both costs are posted, and a person merges.
+
+A race can start from anybody's idea, since what the library holds is proved already. A
+new package widens what can be selected, and a later pull request selects it.
+
 **Strangers wait.** For an author without write access nothing is run until someone who
 has it starts the workflow with the number of the pull request. EVOLVE's own repository
 takes anyone.
@@ -162,8 +205,8 @@ address, and nothing is merged until `ADDRESS/OWNER/REPOSITORY/COMMIT` answers t
 exact head passed. No answer counts as no. It comes on top of the decision here and
 never replaces it. It is off unless you set it.
 
-**The base decides.** `evolve.host`, the contracts, the workflow and the commit of the
-submodule are read from your default branch. A pull request that touches any of them is
+**The base decides.** `evolve.host`, the contracts, the program that measures, the workflow and the
+commit of the submodule are read from your default branch. A pull request that touches any of them is
 left for a person.
 
 ## What waits for a person on purpose
