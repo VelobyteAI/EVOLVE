@@ -148,6 +148,57 @@ pub fn is_piece(package: &Package, mean: &Mean, newcomers: &[Package]) -> bool {
     })
 }
 
+fn without_word(term: &Term, words: &[Vec<u8>]) -> Term {
+    match term {
+        Term::App(f, a) => {
+            if let Term::Sym(name) = &**f {
+                if contains(words, name) {
+                    return without_word(a, words);
+                }
+            }
+            Term::App(Box::new(without_word(f, words)), Box::new(without_word(a, words)))
+        }
+        _ => term.clone(),
+    }
+}
+
+fn may_do_nothing(package: &Package, newcomers: &[Package]) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for other in newcomers.iter().chain(std::iter::once(package)) {
+        for decl in &other.decls {
+            if let Decl::Mean(mean) = decl {
+                let mut from = Vec::new();
+                let to = parts_of(&mean.sort, &mut from);
+                if from.len() == 1 && same_term(&from[0], &to) {
+                    found.push(mean.name.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
+pub fn hollowed(package: &Package, know: &Know, newcomers: &[Package]) -> Vec<Know> {
+    let words = may_do_nothing(package, newcomers);
+    let mut choices = Vec::new();
+    for word in &words {
+        choices.push(vec![word.clone()]);
+    }
+    choices.push(words);
+    let mut found = Vec::new();
+    for choice in &choices {
+        if know.conclusions.iter().any(|conclusion| speaks_of(conclusion, choice)) {
+            let mut plain = know.clone();
+            plain.conclusions = Vec::new();
+            for conclusion in &know.conclusions {
+                plain.conclusions.push(without_word(conclusion, choice));
+            }
+            found.push(plain);
+        }
+    }
+    found
+}
+
 pub fn buildable(library: &Library, state: &State, depth: u64, fuel: &mut u64) -> bool {
     let (site, term) = match lower(library, state, depth) {
         Ok(_) => return true,

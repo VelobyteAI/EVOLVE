@@ -182,7 +182,7 @@ behalf. A package is merged by machine if one of these holds:
 | Kind | What the machine sees |
 | --- | --- |
 | `joins` | A `know` without premises says that two terms are equal, in words the library had before, for inputs of any value. Two groups of equal things become one. |
-| `splits` | A `know` without premises says that a term the library had is equal to a combination of at least two pieces, and each new piece has an `impl`. It need not be faster, and nobody has to know yet what the pieces are good for. |
+| `splits` | A `know` without premises says that a term the library had is equal to a combination of at least two pieces, and each new piece has an `impl`. A piece that could be left out, so that something known remains, does not count. It need not be faster, and nobody has to know yet what the pieces are good for. |
 | `retires` | A `recast` without conditions shows that an old entry follows from newer ones. For an `impl` every case has to end in one earlier recast of it, since the old one may have been the faster way. |
 | A case | The package brings a selection under `case/` that needs it. |
 

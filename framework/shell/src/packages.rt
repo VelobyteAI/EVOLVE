@@ -5,7 +5,7 @@ use crate::callers::{caller, with_callers};
 use crate::emit::{bound_invariants, bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package, put_refusal};
 use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, calls_of, cites_own, joins_coverage, returns_to, unneeded, shown, furnished};
-use crate::worth::{is_piece, joins, speaks_of, splits};
+use crate::worth::{hollowed, is_piece, joins, speaks_of, splits};
 use crate::syntax::{contains, Decl, Package, Recast};
 use evolve::course::{impl_of, sides};
 use evolve::novelty::{consistent, covered, redundant, witnessed};
@@ -234,6 +234,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
     let mut resting: Vec<Vec<u8>> = Vec::new();
     let mut reasons = Vec::new();
     let mut marks: Vec<u8> = Vec::new();
+    let mut hollow: Vec<Vec<u8>> = Vec::new();
     let mut index = 0;
     for decl in &package.decls {
         let mut knows = base.knows.as_ref().clone();
@@ -297,6 +298,9 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 } else if repeats_part(&known, &plain, desk.depth, desk.forms) {
                     marks.push(1);
                 } else {
+                    if hollowed(package, know, &newcomers).iter().any(|less| repeats_part(&known, less, desk.depth, desk.forms)) {
+                        hollow.push(know.name.clone());
+                    }
                     marks.push(0);
                 }
             }
@@ -336,7 +340,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             if marks[index] == 0 && joins(package, know, &newcomers) {
                 decided.push(b"joins".to_vec());
             }
-            if marks[index] == 0 && splits(package, know, &newcomers) {
+            if marks[index] == 0 && !contains(&hollow, &know.name) && splits(package, know, &newcomers) {
                 decided.push(b"splits".to_vec());
             }
         }
