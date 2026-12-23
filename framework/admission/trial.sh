@@ -377,6 +377,12 @@ early() {
   printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Three : ℕ → Type 0\nThree n = n ≡ 3\n\npub three_3 : Three 3\nthree_3 = refl\n' > packages/early/specs/Lib.antt
 }
 notes() { printf 'notes\n' > notes; }
+unrelated() {
+  notes
+  printf 'about plans\n' > packages/plans/README.md
+  printf '\n' >> packages/idle/specs/Lib.antt
+}
+related() { printf '\n' >> packages/halves/specs/Lib.antt; }
 opens_to_all() { printf 'author *\n' >> evolve.host; }
 idle() {
   mkdir -p packages/idle/specs
@@ -488,14 +494,17 @@ if [ "$part" = hosted ]; then
   git -C "$trial/origin.git" cat-file -e main:packages/early/package.evolve || { printf 'DIFFERS  what was merged meanwhile is lost\n'; failed=1; }
   git checkout -q main
   git pull -q "$trial/origin.git" main
-  propose rewritten_meanwhile notes
+  propose rewritten_meanwhile unrelated
   grep -q 'no candidate that needs idle was found yet' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
   expect served false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse rewritten_meanwhile)"
   ! grep -q 'decided again' "$trial/served.log" || { printf 'DIFFERS  a package was verified again though nothing that it rests on changed\n'; failed=1; }
   git checkout -q main
   git pull -q "$trial/origin.git" main
+  propose related_meanwhile related
   propose opened_meanwhile opens_to_all
   expect parted false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse opened_meanwhile)"
+  tools/evolve/evolve stands main related_meanwhile parted quiet > "$trial/related" && { printf 'DIFFERS  a change to a package that is used goes unnoticed\n'; failed=1; }
+  grep -q 'packages/halves/specs/Lib.antt changed' "$trial/related" || { printf 'DIFFERS  a change to a package that is used is not named\n'; failed=1; }
   grep -q 'decided again' "$trial/parted.log" || { printf 'DIFFERS  a package was merged beside a host that it was not verified with\n'; failed=1; }
   grep -q '(quiet serves contract/whole)' "$trial/parted.log" || { printf 'DIFFERS  a part does not serve the contract of the whole\n'; failed=1; }
   git -C "$trial/origin.git" cat-file -e main:packages/steady/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
