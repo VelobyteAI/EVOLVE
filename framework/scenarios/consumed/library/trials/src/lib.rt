@@ -1,0 +1,54 @@
+#![targets("x86_64-linux")]
+
+ghost { use Rattle.machine.specs as of_machine };
+
+use machine::Machine;
+
+#[derive(Drop)]
+struct Sized {
+    kept: Vec<u8>,
+}
+
+impl<level l> Machine<l> for Sized where l >= 1 {
+    ghost meaning = { λ it. specs.sized it.kept };
+
+    #[total]
+    fn step(&mut self, _event: u64) -> u64 {
+        self.kept.len() as u64 % 10
+    }
+}
+
+#[total]
+pub fn sized_open<level l>(start: Vec<u8>) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.sized start }
+{
+    Sized { kept: start }
+}
+
+#[total]
+pub fn digit_of(n: &u64) -> Vec<u8>
+    ensures { result ≡ specs.digit n.now }
+{
+    let mut out = Vec::new();
+    if *n < 10 {
+        out.push(48 + *n as u8);
+    } else {
+        out.push(57);
+    }
+    out
+}
+
+#[total]
+pub fn try_once<level l, M: Machine<l> + Drop<l>>(m: M, input: &Vec<u8>) -> u64
+where
+    l >= 1,
+    logic l
+    requires { of_machine.Small (M-Machine.meaning m) }
+    ensures { result ≡ specs.tried (M-Machine.meaning m) input.now }
+{
+    let mut m = m;
+    m.step(input.len() as u64)
+}

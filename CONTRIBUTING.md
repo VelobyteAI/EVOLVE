@@ -85,6 +85,10 @@ joins any two machines. Two parts of one program may both take the same struct b
 proves that it is equal. A binder of sort `Type` is a type parameter `P: Drop<l>` and is not
 passed. `framework/scenarios/held` has all of this in two small packages.
 
+An implementation can also use such a value up and return an ordinary one. It then takes only the values with
+memory by value and borrows the rest: `fn try_once<level l, M: Machine<l> + Drop<l>>(m: M, input: &Vec<u8>) -> u64`,
+with `l >= 1` and `logic l` under `where`. `framework/scenarios/consumed` has one.
+
 **A part that is needed several times.** A thing with memory is given away once. If an
 implementation needs any number of them, such as one for each port, let it take a maker: a held sort whose
 trait has an associated type and a method that opens another one.

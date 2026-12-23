@@ -169,7 +169,13 @@ finds what goes around it. Say what your part keeps to under `assume`.
 `framework/scenarios/supplied` does that.
 
 A machine is given away when it is used, so it cannot be used twice: such a selection is
-refused as `given-away-twice`. A function that takes one has to return one.
+refused as `given-away-twice`.
+
+A step can also take a machine and give an ordinary value: it runs the machine and says what came out. A
+problem from bytes to bytes that leaves the machine open then becomes a program, so a part with
+a memory can be tested or measured by a proved program of its own. The function takes machines by value and
+borrows everything else, as in `fn try_once<level l, M: Machine<l> + Drop<l>>(m: M, input: &Vec<u8>) -> u64`.
+`framework/scenarios/consumed` does that.
 
 ## How discovery works
 
