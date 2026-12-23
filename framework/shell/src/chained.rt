@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::answers::entries_in;
-use crate::candidates::{asked, meets, out_bind};
+use crate::candidates::{asked, meets, out_made};
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_term};
 use crate::syntax::contains;
@@ -42,7 +42,7 @@ struct Search {
     asked: Vec<Binder>,
     inputs: Vec<Binder>,
     sorts: Known,
-    found: Vec<(Known, Vec<Term>)>,
+    found: Vec<(Known, Vec<Term>, Vec<Term>)>,
     deeper: bool,
     tired: bool,
     full: bool,
@@ -257,7 +257,7 @@ impl Search {
         }
     }
 
-    fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, met: bool) {
+    fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>, met: bool) {
         if self.found.len() as u64 >= self.most {
             self.full = true;
             return;
@@ -266,7 +266,7 @@ impl Search {
             return;
         }
         if goals.is_empty() {
-            self.keep(known, left);
+            self.keep(known, left, used);
             return;
         }
         if self.goals == 0 {
@@ -281,14 +281,14 @@ impl Search {
         if open.is_empty() {
             if let Some(proof) = self.proof(&goal) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&proof));
-                self.look(rest, known, left, met);
+                self.look(rest, known, left, used, met);
             }
             return;
         }
         if is_test(&goal) || (self.spread && open.len() == 1 && self.is_listed(&goal)) {
             let mut more = left.clone();
             more.push(goal);
-            self.look(rest, known, &more, met);
+            self.look(rest, known, &more, used, met);
             return;
         }
         let facts = self.setting.facts.clone();
@@ -296,7 +296,7 @@ impl Search {
             let mut grown = known.clone();
             if unify(&mut grown, &goal, &fact.0) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&fact.1));
-                self.look(rest, &grown, left, met);
+                self.look(rest, &grown, left, used, met);
             }
         }
         let knows = self.setting.knows.clone();
@@ -322,12 +322,14 @@ impl Search {
                 for premise in &know.premises {
                     asks.push((fill(&names, premise), level - 1));
                 }
-                self.look(&with(asks, rest), &grown, left, met);
+                let mut more = vec![goal.clone()];
+                more.extend_from_slice(used);
+                self.look(&with(asks, rest), &grown, left, &more, met);
             }
         }
     }
 
-    fn keep(&mut self, known: &Known, left: &Vec<Term>) {
+    fn keep(&mut self, known: &Known, left: &Vec<Term>, used: &Vec<Term>) {
         let mut still = Vec::new();
         for atom in left {
             let now = resolve(known, atom, REACH);
@@ -344,14 +346,14 @@ impl Search {
             holes(value, &mut open);
         }
         if self.aim.is_none() || (still.is_empty() && open.is_empty()) {
-            self.found.push((known.clone(), still));
+            self.found.push((known.clone(), still, used.clone()));
         }
         if !self.spread {
-            self.supply(known, left);
+            self.supply(known, left, used);
         }
     }
 
-    fn supply(&mut self, known: &Known, left: &Vec<Term>) {
+    fn supply(&mut self, known: &Known, left: &Vec<Term>, used: &Vec<Term>) {
         let mut open = Vec::new();
         for value in &self.values(known) {
             holes(value, &mut open);
@@ -379,13 +381,51 @@ impl Search {
         }
         for way in &ways {
             if left.iter().all(|atom| self.holds(&resolve(way, atom, REACH))) {
-                self.found.push((way.clone(), Vec::new()));
+                self.found.push((way.clone(), Vec::new(), used.clone()));
             }
         }
     }
 }
 
-fn example(desk: &Desk, steps: &[Step], choices: &[(Vec<u8>, Vec<Term>)]) -> Option<Vec<u8>> {
+fn completed(desk: &Desk, steps: &[Step], known: &Known, used: &[Term]) -> Option<Vec<u8>> {
+    let mut whole = steps.to_vec();
+    if !meets(desk, &whole) {
+        for atom in used {
+            let stated = resolve(known, atom, REACH);
+            let mut open = Vec::new();
+            holes(&stated, &mut open);
+            if open.is_empty() {
+                whole.push(Step::State(stated));
+            }
+        }
+        if !meets(desk, &whole) {
+            return None;
+        }
+        let mut place = steps.len();
+        while place < whole.len() {
+            let mut fewer = whole.clone();
+            fewer.remove(place);
+            if meets(desk, &fewer) {
+                whole = fewer;
+            } else {
+                place += 1;
+            }
+        }
+    }
+    let mut text = Vec::new();
+    for step in &whole {
+        out_made(&mut text, step);
+    }
+    Some(text)
+}
+
+fn example(
+    desk: &Desk,
+    steps: &[Step],
+    choices: &[(Vec<u8>, Vec<Term>)],
+    known: &Known,
+    used: &[Term],
+) -> Option<Vec<u8>> {
     let mut ways: Vec<Known> = vec![Vec::new()];
     for (name, values) in choices {
         let mut more = Vec::new();
@@ -407,11 +447,9 @@ fn example(desk: &Desk, steps: &[Step], choices: &[(Vec<u8>, Vec<Term>)]) -> Opt
                 bound.push(Step::Bind(name.clone(), resolve(way, value, REACH)));
             }
         }
-        if meets(desk, &bound) {
-            let mut text = Vec::new();
-            for step in &bound {
-                out_bind(&mut text, step);
-            }
+        let mut all = known.clone();
+        all.extend_from_slice(way);
+        if let Some(text) = completed(desk, &bound, &all, used) {
             return Some(text);
         }
     }
@@ -461,7 +499,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
     for pair in &wish.fixed {
         held.push((pair.0.clone(), unknown(state, &pair.1)));
     }
-    search.look(&goals, &held, &Vec::new(), false);
+    search.look(&goals, &held, &Vec::new(), &Vec::new(), false);
     for (stopped, word) in [(search.deeper, &b"depth"[..]), (search.full, b"budget"), (search.tired, b"goals")] {
         if stopped {
             put(&mut out, b"\n  (stopped ");
@@ -470,7 +508,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         }
     }
     let mut seen: Vec<Vec<u8>> = Vec::new();
-    for (known, left) in &std::mem::take(&mut search.found) {
+    for (known, left, used) in &std::mem::take(&mut search.found) {
         let mut steps = Vec::new();
         let mut open = Vec::new();
         for binder in &state.params {
@@ -481,13 +519,15 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         let mut text = Vec::new();
         if open.is_empty() && left.is_empty() {
             for step in &steps {
-                out_bind(&mut text, step);
+                out_made(&mut text, step);
             }
             if contains(&seen, &text) {
                 continue;
             }
-            if meets(desk, &steps) {
+            seen.push(text.clone());
+            if let Some(whole) = completed(desk, &steps, known, used) {
                 put(&mut out, b"\n  (log");
+                text = whole;
             } else {
                 put(&mut out, b"\n  (refused");
             }
@@ -532,7 +572,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
                     every = every && !values.is_empty();
                     choices.push((label.0.clone(), values));
                 }
-                if let (true, Some(log)) = (every, example(desk, &steps, &choices)) {
+                if let (true, Some(log)) = (every, example(desk, &steps, &choices, known, used)) {
                     put(&mut text, b"\n    (log");
                     put(&mut text, &log);
                     text.push(b')');
@@ -553,7 +593,6 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         }
         put(&mut out, &text);
         out.push(b')');
-        seen.push(text);
     }
     put(&mut out, b")\n");
     out

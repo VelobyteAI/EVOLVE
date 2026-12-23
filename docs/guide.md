@@ -266,6 +266,7 @@ equations that fit everywhere.
 | `(share NAME SITE)` | Names the value at a site, so that every equal term uses it and it is computed once. |
 | `(within SITE (NAMES) STEP)` | Takes a step in the body of a function. |
 | `(derive ATOM PATH RULE INDEX forth\|back (BINDER TERM)...)` | Proves a fact by rewriting it into one that is proved. Later steps can rely on it. |
+| `(state ATOM)` | Proves a fact from the library and keeps it. Needed when a premise leaves a value open that only a statement with binders gives, since such a value is looked for among the facts. `candidates` and `parts` write it where it is needed. |
 | `(slice STEP...)` | Takes steps together, and refuses them if any two give different programs in different orders. |
 
 After the first step above, `domain` lists the six pairs that satisfy `Size`,

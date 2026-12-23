@@ -793,6 +793,11 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         }
         let (site, names, inner) = body_of(&items[1], &items[2], state)?;
         Ok(Step::Within(site, names, Box::new(step_of(&items[3], &inner)?)))
+    } else if kind.as_slice() == b"state" {
+        if items.len() != 2 {
+            return Err(word(b"a state is (state ATOM)"));
+        }
+        Ok(Step::State(term_of(&items[1], &scope)?))
     } else if kind.as_slice() == b"derive" {
         if items.len() < 6 {
             return Err(word(b"a derive is (derive ATOM PATH RULE INDEX forth|back BINDINGS)"));
@@ -807,7 +812,7 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         }
         Ok(Step::Slice(steps))
     } else {
-        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share, a derive, a within or a slice, not", kind))
+        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share, a derive, a state, a within or a slice, not", kind))
     }
 }
 

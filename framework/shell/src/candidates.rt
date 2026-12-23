@@ -26,12 +26,17 @@ fn inner(name: &[u8]) -> Vec<u8> {
     hidden
 }
 
-pub fn out_bind(out: &mut Vec<u8>, step: &Step) {
+pub fn out_made(out: &mut Vec<u8>, step: &Step) {
     if let Step::Bind(name, value) = step {
         put(out, b" (bind ");
         put(out, name);
         out.push(b' ');
         put_term(out, value, b"");
+        out.push(b')');
+    }
+    if let Step::State(atom) = step {
+        put(out, b" (state ");
+        put_term(out, atom, b"");
         out.push(b')');
     }
 }
@@ -167,7 +172,7 @@ fn family(desk: &Desk, know: &Know, index: usize, goal: &Term) -> Option<Family>
         }
         let mut text = Vec::new();
         for step in &steps {
-            out_bind(&mut text, step);
+            out_made(&mut text, step);
         }
         if !contains(&seen, &text) && meets(desk, &steps) {
             seen.push(text);
@@ -231,7 +236,7 @@ pub fn show_candidates(desk: &Desk) -> Vec<u8> {
                         }
                     }
                     for step in steps {
-                        out_bind(&mut out, step);
+                        out_made(&mut out, step);
                     }
                     out.push(b')');
                 }

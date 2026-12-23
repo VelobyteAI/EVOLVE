@@ -112,6 +112,7 @@ name of another package is written in full and needs the package under `use`.
 (share NAME SITE)
 (within SITE (NAME...) STEP)
 (derive ATOM PATH RULE INDEX forth|back (BINDER TERM)...)
+(state ATOM)
 (slice STEP...)
 ```
 
@@ -153,6 +154,9 @@ every change around it, and a change that they cannot follow is refused with
 `ATOM`, or `here` for all of it. The equation at that path turns `ATOM` into another
 statement, which has to be proved. If `ATOM` speaks of a parameter, it is proved for
 every value, and binding the parameter keeps it.
+
+`state` adds a fact that the library proves as it stands. A premise that leaves a value open is
+looked for only among the facts, so this is how a statement with binders of its own can fill it.
 
 `slice` takes each pair of its steps in both orders. If the two programs differ,
 or one order is refused, it answers `(not-independent I J)`. It also refuses a
