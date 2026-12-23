@@ -1,0 +1,100 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+
+pub trait Copied<level l> where l >= 1, logic l {
+    ghost meaning: { Self → specs.Copied };
+
+    fn tell(&mut self, event: u64) -> u64
+        ensures state { meaning self.new ≡ specs.next (meaning self.old) event }
+        ensures answer { result ≡ specs.says (meaning self.old) event };
+
+    fn again(&self) -> Self
+        ensures again { meaning result ≡ meaning self.now };
+}
+
+#[derive(Clone, Drop)]
+struct Steady {
+    kept: u64,
+}
+
+impl<level l> Copied<l> for Steady where l >= 1 {
+    ghost meaning = { λ it. specs.steady it.kept };
+
+    #[total]
+    fn tell(&mut self, _event: u64) -> u64 {
+        self.kept % 10
+    }
+
+    #[total]
+    fn again(&self) -> Self {
+        self.clone()
+    }
+}
+
+#[derive(Drop)]
+struct Around<C> {
+    inner: C,
+}
+
+impl<level l, C: Copied<l>> Copied<l> for Around<C> where l >= 1 {
+    ghost meaning = { λ it. specs.around (C-Copied.meaning it.inner) };
+
+    #[total]
+    fn tell(&mut self, event: u64) -> u64 {
+        self.inner.tell(event) % 10
+    }
+
+    #[total]
+    fn again(&self) -> Self {
+        Around { inner: self.inner.again() }
+    }
+}
+
+#[derive(Drop)]
+struct Pair<C> {
+    left: C,
+    right: C,
+}
+
+impl<level l, C: Copied<l>> Machine<l> for Pair<C> where l >= 1 {
+    ghost meaning = { λ it. specs.two (C-Copied.meaning it.left) (C-Copied.meaning it.right) };
+
+    #[total]
+    fn step(&mut self, event: u64) -> u64 {
+        let one = self.left.tell(event) % 10;
+        let other = self.right.tell(event) % 10;
+        (one + other) % 10
+    }
+}
+
+#[total]
+pub fn steady_open<level l>(kept: u64) -> impl Copied<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Copied.meaning result ≡ specs.steady kept }
+{
+    Steady { kept }
+}
+
+#[total]
+pub fn around_open<level l, C: Copied<l> + Drop<l>>(inner: C) -> impl Copied<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Copied.meaning result ≡ specs.around (C-Copied.meaning inner) }
+{
+    Around { inner }
+}
+
+#[total]
+pub fn pair_open<level l, C: Copied<l> + Drop<l>>(inner: C) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.pair (C-Copied.meaning inner) }
+{
+    let right = inner.again();
+    Pair { left: inner, right }
+}

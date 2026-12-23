@@ -1,0 +1,49 @@
+from Rattle.machine.specs use Machine, Small, advance, answer
+from RattleGenerated.Prelude use ℕ, ◌%◌, ◌+◌
+
+pub record Copied : Type 1 where
+  pub one : Machine
+
+abbrev pub shown : Copied → Machine
+shown it = it.one
+
+abbrev pub next : Copied → ℕ → Copied
+next it event = record { one = advance it.one event }
+
+abbrev pub says : Copied → ℕ → ℕ
+says it event = answer it.one event
+
+abbrev pub steady : ℕ → Copied
+steady kept = record { one = record { State = ℕ; first = kept; step = λ s event. (s, s % 10) } }
+
+abbrev pub around : Copied → Copied
+around inner = record { one = record {
+  State = inner.one.State;
+  first = inner.one.first;
+  step = λ s event. ((inner.one.step s event).0, (inner.one.step s event).1 % 10);
+} }
+
+abbrev pub pair : Copied → Machine
+pair inner = record {
+  State = inner.one.State × inner.one.State;
+  first = (inner.one.first, inner.one.first);
+  step = λ s event.
+      (((inner.one.step s.0 event).0, (inner.one.step s.1 event).0), ((inner.one.step s.0 event).1 + (inner.one.step s.1 event).1) % 10);
+}
+
+abbrev pub two : Copied → Copied → Machine
+two a b = record {
+  State = a.one.State × b.one.State;
+  first = (a.one.first, b.one.first);
+  step = λ s event.
+      (((a.one.step s.0 event).0, (b.one.step s.1 event).0), ((a.one.step s.0 event).1 + (b.one.step s.1 event).1) % 10);
+}
+
+pub steady_small : (kept : ℕ) → Small (shown (steady kept))
+steady_small kept s event = omega
+
+pub around_small : (inner : Copied) → Small (shown inner) → Small (shown (around inner))
+around_small inner small s event = omega
+
+pub pair_small : (inner : Copied) → Small (shown inner) → Small (pair inner)
+pair_small inner small s event = omega
