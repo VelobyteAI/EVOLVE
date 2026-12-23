@@ -59,7 +59,8 @@ session, which has no proof. `(ask audit)` compares both with starting over.
 calls the selected implementations, and a proof that it returns the term of the
 problem, or meets the problem's own `ensure` clauses, under the problem's
 assumptions. The proof cites the library's statements for each rewrite and each
-premise. Rattle checks it. The function, and every crate under it, also states and
+premise. Rattle checks it, and gives a verdict on a program that the function is linked into, so nothing under it
+may be assumed: a foreign function or an axiom is refused. The function, and every crate under it, also states and
 proves that it does nothing but compute and allocate, so a caller that limits effects
 can use it. That statement is left out where an implementation takes a function, since
 the caller's function may do anything, and for packages that use `evolve` itself.
