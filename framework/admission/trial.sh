@@ -255,6 +255,10 @@ crowds() {
   sed -i 's/pub fn run/pub fn walk/' library/folder_beside/src/lib.rt
   sed -i 's/folder\.run/folder_beside.walk/' library/folder_beside/case/log
 }
+rivals() {
+  opens
+  computes digester_beside ' hasher' hasher digest 'text::twice_copy(&text::twice_copy(&x.clone()))'
+}
 opened() { computes folder '' text fold 'text::fold_loop(x)'; }
 splits() {
   computes halved '' text twice 'x.clone()'
@@ -510,6 +514,7 @@ propose in_pieces pieced
 propose with_padding padded
 propose about_itself selfish
 propose crowded crowds
+propose rivalled rivals
 propose commented comments
 propose repeated repeats
 propose false lies
@@ -542,6 +547,7 @@ expect in_pieces true 0 'publication is paused'
 expect with_padding false 0 'nothing shows what padding is good for'
 expect about_itself false 0 'nothing shows what'
 expect crowded false 0 'under other names'
+expect rivalled false 0 'the case can be built without'
 expect added true 0 'publication is paused'
 expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
