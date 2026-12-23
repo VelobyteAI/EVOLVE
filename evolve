@@ -1074,15 +1074,73 @@ can_build() {
   [[ "$reply" == *"(log "* || "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]]
 }
 
+speaks_of_package() {
+  grep -qE "[( ]$2\\." "$(package_dir "$1")/package.evolve"
+}
+
+counted_by() {
+  local name other grew=1
+  local -a wanted=("$@")
+  worth_it=("${counted[@]}")
+  while [ -n "$grew" ]; do
+    grew=""
+    for name in "${wanted[@]}"; do
+      [[ " ${worth_it[*]} " != *" $name "* ]] || continue
+      for other in "${worth_it[@]}"; do
+        speaks_of_package "$other" "$name" || continue
+        printf '(%s is needed by %s)\n' "$name" "$other"
+        worth_it+=("$name")
+        grew=1
+        break
+      done
+    done
+  done
+  for name in "${wanted[@]}"; do
+    [[ " ${worth_it[*]} " == *" $name "* ]] || { printf '(nothing shows what %s is good for)\n' "$name"; return 1; }
+  done
+}
+
+might_count() {
+  local name reply
+  counted=()
+  for name in "$@"; do
+    reply="$(ask_engine admit "$name" "$name")"
+    if [[ "$reply" != *"(verdict case)"* ]] || brings_case "$name" "$reply"; then counted+=("$name"); fi
+  done
+  counted_by "$@"
+}
+
+do_count() {
+  local name reply grew=1
+  local -a left=("$@")
+  counted=()
+  while [ -n "$grew" ]; do
+    grew=""
+    for name in "${left[@]}"; do
+      reply="$(ask_engine admit "$name" "${left[@]}")"
+      if [[ "$reply" == *"(verdict case)"* ]]; then
+        [ -f "$(package_dir "$name")/case/log" ] || continue
+        try_case "$name" "${left[*]}"
+        [ -n "$holds" ] || continue
+      fi
+      counted+=("$name")
+      mapfile -t left < <(printf '%s\n' "${left[@]}" | grep -vxF "$name")
+      grew=1
+      break
+    done
+  done
+  counted_by "$@"
+}
+
 try_case() {
-  local name="$1" dir other without="" problem_file="" log_file="" status
+  local name="$1" apart="${2:-$1}" dir other without="" problem_file="" log_file="" status
   local -a rivals=()
   dir="$(package_dir "$name")/case"
   holds=""
   [ -f "$dir/log" ] || { printf '(%s brings no case)\n' "$name"; return 0; }
   if [ -f "$dir/problem" ]; then
     problem_file="$dir/problem"
-    without="$name"
+    without="$apart"
     for log_file in "" "$dir/log"; do
       status=0
       can_build || status=$?
@@ -1233,7 +1291,7 @@ lane() {
     git -C "$repository" cat-file -e "$head:$shelf/$package/package.evolve" 2>/dev/null \
       || { printf 'review the package %s has no package.evolve\n' "$package"; return 0; }
   done
-  [ -n "$host" ] || [ "${#packages[@]}" -eq 1 ] || { printf 'review the change adds more than one package\n'; return 0; }
+  [ -n "$host" ] || [ "${#packages[@]}" -le 8 ] || { printf 'review the change adds more than eight packages\n'; return 0; }
   printf 'machine %s\n' "${packages[*]}"
 }
 
@@ -1341,17 +1399,13 @@ case "${args[0]}" in
       for name in "${args[@]:1}"; do is_original "$name" || exit 3; done
       spares "${args[@]:1}" || exit 3
       serves "${args[@]:1}"
-    elif [ -n "$eligible" ] && [ "${#args[@]}" -ne 2 ]; then
-      printf '%s(more than one package is left for a person)\n' "$replies"
-      exit 3
     elif [ -n "$eligible" ] && [ "$(grep -cE '^  \(verdict (eligible|case)\)\)$' <<< "$replies")" -ne "$((${#args[@]} - 1))" ]; then
       printf '%s' "$replies"
       exit 3
     fi
-    if [ -n "$eligible" ] && [ -z "$host" ] && ! is_original "${args[1]}"; then exit 3; fi
-    if [ -n "$eligible" ] && [ -z "$host" ] && [[ "$replies" == *"(verdict case)"* ]] && ! brings_case "${args[1]}" "$replies"; then
-      printf '%s' "$replies"
-      exit 3
+    if [ -n "$eligible" ] && [ -z "$host" ]; then
+      for name in "${args[@]:1}"; do is_original "$name" || exit 3; done
+      might_count "${args[@]:1}" || { printf '%s' "$replies"; exit 3; }
     fi
     for name in "${args[@]:1}"; do
       verify_package "$name"
@@ -1361,10 +1415,7 @@ case "${args[0]}" in
     else
       printf '%s' "$replies"
     fi
-    if [ -n "$eligible" ] && [ -z "$host" ] && [[ "$replies" == *"(verdict case)"* ]]; then
-      try_case "${args[1]}"
-      [ -n "$holds" ] || exit 3
-    fi
+    [ -z "$eligible" ] || [ -n "$host" ] || do_count "${args[@]:1}" || exit 3
     printf '(verified %s)\n' "${args[@]:1}"
     ;;
   check)

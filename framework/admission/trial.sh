@@ -218,6 +218,36 @@ computes() {
   printf '(log (pick (yield) %s.run))\n' "$1" > "library/$1/case/log"
 }
 opens() { computes digester ' hasher' hasher digest 'text::twice_copy(&text::twice_copy(x))'; }
+pieced() {
+  mkdir -p library/pieces/specs library/pieces/src library/pieces/proofs library/pieced/specs
+  splits
+  mv library/halved/src/lib.rt library/pieces/src/lib.rt
+  mv library/halved/proofs/Lib.antt library/pieces/proofs/Lib.antt
+  rm -r library/halved
+  printf '(package pieces\n  (use text)\n  (mean keep () (fn Bytes Bytes))\n  (mean both () (fn Bytes (fn Bytes Bytes)))\n  (impl keep_run ((x Bytes)) () (keep x) Bytes total)\n  (impl both_run ((x Bytes) (y Bytes)) () (both x y) Bytes total))\n' > library/pieces/package.evolve
+  {
+    printf 'from Rattle.text.specs use join\nfrom RattleGenerated.Prelude use List, ℕ\n\n'
+    printf 'abbrev pub keep : List ℕ → List ℕ\nkeep x = x\n\nabbrev pub both : List ℕ → List ℕ → List ℕ\nboth x y = join x y\n'
+  } > library/pieces/specs/Lib.antt
+  printf '(package pieced\n  (use pieces text)\n  (know twice_pieces ((x Bytes)) () ((same (text.twice x) (pieces.both x (pieces.keep x))))))\n' > library/pieced/package.evolve
+  {
+    printf 'from Rattle.pieces.specs use both, keep\nfrom Rattle.text.specs use twice\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\n'
+    printf 'pub twice_pieces : (x : List ℕ) → twice x ≡ both x (keep x)\ntwice_pieces x = refl\n'
+  } > library/pieced/specs/Lib.antt
+}
+padded() {
+  splits
+  mkdir -p library/padding/specs
+  printf '(package padding\n  (use text)\n  (mean Same () (fn Bytes Prop)))\n' > library/padding/package.evolve
+  printf 'from RattleGenerated.Prelude use List, ℕ, ◌≡◌\n\nabbrev pub Same : List ℕ → Type 0\nSame x = x ≡ x\n' > library/padding/specs/Lib.antt
+}
+selfish() {
+  mkdir -p library/words/specs library/talk/specs
+  printf '(package words\n  (use text)\n  (mean one () (fn Bytes Bytes))\n  (mean other () (fn Bytes Bytes)))\n' > library/words/package.evolve
+  printf 'from RattleGenerated.Prelude use List, ℕ\n\nabbrev pub one : List ℕ → List ℕ\none x = x\n\nabbrev pub other : List ℕ → List ℕ\nother x = x\n' > library/words/specs/Lib.antt
+  printf '(package talk\n  (use words)\n  (know one_other ((x Bytes)) () ((same (words.one x) (words.other x)))))\n' > library/talk/package.evolve
+  printf 'from Rattle.words.specs use one, other\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\npub one_other : (x : List ℕ) → one x ≡ other x\none_other x = refl\n' > library/talk/specs/Lib.antt
+}
 opened() { computes folder '' text fold 'text::fold_loop(x)'; }
 splits() {
   computes halved '' text twice 'x.clone()'
@@ -469,6 +499,9 @@ propose case_opens opens
 propose case_known opened
 propose split splits
 propose mixed mixes
+propose in_pieces pieced
+propose with_padding padded
+propose about_itself selfish
 propose commented comments
 propose repeated repeats
 propose false lies
@@ -497,6 +530,9 @@ expect helped false 0 'refused'
 expect strayed false 0 'payload.rt is outside a library package'
 expect loosened false 0 'refused'
 expect shadowed false 0 'the package name evolve is reserved'
+expect in_pieces true 0 'publication is paused'
+expect with_padding false 0 'nothing shows what padding is good for'
+expect about_itself false 0 'nothing shows what'
 expect added true 0 'publication is paused'
 expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }

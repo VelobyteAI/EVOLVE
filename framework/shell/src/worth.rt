@@ -66,14 +66,14 @@ fn runs(package: &Package, name: &Vec<u8>) -> bool {
     })
 }
 
-fn split_by(package: &Package, own: &[Vec<u8>], old: &Term, new: &Term) -> Vec<Vec<u8>> {
+fn split_by(package: &Package, newcomers: &[Package], fresh: &[Vec<u8>], old: &Term, new: &Term) -> Vec<Vec<u8>> {
     let mut found = Vec::new();
     pieces(new, &mut found);
     if found.len() < 2 || holds_term(new, old) {
         return Vec::new();
     }
-    found.retain(|name| contains(own, name));
-    if found.iter().all(|name| runs(package, name)) {
+    found.retain(|name| contains(fresh, name));
+    if found.iter().all(|name| runs(package, name) || newcomers.iter().any(|other| runs(other, name))) {
         found
     } else {
         Vec::new()
@@ -93,33 +93,41 @@ fn equations(know: &Know) -> Vec<(Term, Term)> {
     found
 }
 
-fn brought_by(package: &Package, know: &Know) -> Vec<Vec<u8>> {
-    let own = means_of(package);
+fn unheard(package: &Package, newcomers: &[Package]) -> Vec<Vec<u8>> {
+    let mut found = means_of(package);
+    for other in newcomers {
+        found.append(&mut means_of(other));
+    }
+    found
+}
+
+fn brought_by(package: &Package, know: &Know, newcomers: &[Package]) -> Vec<Vec<u8>> {
+    let fresh = unheard(package, newcomers);
     let mut found = Vec::new();
     for (left, right) in &equations(know) {
-        if !speaks_of(left, &own) {
-            found.append(&mut split_by(package, &own, left, right));
-        } else if !speaks_of(right, &own) {
-            found.append(&mut split_by(package, &own, right, left));
+        if !speaks_of(left, &fresh) {
+            found.append(&mut split_by(package, newcomers, &fresh, left, right));
+        } else if !speaks_of(right, &fresh) {
+            found.append(&mut split_by(package, newcomers, &fresh, right, left));
         }
     }
     found
 }
 
-pub fn joins(package: &Package, know: &Know) -> bool {
-    let own = means_of(package);
-    equations(know).iter().any(|pair| !speaks_of(&pair.0, &own) && !speaks_of(&pair.1, &own))
+pub fn joins(package: &Package, know: &Know, newcomers: &[Package]) -> bool {
+    let fresh = unheard(package, newcomers);
+    equations(know).iter().any(|pair| !speaks_of(&pair.0, &fresh) && !speaks_of(&pair.1, &fresh))
 }
 
-pub fn splits(package: &Package, know: &Know) -> bool {
-    brought_by(package, know).len() > 0
+pub fn splits(package: &Package, know: &Know, newcomers: &[Package]) -> bool {
+    brought_by(package, know, newcomers).len() > 0
 }
 
-pub fn is_piece(package: &Package, mean: &Mean) -> bool {
+pub fn is_piece(package: &Package, mean: &Mean, newcomers: &[Package]) -> bool {
     let name = std::slice::from_ref(&mean.name);
     package.decls.iter().any(|decl| match decl {
-        Decl::Know(know) => contains(&brought_by(package, know), &mean.name),
-        Decl::Mean(other) => is_type(&mean.sort) && speaks_of(&other.sort, name) && is_piece(package, other),
+        Decl::Know(know) => contains(&brought_by(package, know, newcomers), &mean.name),
+        Decl::Mean(other) => is_type(&mean.sort) && speaks_of(&other.sort, name) && is_piece(package, other, newcomers),
         _ => false,
     })
 }

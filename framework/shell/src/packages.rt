@@ -226,6 +226,9 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
             own.push(mean.name.clone());
         }
     }
+    let arriving = arriving_with(desk, package, beside);
+    let mut newcomers = desk.packages.clone();
+    newcomers.retain(|other| other.name != package.name && contains(beside, &other.name));
     let mut known_recasts = recasts_of(&before);
     let mut fresh: Vec<Recast> = Vec::new();
     let mut resting: Vec<Vec<u8>> = Vec::new();
@@ -252,7 +255,7 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         let known = keeping(&base, filled(base.means.clone(), knows, impls));
         match decl {
-            Decl::Mean(mean) => marks.push(if is_piece(package, mean) { 0 } else { 8 }),
+            Decl::Mean(mean) => marks.push(if is_piece(package, mean, &newcomers) { 0 } else { 8 }),
             Decl::Opener(_) | Decl::Every(_) => marks.push(0),
             Decl::Recast(recast) => {
                 let held = match old_of(&whole, recast) {
@@ -325,16 +328,15 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
         }
         index += 1;
     }
-    let arriving = arriving_with(desk, package, beside);
     let everything = recasts_of(&present);
     let mut decided: Vec<Vec<u8>> = Vec::new();
     index = 0;
     for decl in &package.decls {
         if let Decl::Know(know) = decl {
-            if marks[index] == 0 && joins(package, know) {
+            if marks[index] == 0 && joins(package, know, &newcomers) {
                 decided.push(b"joins".to_vec());
             }
-            if marks[index] == 0 && splits(package, know) {
+            if marks[index] == 0 && splits(package, know, &newcomers) {
                 decided.push(b"splits".to_vec());
             }
         }
