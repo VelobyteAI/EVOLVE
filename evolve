@@ -227,14 +227,23 @@ serves() {
 }
 
 realize_samples() {
-  local sample index=0 problem_file log_file="$home/served/log"
+  local sample index=0 status problem_file log_file="$home/served/log"
   rm -rf "$home/served"
   mkdir -p "$home/served"
   for sample in "${samples[@]}"; do
     index=$((index + 1))
     problem_file="$host/${sample%%$'\t'*}"
     printf '%s\n' "${sample#*$'\t'}" > "$log_file"
-    realize "served_$index" "$home/served/$index"
+    set +e
+    (set -e; realize "served_$index" "$home/served/$index") > "$home/served/said" 2>&1
+    status=$?
+    set -e
+    if [ "$status" -eq 0 ]; then
+      cat "$home/served/said"
+    else
+      tail -n 20 "$home/served/said"
+      printf '(the packages are proved, but this program for %s was not: %s)\n' "${sample%%$'\t'*}" "${sample#*$'\t'}"
+    fi
   done
 }
 

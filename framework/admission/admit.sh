@@ -177,6 +177,50 @@ certified() {
   jq -e --arg head "$1" '.pass == true and .commit == $head' <<< "$reply" > /dev/null
 }
 
+beside() {
+  local onto="$1" package shelf index made
+  if [ "$onto" = "$base" ]; then
+    printf '%s\n' "$tree"
+    return 0
+  fi
+  git merge-base --is-ancestor "$base" "$onto" || return 1
+  [[ "$("$gate/evolve" lane "$base" "$onto")" == machine\ * ]] || return 1
+  shelf="$("$gate/evolve" host library)" || return 1
+  index="$(mktemp -u)"
+  GIT_INDEX_FILE="$index" git read-tree "$onto" || return 1
+  for package in $(field packages); do
+    [ "$(git cat-file -t "$head:$shelf/$package" 2> /dev/null)" = tree ] \
+      && GIT_INDEX_FILE="$index" git read-tree --prefix="$shelf/$package/" "$head:$shelf/$package" || { rm -f "$index"; return 1; }
+  done
+  made="$(GIT_INDEX_FILE="$index" git write-tree)" || return 1
+  rm -f "$index"
+  printf '%s\n' "$made"
+}
+
+message() {
+  printf 'Admit %s (#%s)\n\nVerified against %s by the admission workflow.\n\n%s\n' \
+    "$(field packages)" "$pull" "$base" "$(sed -n 's/^| \((heat .*\)$/\1/p' "$decision")"
+}
+
+land() {
+  local commit="$1" onto made attempt
+  for attempt in $(seq 1 20); do
+    onto="$(tip)"
+    [[ "$onto" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [ "$onto" = "$base" ] || [ -z "${EVOLVE_CERTIFIER:-}" ] || return 1
+    origin fetch -q --no-tags origin "$onto" || return 1
+    made="$(beside "$onto")" || return 1
+    merged="$(message | GIT_AUTHOR_NAME="$publisher" GIT_AUTHOR_EMAIL="$publisher_mail" GIT_COMMITTER_NAME="$publisher" GIT_COMMITTER_EMAIL="$publisher_mail" \
+      git commit-tree "$made" -p "$onto" -p "$commit")" || return 1
+    if origin push -q origin "$merged:refs/heads/$branch"; then
+      report "admitted as $merged"
+      return 0
+    fi
+    [ "$(tip)" != "$onto" ] || return 1
+  done
+  return 1
+}
+
 publish() {
   local head base tree now merged attempt name
   pull="$(field pull)" head="$(field head)" base="$(field base)" tree="$(field tree)" branch="$(field branch)"
@@ -196,11 +240,16 @@ publish() {
     return 0
   fi
   now="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
-  if [ "$now" != "$head" ] || [ "$(tip)" != "$base" ]; then
+  if [ "$now" != "$head" ]; then
     again
     return 0
   fi
   origin fetch -q --no-tags origin "$base" "$head"
+  if [ -z "${EVOLVE_CERTIFIER:-}" ] && land "$head"; then return 0; fi
+  if [ "$(tip)" != "$base" ]; then
+    again
+    return 0
+  fi
   if ! git merge-base --is-ancestor "$base" "$head"; then
     if ! gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/update-branch" -f expected_head_sha="$head" > /dev/null; then
       report "verified, and only you can bring the branch up to date with $branch. Press Update branch, or merge $branch and push. It is decided again and merged after that"
@@ -222,6 +271,7 @@ publish() {
     printf 'verified, and %s has no certificate yet, so a later round decides it again\n' "$now"
     return 0
   fi
+  if [ -n "${EVOLVE_CERTIFIER:-}" ] && land "$now"; then return 0; fi
   for name in report framework; do
     gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f name="$name" -f head_sha="$now" -f status=completed \
       -f conclusion=success -f "output[title]=Verified by admission" \
@@ -230,8 +280,8 @@ publish() {
   for attempt in $(seq 1 60); do
     aimed || { report "refused, since the pull request no longer targets $branch"; return 0; }
     if merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$now" \
-      -f merge_method=squash -f commit_title="Admit $(field packages) (#$pull)" \
-      -f commit_message="$(printf 'Verified against %s by the admission workflow.\n\n%s\n' "$base" "$(sed -n 's/^| \((heat .*\)$/\1/p' "$decision")")" --jq .sha)"; then
+      -f merge_method=squash -f commit_title="$(message | head -n 1)" \
+      -f commit_message="$(message | tail -n +3)" --jq .sha)"; then
       break
     fi
     merged=""
@@ -257,6 +307,8 @@ publish() {
 decision="$2"
 home="$3"
 pace="${EVOLVE_ADMISSION_PACE:-10}"
+publisher="github-actions[bot]"
+publisher_mail="41898282+github-actions[bot]@users.noreply.github.com"
 case "$1" in
   decide) decide "$4" "${5:-}" ;;
   pick) pick "$4" ;;

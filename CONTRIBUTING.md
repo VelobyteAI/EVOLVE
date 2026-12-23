@@ -79,7 +79,9 @@ In AnTT the sort is a record that hides the type of its state, so it lives in `T
 implementation that makes such a value returns `impl Machine<l> + Drop<l>`, takes every
 argument by value, and says `ensures { result-Machine.meaning result ≡ specs.tally }`. An
 argument of such a sort is a type parameter bounded by the trait, so one implementation
-joins any two machines. A binder of sort `Type` is a type parameter `P: Drop<l>` and is not
+joins any two machines. Two parts of one program may both take the same struct by value, so derive `Clone, Copy`
+for a small one, in place of `Drop`. If it holds a `Vec`, let an implementation that borrows it
+compute what a part needs. A binder of sort `Type` is a type parameter `P: Drop<l>` and is not
 passed. `framework/scenarios/held` has all of this in two small packages.
 
 **Things that only statements speak of.** A sort of sort `Ghost`, such as
