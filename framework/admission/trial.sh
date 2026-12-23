@@ -389,6 +389,15 @@ idle() {
   printf '(package idle\n  (use plans)\n  (mean Odd () (fn Nat Prop))\n  (know odd_5 () () ((Odd 5))))\n' > packages/idle/package.evolve
   printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Odd : ℕ → Type 0\nOdd n = n ≡ 5\n\npub odd_5 : Odd 5\nodd_5 = refl\n' > packages/idle/specs/Lib.antt
 }
+shows_use() {
+  mkdir -p "packages/$1/specs" "packages/$1/proofs" "packages/$1/src" "packages/$1/case"
+  printf '(package %s\n  (use)\n  (mean kept () (fn Nat Nat))\n  (impl kept_pass ((n Nat)) () (kept n) Nat total))\n' "$1" > "packages/$1/package.evolve"
+  printf 'from RattleGenerated.Prelude use ℕ\n\nabbrev pub kept : ℕ → ℕ\nkept n = n\n' > "packages/$1/specs/Lib.antt"
+  printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn kept_pass(n: &u64) -> u64\n    ensures { result ≡ specs.kept n.now }\n{\n    *n\n}\n' > "packages/$1/src/lib.rt"
+  cp packages/plans/proofs/Lib.antt "packages/$1/proofs/"
+  printf '(problem\n  (inputs (view Nat))\n  (yield (%s.kept view) Nat)\n  (promise total))\n' "$1" > "packages/$1/case/problem"
+  printf '(log (pick (yield) %s.%s))\n' "$1" "$2" > "packages/$1/case/log"
+}
 part() {
   mkdir -p packages/quiet/specs packages/quiet/src packages/quiet/proofs
   printf '(package quiet\n  (use halves machine terms)\n  (mean quiet () machine.Machine)\n  (know quiet_backs ((m terms.Terms)) () ((halves.Back m quiet)))\n  (impl quiet_open () () quiet machine.Machine total))\n' > packages/quiet/package.evolve
@@ -468,11 +477,16 @@ if [ "$part" = hosted ]; then
   propose served steady
   propose crowded crowd
   propose parted part
+  propose shown shows_use mirror kept_pass
+  propose misshown shows_use likewise nothing
   propose bumped bumps
   expect twinned false 0 'plans_twin is plans under other names'
   expect false false 0 'refused'
   expect rewritten false 0 'contract/plan is changed, not added'
   expect bumped false 0 'tools/evolve is changed, not added'
+  expect shown true 0 '(mirror serves packages/mirror/case/problem)'
+  grep -q '(realize served_1' "$trial/shown.log" || { printf 'DIFFERS  the case of a package is not realized\n'; failed=1; }
+  expect misshown true 0 '(the case of likewise does not hold)'
   printf 'stranger\n' > "$trial/author"
   expect served false 0 'nothing was run'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
@@ -495,7 +509,7 @@ if [ "$part" = hosted ]; then
   git checkout -q main
   git pull -q "$trial/origin.git" main
   propose rewritten_meanwhile unrelated
-  grep -q 'no candidate that needs idle was found yet' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
+  grep -q 'no candidate that needs idle was found' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
   expect served false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse rewritten_meanwhile)"
   ! grep -q 'decided again' "$trial/served.log" || { printf 'DIFFERS  a package was verified again though nothing that it rests on changed\n'; failed=1; }
   git checkout -q main
