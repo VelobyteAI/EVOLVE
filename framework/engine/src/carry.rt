@@ -1,9 +1,9 @@
 #![dialect(Rust)]
 
 use crate::course::impl_of;
-use crate::lower::{arity, parts_of, Line};
+use crate::lower::{arity, numbered, parts_of, Line};
 use crate::roles::spine;
-use crate::{Binder, Impl, Library, Term, GHOST, HELD, TYPE};
+use crate::{Binder, Impl, Library, State, Term, BYTES, GHOST, HELD, TYPE};
 
 #[derive(Clone, Copy)]
 pub enum Carry {
@@ -80,6 +80,62 @@ pub fn spent(library: &Library, inputs: &[Binder], lines: &[Line]) -> Option<Vec
         }
         uses > 1
     })
+}
+
+fn is_whole(library: &Library, sort: &Term) -> bool {
+    match (carried(library, sort), spine(sort)) {
+        (Carry::Lent, Term::Sym(_)) => true,
+        (Carry::Lent, Term::Op(code)) => code == BYTES,
+        _ => false,
+    }
+}
+
+fn needed_in(state: &State, line: &Line, name: &Vec<u8>) -> bool {
+    match line {
+        Line::Call(_, _, arguments, _, _) | Line::Apply(_, _, arguments) => arguments.contains(name),
+        Line::Function(_, _, _) => state.inputs.iter().any(|binder| &binder.name == name),
+        Line::Copy(_, of) => of == name,
+        Line::Literal(_, _) => false,
+    }
+}
+
+pub fn spared(library: &Library, state: &State, lines: Vec<Line>, result: &Vec<u8>, counter: &mut u64) -> Vec<Line> {
+    let mut made = Vec::new();
+    for (place, line) in lines.iter().enumerate() {
+        let (variable, name, arguments, proofs, atoms) = match line {
+            Line::Call(variable, name, arguments, proofs, atoms) => (variable, name, arguments, proofs, atoms),
+            _ => {
+                made.push(line.clone());
+                continue;
+            }
+        };
+        let choice = match impl_of(library, name) {
+            Some(found) => found,
+            None => {
+                made.push(line.clone());
+                continue;
+            }
+        };
+        let gives = is_held(library, &choice.sort);
+        let mut given = arguments.clone();
+        for (index, binder) in passed(library, &choice).iter().enumerate() {
+            if !gives || index >= given.len() || !is_whole(library, &binder.sort) {
+                continue;
+            }
+            let of = given[index].clone();
+            let later = &of == result
+                || arguments[index + 1..].contains(&of)
+                || lines[place + 1..].iter().any(|next| needed_in(state, next, &of));
+            if later {
+                *counter += 1;
+                let copy = numbered(101u8, *counter);
+                made.push(Line::Copy(copy.clone(), of));
+                given[index] = copy;
+            }
+        }
+        made.push(Line::Call(variable.clone(), name.clone(), given, proofs.clone(), atoms.clone()));
+    }
+    made
 }
 
 pub fn passed(library: &Library, choice: &Impl) -> Vec<Binder> {
