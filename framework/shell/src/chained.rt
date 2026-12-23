@@ -5,13 +5,13 @@ use crate::candidates::{asked, meets, out_made};
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_term};
 use crate::syntax::contains;
-use evolve::course::{is_test, setting_of};
+use evolve::course::{apply, is_test, setting_of};
 use evolve::lower::package_of;
 use evolve::roles::{is_hole, spine};
 use evolve::solve::judge;
 use evolve::terms::{fill, has_term, replace, same_term};
 use evolve::unify::{holes, resolve, unify};
-use evolve::{Binder, Know, Setting, State, Step, Term, Verdict};
+use evolve::{Binder, Know, Setting, State, Step, Term, Verdict, BY};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -56,6 +56,33 @@ fn with(first: Vec<(Term, u64)>, rest: &[(Term, u64)]) -> Vec<(Term, u64)> {
     let mut all = first;
     all.extend_from_slice(rest);
     all
+}
+
+fn shown_by(proof: &Term, knows: &[Know], found: &mut Vec<Term>) {
+    let mut arguments = Vec::new();
+    let mut head = proof;
+    while let Term::App(f, a) = head {
+        arguments.push(&**a);
+        head = f;
+    }
+    arguments.reverse();
+    if let (Term::Op(BY), Some(Term::Sym(name)), Some(Term::Num(index))) = (head, arguments.get(0), arguments.get(1)) {
+        for know in knows {
+            if &know.name != name || know.binders.is_empty() || arguments.len() < 2 + know.binders.len() {
+                continue;
+            }
+            let mut values = Vec::new();
+            for (binder, value) in know.binders.iter().zip(arguments[2..].iter()) {
+                values.push((binder.name.clone(), (*value).clone()));
+            }
+            if let Some(conclusion) = know.conclusions.get(*index as usize) {
+                found.push(fill(&values, conclusion));
+            }
+        }
+    }
+    for argument in arguments {
+        shown_by(argument, knows, found);
+    }
 }
 
 pub fn unknown(state: &State, term: &Term) -> Term {
@@ -246,10 +273,14 @@ impl Search {
             if let Some(proof) = self.proof(&goal) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&proof));
                 let mut more = vec![goal.clone()];
+                shown_by(&proof, &self.setting.knows, &mut more);
                 more.extend_from_slice(used);
                 self.look(rest, known, left, &more, met);
+                return;
             }
-            return;
+            if is_test(&goal) {
+                return;
+            }
         }
         if is_test(&goal) {
             let mut more = left.clone();
@@ -375,15 +406,32 @@ fn completed(desk: &Desk, steps: &[Step], known: &Known, used: &[Term]) -> Optio
     let mut whole = steps.to_vec();
     if !meets(desk, &whole) {
         whole = Vec::new();
-        let mut said: Vec<Term> = Vec::new();
+        let mut waiting: Vec<Term> = Vec::new();
         for atom in used {
             let stated = resolve(known, atom, REACH);
             let mut open = Vec::new();
             holes(&stated, &mut open);
-            if open.is_empty() && !has_term(&said, &stated) {
-                said.push(stated.clone());
-                whole.push(Step::State(stated));
+            if open.is_empty() && !has_term(&waiting, &stated) {
+                waiting.push(stated);
             }
+        }
+        let mut state = desk.now().state.clone();
+        let mut grew = true;
+        while grew {
+            grew = false;
+            let mut later = Vec::new();
+            for atom in waiting {
+                let step = Step::State(atom.clone());
+                match apply(&desk.library, &state, &step, desk.depth) {
+                    Ok((next, _)) => {
+                        state = next;
+                        whole.push(step);
+                        grew = true;
+                    }
+                    Err(_) => later.push(atom),
+                }
+            }
+            waiting = later;
         }
         whole.extend_from_slice(steps);
         if !meets(desk, &whole) {

@@ -118,17 +118,21 @@ impl Map {
         }
         self.left -= 1;
         let mut live: Vec<Goal> = Vec::new();
+        let mut chosen: Option<(usize, usize)> = None;
         for goal in goals {
             let now = resolve(known, &goal.0, REACH);
             if open_in(std::slice::from_ref(&now)).is_empty() {
                 if !self.holds(&now) {
-                    return;
+                    if is_test(&now) {
+                        return;
+                    }
+                    chosen = Some((live.len(), 0));
+                    live.push((now, goal.1));
                 }
             } else {
                 live.push((now, goal.1));
             }
         }
-        let mut chosen: Option<(usize, usize)> = None;
         for (index, goal) in live.iter().enumerate() {
             if is_test(&goal.0) {
                 continue;
