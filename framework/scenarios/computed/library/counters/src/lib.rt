@@ -1,0 +1,82 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+
+#[derive(Drop)]
+struct Tally {
+    turns: u64,
+}
+
+impl<level l> Machine<l> for Tally where l >= 1 {
+    ghost meaning = { λ it. specs.tally_at it.turns };
+
+    #[total]
+    fn step(&mut self, _event: u64) -> u64 {
+        let answer = self.turns % 10;
+        self.turns = self.turns.wrapping_add(1);
+        answer
+    }
+}
+
+#[derive(Drop)]
+struct Delay {
+    kept: u64,
+}
+
+impl<level l> Machine<l> for Delay where l >= 1 {
+    ghost meaning = { λ it. specs.delay it.kept };
+
+    #[total]
+    fn step(&mut self, event: u64) -> u64 {
+        let answer = self.kept % 10;
+        self.kept = event % 10;
+        answer
+    }
+}
+
+#[derive(Drop)]
+struct Chain<A, B> {
+    a: A,
+    b: B,
+}
+
+impl<level l, A: Machine<l>, B: Machine<l>> Machine<l> for Chain<A, B> where l >= 1 {
+    ghost meaning = { λ it. specs.chain (A-Machine.meaning it.a) (B-Machine.meaning it.b) };
+
+    #[total]
+    fn step(&mut self, event: u64) -> u64 {
+        let middle = self.a.step(event);
+        self.b.step(middle)
+    }
+}
+
+#[total]
+pub fn tally_open<level l>() -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.tally }
+{
+    Tally { turns: 0 }
+}
+
+#[total]
+pub fn delay_open<level l>(start: u64) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { start < 10 }
+    ensures { result-Machine.meaning result ≡ specs.delay start }
+{
+    Delay { kept: start }
+}
+
+#[total]
+pub fn chain_open<level l, A: Machine<l> + Drop<l>, B: Machine<l> + Drop<l>>(a: A, b: B) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.chain (A-Machine.meaning a) (B-Machine.meaning b) }
+{
+    Chain { a, b }
+}
