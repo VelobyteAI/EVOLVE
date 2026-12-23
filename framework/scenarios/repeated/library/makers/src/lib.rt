@@ -1,0 +1,65 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+
+pub trait Maker<level l> where l >= 1, logic l {
+    type Made: Machine<l> + Drop<l>;
+
+    ghost meaning: { Self → specs.Maker };
+
+    #[total]
+    fn make(&self) -> Self::Made
+        ensures { Self-Made-Machine.meaning result ≡ specs.made (meaning self.now) };
+}
+
+#[derive(Drop)]
+pub struct Quiet {
+    kept: u64,
+}
+
+impl<level l> Machine<l> for Quiet where l >= 1 {
+    ghost meaning = { λ it. specs.quiet_at it.kept };
+
+    #[total]
+    fn step(&mut self, _event: u64) -> u64 {
+        0
+    }
+}
+
+#[derive(Drop)]
+struct Quiets {
+    kept: u64,
+}
+
+impl<level l> Maker<l> for Quiets where l >= 1 {
+    type Made = Quiet;
+
+    ghost meaning = { λ it. specs.quiets };
+
+    #[total]
+    fn make(&self) -> Quiet {
+        Quiet { kept: 0 }
+    }
+}
+
+#[total]
+pub fn quiets_open<level l>() -> impl Maker<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Maker.meaning result ≡ specs.quiets }
+{
+    Quiets { kept: 0 }
+}
+
+#[total]
+pub fn twin_open<level l, S: Maker<l> + Drop<l>>(source: S) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.twin (S-Maker.meaning source) }
+{
+    let first = source.make();
+    let second = source.make();
+    counters::chain_open(first, second)
+}
