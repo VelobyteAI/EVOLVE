@@ -169,11 +169,14 @@ selections() {
   local kind="$1" question="$2" without="$3" reply log_file=""
   reply="$(ask_engine "$question")" || fail "$problem_file: the engine gave no answer"
   [[ "$reply" == "($kind"* ]] || fail "$problem_file: $reply"
-  logs_in "$reply"
+  printf '%s\n' "$reply"
 }
 
 standing() {
-  [ -z "$1" ] || selections standing "standing ${1//$'\n'/ }" "$2"
+  local reply
+  [ -n "$1" ] || return 0
+  reply="$(selections standing "standing ${1//$'\n'/ }" "$2")" || exit 1
+  logs_in "$reply"
 }
 
 only_first() {
@@ -199,9 +202,21 @@ spares() {
   done < <(host_says run)
 }
 
+credit() {
+  local name="$1" problem="$2" found="$3" rest own
+  shift 3
+  rest="$(resting_on "$name" "$@")" || exit 1
+  rest="$(standing "$found" "${rest//$'\n'/ }")" || exit 1
+  own="$(only_first "$found" "$rest")"
+  [ -n "$own" ] || return 0
+  needed[$name]+=" $problem"
+  own="$problem"$'\t'"$(head -n 1 <<< "$own")"
+  [[ " ${samples[*]} " == *" $own "* ]] || samples+=("$own")
+}
+
 serves() {
-  local contract problem_file depth_here name rest found own
-  local -A needed=()
+  local contract problem_file depth_here name other reply found
+  local -A needed=() limits=()
   samples=()
   while IFS= read -r contract; do
     problem_file="$host/${contract% *}"
@@ -209,21 +224,29 @@ serves() {
     [[ "$contract" != *" "* ]] || depth_here="${contract##* }"
     contract="${contract% *}"
     for name in "$@"; do
-      found="$(selections candidates "resting $name $depth_here" "")" || exit 1
-      rest="$(resting_on "$name" "$@")" || exit 1
-      rest="$(standing "$found" "${rest//$'\n'/ }")" || exit 1
-      own="$(only_first "$found" "$rest")"
-      [ -n "$own" ] || continue
-      needed[$name]+=" $contract"
-      own="$contract"$'\t'"$(head -n 1 <<< "$own")"
-      [[ " ${samples[*]} " == *" $own "* ]] || samples+=("$own")
+      reply="$(selections candidates "resting $name $depth_here" "")" || exit 1
+      limits[$name]+="$(sed -nE 's/^ *\(stopped ([a-z]+)\)$/ \1/p' <<< "$reply" | tr -d '\n')"
+      found="$(logs_in "$reply")"
+      credit "$name" "$contract" "$found" "$@"
     done
   done < <(host_says contract)
   for name in "$@"; do
+    contract="$shelf/$name/case/problem"
+    problem_file="$host/$contract"
+    [ -f "$problem_file" ] && [ -f "$host/$shelf/$name/case/log" ] || continue
+    if ! found="$(standing "$(cat "$host/$shelf/$name/case/log")" "" 2>&1)" || [ -z "$found" ]; then
+      printf '(the case of %s does not hold%s)\n' "$name" "${found:+: $found}"
+      continue
+    fi
+    for other in "$@"; do credit "$other" "$contract" "$found" "$@"; done
+  done
+  for name in "$@"; do
     if [ -n "${needed[$name]:-}" ]; then
       printf '(%s serves%s)\n' "$name" "${needed[$name]}"
+    elif [ -n "${limits[$name]:-}" ]; then
+      printf '(no candidate that needs %s was found before the search stopped at its limit of %s)\n' "$name" "$(tr ' ' '\n' <<< "${limits[$name]# }" | sort -u | paste -sd' ')"
     else
-      printf '(no candidate that needs %s was found yet)\n' "$name"
+      printf '(no candidate that needs %s was found, and none was left to try)\n' "$name"
     fi
   done
 }

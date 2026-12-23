@@ -383,6 +383,21 @@ idle() {
   printf '(package idle\n  (use plans)\n  (mean Odd () (fn Nat Prop))\n  (know odd_5 () () ((Odd 5))))\n' > packages/idle/package.evolve
   printf 'from RattleGenerated.Prelude use ℕ, ◌≡◌, refl\n\nabbrev pub Odd : ℕ → Type 0\nOdd n = n ≡ 5\n\npub odd_5 : Odd 5\nodd_5 = refl\n' > packages/idle/specs/Lib.antt
 }
+cased() {
+  mkdir -p packages/same/specs packages/same/proofs packages/same/src packages/same/case
+  printf '(package same\n  (mean same () (fn Nat Nat))\n  (impl same_pass ((n Nat)) () (same n) Nat total))\n' > packages/same/package.evolve
+  printf 'from RattleGenerated.Prelude use ℕ\n\nabbrev pub same : ℕ → ℕ\nsame n = n\n' > packages/same/specs/Lib.antt
+  printf '#![targets("x86_64-linux")]\n\n#[total]\npub fn same_pass(n: &u64) -> u64\n    ensures { result ≡ specs.same n.now }\n{\n    *n\n}\n' > packages/same/src/lib.rt
+  cp packages/plans/proofs/Lib.antt packages/same/proofs/
+  printf '(problem\n  (inputs (view Nat))\n  (yield (same.same view) Nat)\n  (promise total))\n' > packages/same/case/problem
+  printf '(log (pick (yield) same.same_pass))\n' > packages/same/case/log
+}
+miscased() {
+  cased
+  mv packages/same packages/likewise
+  sed -i -e 's/same_pass/likewise_pass/g' -e 's/\bsame\b/likewise/g' packages/likewise/package.evolve packages/likewise/specs/Lib.antt packages/likewise/src/lib.rt packages/likewise/case/problem
+  printf '(log (pick (yield) likewise.other))\n' > packages/likewise/case/log
+}
 part() {
   mkdir -p packages/quiet/specs packages/quiet/src packages/quiet/proofs
   printf '(package quiet\n  (use halves machine terms)\n  (mean quiet () machine.Machine)\n  (know quiet_backs ((m terms.Terms)) () ((halves.Back m quiet)))\n  (impl quiet_open () () quiet machine.Machine total))\n' > packages/quiet/package.evolve
@@ -463,10 +478,15 @@ if [ "$part" = hosted ]; then
   propose crowded crowd
   propose parted part
   propose bumped bumps
+  propose cased cased
+  propose miscased miscased
   expect twinned false 0 'plans_twin is plans under other names'
   expect false false 0 'refused'
   expect rewritten false 0 'contract/plan is changed, not added'
   expect bumped false 0 'tools/evolve is changed, not added'
+  expect cased true 0 '(same serves packages/same/case/problem)'
+  grep -q '(realized served_1' "$trial/cased.log" || { printf 'DIFFERS  the case of a package is not realized\n'; failed=1; }
+  expect miscased true 0 '(the case of likewise does not hold)'
   printf 'stranger\n' > "$trial/author"
   expect served false 0 'nothing was run'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
@@ -489,7 +509,7 @@ if [ "$part" = hosted ]; then
   git checkout -q main
   git pull -q "$trial/origin.git" main
   propose rewritten_meanwhile notes
-  grep -q 'no candidate that needs idle was found yet' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
+  grep -q 'no candidate that needs idle was found' "$trial/idled.log" || { printf 'DIFFERS  a package without a candidate is not remarked on\n'; failed=1; }
   expect served false 0 'admitted as' main "$(git -C "$trial/origin.git" rev-parse rewritten_meanwhile)"
   ! grep -q 'decided again' "$trial/served.log" || { printf 'DIFFERS  a package was verified again though nothing that it rests on changed\n'; failed=1; }
   git checkout -q main
