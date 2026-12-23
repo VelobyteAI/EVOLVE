@@ -157,7 +157,7 @@ evolve/evolve init library/programs contract/reply contract/plan
 
 `init` takes the directory of your packages and the problems that are your contract.
 It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
-calls the workflow of this repository at the commit of the submodule. It then prints
+calls the workflow of this repository at the commit of the submodule, and `evolve-start.yml`, which starts it. It then prints
 the settings that only an owner can change. Run it again after you move the submodule,
 so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
 which is why there is a file to commit.
@@ -222,9 +222,10 @@ line with `advisory` until you trust it: both costs are posted, and a person mer
 A race can start from anybody's idea, since what the library holds is proved already. A
 new package widens what can be selected, and a later pull request selects it.
 
-**A decision starts by itself** when a pull request is opened, updated or marked as ready, and
-pull requests do not wait for each other. The timer picks up what was missed. The workflow runs from your
-default branch, never from the pull request.
+**A decision starts by itself** when a pull request from a branch of the repository is opened, updated or
+marked as ready, and pull requests do not wait for each other. `evolve-start.yml` does nothing but start
+`evolve.yml` on your default branch with the number. Who can push a branch has write access, so nobody
+needs to be asked. A pull request from a fork is taken by the timer.
 
 **Strangers wait.** For an author without write access nothing is run until someone who
 has it starts the workflow with the number of the pull request. EVOLVE's own repository

@@ -111,6 +111,7 @@ EOF
     printf 'run contract/plan contract/plan.log contract/cost 30\nrun contract/plan contract/advised.log contract/cost advisory\n' >> evolve.host
   fi
   grep -q "lane.yml@$(git -C "$trial/seed" rev-parse HEAD)" .github/workflows/evolve.yml || { printf 'DIFFERS  init does not pin the workflow\n'; failed=1; }
+  cmp -s tools/evolve/framework/admission/start.yml .github/workflows/evolve-start.yml || { printf 'DIFFERS  init does not write what starts a decision\n'; failed=1; }
   git add -A
   git commit -q -m base
 fi
