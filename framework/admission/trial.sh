@@ -7,7 +7,7 @@ failed=0
 part="${1:-all}"
 gate=.
 if [ "$part" = all ]; then
-  for part in lanes measured configured hosted; do
+  for part in lanes measured configured hosted raced; do
     bash "${BASH_SOURCE[0]}" "$part" || failed=1
   done
   rm -rf "$trial"
@@ -81,7 +81,7 @@ printf 'from Rattle.text.specs use twice\nfrom RattleGenerated.Prelude use List,
 git init -q -b main .
 git add -A
 git commit -q -m base
-if [ "$part" = hosted ]; then
+if [ "$part" = hosted ] || [ "$part" = raced ]; then
   gate=tools/evolve
   mkdir -p "$trial/host"
   cd "$trial/host"
@@ -95,6 +95,21 @@ if [ "$part" = hosted ]; then
   git remote add origin git@github.com:trial/host.git
   tools/evolve/evolve init packages contract/plan contract/whole > "$trial/init"
   git remote remove origin
+  if [ "$part" = raced ]; then
+    printf '(log (bind choice (plans.plan 4 3 view)))\n' > contract/plan.log
+    cp contract/plan.log contract/advised.log
+    cat > contract/cost << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$2" =~ ^[0-9]+$ ]] && [ -f "$1/crates/plan/src/lib.rt" ] && [ -f "$1/record" ]
+read -r limit room < <(sed -nE 's/.*plans\.plan ([0-9]+) ([0-9]+) .*/\1 \2/p' "$1/log")
+[ "$room" -ne 1 ]
+printf '%s\n' "$((limit * 100))"
+[ "$room" -ne 8 ] || printf 'another answer\n'
+EOF
+    chmod +x contract/cost
+    printf 'run contract/plan contract/plan.log contract/cost 30\nrun contract/plan contract/advised.log contract/cost advisory\n' >> evolve.host
+  fi
   grep -q "lane.yml@$(git -C "$trial/seed" rev-parse HEAD)" .github/workflows/evolve.yml || { printf 'DIFFERS  init does not pin the workflow\n'; failed=1; }
   git add -A
   git commit -q -m base
@@ -295,6 +310,26 @@ overflows() {
 }
 rewrites() { printf '(problem\n  (inputs (view Nat))\n  (yield view Nat))\n' > contract/plan; }
 bumps() { git -C tools/evolve commit -q --allow-empty -m moved; }
+selects() { printf '(log (bind choice (plans.plan %s %s view)))\n' "$2" "$3" > "contract/$1.log"; }
+if [ "$part" = raced ]; then
+  printf 'friend\n' > "$trial/author"
+  before="$(git -C "$trial/origin.git" rev-parse main)"
+  propose equal selects plan 4 '3 '
+  propose limited selects plan 2 1
+  propose answers selects plan 2 8
+  propose advised selects advised 2 3
+  propose priced sed -i 's/100/1/' contract/cost
+  propose cheaper selects plan 2 3
+  expect equal false 0 'not better'
+  expect limited false 0 'the new selection crosses a limit'
+  expect answers false 1 'answer differently'
+  expect advised false 0 'only advises'
+  expect priced false 0 'contract/cost is changed, not added'
+  [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without a race that was won\n'; failed=1; }
+  expect cheaper false 0 'admitted as'
+  rm -rf "$trial"
+  exit "$failed"
+fi
 if [ "$part" = hosted ]; then
   printf 'friend\n' > "$trial/author"
   before="$(git -C "$trial/origin.git" rev-parse main)"

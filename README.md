@@ -70,7 +70,8 @@ the default on a large library (0.12 s and 2.3 s of processor time).
 may change just that file. Nothing in it has to be proved again, because everything it
 can name is in the library already. A machine builds the engine before and after, gives
 both the same work, drawn at random, and merges the change if it costs at least a tenth
-less. That is how EVOLVE gets better over time: people and agents add what is proved, and
+less. The [first such change](https://github.com/VelobyteAI/EVOLVE/pull/44) was merged without a
+person and cut the cost to a third. That is how EVOLVE gets better over time: people and agents add what is proved, and
 [a race](docs/admission.md) decides what it runs on. You can hold one yourself:
 
 ```sh
@@ -145,6 +146,8 @@ evolve/evolve init library/programs contract/plan
 
 Your problems are the contract. A pull request whose packages are proved and give one of
 them a new way to be met is merged.
+If you add a program that says what a run costs, pull requests can also change what your
+repository runs on, and are merged when it costs less by your own measure.
 [Admission](docs/admission.md#use-it-in-another-repository) has the details and the
 settings that an owner has to change.
 

@@ -27,7 +27,7 @@ change takes.
 
 Everything outside `library/` is reviewed by a person. Before you ask for that
 review, run all four. `run.sh` takes the names of scenario groups, or `1/3` for a third of them, and `trial.sh`
-takes `lanes`, `measured`, `configured` or `hosted`, so that parts can run side by side in homes of their own:
+takes `lanes`, `measured`, `configured`, `hosted` or `raced`, so that parts can run side by side in homes of their own:
 
 ```sh
 ./evolve lint

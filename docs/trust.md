@@ -176,7 +176,7 @@ nothing in the framework has to change.
   relies on what the caller assumes.
 - An executable for a problem other than one input of bytes, a result of bytes and
   no assumption. Every other problem is realized as a proved function.
-- A race for anything but EVOLVE's own engine.
+- A race that another repository measures by its own cost, outside of the trial.
 
 **Choices worth knowing.**
 

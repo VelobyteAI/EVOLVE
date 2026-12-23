@@ -37,7 +37,7 @@ usage:
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
   evolve keep FILE                                save this home's finished proofs, to start another home from
   evolve kept FILE                                start this home from finished proofs that you trust
-  evolve race OLD NEW [DRAW]                      run the engine of two configurations on the same random work
+  evolve race OLD NEW [DRAW]                      measure two selections on the same random work, of the engine or of a host
   evolve lint                                     check the form of the sources in seconds
   evolve adopt OUT|none                           build this home's engine around a realized `chosen`, or the default
   evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
@@ -122,7 +122,7 @@ host_says() {
 }
 
 open_host() {
-  local above said
+  local above said problem log cost
   if [ -z "$host" ]; then
     above="$(git -C "$root" rev-parse --show-superproject-working-tree 2> /dev/null || true)"
     [ -z "$above" ] || [ ! -f "$above/evolve.host" ] || host="$above"
@@ -130,8 +130,8 @@ open_host() {
   [ -n "$host" ] || return 0
   [ -f "$host/evolve.host" ] || fail "$host has no evolve.host; see: evolve init"
   host="$(cd "$host" && pwd -P)"
-  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$' "$host/evolve.host" >&2 \
-    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], author LOGIN"
+  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$|^run( [A-Za-z0-9_][A-Za-z0-9._/-]*){3}( [1-9][0-9]?)?( advisory)?$' "$host/evolve.host" >&2 \
+    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], run PROBLEM LOG COST [MARGIN] [advisory], author LOGIN"
   ! grep -F .. "$host/evolve.host" > /dev/null || fail "evolve.host names a path outside the repository"
   shelf="$(host_says library)"
   [ -n "$shelf" ] && [ "$(wc -l <<< "$shelf")" -eq 1 ] || fail "evolve.host needs one library"
@@ -140,6 +140,9 @@ open_host() {
   while IFS= read -r said; do
     [ -f "$host/${said% *}" ] || fail "no contract at $host/${said% *}"
   done < <(host_says contract)
+  while read -r problem log cost _; do
+    [ -f "$host/$problem" ] && [ -f "$host/$log" ] && [ -x "$host/$cost" ] || fail "run needs the files $problem and $log and the program $cost in $host"
+  done < <(host_says run)
   [ ! -d "$host/$shelf" ] || libraries+=("$host/$shelf")
 }
 
@@ -305,6 +308,7 @@ branch_off() {
     ln -s "$(cd "$work/$toolchain_out/$name" && pwd -P)" "$1/work/$toolchain_out/$name"
     cp "$home/stamps/$name" "$1/stamps/$name"
   done < <(finished)
+  [ ! -f "$home/configured.key" ] || cp -a "$home/configured" "$home/configured.key" "$1/"
 }
 
 keep_proofs() {
@@ -778,92 +782,93 @@ recall() {
   ask_engine general
 }
 
-draw_work() {
-  local draw="$1" into="$2" group file case number=0 size
-  RANDOM="$draw"
-  rm -rf "$into"
-  mkdir -p "$into"
-  for group in "$root"/framework/scenarios/*/; do
-    local -a cases=()
-    for file in "$group"*.ask "$group"*.session; do
-      [ ! -f "$file" ] || cases+=("$file")
-    done
-    [ "${#cases[@]}" -gt 0 ] || continue
-    file="${cases[RANDOM % ${#cases[@]}]}"
-    case="${file%.*}"
-    number=$((number + 1))
-    {
-      problem_file=""
-      log_file=""
-      [ ! -f "${group}problem" ] || problem_file="${group}problem"
-      [ ! -f "$case.log" ] || log_file="$case.log"
-      printf '(limits (depth 6) (budget 64) (forms 64))\n'
-      cat "$root/framework/engine/package.evolve"
-      while IFS= read -r size; do cat "$root/library/$size/package.evolve"; done < "$root/framework/scenarios/packages"
-      [ ! -d "${group}library" ] || cat "${group}library"/*/package.evolve
-      cat ${problem_file:+"$problem_file"} ${log_file:+"$log_file"} /dev/null
-      if [ "$file" = "$case.ask" ]; then grep -vE '^(realize|run)' "$file" | sed 's/.*/(ask &)/' || true; else cat "$file"; fi
-    } > "$into/$number"
-  done
-  for size in 20 40 80; do
-    number=$((number + 1))
-    bash "$root/framework/race/library" "$((size + RANDOM % size))" "$((10 + RANDOM % 20))" 4 > "$into/$number"
-  done
-  printf '%s\n' "$number"
+race_of() {
+  local problem log cost words
+  race_problem="" race_cost="$root/framework/race/cost.sh" race_margin=10 race_advisory=""
+  [ -n "$host" ] || return 0
+  while read -r problem log cost words; do
+    [ "$1" = "$host/$log" ] || [ "$(host_says run | wc -l)" -eq 1 ] || continue
+    race_problem="$host/$problem"
+    race_cost="$host/$cost"
+    [[ "$words" != *advisory* ]] || race_advisory=1
+    words="${words%advisory}"
+    [ -z "${words// /}" ] || race_margin="${words// /}"
+    return 0
+  done < <(host_says run)
+  fail "no run line of evolve.host is about $1"
 }
 
-charge() {
-  local engine="$1" work="$2" out="$3" file user system wall
-  local TIMEFORMAT='%U %S %R'
-  rm -rf "$out"
-  mkdir -p "$out"
-  {
-    time for file in "$work"/*; do
-      (ulimit -v 8388608; exec timeout 60 "$engine") < "$file" > "$out/${file##*/}" 2>&1 || printf 'stopped\n' >> "$out/${file##*/}"
-    done
-  } 2> "$home/race/time"
-  read -r user system wall < "$home/race/time"
-  user=$((10#${user/./} + 10#${system/./}))
-  wall=$((2 * 10#${wall/./}))
-  printf '%s\n' "$((user > wall ? user : wall))"
+contend() {
+  local side="$1" place="$home/race/$1" name
+  branch_off "$place"
+  if [ -z "$race_problem" ]; then
+    EVOLVE_CONFIG="$place.config" EVOLVE_FINDER="" EVOLVE_HOME="$place" "$root/evolve" build > /dev/null \
+      || fail "the $side selection does not build"
+    entrant[$side]="$place"
+    return 0
+  fi
+  name="$(basename "$race_problem")"
+  EVOLVE_HOST="$host" EVOLVE_HOME="$place" "$root/evolve" realize -p "$race_problem" -l "$place.config" "$name" "$place.out" > "$place.said" \
+    || fail "the $side selection cannot be realized: $(cat "$place.said")"
+  entrant[$side]="$place.out"
+}
+
+measure() {
+  local side="$1" draw="$2" left=$((900 - SECONDS + race_began)) reply cost
+  measured=""
+  [ "$left" -gt 0 ] || { printf '(no time left)\n'; return 0; }
+  if ! reply="$(EVOLVE_HOST="$host" EVOLVE_HOME="$home/race/$side" timeout "$left" "$race_cost" "${entrant[$side]}" "$draw")"; then
+    printf '(the %s selection crosses a limit on draw %s)\n' "$side" "$draw"
+    return 0
+  fi
+  cost="${reply%%$'\n'*}"
+  [[ "$cost" =~ ^(0|[1-9][0-9]{0,14})$ ]] || fail "the cost of the $side selection is not a whole number: ${cost:0:80}"
+  reply="told${reply#"$cost"}"
+  [ "${told[$draw]:-"$reply"}" = "$reply" ] || fail "the two selections answer differently on draw $draw"
+  told[$draw]="$reply"
+  measured="$cost"
 }
 
 race() {
-  local old="$1" new="$2" draw="${3:-}" side number round turn place heat best worst
-  local -a sides=(old new) old_costs=() new_costs=()
+  local old="$1" new="$2" draw="${3:-}" side round turn heat best worst measured race_began="$SECONDS"
+  local race_problem race_cost race_margin race_advisory
+  local -a sides=(old new)
+  local -A entrant=() told=()
   better=""
-  [ -f "$old" ] && [ -f "$new" ] || fail "race needs two configurations"
+  [ -f "$old" ] && [ -f "$new" ] || fail "race needs two selections"
+  race_of "$new"
   hold_home
   rm -rf "$home/race"
   mkdir -p "$home/race"
   cp "$old" "$home/race/old.config"
   cp "$new" "$home/race/new.config"
-  for side in old new; do
-    branch_off "$home/race/$side"
-    EVOLVE_CONFIG="$home/race/$side.config" EVOLVE_FINDER="" EVOLVE_HOME="$home/race/$side" "$root/evolve" build > /dev/null \
-      || fail "the $side configuration does not build"
-  done
+  contend old
+  contend new
   for heat in 1 2; do
-    [ -n "$draw" ] && [ "$heat" -eq 1 ] || draw="$(($(od -An -N2 -tu2 /dev/urandom)))"
-    number="$(draw_work "$draw" "$home/race/work")"
-    old_costs=()
-    new_costs=()
+    [ -n "$draw" ] && [ "$heat" -eq 1 ] || draw="$heat$(($(od -An -N2 -tu2 /dev/urandom)))"
+    best="" worst=""
     for round in 0 1 2 3 4; do
       for turn in 0 1; do
         side="${sides[(round + turn) % 2]}"
-        place="$(charge "$home/race/$side/bin/engine" "$home/race/work" "$home/race/$side.answers")"
-        if [ "$side" = old ]; then old_costs+=("$place"); else new_costs+=("$place"); fi
+        measure "$side" "$draw"
+        [ -n "$measured" ] || { printf '(not better)\n'; return 0; }
+        if [ "$side" = old ]; then
+          [ -n "$best" ] && [ "$best" -le "$measured" ] || best="$measured"
+        else
+          [ -n "$worst" ] && [ "$worst" -ge "$measured" ] || worst="$measured"
+        fi
       done
     done
-    diff -r "$home/race/old.answers" "$home/race/new.answers" > /dev/null || fail "the two configurations answer differently on draw $draw"
-    best="$(printf '%s\n' "${old_costs[@]}" | sort -n | head -n 1)"
-    worst="$(printf '%s\n' "${new_costs[@]}" | sort -n | tail -n 1)"
-    printf '(heat (draw %s) (work %s) (old %s) (new %s))\n' "$draw" "$number" "$best" "$worst"
-    if [ "$((worst * 10))" -gt "$((best * 9))" ]; then
+    printf '(heat (draw %s) (old %s) (new %s))\n' "$draw" "$best" "$worst"
+    if [ "$worst" -ge "$best" ] || [ "$((worst * 100))" -gt "$((best * (100 - race_margin)))" ]; then
       printf '(not better)\n'
       return 0
     fi
   done
+  if [ -n "$race_advisory" ]; then
+    printf '(better, and this race only advises, so a person has to merge)\n'
+    return 0
+  fi
   printf '(better)\n'
   better=1
 }
@@ -1024,17 +1029,19 @@ rollback() {
 }
 
 lane() {
-  local base="$1" head="$2" fork status path package mode size inside
+  local base="$1" head="$2" fork status path package mode size inside changed
   local -a packages=()
   fork="$(git -C "$repository" merge-base --all "$base" "$head" 2>/dev/null)" \
     || { printf 'review the change shares no history with the base\n'; return 0; }
   [[ "$fork" =~ ^[0-9a-f]+$ ]] || { printf 'review the change branches from the base in more than one place\n'; return 0; }
-  if [ -z "$host" ] && [ "$(git -C "$repository" diff --no-renames --name-status "$fork" "$head")" = "M"$'\t'evolve.config ]; then
-    mode="$(git -C "$repository" ls-tree "$head" -- evolve.config | cut -d' ' -f1)"
-    size="$(git -C "$repository" cat-file -s "$head:evolve.config")"
-    if [ "$mode" = 100644 ] && [ "$size" -le 65536 ]; then printf 'config\n'; else printf 'review evolve.config is not a plain file of at most 64 KiB\n'; fi
+  changed="$(git -C "$repository" diff --no-renames --name-status "$fork" "$head")"
+  while IFS= read -r path; do
+    [ "$changed" = "M"$'\t'"$path" ] || continue
+    mode="$(git -C "$repository" ls-tree "$head" -- "$path" | cut -d' ' -f1)"
+    size="$(git -C "$repository" cat-file -s "$head:$path")"
+    if [ "$mode" = 100644 ] && [ "$size" -le 65536 ]; then printf 'config %s\n' "$path"; else printf 'review %s is not a plain file of at most 64 KiB\n' "$path"; fi
     return 0
-  fi
+  done < <(if [ -z "$host" ]; then printf 'evolve.config\n'; else host_says run | cut -d' ' -f2; fi)
   while IFS=$'\t' read -r status path; do
     [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
     inside="${path#"$shelf"/}"
