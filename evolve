@@ -85,21 +85,24 @@ reserved() {
   toolchain_reserved "$1"
 }
 
-package_dir() {
+place_package() {
   local place
   case "$1" in
-    call[1-9]* | exact_copy) caller_dir "$1" ;;
-    evolve) printf '%s\n' "$root/framework/engine" ;;
+    call[1-9]* | exact_copy) placed="$(caller_dir "$1")" ;;
+    evolve) placed="$root/framework/engine" ;;
     *)
+      placed="$root/library/$1"
       for place in "${libraries[@]}"; do
-        if [ -d "$place/$1" ]; then
-          printf '%s\n' "$place/$1"
-          return 0
-        fi
+        [ ! -d "$place/$1" ] || { placed="$place/$1"; return 0; }
       done
-      printf '%s\n' "$root/library/$1"
       ;;
   esac
+}
+
+package_dir() {
+  local placed
+  place_package "$1"
+  printf '%s\n' "$placed"
 }
 
 caller_dir() {
@@ -117,13 +120,14 @@ caller_dir() {
 }
 
 package_names() {
-  local place name
+  local LC_ALL=C place name file
   printf 'evolve\n'
   for place in "${libraries[@]}"; do
-    [ ! -d "$place" ] || find -L "$place" -mindepth 2 -maxdepth 2 -name package.evolve -printf '%h\n' \
-      | sed 's|.*/||' | LC_ALL=C sort
-  done | while IFS= read -r name; do
-    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+    for file in "$place"/*/package.evolve; do
+      [ -e "$file" ] || continue
+      name="${file%/package.evolve}" name="${name##*/}"
+      [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+    done
   done
 }
 
@@ -559,10 +563,13 @@ build_engine() {
 }
 
 library_text() {
-  local name
+  local name placed
+  local -a files=()
   while IFS= read -r name; do
-    cat "$(package_dir "$name")/package.evolve"
+    place_package "$name"
+    files+=("$placed/package.evolve")
   done < <(package_names)
+  cat "${files[@]}"
 }
 
 opening() {
@@ -696,6 +703,63 @@ bound_below() {
   fi
 }
 
+lay_out() {
+  local name used
+  for name in "$@"; do
+    closure_of "$name"
+    for used in "${closure[@]}"; do
+      [ -z "${needs[$used]+known}" ] || continue
+      jobs+=("$used" "${used}_bound")
+      needs[$used]=""
+    done
+  done
+  for name in "${!needs[@]}"; do
+    package_dir "$name" > /dev/null
+    closure_of "$name"
+    needs[$name]="${closure[*]:0:${#closure[@]}-1}"
+    bound_below "$name"
+    needs[${name}_bound]="${below[*]}"
+  done
+}
+
+do_ahead() {
+  local job="$1" used
+  for used in ${needs[$job]}; do
+    if [[ "$used" = *_bound ]]; then proved[${used%_bound}]=1; else packaged[$used]=1; fi
+  done
+  if [[ "$job" = *_bound ]]; then prove_package "${job%_bound}"; else screen_package "$job"; package_crate "$job"; fi
+}
+
+prove_ahead() {
+  local lanes job used ready pid failed="" running=0
+  local -a jobs=() below=()
+  local -A needs=() begun=() ended=() doing=()
+  open_toolchain
+  lanes=$((toolchain_threads / 4 < 4 ? toolchain_threads / 4 : 4))
+  [ "$lanes" -gt 1 ] || return 0
+  lay_out "$@"
+  while :; do
+    for job in "${jobs[@]}"; do
+      [ -z "$failed" ] && [ "$running" -lt "$lanes" ] || break
+      [ -z "${begun[$job]:-}" ] || continue
+      ready=1
+      for used in ${needs[$job]}; do [ -n "${ended[$used]:-}" ] || { ready=""; break; }; done
+      [ -n "$ready" ] || continue
+      (toolchain_threads=$((toolchain_threads / 2)); do_ahead "$job") > /dev/null 2>&1 &
+      doing[$!]="$job" begun[$job]=1 running=$((running + 1))
+    done
+    [ "$running" -gt 0 ] || break
+    if wait -n -p pid; then
+      job="${doing[$pid]}"
+      ended[$job]=1
+      if [[ "$job" = *_bound ]]; then proved[${job%_bound}]=1; else packaged[$job]=1; fi
+    else
+      failed=1
+    fi
+    running=$((running - 1))
+  done
+}
+
 prove_package() {
   local name="$1" bound part
   [ -z "${proved[$name]:-}" ] || return 0
@@ -770,7 +834,8 @@ disclose() {
 }
 
 written_crate() {
-  local proofs="$3/proofs/Lib.antt" status round message="$home/message" known
+  local proofs="$3/proofs/Lib.antt" status round message="$home/messages/$2" known
+  mkdir -p "$home/messages"
   known="$home/disclosed/$(sha256sum < "$proofs" | cut -d' ' -f1)"
   [ ! -f "$known" ] || cp "$known" "$proofs"
   for round in 1 2 3 4; do
@@ -804,6 +869,7 @@ realize() {
   done
   mkdir -p "$out/crates"
   : > "$out/order"
+  prove_ahead "${packages[@]}"
   for package in "${packages[@]}"; do
     prove_package "$package"
     closure_of "$package"
@@ -1564,6 +1630,7 @@ case "${args[0]}" in
       for name in "${args[@]:1}"; do is_original "$name" || exit 3; done
       might_count "${args[@]:1}" || { printf '%s' "$replies"; exit 3; }
     fi
+    prove_ahead "${args[@]:1}"
     for name in "${args[@]:1}"; do
       verify_package "$name"
     done
@@ -1577,6 +1644,7 @@ case "${args[0]}" in
     ;;
   check)
     build_engine
+    prove_ahead $(package_names)
     while IFS= read -r name; do
       verify_package "$name"
       printf '(verified %s)\n' "$name"
