@@ -8,6 +8,7 @@ stop() {
 
 gate="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 [ "$gate" = "$(pwd -P)" ] || export EVOLVE_HOST="$PWD"
+source "$gate/framework/admission/sandbox.sh"
 
 origin() {
   if [ -n "${GH_TOKEN:-}" ]; then
@@ -20,18 +21,6 @@ origin() {
 
 tip() {
   origin ls-remote origin "refs/heads/$branch" | cut -f1
-}
-
-sandbox() {
-  bwrap --unshare-all --die-with-parent --new-session --clearenv \
-    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin \
-    --symlink usr/lib /lib --symlink usr/lib64 /lib64 --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
-    --dev /dev --proc /proc --tmpfs /tmp \
-    --ro-bind "$PWD" "$PWD" --ro-bind "$sdk" "$sdk" --bind "$scratch" "$scratch" --chdir "$PWD" \
-    --setenv PATH /usr/local/bin:/usr/bin --setenv HOME "$scratch" --setenv LC_ALL C.UTF-8 \
-    --setenv EVOLVE_SDK_DIR "$sdk" --setenv EVOLVE_HOME "$scratch/home" --setenv TMPDIR "$scratch/tmp" \
-    --setenv EVOLVE_HOST "${EVOLVE_HOST:-}" \
-    "$@"
 }
 
 settled() {
@@ -101,12 +90,11 @@ decide() {
     settle review "nothing was run: the author has no write access here, so someone who has starts admission with the number of this pull request"
     return 0
   fi
-  command -v bwrap > /dev/null || stop "the runner has no bubblewrap to isolate verification in"
   sdk="$(cd "${EVOLVE_SDK_DIR:?}" && pwd -P)"
   scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/evolve-admission.XXXXXX")"
   trap 'rm -rf "$scratch" || true' EXIT
   mkdir -p "$scratch/tmp"
-  sandbox true || stop "bubblewrap cannot start a namespace on this runner, so nothing can be verified in isolation"
+  sandbox true || stop "bubblewrap is missing or cannot start a namespace here, so nothing can be verified in isolation"
   base="$(tip)"
   [[ "$base" =~ ^[0-9a-f]{40}$ ]] || stop "no branch $branch"
   origin fetch -q --no-tags origin "$base" "$head"

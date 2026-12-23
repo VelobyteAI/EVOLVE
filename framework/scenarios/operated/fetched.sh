@@ -1,0 +1,51 @@
+here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+shared="$OUT/shared"
+rm -rf "$shared" "$OUT/bin" "$OUT/mine"
+mkdir -p "$shared/packages" "$OUT/bin"
+cat > "$OUT/bin/curl" << 'EOF'
+#!/usr/bin/env bash
+place="$SHARED/${*: -1:1}"
+place="${place/https:\/\/shared.invalid\//}"
+[ ! -d "$place" ] || place="$place/index"
+cat "$place"
+EOF
+chmod +x "$OUT/bin/curl"
+export PATH="$OUT/bin:$PATH" SHARED="$shared" EVOLVE_SHARED=https://shared.invalid
+share() {
+  local dir="$1" name="$2" source
+  source="$(cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+  (cd "$dir" && find . -type f -printf '%P\n' | while IFS= read -r path; do jq -n --arg path "$path" --rawfile text "$path" '{($path): $text}'; done) \
+    | jq -s --arg name "$name" --arg source "$source" '{name: $name, source: $source, files: add}' > "$shared/packages/$source"
+  jq -n --arg name "$name" --arg source "$source" --argjson uses "${3:-[]}" '{name: $name, source: $source, uses: $uses}' >> "$shared/entries"
+  jq -s '{packages: .}' "$shared/entries" > "$shared/packages/index"
+  last="$source"
+}
+roomy() {
+  rm -rf "$OUT/roomy"
+  mkdir -p "$OUT/roomy/specs"
+  printf '(package roomy\n  (use plans)\n  (know %s () () ((plans.Limit %s))))\n' "$1" "$2" > "$OUT/roomy/package.evolve"
+  printf 'from Rattle.plans.specs use Limit, limit_2\n\npub %s : Limit %s\n%s = limit_2\n' "$1" "$2" "$1" > "$OUT/roomy/specs/Lib.antt"
+}
+hidden() { sed -E "s/[0-9a-f]{64}/SOURCE/g; s|$OUT|OUT|g"; }
+share "$here/../candidates/library/plans" plans
+plans="[{\"name\": \"plans\", \"source\": \"$last\"}]"
+roomy two 2
+share "$OUT/roomy" roomy "$plans"
+"$EVOLVE" fetch "$OUT/mine" | hidden
+"$EVOLVE" fetch "$OUT/mine" roomy 2>&1 | hidden
+"$EVOLVE" fetch "$OUT/mine" roomy plans 2>&1 | hidden
+diff -r "$OUT/mine/plans" "$here/../candidates/library/plans" && printf 'the same files\n'
+roomy three 3
+share "$OUT/roomy" roomy "$plans"
+wrong="$last"
+rm -rf "$OUT/mine/roomy"
+"$EVOLVE" fetch "$OUT/mine" roomy 2>&1 | hidden | LC_ALL=C sort
+"$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | grep -oE 'refused crate .*|^evolve: not .*' | hidden
+sed -i 's/limit_2/limit_4/' "$shared/packages/$wrong"
+"$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | hidden
+jq '.files["../out"] = "x"' "$shared/packages/$wrong" > "$shared/changed"
+mv "$shared/changed" "$shared/packages/$wrong"
+"$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | hidden
+"$EVOLVE" fetch "$OUT/mine" nobody 2>&1 | hidden
+ls "$OUT/mine"
+rm -rf "$shared" "$OUT/bin" "$OUT/mine" "$OUT/roomy"
