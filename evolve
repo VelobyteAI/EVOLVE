@@ -166,8 +166,14 @@ logs_in() {
 }
 
 selections() {
-  local kind="$1" question="$2" without="$3" reply log_file=""
-  reply="$(ask_engine "$question")" || fail "$problem_file: the engine gave no answer"
+  local kind="$1" question="$2" without="$3" reply log_file="" clock="" status=0
+  if [ -n "${ends:-}" ]; then
+    clock=$((ends - SECONDS < 60 ? ends - SECONDS : 60))
+    [ "$clock" -gt 0 ] || exit 124
+  fi
+  reply="$(ask_engine "$question")" || status=$?
+  [ -z "$clock" ] || [[ "$status" != 124 && "$status" != 137 ]] || exit 124
+  [ "$status" -eq 0 ] || fail "$problem_file: the engine gave no answer"
   [[ "$reply" == "($kind"* ]] || fail "$problem_file: $reply"
   printf '%s\n' "$reply"
 }
@@ -175,7 +181,7 @@ selections() {
 standing() {
   local reply
   [ -n "$1" ] || return 0
-  reply="$(selections standing "standing ${1//$'\n'/ }" "$2")" || exit 1
+  reply="$(selections standing "standing ${1//$'\n'/ }" "$2")" || exit $?
   logs_in "$reply"
 }
 
@@ -206,7 +212,7 @@ credit() {
   local name="$1" problem="$2" found="$3" rest own
   shift 3
   rest="$(resting_on "$name" "$@")" || exit 1
-  rest="$(standing "$found" "${rest//$'\n'/ }")" || exit 1
+  rest="$(standing "$found" "${rest//$'\n'/ }")" || return $?
   own="$(only_first "$found" "$rest")"
   [ -n "$own" ] || return 0
   needed[$name]+=" $problem"
@@ -214,8 +220,13 @@ credit() {
   [[ " ${samples[*]} " == *" $own "* ]] || samples+=("$own")
 }
 
+out_of_time() {
+  [ "$1" -eq 124 ] || exit 1
+  limits[$2]+=" time"
+}
+
 serves() {
-  local contract problem_file depth_here name other reply found
+  local contract problem_file depth_here name other reply found ends=$((SECONDS + 240)) status
   local -A needed=() limits=()
   samples=()
   while IFS= read -r contract; do
@@ -224,21 +235,26 @@ serves() {
     [[ "$contract" != *" "* ]] || depth_here="${contract##* }"
     contract="${contract% *}"
     for name in "$@"; do
-      reply="$(selections candidates "resting $name $depth_here" "")" || exit 1
+      reply="$(selections candidates "resting $name $depth_here" "")" || { out_of_time $? "$name"; continue; }
       limits[$name]+="$(sed -nE 's/^ *\(stopped ([a-z]+)\)$/ \1/p' <<< "$reply" | tr -d '\n')"
       found="$(logs_in "$reply")"
-      credit "$name" "$contract" "$found" "$@"
+      credit "$name" "$contract" "$found" "$@" || out_of_time $? "$name"
     done
   done < <(host_says contract)
   for name in "$@"; do
     contract="$shelf/$name/case/problem"
     problem_file="$host/$contract"
     [ -f "$problem_file" ] && [ -f "$host/$shelf/$name/case/log" ] || continue
-    if ! found="$(standing "$(cat "$host/$shelf/$name/case/log")" "" 2>&1)" || [ -z "$found" ]; then
+    status=0
+    found="$(standing "$(cat "$host/$shelf/$name/case/log")" "" 2>&1)" || status=$?
+    if [ "$status" -eq 124 ]; then
+      limits[$name]+=" time"
+      continue
+    elif [ "$status" -ne 0 ] || [ -z "$found" ]; then
       printf '(the case of %s does not hold%s)\n' "$name" "${found:+: $found}"
       continue
     fi
-    for other in "$@"; do credit "$other" "$contract" "$found" "$@"; done
+    for other in "$@"; do credit "$other" "$contract" "$found" "$@" || out_of_time $? "$other"; done
   done
   for name in "$@"; do
     if [ -n "${needed[$name]:-}" ]; then
@@ -251,20 +267,42 @@ serves() {
   done
 }
 
+within() {
+  local limit="$1" job watch status=0
+  shift
+  set -m
+  (set -e; "$@") &
+  job=$!
+  (sleep "$limit"; kill -TERM -- "-$job") > /dev/null 2>&1 &
+  watch=$!
+  set +m
+  wait "$job" || status=$?
+  kill -TERM -- "-$watch" 2> /dev/null || true
+  wait "$watch" 2> /dev/null || true
+  [ "$status" -ne 143 ] || status=124
+  return "$status"
+}
+
 realize_samples() {
-  local sample index=0 status problem_file log_file="$home/served/log"
+  local sample index=0 status problem_file log_file="$home/served/log" ends=$((SECONDS + 300))
   rm -rf "$home/served"
   mkdir -p "$home/served"
   for sample in "${samples[@]}"; do
     index=$((index + 1))
     problem_file="$host/${sample%%$'\t'*}"
     printf '%s\n' "${sample#*$'\t'}" > "$log_file"
+    if [ "$SECONDS" -ge "$ends" ]; then
+      printf '(there was no time left to build this program for %s: %s)\n' "${sample%%$'\t'*}" "${sample#*$'\t'}"
+      continue
+    fi
     set +e
-    (set -e; realize "served_$index" "$home/served/$index") > "$home/served/said" 2>&1
+    within "$((ends - SECONDS))" realize "served_$index" "$home/served/$index" > "$home/served/said" 2>&1
     status=$?
     set -e
     if [ "$status" -eq 0 ]; then
       cat "$home/served/said"
+    elif [ "$status" -eq 124 ]; then
+      printf '(the time was up before this program for %s was built: %s)\n' "${sample%%$'\t'*}" "${sample#*$'\t'}"
     else
       tail -n 20 "$home/served/said"
       printf '(the packages are proved, but this program for %s was not: %s)\n' "${sample%%$'\t'*}" "${sample#*$'\t'}"
@@ -532,7 +570,7 @@ opening() {
 }
 
 ask_engine() {
-  { opening; printf '(ask %s)\n' "$*"; } | "$engine"
+  { opening; printf '(ask %s)\n' "$*"; } | ${clock:+timeout -k 5 "$clock"} "$engine"
 }
 
 refused() {
