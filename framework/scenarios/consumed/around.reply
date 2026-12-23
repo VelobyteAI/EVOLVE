@@ -1,0 +1,16 @@
+(realize consumed_around
+  (packages machine counters trials)
+  (program no))
+pub fn consumed_around<level l, H0: machine::Machine<l> + Drop<l>>(m: H0, start: &u64, input: &Vec<u8>) -> u64
+where
+    l >= 1,
+    logic l
+    requires { (of_machine.Small (H0-Machine.meaning m)) × (start.now < 10) }
+    ensures { (result ≡ (of_trials.tried (of_counters.chain (of_counters.delay start.now) (H0-Machine.meaning m)) input.now)) }
+{
+    let e_1 = counters_bound::delay_open(*start);
+    let e_2 = counters_bound::chain_open(e_1, m);
+    let e_3 = trials_bound::try_once(e_2, input);
+    e_3
+}
+(proved again)

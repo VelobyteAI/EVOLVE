@@ -1,0 +1,28 @@
+from Rattle.machine.specs use Machine, Small, at
+from RattleGenerated.Prelude use ℕ, ◌%◌, ◌+◌, ◌^◌, ◌≤◌
+
+abbrev pub tally : Machine
+tally = record { State = ℕ; first = 0; step = λ s event. ((s + 1) % 2 ^ 64, s % 10) }
+
+abbrev pub tally_at : ℕ → Machine
+tally_at s = at tally s
+
+abbrev pub delay : ℕ → Machine
+delay start = record { State = ℕ; first = start; step = λ s event. (event % 10, s % 10) }
+
+abbrev pub chain : Machine → Machine → Machine
+chain a b = record {
+  State = a.State × b.State;
+  first = (a.first, b.first);
+  step = λ s event.
+      (((a.step s.0 event).0, (b.step s.1 (a.step s.0 event).1).0), (b.step s.1 (a.step s.0 event).1).1);
+}
+
+pub tally_small : Small tally
+tally_small s event = omega
+
+pub delay_small : (start : ℕ) → Small (delay start)
+delay_small start s event = omega
+
+pub chain_small : (a : Machine) → (b : Machine) → Small b → Small (chain a b)
+chain_small a b small s event = small s.1 (a.step s.0 event).1

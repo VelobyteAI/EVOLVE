@@ -3,7 +3,7 @@
 use crate::course::impl_of;
 use crate::lower::{arity, numbered, parts_of, Line};
 use crate::roles::spine;
-use crate::{Binder, Impl, Library, Term, BYTES, GHOST, HELD, TYPE};
+use crate::{Binder, Impl, Library, State, Term, BYTES, GHOST, HELD, TYPE};
 
 #[derive(Clone, Copy)]
 pub enum Carry {
@@ -102,7 +102,8 @@ fn needed_in(line: &Line, name: &Vec<u8>) -> bool {
     }
 }
 
-pub fn spared(library: &Library, lines: Vec<Line>, result: &Vec<u8>, counter: &mut u64) -> Vec<Line> {
+pub fn spared(library: &Library, state: &State, lines: Vec<Line>, result: &Vec<u8>, counter: &mut u64) -> Vec<Line> {
+    let lent = !is_held(library, &state.sort);
     let mut made = Vec::new();
     for (place, line) in lines.iter().enumerate() {
         let (variable, name, arguments, proofs, atoms) = match line {
@@ -127,6 +128,7 @@ pub fn spared(library: &Library, lines: Vec<Line>, result: &Vec<u8>, counter: &m
             }
             let of = given[index].clone();
             let later = &of == result
+                || (lent && state.inputs.iter().any(|input| input.name == of))
                 || arguments[index + 1..].contains(&of)
                 || lines[place + 1..].iter().any(|next| needed_in(next, &of));
             if later {
