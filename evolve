@@ -191,23 +191,26 @@ only_first() {
 }
 
 resting_on() {
-  local without="" name
+  local without="" name uses line grew=1
+  local -a lines=()
+  local -A rests=()
+  for name in "$@"; do rests[$name]=1; done
   while IFS= read -r name; do
-    printf '%s ' "$name"
-    tr '\n' ' ' < "$(package_dir "$name")/package.evolve" | sed -nE 's/^[^(]*\(package [a-z0-9_]+ +\(use([^)]*)\).*/\1/p'
-    printf '\n'
-  done < <(package_names) | awk -v first="$*" '
-    NF { name[++count] = $1; for (i = 2; i <= NF; i++) uses[count, i - 1] = $i; many[count] = NF - 1 }
-    END {
-      found = split(first, start, " ")
-      for (i = 1; i <= found; i++) rests[start[i]] = 1
-      do {
-        grew = 0
-        for (i = 1; i <= count; i++) if (!(name[i] in rests))
-          for (k = 1; k <= many[i]; k++) if (uses[i, k] in rests) { rests[name[i]] = grew = 1; break }
-      } while (grew)
-      for (one in rests) print one
-    }' | LC_ALL=C sort
+    uses="$(tr '\n' ' ' < "$(package_dir "$name")/package.evolve")"
+    uses="${uses#*(use}"
+    lines+=("$name ${uses%%)*}")
+  done < <(package_names)
+  while [ -n "$grew" ]; do
+    grew=""
+    for line in "${lines[@]}"; do
+      name="${line%% *}"
+      [ -z "${rests[$name]:-}" ] || continue
+      for uses in ${line#* }; do
+        [ -z "${rests[$uses]:-}" ] || { rests[$name]=1 grew=1; break; }
+      done
+    done
+  done
+  printf '%s\n' "${!rests[@]}" | LC_ALL=C sort
 }
 
 spares() {
@@ -247,6 +250,7 @@ credit_case() {
     printf '(the case of %s does not hold%s)\n' "$name" "${found:+: $found}"
   else
     for other in "$@"; do credit "$other" "$problem" "$found" || out_of_time $? "$other"; done
+    [ -n "${needed[$name]:-}" ] || printf '(the case of %s holds without it)\n' "$name"
   fi
 }
 
@@ -257,7 +261,7 @@ try_case_here() {
   holds=""
   [ -f "$dir/problem" ] && [ -f "$dir/log" ] || { printf '(%s brings no case: it takes case/problem and case/log)\n' "$name"; return 0; }
   credit_case "$name" "$name"
-  [ "${#samples[@]}" -gt 0 ] || { printf '(the case does not show that %s is needed)\n' "$name"; return 0; }
+  [ "${#samples[@]}" -gt 0 ] || { printf '(so nothing shows that %s is needed)\n' "$name"; return 0; }
   problem_file="$dir/problem" log_file="$dir/log"
   rm -rf "$home/case"
   realize tried "$home/case"
