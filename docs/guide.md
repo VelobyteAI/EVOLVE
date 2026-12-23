@@ -377,6 +377,11 @@ directory of its library and send the change as a pull request like any other.
 - **Nothing is said about you.** The request holds the name of the list or of a source, and
   that it comes from `evolve`. `EVOLVE_SHARED` names another place to ask.
 
+Where no sandbox can be had, `fetch` adds nothing. That is so on Ubuntu from 23.10 until its administrator
+gives `bwrap` an AppArmor profile that allows namespaces. `evolve fetch NEW_DIR NAME --unproved` then
+puts the sources, with all that they use and you do not have, in a directory of their own for you to read. Nothing is run and nothing
+is proved. If you trust them, `evolve -L NEW_DIR admit NAME` proves them without a sandbox.
+
 This needs `curl` and `bubblewrap`. After it was added, a package is treated like one of
 yours, so later builds prove it again outside the sandbox when they have to. [What that
 means](trust.md) if somebody wants to deceive the prover is the same as for every contribution.

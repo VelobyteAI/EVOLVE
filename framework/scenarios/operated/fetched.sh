@@ -35,6 +35,10 @@ share "$OUT/roomy" roomy "$plans"
 "$EVOLVE" fetch "$OUT/mine" roomy 2>&1 | hidden
 "$EVOLVE" fetch "$OUT/mine" roomy plans 2>&1 | hidden
 diff -r "$OUT/mine/plans" "$here/../candidates/library/plans" && printf 'the same files\n'
+"$EVOLVE" fetch "$OUT/read" roomy --unproved 2>&1 | hidden
+"$EVOLVE" fetch "$OUT/read" roomy --unproved 2>&1 | hidden
+ls "$OUT/read"
+rm -rf "$OUT/read"
 roomy three 3
 share "$OUT/roomy" roomy "$plans"
 wrong="$last"
