@@ -183,9 +183,11 @@ certified() {
 
 beside() {
   local onto="$1" name shelf index made
+  local -a added=()
   if [ "$onto" != "$base" ]; then
     git merge-base --is-ancestor "$base" "$onto" || return 1
-    "$gate/evolve" stands "$base" "$onto" >&2 || return 1
+    read -r -a added <<< "$(field packages)"
+    "$gate/evolve" stands "$base" "$onto" "$head" "${added[@]}" >&2 || return 1
   fi
   shelf="$("$gate/evolve" host library)" || return 1
   index="$(mktemp -u)"

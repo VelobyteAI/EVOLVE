@@ -64,9 +64,10 @@ again once that one has landed, or have a maintainer start `admit` with the numb
    that was verified, and pushes it. GitHub takes a push only if `main` is still the parent of
    that commit, so looking and merging are one step. If `main` moved and nothing changed that a
    verdict rests on, the new packages are put on top without another round: a proof is about a
-   package and what it uses. `evolve stands` decides that. Added packages, documents and the
-   host's own code do not matter. EVOLVE itself, `evolve.host`, the files it names and any
-   change to an existing package do.
+   package and what it uses. `evolve stands` decides that. Added packages, documents, also the
+   `.md` files of a package, the host's own code and packages that the new ones do not use, directly or further
+   down, do not matter. EVOLVE itself, `evolve.host`, the files it names, a change to a package that is
+   used, and one to a package under a selection that a `run` line names do.
    Where a rule of the repository refuses the push, as in this one, GitHub merges instead. If the branch is behind `main` it asks GitHub to update it. It goes on
    only if `main` is still the one verified against and the head's tree is the tree
    that was verified. It then reports the checks `report` and `framework` on that
