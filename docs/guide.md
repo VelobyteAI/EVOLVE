@@ -388,8 +388,9 @@ directory of its library and send the change as a pull request like any other.
   library and your toolchain, in a sandbox without a network. Only then is it added, all of it or nothing.
 - **Nothing is replaced.** If you have another package of that name, the command stops. If
   several are shared under one name, it lists them and you choose with `NAME@SOURCE`.
-- **Nothing is said about you.** The request holds the name of the list or of a source, and
-  that it comes from `evolve`. `EVOLVE_SHARED` names another place to ask.
+- **Fetching says nothing about you.** The request holds the name of the list or of a source, and
+  that it comes from `evolve`. `EVOLVE_SHARED` names another place to ask. `evolve find` says more, and
+  [only when you run it](#ask-what-others-found-for-your-problem).
 
 Where no sandbox can be had, `fetch` adds nothing. That is so on Ubuntu from 23.10 until its administrator
 gives `bwrap` an AppArmor profile that allows namespaces. `evolve fetch NEW_DIR NAME --unproved` then
@@ -399,3 +400,31 @@ is proved. If you trust them, `evolve -L NEW_DIR admit NAME` proves them without
 This needs `curl` and `bubblewrap`. After it was added, a package is treated like one of
 yours, so later builds prove it again outside the sandbox when they have to. [What that
 means](trust.md) if somebody wants to deceive the prover is the same as for every contribution.
+
+### Ask what others found for your problem
+
+```sh
+./evolve find -p PROBLEM
+```
+
+This asks the website which shared packages speak of the same things as your problem. Each comes back as
+`(found NAME@SOURCE)`, those that speak of the most of them first. Whether one fits is for your machine to say:
+`fetch` it, and ask for `offers` or `candidates`.
+
+Unlike the rest of EVOLVE, this command says something about you. It sends two things, and prints what they
+are before it does:
+
+- **Which shared things your problem names**, 64 at most, each as its identity, which is a
+  hash. The website knows which shared declaration each one is, so it learns what your problem is
+  about. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
+  That includes a package of your own once you have shared it.
+- **Which repository asks.** Only projects that share a package of their own get an answer. GitHub signs a
+  token for the job that shows which project it is. Every such token also names the owner, the branch, the
+  commit, the workflow and the account that started it.
+
+It never sends the problem or its shape, a selection, any code, or the name or the identity of anything that is
+not shared. What is left out for that reason is printed as `(not asked about ...)`.
+
+Only a job in GitHub Actions with `permissions: id-token: write` can ask. Anywhere else the command prints what it
+would ask about, sends nothing and ends with status 3, so you can look first. The public list is read
+either way, as by `fetch`.

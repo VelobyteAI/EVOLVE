@@ -48,6 +48,7 @@ usage:
   evolve rollback SLOT                            return a slot to the program that was live before
   evolve live SLOT                                run the live program of a slot on standard input
   evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
+  evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
@@ -919,6 +920,38 @@ fetch() {
   done
 }
 
+public_source() {
+  (cd "$1" && find . -regextype posix-extended -type f -regex "\./$package_file" -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+}
+
+find_shared() {
+  local list word name source identity asked found said=0 more=""
+  local -a uses=()
+  list="$(shared_list)" || exit 1
+  while IFS= read -r word; do
+    name="${word%%.*}"
+    [ -f "$(package_dir "$name")/package.evolve" ] && declared "$name" | grep -qxF "${word#*.}" || continue
+    source="$(public_source "$(package_dir "$name")")"
+    grep -q "^$name $source\( \|$\)" <<< "$list" || { printf '(not asked about %s, which is not shared)\n' "$word"; continue; }
+    [ "${#uses[@]}" -lt 64 ] || { more=1; continue; }
+    identity="$(printf '%s %s\n' "$source" "$word" | sha256sum | cut -d' ' -f1)"
+    uses+=("$identity")
+    printf '(asks about %s as %s)\n' "$word" "$identity"
+  done < <(grep -oE '\b[a-z][a-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*' "$problem_file" | LC_ALL=C sort -u)
+  [ -z "$more" ] || printf '(asks about the first 64 alone)\n'
+  [ "${#uses[@]}" -gt 0 ] || { printf '(nothing to ask, so nothing is sent)\n'; return 0; }
+  asked="$(printf '%s\n' "${uses[@]}" | jq -Rnc '{schema: "evolve.find.1", uses: [inputs]}')"
+  shared_asks || { printf '(nothing is sent: only a job in GitHub Actions with the permission id-token: write can ask)\n'; exit 3; }
+  printf '(sends %s with a token from GitHub that names %s, the commit, the workflow and who started it)\n' "$asked" "${GITHUB_REPOSITORY:-the repository}"
+  found="$(shared_answers "$asked")" || exit 1
+  while IFS= read -r word; do
+    [ -n "$word" ] || continue
+    name="${word%%@*}"
+    ! { [ -f "$(package_dir "$name")/package.evolve" ] && [ "$(public_source "$(package_dir "$name")")" = "${word#*@}" ]; } || continue
+    printf '(found %s)\n' "$word"
+  done <<< "$found"
+}
+
 declared() {
   sed -n 's/^  (\(mean\|know\|impl\|recast\) \([A-Za-z0-9_]*\) .*/\2/p' "$(package_dir "$1")/package.evolve"
 }
@@ -1609,6 +1642,10 @@ case "${args[0]}" in
   fetch)
     [ "${#args[@]}" -ge 2 ] || fail "fetch needs the directory of a library"
     fetch "${args[@]:1}"
+    ;;
+  find)
+    [ "${#args[@]}" -eq 1 ] && [ -f "$problem_file" ] || fail "find needs -p PROBLEM"
+    find_shared
     ;;
   init)
     [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"
