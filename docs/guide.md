@@ -219,7 +219,7 @@ program, an agent or a person can hold it open.
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
 | `candidates` | For a problem with parameters: every complete selection that the library lists values for and that meets the problem, one log each. |
 | `candidates DEPTH (PARAMETER TERM)...` | The same with parts combined: up to that many statements may rest on each other. Hold one part fixed by naming it and leaving the other as a new name. |
-| `parts DEPTH (PARAMETER TERM)...` | The place to start in a large library: each way to put parts together once, with the values that the library lists beside it and one log that works. It has no limit on their number. |
+| `parts DEPTH (PARAMETER TERM)...` | The place to start in a large library: each open place once, with what fits there and the places that each choice opens in turn. A part that takes parts of its own kind points back to its own place. |
 | `resting PACKAGE DEPTH (PARAMETER TERM)...` | Of those, only the complete ones that this package takes part in. A way to narrow a long list down. |
 | `turned ATOM` | The same fact across every equation that fits it. |
 | `within SITE (NAMES) QUESTION` | Any question, asked inside the body of a function. |
@@ -237,6 +237,10 @@ derivation was found within the depth of the request, so a later contribution ma
 prove it. `unfinished` means that the search stopped at its limit of 1,024 goals before
 it had tried everything within that depth. Goals are tried from the shallowest
 derivation to the deepest. `waiting` means that it depends on a parameter nobody has chosen.
+
+Choices at different places do not depend on each other: `parts` tries together whatever has to agree, and shows
+only what does. So the list is as long as the choices added up, not multiplied. Write down the term that you chose and ask
+`candidates DEPTH (PARAMETER TERM)` for the whole log.
 
 A list that is not complete says so before its first entry. `(stopped depth)` means that more statements
 could rest on each other: ask with a greater depth. `(stopped budget)` means that `candidates` has more, and
