@@ -241,6 +241,28 @@ padded() {
   printf '(package padding\n  (use text)\n  (mean Same () (fn Bytes Prop)))\n' > library/padding/package.evolve
   printf 'from RattleGenerated.Prelude use List, ℕ, ◌≡◌\n\nabbrev pub Same : List ℕ → Type 0\nSame x = x ≡ x\n' > library/padding/specs/Lib.antt
 }
+carried() {
+  selfish
+  rm -r library/talk
+  package carrier twice_carried '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'
+  printf '(package carrier\n  (use text words)\n  (know twice_carried ((x Bytes)) () ((same (text.twice x) (text.join x x))))\n  (know tied ((x Bytes)) () ((same (words.one x) (words.other x)))))\n' > library/carrier/package.evolve
+  sed -i '1i from Rattle.words.specs use one, other' library/carrier/specs/Lib.antt
+  printf '\npub tied : (x : List ℕ) → one x ≡ other x\ntied x = refl\n' >> library/carrier/specs/Lib.antt
+}
+cased() {
+  computes once '' text twice 'text::twice_copy(x)'
+  rm -r library/once/case
+  mkdir -p library/once/specs library/whole/specs library/whole/case
+  printf '(package once\n  (use text)\n  (mean once () (fn Bytes Bytes))\n  (impl run ((x Bytes)) () (once x) Bytes total))\n' > library/once/package.evolve
+  printf 'from Rattle.text.specs use twice\nfrom RattleGenerated.Prelude use List, ℕ\n\nabbrev pub once : List ℕ → List ℕ\nonce x = twice x\n' > library/once/specs/Lib.antt
+  printf '(package whole\n  (use hasher once text_facts)\n  (know digest_once ((x Bytes)) ((text_facts.Tight x)) ((same (hasher.digest x) (once.once (once.once x))))))\n' > library/whole/package.evolve
+  {
+    printf 'from Rattle.hasher.specs use digest\nfrom Rattle.once.specs use once\nfrom Rattle.text_facts.specs use Tight\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\n'
+    printf 'pub digest_once : (x : List ℕ) → Tight x → digest x ≡ once (once x)\ndigest_once x _ = refl\n'
+  } > library/whole/specs/Lib.antt
+  printf '(problem\n  (inputs (input Bytes))\n  (assume (text_facts.Tight input))\n  (yield (hasher.digest input) Bytes)\n  (promise total))\n' > library/whole/case/problem
+  printf '(log (rewrite (yield) whole.digest_once 0 forth) (pick (yield) once.run))\n' > library/whole/case/log
+}
 selfish() {
   mkdir -p library/words/specs library/talk/specs
   printf '(package words\n  (use text)\n  (mean one () (fn Bytes Bytes))\n  (mean other () (fn Bytes Bytes)))\n' > library/words/package.evolve
@@ -515,6 +537,8 @@ propose with_padding padded
 propose about_itself selfish
 propose crowded crowds
 propose rivalled rivals
+propose smuggled carried
+propose by_case cased
 propose commented comments
 propose repeated repeats
 propose false lies
@@ -548,6 +572,8 @@ expect with_padding false 0 'nothing shows what padding is good for'
 expect about_itself false 0 'nothing shows what'
 expect crowded false 0 'under other names'
 expect rivalled false 0 'the case can be built without'
+expect by_case true 0 'once is needed by the case of whole'
+expect smuggled false 0 'nothing shows what words is good for'
 expect added true 0 'publication is paused'
 expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }

@@ -1078,21 +1078,38 @@ speaks_of_package() {
   grep -qE "[( ]$2\\." "$(package_dir "$1")/package.evolve"
 }
 
+used_in_case() {
+  local entry log
+  log="$(package_dir "$1")/case/log"
+  grep -qE "[( ]$2\\." "$log" || return 1
+  while IFS= read -r entry; do
+    grep -qE "\\b$2\\.$entry\\b" "$log" || return 1
+  done < <(sed -n 's/^  (impl \([^ ]*\) unshown)$/\1/p' <<< "$(ask_engine admit "$2" "$2")")
+}
+
+is_needed() {
+  local name="$1" other
+  for other in "${held_cases[@]}"; do
+    ! used_in_case "$other" "$name" || { printf '(%s is needed by the case of %s)\n' "$name" "$other"; return 0; }
+  done
+  [ -z "$strictly" ] || [[ " ${shown[*]} " == *" $name "* ]] || return 1
+  for other in "${worth_it[@]}"; do
+    ! speaks_of_package "$other" "$name" || { printf '(%s is needed by %s)\n' "$name" "$other"; return 0; }
+  done
+  return 1
+}
+
 counted_by() {
-  local name other grew=1
+  local name grew=1
   local -a wanted=("$@")
   worth_it=("${counted[@]}")
   while [ -n "$grew" ]; do
     grew=""
     for name in "${wanted[@]}"; do
       [[ " ${worth_it[*]} " != *" $name "* ]] || continue
-      for other in "${worth_it[@]}"; do
-        speaks_of_package "$other" "$name" || continue
-        printf '(%s is needed by %s)\n' "$name" "$other"
-        worth_it+=("$name")
-        grew=1
-        break
-      done
+      is_needed "$name" || continue
+      worth_it+=("$name")
+      grew=1
     done
   done
   for name in "${wanted[@]}"; do
@@ -1101,18 +1118,24 @@ counted_by() {
 }
 
 might_count() {
-  local name reply
+  local name reply strictly=""
+  local -a held_cases=() shown=()
   counted=()
   for name in "$@"; do
     reply="$(ask_engine admit "$name" "$name")"
-    if [[ "$reply" != *"(verdict case)"* ]] || brings_case "$name" "$reply"; then counted+=("$name"); fi
+    if [[ "$reply" != *"(verdict case)"* ]]; then
+      counted+=("$name")
+    elif brings_case "$name" "$reply"; then
+      counted+=("$name")
+      held_cases+=("$name")
+    fi
   done
   counted_by "$@"
 }
 
 do_count() {
-  local name reply grew=1
-  local -a left=("$@")
+  local name other reply grew=1 strictly=1
+  local -a left=("$@") held_cases=() shown=()
   counted=()
   while [ -n "$grew" ]; do
     grew=""
@@ -1122,8 +1145,12 @@ do_count() {
         [ -f "$(package_dir "$name")/case/log" ] || continue
         try_case "$name" "${left[*]}"
         [ -n "$holds" ] || continue
+        held_cases+=("$name")
       fi
       counted+=("$name")
+      for other in "${left[@]}"; do
+        [[ "$(ask_engine admit "$other" "${left[@]}")" == *" unshown)"* ]] || shown+=("$other")
+      done
       mapfile -t left < <(printf '%s\n' "${left[@]}" | grep -vxF "$name")
       grew=1
       break

@@ -123,7 +123,22 @@ pub fn splits(package: &Package, know: &Know, newcomers: &[Package]) -> bool {
     brought_by(package, know, newcomers).len() > 0
 }
 
+fn is_piece_elsewhere(package: &Package, mean: &Mean, newcomers: &[Package]) -> bool {
+    newcomers.iter().any(|other| {
+        let mut rest = newcomers.to_vec();
+        rest.retain(|one| one.name != other.name);
+        rest.push(package.clone());
+        other.decls.iter().any(|decl| match decl {
+            Decl::Know(know) => contains(&brought_by(other, know, &rest), &mean.name),
+            _ => false,
+        })
+    })
+}
+
 pub fn is_piece(package: &Package, mean: &Mean, newcomers: &[Package]) -> bool {
+    if is_piece_elsewhere(package, mean, newcomers) {
+        return true;
+    }
     let name = std::slice::from_ref(&mean.name);
     package.decls.iter().any(|decl| match decl {
         Decl::Know(know) => contains(&brought_by(package, know, newcomers), &mean.name),

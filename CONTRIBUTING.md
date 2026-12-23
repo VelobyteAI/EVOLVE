@@ -201,7 +201,8 @@ A case is one of two things:
 Several packages can come in one pull request if they belong together. At least one has to be
 good for something by itself, in words that the library had before. The words of the other new
 packages do not count as known, until those have shown what they are good for themselves. Each of
-the rest has to be spoken of in the declarations of one that counts. If a single package fails,
+the rest has to be needed by one that counts: as the pieces of what it splits, or in its case.
+A law that only mentions a new word does not show what the word is good for. If a single package fails,
 none is merged.
 
 The two directions cannot undo each other. To split a term or to join two only adds an
