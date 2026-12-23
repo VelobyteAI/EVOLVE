@@ -194,7 +194,7 @@ publish() {
   pull="$(field pull)" head="$(field head)" base="$(field base)" tree="$(field tree)" branch="$(field branch)"
   case "$(field verdict)" in
     review) report "left for review"; return 0 ;;
-    refused) report "refused"; return 1 ;;
+    refused) report "refused"; return 0 ;;
     verified) ;;
     *) stop "no decision to publish" ;;
   esac
@@ -205,7 +205,7 @@ publish() {
   [ "$branch" = "$home" ] || stop "the decision is about another branch"
   if ! aimed; then
     report "refused, since the pull request no longer targets $branch"
-    return 1
+    return 0
   fi
   now="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
   if [ "$now" != "$head" ] || [ "$(tip)" != "$base" ]; then
@@ -216,7 +216,7 @@ publish() {
   if ! git merge-base --is-ancestor "$base" "$head"; then
     if ! gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/update-branch" -f expected_head_sha="$head" > /dev/null; then
       report "verified, and only you can bring the branch up to date with $branch. Press Update branch, or merge $branch and push. It is decided again and merged after that"
-      return 1
+      return 0
     fi
     for attempt in $(seq 1 30); do
       now="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
@@ -229,7 +229,7 @@ publish() {
     again
     return 0
   fi
-  aimed || { report "refused, since the pull request no longer targets $branch"; return 1; }
+  aimed || { report "refused, since the pull request no longer targets $branch"; return 0; }
   if ! certified "$now"; then
     printf 'verified, and %s has no certificate yet, so a later round decides it again\n' "$now"
     return 0
@@ -240,7 +240,7 @@ publish() {
       -f "output[summary]=The tree $tree was verified against $base." > /dev/null
   done
   for attempt in $(seq 1 60); do
-    aimed || { report "refused, since the pull request no longer targets $branch"; return 1; }
+    aimed || { report "refused, since the pull request no longer targets $branch"; return 0; }
     if merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$now" \
       -f merge_method=squash -f commit_title="Admit $(field packages) (#$pull)" \
       -f commit_message="$(printf 'Verified against %s by the admission workflow.\n\n%s\n' "$base" "$(sed -n 's/^| \((heat .*\)$/\1/p' "$decision")")" --jq .sha)"; then

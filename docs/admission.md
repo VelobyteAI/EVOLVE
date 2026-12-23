@@ -83,6 +83,10 @@ change was verified, also for someone who merges by hand. A package that is prov
 and adds nothing passes, since a person may still want it. GitHub starts no workflow for a merge that a workflow's own token
 made, so a machine admission does not start it.
 
+A run that refuses a pull request or leaves it for review has done its work and succeeds.
+The comment says what was decided. A run fails only if something is wrong with the lane
+itself, so a red run is worth a look.
+
 ## Proofs that are kept
 
 Nearly all of the cost of a run is proving what was proved before. A run on the default
