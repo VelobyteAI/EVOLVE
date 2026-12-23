@@ -56,8 +56,11 @@ expect() {
     for round in 1 2 3 4 5 6; do
       rm -f "$trial/again"
       bash "$gate/framework/admission/admit.sh" decide "$trial/decision" main 7 "${asked:-}"
+      cd "$trial"
+      rm -rf "$trial/work"
+      git clone -q --recurse-submodules "$trial/origin.git" "$trial/work"
+      cd "$trial/work"
       [ -z "$moves" ] || { git -C "$trial/origin.git" update-ref refs/heads/main "$moves"; moves=""; }
-      git checkout -q --force --detach origin/main
       bash "$gate/framework/admission/admit.sh" publish "$trial/decision" main "$round" || exit 1
       [ -e "$trial/again" ] || break
     done
@@ -167,6 +170,7 @@ case "$*" in
     git rev-parse HEAD > "$TRIAL_PULL"
     ;;
   *"/merge "*)
+    [ -x "$TRIAL/origin.git/hooks/update" ] || { echo "merged in two steps where one push would do" >&2; exit 1; }
     head="$(printf '%s\n' "$@" | sed -n 's/^sha=//p')"
     [ "$(grep -cx "$head" "$TRIAL/checked")" -ge 2 ]
     cd "$TRIAL/merge"
