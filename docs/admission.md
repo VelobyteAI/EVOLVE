@@ -185,6 +185,8 @@ built without it. If none was found, it says whether the search had tried everyt
 The search never invents a function, for instance, so a package may well have a use that it cannot find. Show that use by
 bringing it along: `case/problem` and `case/log` in the package are a selection that needs it, as in
 [Contributing](../CONTRIBUTING.md#show-what-it-is-good-for), and it is then treated like a candidate.
+`evolve/evolve case NAME` tries it at home and asks the same: the selection has to hold with the package and
+not without it, whatever else could solve the problem.
 The search has a minute for each question and four in all, and building what it found has five. Then the comment
 says that it stopped at its limit of `time`, and the decision goes on.
 All of this is a remark and not a condition, so shared machinery and
