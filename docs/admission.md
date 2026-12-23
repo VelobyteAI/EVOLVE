@@ -102,6 +102,10 @@ branch therefore keeps its finished proofs in GitHub's cache, and every later ru
 from them: `verify`, the decision on a pull request, and the lane itself, which proves
 what a merge added in a job of its own.
 
+Where nothing is kept, after a new toolchain, a renamed default branch or a week without use, that
+job proves the library anew. If half an hour is not enough, it keeps what is finished as
+`evolve-proofs-part-*`, and its next run goes on from there.
+
 A pull request cannot change what others start from. GitHub shows what a pull request
 writes to the cache to that pull request alone, and the job that runs its sources in the
 sandbox has no access to the cache at all. A kept proof counts only for exactly the same

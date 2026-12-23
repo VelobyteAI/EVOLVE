@@ -109,24 +109,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: '"$ENGINE/evolve" toolchain "$RUNNER_TEMP/toolchain" VelobyteAI/EVOLVE'
       - name: Prove what is new on this branch
+        id: prove
         env:
           EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
           EVOLVE_HOME: ${{ runner.temp }}/evolve
         run: |
-          if [ -f "$RUNNER_TEMP/kept-proofs" ]; then "$ENGINE/evolve" kept "$RUNNER_TEMP/kept-proofs"; rm "$RUNNER_TEMP/kept-proofs"; fi
-          "$ENGINE/evolve" check
-          "$ENGINE/evolve" keep "$RUNNER_TEMP/kept-proofs"
+          set -o pipefail
+          had=0
+          if [ -f "$RUNNER_TEMP/kept-proofs" ]; then
+            had="$("$ENGINE/evolve" kept "$RUNNER_TEMP/kept-proofs" | sed -nE 's/^\(kept ([0-9]+).*/\1/p')"
+            rm "$RUNNER_TEMP/kept-proofs"
+          fi
+          status=0
+          timeout 30m "$ENGINE/evolve" check || status=$?
+          has="$("$ENGINE/evolve" keep "$RUNNER_TEMP/kept-proofs" | sed -nE 's/^\(kept ([0-9]+).*/\1/p')"
+          printf '(had %s) (has %s) (status %s)\n' "$had" "$has" "$status"
+          key="evolve-proofs-$GITHUB_SHA"
+          if [ "$status" -ne 0 ]; then
+            key="evolve-proofs-part-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            [ "$has" -gt "$had" ] || key=
+          fi
+          [ "$status" -ne 124 ] || printf 'the time is up, so the next run goes on from here\n'
+          printf 'key=%s\nstatus=%s\n' "$key" "$status" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.prove.outputs.key != ''
         with:
           path: ${{ runner.temp }}/kept-proofs
-          key: evolve-proofs-${{ github.sha }}
+          key: ${{ steps.prove.outputs.key }}
       - name: Make sure that they are kept
+        if: steps.prove.outputs.key != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/kept-proofs
-          key: evolve-proofs-${{ github.sha }}
+          key: ${{ steps.prove.outputs.key }}
           lookup-only: true
           fail-on-cache-miss: true
+      - name: Say whether a package was not proved
+        env:
+          STATUS: ${{ steps.prove.outputs.status }}
+        run: test "$STATUS" = 0 || test "$STATUS" = 124
   library:
     needs: pick
     if: needs.pick.outputs.pulls != '[]'
