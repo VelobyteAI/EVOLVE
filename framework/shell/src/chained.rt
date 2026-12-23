@@ -12,6 +12,7 @@ use evolve::solve::judge;
 use evolve::terms::{fill, has_term, replace, same_term};
 use evolve::unify::{holes, resolve, unify};
 use evolve::{Binder, Know, Setting, State, Step, Term, Verdict};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 const REACH: u64 = 64;
@@ -43,6 +44,7 @@ struct Search {
     inputs: Vec<Binder>,
     sorts: Known,
     found: Vec<(Known, Vec<Term>, Vec<Term>)>,
+    met: BTreeMap<Vec<u8>, bool>,
     deeper: bool,
     tired: bool,
     full: bool,
@@ -258,7 +260,7 @@ impl Search {
     }
 
     fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>, met: bool) {
-        if self.found.len() as u64 >= self.most {
+        if !self.spread && self.found.len() as u64 >= self.most {
             self.full = true;
             return;
         }
@@ -331,6 +333,24 @@ impl Search {
         }
     }
 
+    fn add(&mut self, known: &Known, left: Vec<Term>, used: &Vec<Term>) {
+        let mut open = Vec::new();
+        let mut shown = Vec::new();
+        for term in self.values(known).iter().chain(left.iter()) {
+            holes(term, &mut open);
+            shown.push(term.clone());
+        }
+        let labels = labelled(&open);
+        let mut text = Vec::new();
+        for term in &shown {
+            put_term(&mut text, &fill(&labels, term), b"");
+            text.push(b' ');
+        }
+        if self.met.insert(text, true).is_none() {
+            self.found.push((known.clone(), left, used.clone()));
+        }
+    }
+
     fn keep(&mut self, known: &Known, left: &Vec<Term>, used: &Vec<Term>) {
         let mut still = Vec::new();
         for atom in left {
@@ -348,7 +368,7 @@ impl Search {
             holes(value, &mut open);
         }
         if self.aim.is_none() || (still.is_empty() && open.is_empty()) {
-            self.found.push((known.clone(), still, used.clone()));
+            self.add(known, still, used);
         }
         if !self.spread {
             self.supply(known, left, used);
@@ -383,7 +403,7 @@ impl Search {
         }
         for way in &ways {
             if left.iter().all(|atom| self.holds(&resolve(way, atom, REACH))) {
-                self.found.push((way.clone(), Vec::new(), used.clone()));
+                self.add(way, Vec::new(), used);
             }
         }
     }
@@ -490,13 +510,14 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         aim,
         spread: wish.spread,
         setting,
-        goals: GOALS,
+        goals: GOALS.saturating_mul(1 + desk.budget / 64),
         most: desk.budget,
         renamed: 0,
         asked: state.params.clone(),
         inputs: state.inputs.clone(),
         sorts: Vec::new(),
         found: Vec::new(),
+        met: BTreeMap::new(),
         deeper: false,
         tired: false,
         full: false,
