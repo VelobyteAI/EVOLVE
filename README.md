@@ -36,7 +36,8 @@ having been run.
 | Bring EVOLVE into your own repository with one command | Works in our trial. The first repository is moving to it |
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | The receiving side is live. No signed run has arrived yet |
 | A second independent check that contributed code is not hostile | Planned |
-| Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE and select |
+| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. Nothing has been shared yet |
+| Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
 
 ## Why a library and not a pile of patches
 
@@ -204,6 +205,7 @@ trust and about what has never been tried. EVOLVE is an early preview.
 | `framework/main`, `framework/witness` | The engine's program, and the program that admission links a package with. |
 | `framework/toolchain` | The pinned Rattle release and the steps that build a crate with it. |
 | `framework/admission` | What decides a pull request. |
+| `framework/shared` | Where shared packages are found and the form they arrive in. |
 | `framework/lint.sh` | The form that sources have to have, checked in under a second. |
 | `framework/scenarios` | Problems, selections and the answers they have to get. |
 

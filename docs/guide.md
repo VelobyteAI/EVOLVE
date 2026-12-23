@@ -356,3 +356,26 @@ by the same `admit`, and nothing about them leaves your machine.
 ./evolve -L ~/private admit tally
 ./evolve -L ~/private ask -p PROBLEM offers
 ```
+
+### Take what others share
+
+```sh
+./evolve fetch mine
+./evolve fetch mine NAME
+```
+
+The first lists what is shared, and the second adds a package to the library at `mine`,
+with the packages that it uses. Use that library with `-L mine`. In a repository with an `evolve.host`, give the
+directory of its library and send the change as a pull request like any other.
+
+- **The website is not trusted.** What arrives has to have the source that the list named,
+  and hold no other files than a package may. It is then proved here, against your
+  library and your toolchain, in a sandbox without a network. Only then is it added, all of it or nothing.
+- **Nothing is replaced.** If you have another package of that name, the command stops. If
+  several are shared under one name, it lists them and you choose with `NAME@SOURCE`.
+- **Nothing is said about you.** The request holds the name of the list or of a source, and
+  that it comes from `evolve`. `EVOLVE_SHARED` names another place to ask.
+
+This needs `curl` and `bubblewrap`. After it was added, a package is treated like one of
+yours, so later builds prove it again outside the sandbox when they have to. [What that
+means](trust.md) if somebody wants to deceive the prover is the same as for every contribution.

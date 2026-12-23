@@ -9,7 +9,11 @@ config="${EVOLVE_CONFIG:-$root/evolve.config}"
 declare -A built=() packaged=() proved=() closures=()
 declare -a closure=()
 
+package_file='(package\.evolve|src/lib\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
+
 source "$root/framework/toolchain/rattle.sh"
+source "$root/framework/admission/sandbox.sh"
+source "$root/framework/shared/shared.sh"
 
 fail() {
   echo "evolve: $1" >&2
@@ -43,6 +47,7 @@ usage:
   evolve activate OUT NAME SLOT                   make a realized program the live one of a slot
   evolve rollback SLOT                            return a slot to the program that was live before
   evolve live SLOT                                run the live program of a slot on standard input
+  evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
@@ -65,6 +70,7 @@ environment:
   EVOLVE_HOME      where verified builds are kept (default .evolve beside this file)
   EVOLVE_CONFIG    the configuration of the engine (default evolve.config beside this file)
   EVOLVE_HOST      the repository that carries this one and has an evolve.host (default: found through Git)
+  EVOLVE_SHARED    where shared packages are found (default https://evocompiler.com/library)
   EVOLVE_FINDER    a realized `chosen` to build the engine's discovery from, in a home of its own
 EOF
 }
@@ -269,7 +275,8 @@ check_libraries() {
 
 open_toolchain() {
   [ -z "${toolchain_sdk:-}" ] || return 0
-  local sdk="${EVOLVE_SDK_DIR:-$HOME/.local/share/evolve/toolchain}"
+  local sdk
+  sdk="$(sdk_place)"
   [ -d "$sdk" ] || fail "no Rattle toolchain at $sdk; set EVOLVE_SDK_DIR or run: evolve toolchain $sdk OWNER/REPOSITORY"
   toolchain_open "$sdk" "$work"
 }
@@ -738,8 +745,89 @@ rebuild() {
   fi
 }
 
+sources_digest() {
+  (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+}
+
 digest_of() {
-  (cd "$(package_dir "$1")" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+  sources_digest "$(package_dir "$1")"
+}
+
+sdk_place() {
+  printf '%s\n' "${EVOLVE_SDK_DIR:-$HOME/.local/share/evolve/toolchain}"
+}
+
+fetch() {
+  local place list wanted name source found scratch sdk other known
+  place="$(realpath -m "$1")"
+  local -a queue=("${@:2}") names=() views=() seen=()
+  local -A taken=()
+  list="$(shared_list)" || exit 1
+  if [ "${#queue[@]}" -eq 0 ]; then
+    [ -z "$list" ] || cut -d' ' -f1,2 <<< "$list" | tr ' ' @
+    return 0
+  fi
+  build_engine
+  known=" $(package_names | tr '\n' ' ')"
+  [ ! -d "$place" ] || known+="$(find -L "$place" -mindepth 1 -maxdepth 1 -printf '%f ')"
+  scratch="$(mktemp -d "$home/fetch.XXXXXX")"
+  mkdir -p "$scratch/tmp" "$scratch.library"
+  trap 'rm -rf "'"$scratch"'" "'"$scratch.library"'"' EXIT
+  while [ "${#queue[@]}" -gt 0 ]; do
+    wanted="${queue[0]}"
+    queue=("${queue[@]:1}")
+    name="${wanted%%@*}"
+    [[ "$wanted" =~ ^[a-z][a-z0-9_]*(@[0-9a-f]{64})?$ ]] && ! reserved "$name" || fail "not a package to fetch: $wanted"
+    found="$(while read -r name source _; do
+      [ "$wanted" != "$name" ] && [ "$wanted" != "$name@$source" ] || printf '%s\n' "$source"
+    done <<< "$list" | LC_ALL=C sort -u)"
+    [ -n "$found" ] || fail "nobody shares $wanted"
+    [ "$(wc -l <<< "$found")" -eq 1 ] || fail "several packages have the name $name, so choose one:"$'\n'"$(sed "s/^/  $name@/" <<< "$found")"
+    source="$found"
+    if [ -n "${taken[$name]:-}" ]; then
+      [ "${taken[$name]}" = "$source" ] || fail "two of the packages need different versions of $name"
+      continue
+    fi
+    if [[ "$known" == *" $name "* ]]; then
+      other="$place/$name"
+      [ -d "$other" ] || other="$(package_dir "$name")"
+      [ "$(sources_digest "$other")" = "$source" ] || fail "another $name is here already, at $other"
+      printf '(here already %s)\n' "$name"
+      continue
+    fi
+    shared_package "$name" "$source" "$scratch.library/$name"
+    [ "$(sources_digest "$scratch.library/$name")" = "$source" ] || fail "what arrived is not $name@$source"
+    taken[$name]="$source"
+    names+=("$name")
+    for other in $(awk -v name="$name" -v source="$source" '$1 == name && $2 == source { $1 = $2 = ""; print; exit }' <<< "$list"); do
+      [[ "$known" == *" ${other%%@*} "* ]] || queue+=("$other")
+    done
+  done
+  [ "${#names[@]}" -gt 0 ] || return 0
+  bash "$root/framework/lint.sh" "$scratch.library" >&2 || fail "nothing was added"
+  if [ -d "$place" ] && [[ " ${libraries[*]} " != *" $(cd "$place" && pwd -P) "* ]]; then
+    libraries+=("$(cd "$place" && pwd -P)")
+  fi
+  libraries+=("$scratch.library")
+  for other in "${libraries[@]:1}"; do
+    views+=("$other")
+  done
+  keep_proofs "$scratch/proofs" > /dev/null
+  sdk="$(cd "$(sdk_place)" && pwd -P)"
+  cd "$root"
+  EVOLVE_HOST="" sandbox true || fail "bubblewrap is missing or cannot start a namespace here, so what others wrote cannot be checked in isolation"
+  EVOLVE_HOST="" sandbox "$root/evolve" kept "$scratch/proofs" > /dev/null
+  for other in "${views[@]}"; do seen+=(--ro-bind "$other" "$other"); done
+  seen+=(--setenv EVOLVE_LIBRARY "$(IFS=:; printf '%s' "${views[*]}")")
+  EVOLVE_HOST="" sandbox "${seen[@]}" "$root/evolve" admit "${names[@]}" > "$scratch/said" 2>&1 || {
+    tail -n 40 "$scratch/said" | tr -d '\000-\010\013-\037\177' >&2
+    fail "not proved here, so nothing was added"
+  }
+  mkdir -p "$place"
+  for name in "${names[@]}"; do
+    mv -nT "$scratch.library/$name" "$place/$name"
+    printf '(fetched %s@%s)\n' "$name" "${taken[$name]}"
+  done
 }
 
 declared() {
@@ -1052,7 +1140,7 @@ lane() {
   while IFS=$'\t' read -r status path; do
     [ "$status" = A ] || { printf 'review %s is changed, not added\n' "$path"; return 0; }
     inside="${path#"$shelf"/}"
-    [ "$inside" != "$path" ] && [[ "$inside" =~ ^([a-z][a-z0-9_]*)/(package\.evolve|src/lib\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)$ ]] \
+    [ "$inside" != "$path" ] && [[ "$inside" =~ ^([a-z][a-z0-9_]*)/$package_file$ ]] \
       || { printf 'review %s is outside a library package\n' "$path"; return 0; }
     package="${BASH_REMATCH[1]}"
     [[ "$inside" != */specs/Lemmas/* ]] \
@@ -1297,6 +1385,10 @@ case "${args[0]}" in
   kept)
     [ "${#args[@]}" -eq 2 ] || fail "kept needs a file to read"
     start_from "${args[1]}"
+    ;;
+  fetch)
+    [ "${#args[@]}" -ge 2 ] || fail "fetch needs the directory of a library"
+    fetch "${args[@]:1}"
     ;;
   init)
     [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"
