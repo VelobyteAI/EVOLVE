@@ -51,6 +51,7 @@ usage:
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
+  evolve stands BASE HEAD                         say whether what was proved on BASE is proved on HEAD, or what changed
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
 
 questions for ask:
@@ -1189,6 +1190,28 @@ lane() {
   printf 'machine %s\n' "${packages[*]}"
 }
 
+stands() {
+  local base="$1" head="$2" status path inside place="" said
+  local -a watched=(evolve.host .gitmodules)
+  if [ -z "$host" ]; then
+    said="$(lane "$base" "$head")"
+    [[ "$said" == machine\ * ]] || printf '%s\n' "${said#review }"
+    return 0
+  fi
+  place="$(realpath --relative-to "$host" "$root")"
+  while read -r said; do watched+=("$said"); done < <(host_says contract | cut -d' ' -f1; host_says run | cut -d' ' -f1-3 | tr ' ' '\n')
+  while IFS=$'\t' read -r status path; do
+    inside="${path#"$shelf"/}"
+    if [ "$inside" != "$path" ]; then
+      [ "$status" = A ] && ! git -C "$repository" cat-file -e "$base:$shelf/${inside%%/*}" 2> /dev/null && continue
+    elif [ "$path" != "$place" ] && [[ "$path" != "$place"/* && " ${watched[*]} " != *" $path "* ]]; then
+      continue
+    fi
+    printf '%s changed\n' "$path"
+    return 0
+  done < <(git -C "$repository" diff --no-renames --name-status "$base" "$head")
+}
+
 problem_file=""
 log_file=""
 libraries=("$root/library")
@@ -1220,7 +1243,7 @@ done
 for place in "${given_libraries[@]}"; do
   [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }
 done
-[ "${args[0]}" = lane ] || check_libraries
+[ "${args[0]}" = lane ] || [ "${args[0]}" = stands ] || check_libraries
 [[ "$depth$budget$forms" =~ ^[0-9]+$ ]] || fail "depth, budget and forms are numbers"
 [ -z "$problem_file" ] || [ -f "$problem_file" ] || fail "no problem file $problem_file"
 [ -z "$log_file" ] || [ -f "$log_file" ] || fail "no log file $log_file"
@@ -1424,6 +1447,11 @@ case "${args[0]}" in
   lane)
     [ "${#args[@]}" -eq 3 ] || fail "lane needs BASE HEAD"
     lane "${args[1]}" "${args[2]}"
+    ;;
+  stands)
+    [ "${#args[@]}" -eq 3 ] || fail "stands needs BASE HEAD"
+    said="$(stands "${args[1]}" "${args[2]}")"
+    [ -z "$said" ] || { printf '%s\n' "$said"; exit 1; }
     ;;
   toolchain)
     [ "${#args[@]}" -eq 3 ] || fail "toolchain needs DEST REPOSITORY"

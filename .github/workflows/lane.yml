@@ -69,7 +69,7 @@ jobs:
           if [[ "$PULL" =~ ^[1-9][0-9]*$ ]]; then
             printf '["%s"]\n' "$PULL" > "$RUNNER_TEMP/pulls"
           else
-            bash "$ENGINE/framework/admission/admit.sh" pick "$RUNNER_TEMP/pulls" "$home" 4
+            bash "$ENGINE/framework/admission/admit.sh" pick "$RUNNER_TEMP/pulls" "$home" 16
           fi
           printf 'home=%s\n' "$home" >> "$GITHUB_OUTPUT"
           printf 'pulls=%s\n' "$(cat "$RUNNER_TEMP/pulls")" >> "$GITHUB_OUTPUT"
@@ -82,7 +82,7 @@ jobs:
           lookup-only: true
   keep:
     needs: pick
-    if: needs.pick.outputs.known != 'true' && github.event_name != 'workflow_run'
+    if: needs.pick.outputs.known != 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pull == ''))
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     concurrency:
@@ -147,7 +147,7 @@ jobs:
       pull: ${{ matrix.pull }}
       home: ${{ needs.pick.outputs.home }}
       round: ${{ inputs.round || '1' }}
-      asked: ${{ inputs.pull != '' }}
+      asked: ${{ inputs.pull != '' && github.event_name == 'workflow_dispatch' }}
       engine: ${{ inputs.engine }}
       runner: ${{ inputs.runner }}
       publisher: ${{ inputs.publisher }}

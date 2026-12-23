@@ -82,6 +82,10 @@ decide() {
   head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
   branch="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)"
   [[ "$head" =~ ^[0-9a-f]{40}$ && "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || stop "malformed pull request"
+  if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .state)" != open ]; then
+    settle closed "the pull request is closed"
+    return 0
+  fi
   if [ "$branch" != "$home" ]; then
     settle review "the pull request does not target $home"
     return 0
@@ -184,7 +188,7 @@ beside() {
     return 0
   fi
   git merge-base --is-ancestor "$base" "$onto" || return 1
-  [[ "$("$gate/evolve" lane "$base" "$onto")" == machine\ * ]] || return 1
+  "$gate/evolve" stands "$base" "$onto" >&2 || return 1
   shelf="$("$gate/evolve" host library)" || return 1
   index="$(mktemp -u)"
   GIT_INDEX_FILE="$index" git read-tree "$onto" || return 1
@@ -227,6 +231,7 @@ publish() {
   case "$(field verdict)" in
     review) report "left for review"; return 0 ;;
     refused) report "refused"; return 0 ;;
+    closed) return 0 ;;
     verified) ;;
     *) stop "no decision to publish" ;;
   esac

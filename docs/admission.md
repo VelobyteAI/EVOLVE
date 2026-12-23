@@ -62,9 +62,11 @@ again once that one has landed, or have a maintainer start `admit` with the numb
 4. **Publish.** A second job, which runs nothing from the pull request, takes the
    decision. It writes a merge commit of `main` and the head that holds exactly the tree
    that was verified, and pushes it. GitHub takes a push only if `main` is still the parent of
-   that commit, so looking and merging are one step. If `main` moved and nothing but other
-   packages was added, the new packages are put beside them: a proof is about a package and
-   what it uses, and none of that changed.
+   that commit, so looking and merging are one step. If `main` moved and nothing changed that a
+   verdict rests on, the new packages are put on top without another round: a proof is about a
+   package and what it uses. `evolve stands` decides that. Added packages, documents and the
+   host's own code do not matter. EVOLVE itself, `evolve.host`, the files it names and any
+   change to an existing package do.
    Where a rule of the repository refuses the push, as in this one, GitHub merges instead. If the branch is behind `main` it asks GitHub to update it. It goes on
    only if `main` is still the one verified against and the head's tree is the tree
    that was verified. It then reports the checks `report` and `framework` on that
@@ -219,6 +221,10 @@ line with `advisory` until you trust it: both costs are posted, and a person mer
 
 A race can start from anybody's idea, since what the library holds is proved already. A
 new package widens what can be selected, and a later pull request selects it.
+
+**A decision starts by itself** when a pull request is opened, updated or marked as ready, and
+pull requests do not wait for each other. The timer picks up what was missed. The workflow runs from your
+default branch, never from the pull request.
 
 **Strangers wait.** For an author without write access nothing is run until someone who
 has it starts the workflow with the number of the pull request. EVOLVE's own repository
