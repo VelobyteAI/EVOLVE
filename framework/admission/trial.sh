@@ -207,6 +207,14 @@ mixes() { adds; printf '\n' >> evolve; }
 repeats() { package trial_repeats twice_twice '(text.twice x)' '(text.twice x)' 'twice x' 'twice x'; }
 lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
+hushes() {
+  mkdir -p library/hushed/specs
+  printf '(package hushed\n  (use text untold)\n  (mean gone () (fn Bytes untold.Untold))\n  (know clean_gone ((x Bytes)) () ((same (gone (text.clean x)) (gone x)))))\n' > library/hushed/package.evolve
+  {
+    printf 'from Rattle.text.specs use clean\nfrom Rattle.untold.specs use Untold, untold\nfrom RattleGenerated.Prelude use List, ℕ, ◌≡◌, refl\n\n'
+    printf 'abbrev pub gone : List ℕ → Untold\ngone x = untold\n\npub clean_gone : (x : List ℕ) → gone (clean x) ≡ gone x\nclean_gone x = refl\n'
+  } > library/hushed/specs/Lib.antt
+}
 strays() { adds; printf 'stray\n' > library/trial_adds/payload.rt; }
 loosens() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
@@ -585,6 +593,7 @@ propose false lies
 propose unclaimed silent
 propose helped helps
 propose strayed strays
+propose hushed hushes
 propose loosened loosens
 propose shadowed shadows
 propose added adds
@@ -605,6 +614,7 @@ expect false false 0 'refused'
 expect unclaimed false 0 'trial_adds brings no case'
 expect helped false 0 'refused'
 expect strayed false 0 'payload.rt is outside a library package'
+expect hushed false 0 'hushed rests on untold, of which nothing is said'
 expect loosened false 0 'refused'
 expect shadowed false 0 'the package name evolve is reserved'
 expect in_pieces true 0 'publication is paused'

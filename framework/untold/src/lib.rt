@@ -1,0 +1,31 @@
+#![targets("x86_64-linux")]
+
+pub trait Untold<level l> where l >= 1, logic l {
+    ghost meaning: { Self → specs.Untold };
+
+    fn bytes(&self) -> Vec<u8>;
+}
+
+#[derive(Drop)]
+struct Kept {
+    bytes: Vec<u8>,
+}
+
+impl<level l> Untold<l> for Kept where l >= 1 {
+    ghost meaning = { λ _. specs.untold };
+
+    #[total]
+    fn bytes(&self) -> Vec<u8> {
+        self.bytes.clone()
+    }
+}
+
+#[total]
+pub fn keep<level l>(bytes: Vec<u8>) -> impl Untold<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Untold.meaning result ≡ specs.untold }
+{
+    Kept { bytes }
+}

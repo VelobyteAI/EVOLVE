@@ -177,6 +177,24 @@ a memory can be tested or measured by a proved program of its own. The function 
 borrows everything else, as in `fn try_once<level l, M: Machine<l> + Drop<l>>(m: M, input: &Vec<u8>) -> u64`.
 `framework/scenarios/consumed` does that.
 
+### Report what nobody proves
+
+To count or to time something, a program does not need a theorem about its answer. Let the step return `untold.Untold`:
+bytes of which nothing is said. Its meaning is the one value `untold.untold`, so the contract takes a
+line, and no loop needs an invariant for what it counts:
+
+```rust
+pub fn play<level l, M: Machine<l> + Drop<l>>(m: M, input: Vec<u8>) -> impl Untold<l> + Drop<l>
+    ensures { result-Untold.meaning result ≡ specs.played (M-Machine.meaning m) input }
+```
+
+with `played _ _ = untold` in AnTT, and `untold::keep(bytes)` at its end. A problem that yields it from bytes
+becomes a program that writes those bytes. `realize` then answers `(program yes)` and `(output untold)`: it is
+proved that the program reads its input, writes its output, does nothing else and has no undefined behavior, that
+the part keeps what the step asks of it, and with `total` that the step ends. **It is not proved that the bytes are right.**
+A number that such a program prints is a claim of whoever wrote it. The package `untold` comes with EVOLVE, and
+`framework/scenarios/untold` has a small game.
+
 ## How discovery works
 
 Every transformation is data. When a package is adopted, the engine writes down

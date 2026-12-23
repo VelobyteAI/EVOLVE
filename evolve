@@ -91,6 +91,7 @@ place_package() {
   case "$1" in
     call[1-9]* | exact_copy) placed="$(caller_dir "$1")" ;;
     evolve) placed="$root/framework/engine" ;;
+    untold) placed="$root/framework/untold" ;;
     *)
       placed="$root/library/$1"
       for place in "${libraries[@]}"; do
@@ -122,7 +123,9 @@ caller_dir() {
 
 package_names() {
   local LC_ALL=C place name file
-  printf 'evolve\n'
+  for name in evolve untold; do
+    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+  done
   for place in "${libraries[@]}"; do
     for file in "$place"/*/package.evolve; do
       [ -e "$file" ] || continue
@@ -1261,7 +1264,7 @@ is_original() {
   local name mine
   mine="$(form_of "$1")"
   while IFS= read -r name; do
-    [ "$name" != "$1" ] && [ "$name" != evolve ] || continue
+    [ "$name" != "$1" ] && [ "$name" != evolve ] && [ "$name" != untold ] || continue
     [ "$(form_of "$name")" != "$mine" ] || { printf '(%s is %s under other names)\n' "$1" "$name"; return 1; }
   done < <(package_names)
 }
@@ -1509,7 +1512,7 @@ lane() {
     package="${BASH_REMATCH[1]}"
     [[ "$inside" != */specs/Lemmas/* ]] \
       || { printf 'review %s belongs under lemmas\n' "$path"; return 0; }
-    if [ "$package" = evolve ] || reserved "$package"; then
+    if [ "$package" = evolve ] || [ "$package" = untold ] || reserved "$package"; then
       printf 'review the package name %s is reserved\n' "$package"
       return 0
     fi
@@ -1670,6 +1673,10 @@ case "${args[0]}" in
       exit 3
     fi
     if [ -n "$eligible" ] && [ -z "$host" ]; then
+      for name in "${args[@]:1}"; do
+        closure_of "$name"
+        [[ " ${closure[*]} " != *" untold "* ]] || { printf '%s(%s rests on untold, of which nothing is said, so a person decides)\n' "$replies" "$name"; exit 3; }
+      done
       for name in "${args[@]:1}"; do is_original "$name" || exit 3; done
       might_count "${args[@]:1}" || { printf '%s' "$replies"; exit 3; }
     fi
