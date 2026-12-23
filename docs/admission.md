@@ -42,7 +42,7 @@ again once that one has landed, or have a maintainer start `admit` with the numb
 
 1. **Lane.** `evolve lane` reads the change as Git objects. It takes the machine
    lane only if every file is added, is a plain file of at most 256 KiB, and is the
-   `package.evolve`, the `src/lib.rt`, a `specs`, `proofs` or `lemmas` `**.antt`, `case/problem` or `case/log`
+   `package.evolve`, a `src/**.rt`, a `specs`, `proofs` or `lemmas` `**.antt`, `case/problem` or `case/log`
    of one package that `main` does not have and did not have where the pull request
    branched. A change to `evolve.config` alone
    takes [a lane of its own](#the-configuration-that-evolve-runs-on). Anything else is

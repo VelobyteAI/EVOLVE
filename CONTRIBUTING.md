@@ -9,7 +9,8 @@ offers the new work wherever it applies.
 library/<name>/
   package.evolve      what the package declares
   specs/Lib.antt      the AnTT definitions and proofs that the entry names
-  src/lib.rt          the Rattle implementations that the entry names (leave it out if there are none)
+  src/lib.rt          the Rattle implementations that the entry names (leave it out if there are none),
+                      with its modules beside it if it has any
   proofs/             the proofs of those implementations
   lemmas/             proofs that other packages may import (optional)
   case/log            a selection that shows what the package is good for
@@ -245,7 +246,7 @@ to a known one. That is new knowledge, and the default stays what it was.
 
 ## What a pull request may contain
 
-A pull request that adds one new package, with only `package.evolve`, `src/lib.rt`,
+A pull request that adds one new package, with only `package.evolve`, `src/**.rt`,
 `specs/**.antt`, `proofs/**.antt`, `lemmas/**.antt`, `case/problem` and `case/log` as plain files,
 is decided by machine. So is one that changes `evolve.config` and nothing else. A package
 whose Rattle code spans several files waits for review. `./evolve lane BASE HEAD` tells

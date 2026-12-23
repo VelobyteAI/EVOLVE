@@ -9,7 +9,7 @@ config="${EVOLVE_CONFIG:-$root/evolve.config}"
 declare -A built=() packaged=() proved=() closures=()
 declare -a closure=()
 
-package_file='(package\.evolve|src/lib\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
+package_file='(package\.evolve|src/[A-Za-z0-9_/]+\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
 
 source "$root/framework/toolchain/rattle.sh"
 source "$root/framework/admission/sandbox.sh"
@@ -39,8 +39,8 @@ usage:
   evolve locate IDENTITY                          find the declaration with this identity
   evolve case PACKAGE                             try the case that a package brings along
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
-  evolve keep FILE                                save this home's finished proofs, to start another home from
-  evolve kept FILE                                start this home from finished proofs that you trust
+  evolve keep FILE [PACKAGE...]                   save this home's finished proofs, or those that the packages need
+  evolve kept FILE                                add finished proofs that you trust to this home
   evolve race OLD NEW [DRAW]                      measure two selections on the same random work, of the engine or of a host
   evolve lint                                     check the form of the sources in seconds
   evolve adopt OUT|none                           build this home's engine around a realized `chosen`, or the default
@@ -340,17 +340,37 @@ branch_off() {
   [ ! -f "$home/configured.key" ] || cp -a "$home/configured" "$home/configured.key" "$1/"
 }
 
+proofs_under() {
+  local name used
+  for name in "$@"; do
+    closure_of "$name"
+    for used in "${closure[@]}"; do
+      printf '%s\n%s_bound\n' "$used" "$used"
+    done
+  done
+  printf 'cli\n'
+}
+
 keep_proofs() {
-  local file="$1" name
+  local file="$1" name wanted="" here
   local -a parts=()
+  shift
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
+  if [ "$#" -gt 0 ]; then
+    wanted="$(proofs_under "$@")"
+    here="$(finished)"
+    for name in "$@"; do
+      grep -qxF "$name" <<< "$here" && grep -qxF "${name}_bound" <<< "$here" || fail "$name is not proved in this home"
+    done
+  fi
   while IFS= read -r name; do
+    [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
     parts+=("stamps/$name" "work/$toolchain_out/$name")
   done < <(finished)
   [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
-  [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
+  [ -n "$wanted" ] || [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
   [ ! -d "$home/disclosed" ] || parts+=(disclosed)
   tar --zstd -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
@@ -358,10 +378,9 @@ keep_proofs() {
 }
 
 start_from() {
-  local file="$1" fresh
+  local file="$1" fresh name added=0
   [ -f "$file" ] || fail "no file $file"
   hold_home
-  [ -z "$(ls "$home/stamps" 2> /dev/null)" ] || fail "this home already holds proofs"
   fresh="$home/fresh"
   rm -rf "$fresh"
   mkdir -p "$fresh" "$work/$toolchain_out"
@@ -371,13 +390,18 @@ start_from() {
     printf '(kept 0 (another toolchain))\n'
     return 0
   fi
-  mv "$fresh/work/$toolchain_out"/* "$work/$toolchain_out/"
-  mkdir -p "$home/stamps"
-  mv "$fresh"/stamps/* "$home/stamps/"
-  [ ! -d "$fresh/disclosed" ] || mv "$fresh/disclosed" "$home/"
-  [ ! -f "$fresh/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
+  mkdir -p "$home/stamps" "$home/disclosed"
+  for name in $(ls "$fresh/stamps"); do
+    [ ! -f "$home/stamps/$name" ] || continue
+    rm -rf "${work:?}/$toolchain_out/$name"
+    mv "$fresh/work/$toolchain_out/$name" "$work/$toolchain_out/$name"
+    mv "$fresh/stamps/$name" "$home/stamps/$name"
+    added=$((added + 1))
+  done
+  [ ! -d "$fresh/disclosed" ] || find "$fresh/disclosed" -type f -exec mv -n -t "$home/disclosed" {} +
+  [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
-  printf '(kept %s)\n' "$(ls "$home/stamps" | wc -l)"
+  printf '(kept %s)\n' "$added"
 }
 
 adopted_finder() {
@@ -585,6 +609,15 @@ screen_package() {
   ! refused "$reply" || fail "$name: $reply"
   ask_engine canon "$name" | cmp -s - "$dir/package.evolve" \
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+  [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
+}
+
+modules_declared() {
+  local file module
+  while IFS= read -r file; do
+    module="$(basename "$file" .rt)"
+    grep -rqsE --include='*.rt' "^(pub )?mod $module;" "$2" || fail "$1: src/$file is not a module of the package"
+  done < <(cd "$2" && find -L . -type f ! -path ./lib.rt -printf '%P\n')
 }
 
 bound_below() {
@@ -1436,8 +1469,9 @@ case "${args[0]}" in
     [ -n "$better" ] || exit 3
     ;;
   keep)
-    [ "${#args[@]}" -eq 2 ] || fail "keep needs a file to write"
-    keep_proofs "${args[1]}"
+    [ "${#args[@]}" -ge 2 ] || fail "keep needs a file to write"
+    [ "${#args[@]}" -eq 2 ] || build_engine
+    keep_proofs "${args[@]:1}"
     ;;
   kept)
     [ "${#args[@]}" -eq 2 ] || fail "kept needs a file to read"
