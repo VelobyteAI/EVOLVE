@@ -281,7 +281,9 @@ impl Search {
         if open.is_empty() {
             if let Some(proof) = self.proof(&goal) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&proof));
-                self.look(rest, known, left, used, met);
+                let mut more = vec![goal.clone()];
+                more.extend_from_slice(used);
+                self.look(rest, known, left, &more, met);
             }
             return;
         }
@@ -391,11 +393,13 @@ fn completed(desk: &Desk, steps: &[Step], known: &Known, used: &[Term]) -> Optio
     let mut whole = steps.to_vec();
     if !meets(desk, &whole) {
         whole = Vec::new();
+        let mut said: Vec<Term> = Vec::new();
         for atom in used {
             let stated = resolve(known, atom, REACH);
             let mut open = Vec::new();
             holes(&stated, &mut open);
-            if open.is_empty() {
+            if open.is_empty() && !has_term(&said, &stated) {
+                said.push(stated.clone());
                 whole.push(Step::State(stated));
             }
         }
