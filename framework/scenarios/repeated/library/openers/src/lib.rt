@@ -1,0 +1,49 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+use seeds::Pace;
+
+#[total]
+pub fn both_open<level l, C: Machine<l> + Drop<l>, F: Fn(Pace) -> C + Drop<l>>(make: F, one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ghost meant: { specs.Pace → specs.Machine }
+    requires ready { specs.Ready one × specs.Ready other }
+    requires able { (pace : specs.Pace) → specs.Ready pace → F-Fn.pre make pace }
+    requires sound { (pace : specs.Pace) (made : C) → F-Fn.post make pace made → C-Machine.meaning made ≡ meant pace }
+    ensures { result-Machine.meaning result ≡ specs.both meant one other }
+{
+    let first = make(one);
+    let second = make(other);
+    counters::chain_open(first, second)
+}
+
+#[total]
+pub fn straight<level l>(one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { specs.Ready one × specs.Ready other }
+    ensures { result-Machine.meaning result ≡ specs.both specs.straight_there one other }
+{
+    both_open(|pace: Pace| counters::delay_open(pace.kept), one, other)
+}
+
+#[total]
+pub fn derived<level l>(one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    requires { specs.Ready one × specs.Ready other }
+    ensures { result-Machine.meaning result ≡ specs.both specs.derived_there one other }
+{
+    both_open(
+        |pace: Pace| {
+            let start = seeds::digit_of(&pace.kept);
+            counters::delay_open(start)
+        },
+        one,
+        other,
+    )
+}

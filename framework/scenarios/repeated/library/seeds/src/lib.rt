@@ -1,0 +1,39 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+
+#[derive(Clone, Copy)]
+pub struct Pace {
+    pub kept: u64,
+}
+
+#[derive(Drop)]
+struct Paced {
+    pace: Pace,
+}
+
+impl<level l> Machine<l> for Paced where l >= 1 {
+    ghost meaning = { λ it. specs.paced it.pace };
+
+    #[total]
+    fn step(&mut self, _event: u64) -> u64 {
+        self.pace.kept % 10
+    }
+}
+
+#[total]
+pub fn paced_open<level l>(pace: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ensures { result-Machine.meaning result ≡ specs.paced pace }
+{
+    Paced { pace }
+}
+
+#[total]
+pub fn digit_of(n: &u64) -> u64
+    ensures { result ≡ specs.digit n.now }
+{
+    *n % 10
+}
