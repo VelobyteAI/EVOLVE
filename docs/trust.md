@@ -108,8 +108,8 @@ against drift, and not against someone who can rewrite the record.
 ## What is trusted
 
 - **Whoever gives you finished proofs.** `evolve kept FILE` believes that the proofs in the
-  file are the prover's. It compares each with the exact sources, the packages under it
-  and the toolchain, so a proof of something else never counts, but it cannot tell a
+  file are the prover's, and so are its verdicts on the programs that packages were linked into. It compares each with the exact sources, the packages under it
+  and the toolchain, so a proof or a verdict of something else never counts, but it cannot tell a
   proof from a forgery that carries the right hashes. Leave the file out and everything
   is proved from nothing.
 
