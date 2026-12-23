@@ -84,6 +84,24 @@ for a small one, in place of `Drop`. If it holds a `Vec`, let an implementation 
 compute what a part needs. A binder of sort `Type` is a type parameter `P: Drop<l>` and is not
 passed. `framework/scenarios/held` has all of this in two small packages.
 
+**A part that is needed several times.** A thing with memory is given away once. If an
+implementation needs any number of them, such as one for each port, let it take a maker: a held sort whose
+trait has an associated type and a method that opens another one.
+
+```rattle
+pub trait Maker<level l> where l >= 1, logic l {
+    type Made: Machine<l> + Drop<l>;
+
+    ghost meaning: { Self → specs.Maker };
+
+    fn make(&self) -> Self::Made
+        ensures { Self-Made-Machine.meaning result ≡ specs.made (meaning self.now) };
+}
+```
+
+Each implementation of `make` is marked `#[total]`, and the type that it makes needs a name.
+`framework/scenarios/repeated` opens one maker twice.
+
 **Things that only statements speak of.** A sort of sort `Ghost`, such as
 `(mean Terms () Ghost)`, has no Rattle type. A problem can take such a value as an input,
 and then promises what it promises for every one of them. The realized function has it as a
