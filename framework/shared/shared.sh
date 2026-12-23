@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-shared_place="${EVOLVE_SHARED:-https://evocompiler.com/library}"
+shared_place="${EVOLVE_SHARED:-https://evocompiler.com/network}"
 
 shared_get() {
   curl -fsS --proto =https --max-time 120 --max-filesize 67108864 -A evolve "$shared_place/$1" \

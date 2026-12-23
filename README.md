@@ -36,7 +36,7 @@ having been run.
 | Bring EVOLVE into your own repository with one command | Works in our trial. The first repository is moving to it |
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | The receiving side is live. No signed run has arrived yet |
 | A second independent check that contributed code is not hostile | Planned |
-| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. Nothing has been shared yet |
+| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. So far it holds the packages that come with EVOLVE |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
 
 ## Why a library and not a pile of patches
