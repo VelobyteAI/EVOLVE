@@ -12,6 +12,8 @@ A package under `library/` declares five kinds of thing.
 | `(know NAME (BINDERS) (PREMISES) (CONCLUSIONS))` | For every value of the binders, the premises give every conclusion. |
 | `(impl NAME (BINDERS) (PREMISES) TERM SORT)` | The Rattle function `NAME` computes `TERM` whenever the premises hold. |
 | `(recast NAME ENTRY (CONDITIONS) (BY) (STEPS)...)` | An entry that is already there follows from the entries `BY`. |
+| `(every MEAN (BINDERS) (OWN) (FACTS) CLAIM)` | `MEAN` applied to the binders means that `CLAIM` holds for every value of the `OWN` binders that has the `FACTS`. |
+| `(opener IMPL ARGUMENT (NAMES) (FACTS))` | The argument of `IMPL` is a function that opens a part. It is only called with values that have the `FACTS`. |
 
 Nothing in the engine knows what a byte string, a fold or a block size is. A
 `mean` can be a function, a property, a relation or a class of functions. A `know`
@@ -277,6 +279,8 @@ equations that fit everywhere.
 | `(within SITE (NAMES) STEP)` | Takes a step in the body of a function. |
 | `(derive ATOM PATH RULE INDEX forth\|back (BINDER TERM)...)` | Proves a fact by rewriting it into one that is proved. Later steps can rely on it. |
 | `(state ATOM)` | Proves a fact from the library and keeps it. Needed when a premise leaves a value open that only a statement with binders gives, since such a value is looked for among the facts. `candidates` and `parts` write it where it is needed. |
+| `(name NAME ((ARGUMENT SORT)...) TERM STEP...)` | Names a function that opens a part. `TERM` speaks of its arguments alone. The steps are taken in its body. |
+| `(state ATOM (NAMES) STEP...)` | Proves an atom that an `every` explains, for values of any kind called `NAMES`. The steps state facts about them first. |
 | `(slice STEP...)` | Takes steps together, and refuses them if any two give different programs in different orders. |
 
 After the first step above, `domain` lists the six pairs that satisfy `Size`,

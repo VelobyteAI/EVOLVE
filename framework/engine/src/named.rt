@@ -135,6 +135,29 @@ fn fact_name(own: &Vec<u8>, index: usize) -> Vec<u8> {
     name
 }
 
+pub fn meant(library: &Library, atom: &Term) -> Option<(Vec<Binder>, Vec<Term>, Term)> {
+    let head = match spine(atom) {
+        Term::Sym(found) => found,
+        _ => return None,
+    };
+    let every = library.everys.iter().find(|one| one.name == head)?;
+    let mut pattern = Term::Sym(head);
+    for binder in &every.binders {
+        pattern = Term::App(Box::new(pattern), Box::new(Term::Hole(binder.name.clone())));
+    }
+    let mut bindings = fit(&pattern, atom, Vec::new())?;
+    let mut own = Vec::new();
+    for binder in &every.own {
+        own.push(Binder { name: binder.name.clone(), sort: fill(&bindings, &binder.sort) });
+        bindings.push((binder.name.clone(), Term::Var(binder.name.clone())));
+    }
+    let mut facts = Vec::new();
+    for fact in &every.facts {
+        facts.push(fill(&bindings, fact));
+    }
+    Some((own, facts, fill(&bindings, &every.claim)))
+}
+
 pub fn everywhere(
     library: &Library,
     state: &State,
