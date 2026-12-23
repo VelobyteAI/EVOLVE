@@ -40,7 +40,7 @@ share "$OUT/roomy" roomy "$plans"
 wrong="$last"
 rm -rf "$OUT/mine/roomy"
 "$EVOLVE" fetch "$OUT/mine" roomy 2>&1 | hidden | LC_ALL=C sort
-"$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | tail -n 1 | hidden
+"$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | grep -oE 'refused crate .*|^evolve: not .*' | hidden
 sed -i 's/limit_2/limit_4/' "$shared/packages/$wrong"
 "$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | hidden
 jq '.files["../out"] = "x"' "$shared/packages/$wrong" > "$shared/changed"
