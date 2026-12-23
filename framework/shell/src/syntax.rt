@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use evolve::{Binder, Impl, Know, Mean, Problem, Site, State, Step, Term, Turn};
+use evolve::{Binder, Every, Impl, Know, Mean, Opener, Problem, Site, State, Step, Term, Turn};
 
 pub enum Sexp {
     Atom(Vec<u8>),
@@ -13,6 +13,8 @@ pub enum Decl {
     Know(Know),
     Impl(Impl),
     Recast(Recast),
+    Opener(Opener),
+    Every(Every),
 }
 
 pub struct Recast {
@@ -408,7 +410,7 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
     if items.len() < 2 {
         return Err(word(b"a declaration needs a kind and a name"));
     }
-    let kind = atom_of(&items[0], b"a declaration starts with mean, know, impl or recast")?;
+    let kind = atom_of(&items[0], b"a declaration starts with mean, know, impl, recast, opener or every")?;
     let name = atom_of(&items[1], b"a declaration is named after its kind")?;
     if !is_plain_name(name) {
         return Err(fault(b"this declaration name is reserved or malformed:", name));
@@ -462,8 +464,37 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
             steps.push(part);
         }
         Ok(Decl::Recast(Recast { name: qualified(package, name), entry, conditions, by, steps }))
+    } else if kind.as_slice() == b"opener" {
+        if items.len() != 5 {
+            return Err(fault(b"an opener is (opener IMPL ARGUMENT (NAMES) (FACTS)):", name));
+        }
+        let argument = atom_of(&items[2], b"an opener names an argument of its impl")?;
+        let mut own = Vec::new();
+        for item in list_of(&items[3], b"an opener lists the names of what it is given, not")? {
+            let given = atom_of(item, b"what an opener is given has a name")?;
+            if !is_plain_name(given) || contains(&own, given) {
+                return Err(fault(b"this name is reserved, malformed or bound twice:", given));
+            }
+            scope.holes.push(given.clone());
+            own.push(given.clone());
+        }
+        let facts = terms_of(&items[4], &scope)?;
+        let mut full = qualified(package, name);
+        let entry = full.clone();
+        full.push(b'-');
+        full.extend_from_slice(argument);
+        Ok(Decl::Opener(Opener { name: full, entry, argument: argument.clone(), own, facts }))
+    } else if kind.as_slice() == b"every" {
+        if items.len() != 6 {
+            return Err(fault(b"an every is (every MEAN (BINDERS) (OWN) (FACTS) CLAIM):", name));
+        }
+        let binders = binders_of(&items[2], &mut scope, true)?;
+        let mine = binders_of(&items[3], &mut scope, true)?;
+        let facts = terms_of(&items[4], &scope)?;
+        let claim = term_of(&items[5], &scope)?;
+        Ok(Decl::Every(Every { name: qualified(package, name), binders, own: mine, facts, claim }))
     } else {
-        Err(fault(b"a declaration is a mean, a know, an impl or a recast, not", kind))
+        Err(fault(b"a declaration is a mean, a know, an impl, a recast, an opener or an every, not", kind))
     }
 }
 
@@ -509,10 +540,13 @@ pub fn package_of(items: &[Sexp]) -> Result<Package, Vec<u8>> {
         if decl.len() >= 2 {
             let kind = atom_of(&decl[0], b"a declaration starts with its kind")?;
             let declared = atom_of(&decl[1], b"a declaration is named after its kind")?;
-            if contains(&seen, declared) {
+            let speaks = kind.as_slice() == b"opener" || kind.as_slice() == b"every";
+            if !speaks && contains(&seen, declared) {
                 return Err(fault(b"this name is declared twice:", declared));
             }
-            seen.push(declared.clone());
+            if !speaks {
+                seen.push(declared.clone());
+            }
             if kind.as_slice() == b"mean" {
                 own.push(declared.clone());
             }
@@ -874,6 +908,7 @@ fn binders_only(term: &Term, binders: &[Binder]) -> Result<(), Vec<u8>> {
 }
 
 pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
+    let known = crate::packages::library_with(&crate::packages::bare(), packages);
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut means: Vec<Vec<u8>> = Vec::new();
     let mut entries: Vec<(Vec<u8>, Vec<Binder>)> = Vec::new();
@@ -884,7 +919,7 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                 Decl::Mean(mean) => means.push(mean.name.clone()),
                 Decl::Know(know) => entries.push((know.name.clone(), know.binders.clone())),
                 Decl::Impl(choice) => entries.push((choice.name.clone(), choice.binders.clone())),
-                Decl::Recast(_) => {}
+                Decl::Recast(_) | Decl::Opener(_) | Decl::Every(_) => {}
             }
         }
     }
@@ -952,7 +987,47 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                         }
                     }
                 }
+                Decl::Opener(opener) => {
+                    all_known(&opener.facts, package, &means)?;
+                    let fits = package.decls.iter().any(|other| match other {
+                        Decl::Impl(choice) => {
+                            choice.name == opener.entry
+                                && choice.binders.iter().any(|binder| {
+                                    binder.name == opener.argument
+                                        && evolve::lower::arity(&binder.sort) == opener.own.len() as u64
+                                })
+                        }
+                        _ => false,
+                    });
+                    if !fits || opener.own.is_empty() {
+                        return Err(fault(b"an opener speaks of a function that an impl of its package takes:", &opener.name));
+                    }
+                }
+                Decl::Every(every) => {
+                    binders_known(&every.binders, package, &means)?;
+                    binders_known(&every.own, package, &means)?;
+                    all_known(&every.facts, package, &means)?;
+                    symbols_known(&every.claim, package, &means)?;
+                    let said = package.decls.iter().any(|other| match other {
+                        Decl::Mean(mean) => mean.name == every.name,
+                        _ => false,
+                    });
+                    if !said {
+                        return Err(fault(b"an every says what a mean of its package means:", &every.name));
+                    }
+                }
                 Decl::Impl(choice) => {
+                    for binder in &choice.binders {
+                        if let evolve::carry::Carry::Opened(_) = evolve::carry::carried(&known, &binder.sort) {
+                            let told = package.decls.iter().any(|other| match other {
+                                Decl::Opener(opener) => opener.entry == choice.name && opener.argument == binder.name,
+                                _ => false,
+                            });
+                            if !told {
+                                return Err(fault(b"this impl takes a function that opens a part and has no opener:", &choice.name));
+                            }
+                        }
+                    }
                     binders_known(&choice.binders, package, &means)?;
                     all_known(&choice.premises, package, &means)?;
                     symbols_known(&choice.pattern, package, &means)?;

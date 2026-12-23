@@ -2,7 +2,7 @@
 
 use crate::desk::{error, Desk};
 use crate::callers::{caller, with_callers};
-use crate::emit::{bound_proofs, bound_source, bound_specs};
+use crate::emit::{bound_invariants, bound_proofs, bound_source, bound_specs};
 use crate::print::{local_name, put, put_package, put_refusal};
 use crate::recasts::{is_retired, old_of, promised, recasts_of, retired_by, calls_of, cites_own, joins_coverage, returns_to, unneeded, shown, furnished};
 use crate::worth::{is_piece, joins, speaks_of, splits};
@@ -30,6 +30,7 @@ pub fn kind_of(packages: &[Package], name: &[u8]) -> &'static [u8] {
                 Decl::Know(know) => (&know.name, &b"know"[..]),
                 Decl::Impl(choice) => (&choice.name, &b"impl"[..]),
                 Decl::Recast(recast) => (&recast.name, &b"recast"[..]),
+                Decl::Opener(_) | Decl::Every(_) => continue,
             };
             if known.as_slice() == name {
                 return kind;
@@ -50,6 +51,8 @@ pub fn filled(means: Vec<Mean>, knows: Vec<Know>, impls: Vec<Impl>) -> Library {
         impls: Rc::new(impls),
         said: Rc::new(Vec::new()),
         ran: Rc::new(Vec::new()),
+        openers: Rc::new(Vec::new()),
+        everys: Rc::new(Vec::new()),
     }
 }
 
@@ -70,13 +73,22 @@ pub fn allowed(library: &Library, revoked: &[Vec<u8>]) -> Library {
             impls.push(choice.clone());
         }
     }
-    filled(library.means.clone(), knows, impls)
+    beside(library, filled(library.means.clone(), knows, impls))
+}
+
+pub fn beside(from: &Library, library: Library) -> Library {
+    let mut library = library;
+    library.openers = from.openers.clone();
+    library.everys = from.everys.clone();
+    library
 }
 
 pub fn library_with(base: &Library, packages: &[Package]) -> Library {
     let mut means = base.means.clone();
     let mut knows = base.knows.as_ref().clone();
     let mut impls = base.impls.as_ref().clone();
+    let mut openers = base.openers.as_ref().clone();
+    let mut everys = base.everys.as_ref().clone();
     for package in packages {
         for decl in &package.decls {
             match decl {
@@ -84,10 +96,15 @@ pub fn library_with(base: &Library, packages: &[Package]) -> Library {
                 Decl::Know(know) => knows.push(know.clone()),
                 Decl::Impl(choice) => impls.push(choice.clone()),
                 Decl::Recast(_) => {}
+                Decl::Opener(opener) => openers.push(opener.clone()),
+                Decl::Every(every) => everys.push(every.clone()),
             }
         }
     }
-    filled(means, knows, impls)
+    let mut library = filled(means, knows, impls);
+    library.openers = Rc::new(openers);
+    library.everys = Rc::new(everys);
+    library
 }
 
 pub fn roles_with(packages: &[Package]) -> Vec<Role> {
@@ -95,7 +112,7 @@ pub fn roles_with(packages: &[Package]) -> Vec<Role> {
     for package in packages {
         for decl in &package.decls {
             match decl {
-                Decl::Mean(_) | Decl::Recast(_) => {}
+                Decl::Mean(_) | Decl::Recast(_) | Decl::Opener(_) | Decl::Every(_) => {}
                 Decl::Know(know) => roles.append(&mut of_know(know)),
                 Decl::Impl(choice) => roles.append(&mut of_impl(choice)),
             }
@@ -228,14 +245,15 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                             impls.push(choice.clone());
                         }
                     }
-                    Decl::Mean(_) | Decl::Recast(_) => {}
+                    Decl::Mean(_) | Decl::Recast(_) | Decl::Opener(_) | Decl::Every(_) => {}
                 }
             }
             position += 1;
         }
-        let known = filled(base.means.clone(), knows, impls);
+        let known = beside(&base, filled(base.means.clone(), knows, impls));
         match decl {
             Decl::Mean(mean) => marks.push(if is_piece(package, mean) { 0 } else { 8 }),
+            Decl::Opener(_) | Decl::Every(_) => marks.push(0),
             Decl::Recast(recast) => {
                 let held = match old_of(&whole, recast) {
                     Ok(old) => {
@@ -367,6 +385,14 @@ pub fn admit(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<u8> {
                 put(&mut out, b"recast ");
                 put(&mut out, &local_name(&recast.name));
             }
+            Decl::Opener(opener) => {
+                put(&mut out, b"opener ");
+                put(&mut out, &local_name(&opener.name));
+            }
+            Decl::Every(every) => {
+                put(&mut out, b"every ");
+                put(&mut out, &local_name(&every.name));
+            }
         }
         if contains(&unsettled, &name_of(decl)) {
             put(&mut out, b" unmeasured)");
@@ -442,10 +468,10 @@ fn arriving_with(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Vec<Vec<
             continue;
         }
         for decl in &other.decls {
-            if let Decl::Recast(_) = decl {
-                continue;
+            match decl {
+                Decl::Recast(_) | Decl::Opener(_) | Decl::Every(_) => {}
+                _ => found.push(name_of(decl)),
             }
-            found.push(name_of(decl));
         }
     }
     found
@@ -457,6 +483,8 @@ fn name_of(decl: &Decl) -> Vec<u8> {
         Decl::Know(know) => know.name.clone(),
         Decl::Impl(choice) => choice.name.clone(),
         Decl::Recast(recast) => recast.name.clone(),
+        Decl::Opener(opener) => opener.name.clone(),
+        Decl::Every(every) => every.name.clone(),
     }
 }
 
@@ -602,11 +630,14 @@ pub fn about(desk: &Desk, word: &[u8], name: &Vec<u8>, file: &[u8], beside: &[Ve
             Err(refusal) => crate::desk::refused(0, &refusal),
         };
     }
+    if file == b"invariants" {
+        return bound_invariants(package, &desk.library).text;
+    }
     if file == b"proofs" {
         return match bound_proofs(package, &desk.library, desk.depth) {
             Ok(page) => page.text,
             Err(refusal) => crate::desk::refused(0, &refusal),
         };
     }
-    error(b"bound takes a package and one of the files source, specs and proofs")
+    error(b"bound takes a package and one of the files source, specs, proofs and invariants")
 }

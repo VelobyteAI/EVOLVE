@@ -94,7 +94,7 @@ fn is_high(page: &Page) -> bool {
 
 fn has_ghosts(page: &Page) -> bool {
     page.inputs.iter().any(|input| match input.carry {
-        Carry::Ghost => true,
+        Carry::Ghost | Carry::Opened(_) => true,
         _ => false,
     })
 }
@@ -133,6 +133,13 @@ fn meaning_of(page: &mut Page, name: &[u8], mode: u8) -> bool {
             if !page.gives {
                 say(page, ".now");
             }
+        }
+        Carry::Opened(_) => {
+            if mode == PROOF {
+                say(page, "ghosts.");
+            }
+            put(&mut page.text, name);
+            say(page, "_meant");
         }
         Carry::Called(_) | Carry::Held => {
             say(page, "(");
@@ -230,11 +237,11 @@ pub fn antt(page: &mut Page, term: &Term, mode: u8) {
     match term {
         Term::Num(value) => put_number(&mut page.text, *value),
         Term::Hole(name) => {
-            if mode == CLAUSE && meaning_of(page, name, mode) {
+            if mode == CLAUSE && !contains(&page.bare, name) && meaning_of(page, name, mode) {
                 return;
             }
             put(&mut page.text, name);
-            if mode == CLAUSE {
+            if mode == CLAUSE && !contains(&page.bare, name) {
                 say(page, ".now");
             }
         }
@@ -496,6 +503,39 @@ fn generics(page: &mut Page, binders: &[Binder], lifetime: &str, bounds: bool) -
                     say(page, dropped);
                 }
             }
+            Carry::Opened(_) => {
+                let mut from = Vec::new();
+                let to = parts_of(&binder.sort, &mut from);
+                say(page, "C");
+                put_number(&mut page.text, index);
+                if bounds {
+                    say(page, ": ");
+                    if !page.gives || !rust_type(page, &to) {
+                        return false;
+                    }
+                    say(page, " + ");
+                    say(page, dropped);
+                }
+                say(page, ", F");
+                put_number(&mut page.text, index);
+                if bounds {
+                    say(page, ": Fn(");
+                    let mut first = true;
+                    for one in &from {
+                        if !first {
+                            say(page, ", ");
+                        }
+                        first = false;
+                        if !rust_type(page, one) {
+                            return false;
+                        }
+                    }
+                    say(page, ") -> C");
+                    put_number(&mut page.text, index);
+                    say(page, " + ");
+                    say(page, dropped);
+                }
+            }
             _ => {
                 say(page, "F");
                 put_number(&mut page.text, index);
@@ -517,7 +557,7 @@ fn generics(page: &mut Page, binders: &[Binder], lifetime: &str, bounds: bool) -
 
 fn argument_type(page: &mut Page, sort: &Term, index: u64) -> bool {
     match carried(&page.library, sort) {
-        Carry::Called(_) => say(page, "F"),
+        Carry::Called(_) | Carry::Opened(_) => say(page, "F"),
         Carry::Held => say(page, "H"),
         _ => return rust_type(page, sort),
     }
@@ -559,6 +599,83 @@ fn ghosts(page: &mut Page, binders: &[Binder]) {
             antt(page, &binder.sort, CLAUSE);
             say(page, " }\n");
         }
+        if let Carry::Opened(_) = carried(&page.library, &binder.sort) {
+            say(page, "    ghost ");
+            put(&mut page.text, &binder.name);
+            say(page, "_meant: { ");
+            antt(page, &binder.sort, CLAUSE);
+            say(page, " }\n");
+        }
+    }
+}
+
+fn opens(library: &Library, choice: &evolve::Impl) -> bool {
+    choice.binders.iter().any(|binder| match carried(library, &binder.sort) {
+        Carry::Opened(_) => true,
+        _ => false,
+    })
+}
+
+fn told(page: &mut Page, choice: &evolve::Impl) {
+    let library = page.library.clone();
+    for (index, binder) in choice.binders.iter().enumerate() {
+        let opener = match library.openers.iter().find(|one| one.entry == choice.name && one.argument == binder.name) {
+            Some(found) => found,
+            None => continue,
+        };
+        let mut from = Vec::new();
+        let to = parts_of(&binder.sort, &mut from);
+        let shown = |page: &mut Page| {
+            for (name, sort) in opener.own.iter().zip(from.iter()) {
+                say(page, "(");
+                put(&mut page.text, name);
+                say(page, " : ");
+                antt(page, sort, CLAUSE);
+                say(page, ") ");
+            }
+        };
+        let given = |page: &mut Page| {
+            for name in &opener.own {
+                say(page, " ");
+                put(&mut page.text, name);
+            }
+        };
+        say(page, "    requires ");
+        put(&mut page.text, &binder.name);
+        say(page, "_able { ");
+        shown(page);
+        say(page, "→ ");
+        page.bare = opener.own.clone();
+        for fact in &opener.facts {
+            antt(page, fact, CLAUSE);
+            say(page, " → ");
+        }
+        page.bare = Vec::new();
+        say(page, "F");
+        put_number(&mut page.text, index as u64);
+        say(page, "-Fn.pre ");
+        put(&mut page.text, &binder.name);
+        given(page);
+        say(page, " }\n    requires ");
+        put(&mut page.text, &binder.name);
+        say(page, "_sound { ");
+        shown(page);
+        say(page, "(made : C");
+        put_number(&mut page.text, index as u64);
+        say(page, ") → F");
+        put_number(&mut page.text, index as u64);
+        say(page, "-Fn.post ");
+        put(&mut page.text, &binder.name);
+        given(page);
+        say(page, " made → C");
+        put_number(&mut page.text, index as u64);
+        say(page, "-");
+        put(&mut page.text, &head_name(&to));
+        say(page, ".meaning made ≡ ");
+        put(&mut page.text, &binder.name);
+        say(page, "_meant");
+        given(page);
+        say(page, " }\n");
     }
 }
 
@@ -634,9 +751,18 @@ pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<
                 packages_in(premise, &mut packages);
             }
             for binder in &choice.binders {
-                if is_ghost(library, &binder.sort) {
+                let hidden = match carried(library, &binder.sort) {
+                    Carry::Ghost | Carry::Opened(_) => true,
+                    _ => false,
+                };
+                if hidden {
                     packages_in(&binder.sort, &mut packages);
                 }
+            }
+        }
+        if let Decl::Opener(opener) = decl {
+            for fact in &opener.facts {
+                packages_in(fact, &mut packages);
             }
         }
     }
@@ -665,10 +791,11 @@ pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<
             }
             ghosts(&mut page, &choice.binders);
             if choice.premises.len() > 0 {
-                say(&mut page, "    requires { ");
+                say(&mut page, if opens(library, choice) { "    requires given { " } else { "    requires { " });
                 product(&mut page, &choice.premises, CLAUSE);
                 say(&mut page, " }\n");
             }
+            told(&mut page, choice);
             say(&mut page, "    ensures { ");
             antt(&mut page, &Term::Var(result_name()), CLAUSE);
             say(&mut page, " ≡ ");
@@ -804,7 +931,8 @@ pub fn bound_specs(package: &Package, library: &Library, depth: u64) -> Result<P
                 symbol(&mut page, &know.name, STATEMENT);
                 say(&mut page, "\n");
             }
-            Decl::Impl(_) | Decl::Recast(_) => {}
+            Decl::Every(every) => every_law(&mut page, every),
+            Decl::Impl(_) | Decl::Recast(_) | Decl::Opener(_) => {}
         }
     }
     for size in &sizes {
@@ -822,6 +950,88 @@ pub fn bound_specs(package: &Package, library: &Library, depth: u64) -> Result<P
         }
     }
     Ok(page)
+}
+
+fn every_law(page: &mut Page, every: &evolve::Every) {
+    let local = local_name(&every.name);
+    say(page, "\npub ");
+    put(&mut page.text, &local);
+    say(page, "-every : ");
+    telescope(page, &every.binders);
+    say(page, "(");
+    telescope(page, &every.own);
+    for fact in &every.facts {
+        antt(page, fact, STATEMENT);
+        say(page, " → ");
+    }
+    antt(page, &every.claim, STATEMENT);
+    say(page, ") → ");
+    symbol(page, &every.name, STATEMENT);
+    for binder in &every.binders {
+        say(page, " ");
+        put(&mut page.text, &binder.name);
+    }
+    say(page, "\n");
+    put(&mut page.text, &local);
+    say(page, "-every");
+    for binder in &every.binders {
+        say(page, " ");
+        put(&mut page.text, &binder.name);
+    }
+    say(page, " the-proof = the-proof\n");
+}
+
+pub fn bound_invariants(package: &Package, library: &Library) -> Page {
+    let mut page = blank(library);
+    let mut opening: Vec<Vec<u8>> = Vec::new();
+    for decl in &package.decls {
+        if let Decl::Impl(choice) = decl {
+            if opens(library, choice) {
+                opening.push(local_name(&choice.name));
+            }
+        }
+    }
+    if opening.is_empty() {
+        return page;
+    }
+    say(&mut page, "from RattleGenerated.Prelude use ThisTarget\n");
+    say(&mut page, "mod invariants ⦃this_target : ThisTarget⦄ where\n");
+    say(&mut page, "use Rattle.");
+    put(&mut page.text, &package.name);
+    say(&mut page, "_bound.crate.given as given\n");
+    for decl in &package.decls {
+        if let Decl::Impl(choice) = decl {
+            let local = local_name(&choice.name);
+            if !contains(&opening, &local) {
+                continue;
+            }
+            say(&mut page, "\nabbrev pub ");
+            put(&mut page.text, &local);
+            say(&mut page, " {𝓁} : (g : _) (ghosts : _) → given.");
+            put(&mut page.text, &local);
+            say(&mut page, "-given {𝓁} g ghosts\n");
+            put(&mut page.text, &local);
+            say(&mut page, " g ghosts = record { ");
+            put(&mut page.text, &local);
+            say(&mut page, "-ghosts = λ _. record {");
+            let mut first = true;
+            for binder in &choice.binders {
+                let mut name = binder.name.clone();
+                match carried(library, &binder.sort) {
+                    Carry::Opened(_) => name.extend_from_slice(b"_meant"),
+                    Carry::Ghost => {}
+                    _ => continue,
+                }
+                say(&mut page, if first { " " } else { "; " });
+                first = false;
+                put(&mut page.text, &name);
+                say(&mut page, " = ghosts.");
+                put(&mut page.text, &name);
+            }
+            say(&mut page, " } }\n");
+        }
+    }
+    page
 }
 
 pub fn bound_proofs(package: &Package, library: &Library, depth: u64) -> Result<Page, Refusal> {

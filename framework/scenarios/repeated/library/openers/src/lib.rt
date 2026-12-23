@@ -1,0 +1,20 @@
+#![targets("x86_64-linux")]
+
+use machine::Machine;
+use seeds::Pace;
+
+#[total]
+pub fn both_open<level l, C: Machine<l> + Drop<l>, F: Fn(Pace) -> C + Drop<l>>(make: F, one: Pace, other: Pace) -> impl Machine<l> + Drop<l>
+where
+    l >= 1,
+    logic l
+    ghost make_meant: { specs.Pace → specs.Machine }
+    requires given { specs.Ready one × specs.Ready other }
+    requires make_able { (pace : specs.Pace) → specs.Ready pace → F-Fn.pre make pace }
+    requires make_sound { (pace : specs.Pace) (made : C) → F-Fn.post make pace made → C-Machine.meaning made ≡ make_meant pace }
+    ensures { result-Machine.meaning result ≡ specs.both make_meant one other }
+{
+    let first = make(one);
+    let second = make(other);
+    counters::chain_open(first, second)
+}
