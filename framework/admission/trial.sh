@@ -203,7 +203,8 @@ mixes() { adds; printf '\n' >> evolve; }
 repeats() { package trial_repeats twice_twice '(text.twice x)' '(text.twice x)' 'twice x' 'twice x'; }
 lies() { package trial_lies fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
 helps() { package help fold_twice '(text.fold x)' '(text.twice x)' 'fold x' 'twice x'; }
-strays() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
+strays() { adds; printf 'stray\n' > library/trial_adds/payload.rt; }
+loosens() { adds; mkdir -p library/trial_adds/src; printf 'stray\n' > library/trial_adds/src/payload.rt; }
 shadows() { package evolve twice_joins '(text.twice x)' '(text.join x x)' 'twice x' 'join x x'; }
 computes() {
   mkdir -p "library/$1/src" "library/$1/proofs" "library/$1/case"
@@ -474,6 +475,7 @@ propose false lies
 propose unclaimed silent
 propose helped helps
 propose strayed strays
+propose loosened loosens
 propose shadowed shadows
 propose added adds
 
@@ -493,6 +495,7 @@ expect false false 0 'refused'
 expect unclaimed false 0 'trial_adds brings no case'
 expect helped false 0 'refused'
 expect strayed false 0 'payload.rt is outside a library package'
+expect loosened false 0 'refused'
 expect shadowed false 0 'the package name evolve is reserved'
 expect added true 0 'publication is paused'
 expect added false 0 'no longer targets main' elsewhere
