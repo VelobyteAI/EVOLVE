@@ -240,7 +240,8 @@ derivation to the deepest. `waiting` means that it depends on a parameter nobody
 
 Choices at different places do not depend on each other: `parts` tries together whatever has to agree, and shows
 only what does. So the list is as long as the choices added up, not multiplied. Write down the term that you chose and ask
-`candidates DEPTH (PARAMETER TERM)` for the whole log.
+`candidates DEPTH (PARAMETER TERM)` for the whole log, with the `state` steps that it needs. A log written by
+hand without them is refused as unproved, so ask for it instead.
 
 A list that is not complete says so before its first entry. `(stopped depth)` means that more statements
 could rest on each other: ask with a greater depth. `(stopped budget)` means that `candidates` has more, and
