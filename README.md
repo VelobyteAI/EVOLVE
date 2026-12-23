@@ -37,6 +37,7 @@ having been run.
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | The first signed runs have arrived and were checked, on a sample repository. No project's own code has come this way yet |
 | A second independent check that contributed code is not hostile | Planned |
 | Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. So far it holds the packages that come with EVOLVE |
+| Asking the website which shared packages speak of your problem | `evolve find` [says what it sends](docs/guide.md#ask-what-others-found-for-your-problem) and is ready. The website does not answer it yet |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
 
 ## Why a library and not a pile of patches
