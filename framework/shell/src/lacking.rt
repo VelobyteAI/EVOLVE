@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::desk::Desk;
-use crate::print::{put, put_every, put_number, put_term};
+use crate::print::{put, put_gap, put_number};
 use evolve::course::is_test;
 use evolve::named::meant;
 use evolve::numbers::decide;
@@ -13,7 +13,6 @@ use evolve::{Know, Library, Setting, Term};
 
 const STEPS: u64 = 512;
 const LEVELS: usize = 64;
-const SHOWN: usize = 16;
 const NOTHING: u64 = 1024;
 
 #[derive(Clone, Drop)]
@@ -161,24 +160,6 @@ impl Descent {
     }
 }
 
-fn put_atoms(out: &mut Vec<u8>, word: &[u8], atoms: &[Term]) {
-    if atoms.is_empty() {
-        return;
-    }
-    put(out, b"\n    (");
-    put(out, word);
-    for atom in atoms.iter().take(SHOWN) {
-        out.push(b' ');
-        put_term(out, atom, b"");
-    }
-    if atoms.len() > SHOWN {
-        put(out, b" (more ");
-        put_number(out, (atoms.len() - SHOWN) as u64);
-        out.push(b')');
-    }
-    out.push(b')');
-}
-
 pub fn show_lacking(desk: &Desk, atom: &Term) -> Vec<u8> {
     let state = &desk.now().state;
     let setting = desk.setting();
@@ -207,15 +188,7 @@ pub fn show_lacking(desk: &Desk, atom: &Term) -> Vec<u8> {
             continue;
         }
         told.push(gap.atom.clone());
-        put(&mut out, b"\n  (gap ");
-        put_term(&mut out, &gap.atom, b"");
-        put_atoms(&mut out, b"fails", &gap.tests);
-        put_atoms(&mut out, b"holds", &gap.others);
-        if let Some((own, facts, claim)) = meant(&desk.library, &gap.atom) {
-            put(&mut out, b"\n    ");
-            put_every(&mut out, &own, &facts, &claim);
-        }
-        out.push(b')');
+        put_gap(&mut out, &gap.atom, &gap.tests, &gap.others, meant(&desk.library, &gap.atom));
     }
     put(&mut out, b")\n");
     out

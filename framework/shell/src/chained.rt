@@ -3,20 +3,22 @@
 use crate::answers::entries_in;
 use crate::candidates::{asked, meets, out_made};
 use crate::desk::Desk;
-use crate::print::{put, put_number, put_term};
+use crate::print::{put, put_gap, put_number, put_term};
 use crate::syntax::contains;
 use evolve::course::{apply, is_test, setting_of};
 use evolve::lower::package_of;
+use evolve::named::meant;
 use evolve::roles::{is_hole, spine};
 use evolve::solve::judge;
 use evolve::terms::{fill, has_term, replace, same_term};
 use evolve::unify::{holes, resolve, unify};
-use evolve::{Binder, Know, Setting, State, Step, Term, Verdict, BY};
+use evolve::{Binder, Know, Library, Setting, State, Step, Term, Verdict, BY};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub const REACH: u64 = 64;
 const GOALS: u64 = 16384;
+const GAPS: usize = 16;
 
 pub type Known = Vec<(Vec<u8>, Term)>;
 
@@ -38,6 +40,8 @@ pub struct Names {
 }
 
 struct Search {
+    library: Library,
+    gaps: Vec<Term>,
     names: Names,
     aim: Option<Aim>,
     setting: Setting,
@@ -282,6 +286,9 @@ impl Search {
             if is_test(&goal) {
                 return;
             }
+            if self.gaps.len() < GAPS && !has_term(&self.gaps, &goal) && meant(&self.library, &goal).is_some() {
+                self.gaps.push(goal.clone());
+            }
         }
         if is_test(&goal) {
             let mut more = left.clone();
@@ -488,6 +495,8 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         setting.knows = Rc::new(first_those((*setting.knows).clone(), |know| package_of(&know.name) == aim.package));
     }
     let mut search = Search {
+        library: desk.library.clone(),
+        gaps: Vec::new(),
         aim,
         setting,
         goals: GOALS.saturating_mul(1 + desk.budget / 64),
@@ -522,6 +531,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         }
     }
     let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut complete = false;
     for (known, left, used) in &search.found {
         let mut steps = Vec::new();
         let mut open = Vec::new();
@@ -541,6 +551,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
             seen.push(text.clone());
             if let Some(whole) = completed(desk, &steps, known, used) {
                 put(&mut out, b"\n  (log");
+                complete = true;
                 text = whole;
             } else {
                 put(&mut out, b"\n  (refused");
@@ -581,6 +592,11 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         }
         put(&mut out, &text);
         out.push(b')');
+    }
+    if !complete {
+        for atom in &search.gaps {
+            put_gap(&mut out, atom, &[], &[], meant(&desk.library, atom));
+        }
     }
     put(&mut out, b")\n");
     out

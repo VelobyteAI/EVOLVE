@@ -124,6 +124,36 @@ pub fn put_every(out: &mut Vec<u8>, own: &[Binder], facts: &[Term], claim: &Term
     out.push(b')');
 }
 
+fn put_atoms(out: &mut Vec<u8>, word: &[u8], atoms: &[Term]) {
+    if atoms.is_empty() {
+        return;
+    }
+    put(out, b"\n    (");
+    put(out, word);
+    for atom in atoms.iter().take(SHOWN) {
+        out.push(b' ');
+        put_term(out, atom, b"");
+    }
+    if atoms.len() > SHOWN {
+        put(out, b" (more ");
+        put_number(out, (atoms.len() - SHOWN) as u64);
+        out.push(b')');
+    }
+    out.push(b')');
+}
+
+pub fn put_gap(out: &mut Vec<u8>, atom: &Term, fails: &[Term], others: &[Term], every: Option<(Vec<Binder>, Vec<Term>, Term)>) {
+    put(out, b"\n  (gap ");
+    put_term(out, atom, b"");
+    put_atoms(out, b"fails", fails);
+    put_atoms(out, b"holds", others);
+    if let Some((own, facts, claim)) = every {
+        put(out, b"\n    ");
+        put_every(out, &own, &facts, &claim);
+    }
+    out.push(b')');
+}
+
 pub fn put_package(out: &mut Vec<u8>, package: &Package) {
     let home = package.name.as_slice();
     put(out, b"(package ");
