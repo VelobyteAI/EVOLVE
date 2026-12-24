@@ -297,7 +297,8 @@ derivation to the deepest. `waiting` means that it depends on a parameter nobody
 
 When a selection that you wrote is refused as unproved, copy the fact from the refusal and ask `lacking`. The answer
 `(gap (Limit 5) (holds (Limit 2) (Limit 4)))` says that the parts fit and that only the number is unknown. A `gap`
-with nothing under it holds with no other number either, so look for another part there.
+with nothing under it holds with no other number either, so look for another part there. A `gap` with `(every ...)`
+under it is a fact about a function, which no search here proves by itself: give it with `(state ATOM (NAMES) STEP...)`.
 
 Choices at different places do not depend on each other: `parts` tries together whatever has to agree, and shows
 only what does. So the list is as long as the choices added up, not multiplied. Write down the term that you chose and ask

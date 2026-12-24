@@ -1,14 +1,15 @@
 #![dialect(Rust)]
 
 use crate::desk::Desk;
-use crate::print::{put, put_number, put_term};
+use crate::print::{put, put_every, put_number, put_term};
 use evolve::course::is_test;
+use evolve::named::meant;
 use evolve::numbers::decide;
 use evolve::roles::{is_hole, spine};
 use evolve::solve::{fits, tried};
 use evolve::terms::{fill, fit, has_term, replace, same_term};
 use evolve::unify::{holes, unknowns};
-use evolve::{Know, Setting, Term};
+use evolve::{Know, Library, Setting, Term};
 
 const STEPS: u64 = 512;
 const LEVELS: usize = 64;
@@ -20,9 +21,11 @@ struct Gap {
     atom: Term,
     tests: Vec<Term>,
     others: Vec<Term>,
+    stated: bool,
 }
 
 struct Descent {
+    library: Library,
     setting: Setting,
     steps: u64,
     tired: bool,
@@ -30,7 +33,7 @@ struct Descent {
 }
 
 fn weight(gaps: &[Gap]) -> u64 {
-    gaps.iter().map(|gap| if gap.tests.is_empty() && gap.others.is_empty() { NOTHING } else { 1 }).sum()
+    gaps.iter().map(|gap| if gap.tests.is_empty() && gap.others.is_empty() && !gap.stated { NOTHING } else { 1 }).sum()
 }
 
 fn without_numbers(term: &Term, count: &mut u64) -> Term {
@@ -115,7 +118,7 @@ impl Descent {
         }
         if is_test(atom) {
             let tests = if decide(atom) == Some(false) { vec![atom.clone()] } else { Vec::new() };
-            return Some(vec![Gap { atom: atom.clone(), tests, others: Vec::new() }]);
+            return Some(vec![Gap { atom: atom.clone(), tests, others: Vec::new(), stated: false }]);
         }
         let mut best: Option<Vec<Gap>> = None;
         above.push(atom.clone());
@@ -135,7 +138,8 @@ impl Descent {
             }
         }
         above.pop();
-        let whole = |tests: Vec<Term>, others: Vec<Term>| vec![Gap { atom: atom.clone(), tests, others }];
+        let stated = meant(&self.library, atom).is_some();
+        let whole = |tests: Vec<Term>, others: Vec<Term>| vec![Gap { atom: atom.clone(), tests, others, stated }];
         let gaps = match best {
             Some(found) if found.is_empty() => found,
             Some(found) if found.iter().all(|gap| is_test(&gap.atom) && !gap.tests.is_empty()) => {
@@ -145,7 +149,7 @@ impl Descent {
             other => {
                 let others = self.with_other_numbers(atom);
                 match other {
-                    Some(found) if others.is_empty() => found,
+                    Some(found) if others.is_empty() && !stated => found,
                     _ => whole(Vec::new(), others),
                 }
             }
@@ -186,7 +190,7 @@ pub fn show_lacking(desk: &Desk, atom: &Term) -> Vec<u8> {
         put(&mut out, b" waiting)\n");
         return out;
     }
-    let mut descent = Descent { setting, steps: STEPS, tired: false, past: Vec::new() };
+    let mut descent = Descent { library: desk.library.clone(), setting, steps: STEPS, tired: false, past: Vec::new() };
     if descent.holds(&goal) {
         put(&mut out, b" nothing)\n");
         return out;
@@ -207,6 +211,10 @@ pub fn show_lacking(desk: &Desk, atom: &Term) -> Vec<u8> {
         put_term(&mut out, &gap.atom, b"");
         put_atoms(&mut out, b"fails", &gap.tests);
         put_atoms(&mut out, b"holds", &gap.others);
+        if let Some((own, facts, claim)) = meant(&desk.library, &gap.atom) {
+            put(&mut out, b"\n    ");
+            put_every(&mut out, &own, &facts, &claim);
+        }
         out.push(b')');
     }
     put(&mut out, b")\n");
