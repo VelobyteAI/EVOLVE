@@ -68,6 +68,7 @@ options:
   --budget N   how many joint parameter choices to list (default 64)
   --forms N    how many equal forms of a term the novelty check explores (default 64)
   --unproved   make fetch put packages at DIR, which must not exist, to be read before anything is run
+  --unlinked   make realize leave out the last verdict and the record, for whoever links the function into a program of their own
   --eligible   make admit stop with status 3, before any proof, unless every package is eligible
 
 environment:
@@ -1009,10 +1010,12 @@ realize() {
     keep "$out" lib cli "$root/framework/filter"
     crate bin "${name}_program" "$out/crates/${name}_program" "${deps[@]}" "$name" cli
     printf '%s\n' "bin ${name}_program ${deps[*]} $name cli" >> "$out/order"
+  fi
+  if [ -z "$unlinked" ] && printf '%s\n' "$reply" | grep -q '(program yes)'; then
     open_toolchain
     linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
     install -m 0755 "$linked" "$out/$name.run"
-  else
+  elif [ -z "$unlinked" ]; then
     bear_witness "${deps[@]}" "$name"
   fi
   while read -r -a below; do
@@ -1023,8 +1026,9 @@ realize() {
   package_names | text_of > "$out/library"
   ask_engine plan > "$out/plan"
   ask_engine entries | tr -d '()' | tr ' ' '\n' | sed '1d;/^$/d' > "$out/entries"
-  (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
+  [ -n "$unlinked" ] || (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
   printf '%s\n' "$reply"
+  [ -z "$unlinked" ] || printf '(not linked, so it has no record: whoever links it has to have Rattle judge the whole)\n'
 }
 
 rebuild() {
@@ -1706,6 +1710,7 @@ depth=6
 budget=64
 forms=64
 eligible=""
+unlinked=""
 unproved=""
 args=()
 while [ "$#" -gt 0 ]; do
@@ -1717,11 +1722,13 @@ while [ "$#" -gt 0 ]; do
     --budget) budget="$2"; shift 2 ;;
     --forms) forms="$2"; shift 2 ;;
     --eligible) eligible=1; shift ;;
+    --unlinked) unlinked=1; shift ;;
     --unproved) unproved=1; shift ;;
     *) args+=("$1"); shift ;;
   esac
 done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
+[ -z "$unlinked" ] || [ "${args[0]}" = realize ] || fail "--unlinked is for realize"
 [ "${args[0]}" = init ] || open_host
 for place in "${given_libraries[@]}"; do
   [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }
