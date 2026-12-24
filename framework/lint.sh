@@ -10,11 +10,24 @@ refuse() {
   failed=1
 }
 
+refuse_where() {
+  local pattern="$1" why="$2" file found status=0
+  shift 2
+  found="$("$@" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$pattern")" || status=$?
+  [ "$status" -eq 0 ] || [ "$status" -eq 123 ] || refuse "the sources could not be searched"
+  [ -n "$found" ] || return 0
+  while IFS= read -r file; do
+    grep -nE "$pattern" "$file" | sed -n 1,3p
+    refuse "$file $why"
+  done <<< "$found"
+}
+
+unproved='(^|[^a-z])(axiom|unproved|\?[a-z])'
 if [ "$#" -eq 1 ]; then
   [ -d "$1" ] || exit 0
-  while IFS= read -r file; do
-    ! grep -nE '(^|[^a-z])(axiom|unproved|\?[a-z])' "$file" | sed -n 1,3p | grep . || refuse "$file leaves something unproved"
-  done < <(find "$1" -type f -name '*.antt' | LC_ALL=C sort)
+  proofs_there() { find "$place" -type f -name '*.antt' | LC_ALL=C sort; }
+  place="$1"
+  refuse_where "$unproved" 'leaves something unproved' proofs_there
   exit "$failed"
 fi
 
@@ -22,13 +35,9 @@ ours() {
   find framework library -path framework/filter -prune -o -type f "$@" -print | LC_ALL=C sort
 }
 
-while IFS= read -r file; do
-  ! grep -nE '(^|[[:space:]])//' "$file" | sed -n 1,3p | grep . || refuse "$file has a comment"
-done < <(ours -name '*.rt')
-while IFS= read -r file; do
-  ! grep -nE '(^|[[:space:]])--([[:space:]]|$)' "$file" | sed -n 1,3p | grep . || refuse "$file has a comment"
-  ! grep -nE '(^|[^a-z])(axiom|unproved|\?[a-z])' "$file" | sed -n 1,3p | grep . || refuse "$file leaves something unproved"
-done < <(ours -name '*.antt')
+refuse_where '(^|[[:space:]])//' 'has a comment' ours -name '*.rt'
+refuse_where '(^|[[:space:]])--([[:space:]]|$)' 'has a comment' ours -name '*.antt'
+refuse_where "$unproved" 'leaves something unproved' ours -name '*.antt'
 while IFS= read -r file; do
   ! sed 1d "$file" | grep -nE '^[[:space:]]*#([^!]|$)' | sed -n 1,3p | grep . || refuse "$file has a comment"
   bash -n "$file" || refuse "$file does not parse"
@@ -39,9 +48,7 @@ while IFS= read -r file; do
     *) refuse "$file is of no known kind" ;;
   esac
 done < <(ours)
-while IFS= read -r file; do
-  ! grep -nP '\t| +$' "$file" | sed -n 1,3p | grep . || refuse "$file has a tab or a trailing space"
-done < <(ours -name '*.rt'; ours -name '*.antt'; ours -name '*.evolve')
+refuse_where $'\t| +$' 'has a tab or a trailing space' ours \( -name '*.rt' -o -name '*.antt' -o -name '*.evolve' \)
 while IFS= read -r package; do
   name="$(basename "$package")"
   head -n 1 "$package/package.evolve" 2> /dev/null | grep -qx "(package $name" || refuse "$package does not declare itself"

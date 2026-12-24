@@ -17,6 +17,11 @@ step realize -p problem -l fused.log operated "$OUT/fused"
 rm -r "$OUT/plain"
 step realize -p problem operated "$OUT/plain"
 step rebuild "$OUT/fused" "$OUT/again"
+step --unlinked realize -p problem -l fused.log operated "$OUT/part"
+[ ! -e "$OUT/part/record" ] && [ ! -e "$OUT/part/operated.run" ] && printf 'no record and no program\n\n'
+step rebuild "$OUT/part" "$OUT/partly"
+step run "$OUT/part" operated
+step --unlinked check
 step activate "$OUT/plain" operated here
 step activate "$OUT/fused" operated here
 step live here

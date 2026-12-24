@@ -410,6 +410,11 @@ bytes to bytes also becomes the executable `OUT/NAME.run`, which reads standard
 input and writes standard output. `evolve run OUT NAME` checks the record and
 starts it.
 
+If you link the function into a program of your own, `realize --unlinked` leaves out the last verdict, which goes over
+every proof once more. Your own link then has to end in `rattle verdict` over the same crates, with all their proofs: that is
+where an axiom or a foreign function is refused, and until then nothing has judged the whole. Such an `OUT` has no record,
+so `run`, `rebuild`, `activate` and `adopt` refuse it.
+
 ## Operate
 
 Commands that build take turns in one `EVOLVE_HOME`: a second one waits for the first.
