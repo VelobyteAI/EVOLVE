@@ -270,22 +270,37 @@ impl Search {
         }
     }
 
-    fn stays_open(&self, goals: &[(Term, u64)], known: &Known) -> bool {
+    fn stays_open(&self, met: &Term, goals: &[(Term, u64)], known: &Known) -> bool {
+        let mut freed = Vec::new();
+        holes(&resolve(known, met, REACH), &mut freed);
+        for goal in goals {
+            if freed.is_empty() {
+                return false;
+            }
+            let now = resolve(known, &goal.0, REACH);
+            if !is_test(&now) {
+                let mut bound = Vec::new();
+                holes(&now, &mut bound);
+                freed.retain(|hole| !contains(&bound, hole));
+            }
+        }
+        freed.retain(|hole| !self.is_supplied(hole, known));
+        if freed.is_empty() {
+            return false;
+        }
         let mut open = Vec::new();
         for value in &self.values(known) {
             holes(value, &mut open);
         }
-        if open.is_empty() {
-            return false;
+        freed.iter().any(|hole| contains(&open, hole))
+    }
+
+    fn go_on(&mut self, from: &Term, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>, met: bool) {
+        if !self.shaping && self.stays_open(from, goals, known) {
+            self.set_aside(goals, known, left, used);
+        } else {
+            self.look(goals, known, left, used, met);
         }
-        let mut bound = Vec::new();
-        for goal in goals {
-            let now = resolve(known, &goal.0, REACH);
-            if !is_test(&now) {
-                holes(&now, &mut bound);
-            }
-        }
-        open.iter().any(|hole| !contains(&bound, hole) && !self.is_supplied(hole, known))
     }
 
     fn is_supplied(&self, hole: &Vec<u8>, known: &Known) -> bool {
@@ -301,10 +316,6 @@ impl Search {
     fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>, met: bool) {
         if (self.found.len() + self.shapes.len()) as u64 >= self.most {
             self.full = true;
-            return;
-        }
-        if !self.shaping && self.stays_open(goals, known) {
-            self.set_aside(goals, known, left, used);
             return;
         }
         if self.astray(goals, known, met) {
@@ -347,7 +358,7 @@ impl Search {
             let mut grown = known.clone();
             if unify(&mut grown, &goal, &fact.0) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&fact.1));
-                self.look(rest, &grown, left, used, met);
+                self.go_on(&goal, rest, &grown, left, used, met);
             }
         }
         let knows = self.setting.knows.clone();
@@ -375,7 +386,7 @@ impl Search {
                 }
                 let mut more = vec![goal.clone()];
                 more.extend_from_slice(used);
-                self.look(&with(asks, rest), &grown, left, &more, met);
+                self.go_on(&goal, &with(asks, rest), &grown, left, &more, met);
             }
         }
     }
