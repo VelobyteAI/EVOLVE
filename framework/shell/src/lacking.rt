@@ -3,6 +3,7 @@
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_term};
 use evolve::course::is_test;
+use evolve::numbers::decide;
 use evolve::roles::{is_hole, spine};
 use evolve::solve::{fits, tried};
 use evolve::terms::{fill, fit, has_term, replace, same_term};
@@ -113,7 +114,8 @@ impl Descent {
             return Some(Vec::new());
         }
         if is_test(atom) {
-            return Some(vec![Gap { atom: atom.clone(), tests: vec![atom.clone()], others: Vec::new() }]);
+            let tests = if decide(atom) == Some(false) { vec![atom.clone()] } else { Vec::new() };
+            return Some(vec![Gap { atom: atom.clone(), tests, others: Vec::new() }]);
         }
         let mut best: Option<Vec<Gap>> = None;
         above.push(atom.clone());
@@ -136,7 +138,7 @@ impl Descent {
         let whole = |tests: Vec<Term>, others: Vec<Term>| vec![Gap { atom: atom.clone(), tests, others }];
         let gaps = match best {
             Some(found) if found.is_empty() => found,
-            Some(found) if found.iter().all(|gap| is_test(&gap.atom)) => {
+            Some(found) if found.iter().all(|gap| is_test(&gap.atom) && !gap.tests.is_empty()) => {
                 whole(found.iter().map(|gap| gap.atom.clone()).collect(), self.with_other_numbers(atom))
             }
             Some(found) if weight(&found) < NOTHING => found,
