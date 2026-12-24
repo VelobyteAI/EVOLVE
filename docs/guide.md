@@ -168,6 +168,10 @@ A machine can also be an input, so that your program supplies a part of its own 
 finds what goes around it. Say what your part keeps to under `assume`.
 `framework/scenarios/supplied` does that.
 
+A row of parts, each around the next, can be long. EVOLVE writes one as several functions, each with its own
+proof, because the Rattle type of a part roughly triples with every part inside it, and the compiler refuses
+one that is too large. There is nothing to set. `framework/scenarios/consumed` does this with 24 parts.
+
 A machine is given away when it is used, so it cannot be used twice: such a selection is
 refused as `given-away-twice`.
 
