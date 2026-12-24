@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 pub const REACH: u64 = 64;
 const GOALS: u64 = 16384;
+const ASIDE: usize = 1024;
 
 pub type Known = Vec<(Vec<u8>, Term)>;
 
@@ -37,6 +38,13 @@ pub struct Names {
     pub sorts: Known,
 }
 
+struct Branch {
+    goals: Vec<(Term, u64)>,
+    known: Known,
+    left: Vec<Term>,
+    used: Vec<Term>,
+}
+
 struct Search {
     names: Names,
     aim: Option<Aim>,
@@ -48,7 +56,7 @@ struct Search {
     found: Vec<(Known, Vec<Term>, Vec<Term>)>,
     shapes: Vec<(Known, Vec<Term>, Vec<Term>)>,
     shaping: bool,
-    skipped: bool,
+    aside: Vec<Branch>,
     told: BTreeMap<Vec<u8>, bool>,
     deeper: bool,
     tired: bool,
@@ -251,6 +259,17 @@ impl Search {
         }
     }
 
+    fn set_aside(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>) {
+        if self.aim.is_some() {
+            return;
+        }
+        if self.aside.len() < ASIDE {
+            self.aside.push(Branch { goals: goals.to_vec(), known: known.clone(), left: left.clone(), used: used.clone() });
+        } else {
+            self.tired = true;
+        }
+    }
+
     fn stays_open(&self, goals: &[(Term, u64)], known: &Known) -> bool {
         let mut open = Vec::new();
         for value in &self.values(known) {
@@ -285,7 +304,7 @@ impl Search {
             return;
         }
         if !self.shaping && self.stays_open(goals, known) {
-            self.skipped = true;
+            self.set_aside(goals, known, left, used);
             return;
         }
         if self.astray(goals, known, met) {
@@ -405,7 +424,7 @@ impl Search {
         if still.is_empty() && open.is_empty() || self.shaping {
             self.add(known, still, used);
         } else {
-            self.skipped = true;
+            self.set_aside(&[], known, left, used);
         }
         self.supply(known, left, used);
     }
@@ -532,7 +551,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         found: Vec::new(),
         shapes: Vec::new(),
         shaping: false,
-        skipped: false,
+        aside: Vec::new(),
         told: BTreeMap::new(),
         deeper: false,
         tired: false,
@@ -543,10 +562,12 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         held.push((pair.0.clone(), unknown(state, &pair.1)));
     }
     search.look(&goals, &held, &Vec::new(), &Vec::new(), false);
-    if search.skipped && !search.full && search.aim.is_none() {
-        search.shaping = true;
-        search.goals = GOALS.saturating_mul(1 + desk.budget / 64);
-        search.look(&goals, &held, &Vec::new(), &Vec::new(), false);
+    search.shaping = true;
+    search.goals = search.goals.max(GOALS / 16);
+    for branch in std::mem::take(&mut search.aside) {
+        if !search.full {
+            search.look(&branch.goals, &branch.known, &branch.left, &branch.used, false);
+        }
     }
     let shapes = std::mem::take(&mut search.shapes);
     search.found.extend(shapes);
