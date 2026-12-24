@@ -50,6 +50,7 @@ usage:
   evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
   evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
+  evolve graphide                                 have Graphide check and sign every change of that repository, and say what this sends
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
   evolve stands BASE HEAD [FROM PACKAGE...]       say whether what was proved on BASE is proved on HEAD, or what changed
@@ -351,10 +352,34 @@ realize_samples() {
   done
 }
 
+carrier() {
+  above="$(git -C "$root" rev-parse --show-superproject-working-tree)"
+  [ -n "$above" ] || fail "$1 is for a repository that carries this one as a submodule"
+}
+
+pin_workflow() {
+  sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/$1\.yml@)[0-9a-f]{40}$|\1$2|" "$3"
+}
+
+with_graphide() {
+  local above commit file
+  carrier graphide
+  commit="$(git -C "$root" rev-parse HEAD)"
+  file="$above/.github/workflows/graphide.yml"
+  if [ -e "$file" ]; then
+    grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$file" || fail "$file is not a file that this wrote"
+    pin_workflow graphide "$commit" "$file"
+  else
+    mkdir -p "${file%/*}"
+    sed "s|COMMIT|$commit|" "$root/framework/admission/graphide.yml" > "$file"
+  fi
+  printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
+  sed -n 's/^# //p' "$file"
+}
+
 init() {
   local above place commit project file="$1" problem
-  above="$(git -C "$root" rev-parse --show-superproject-working-tree)"
-  [ -n "$above" ] || fail "init is for a repository that carries this one as a submodule"
+  carrier init
   place="$(realpath --relative-to "$above" "$root")"
   commit="$(git -C "$root" rev-parse HEAD)"
   project="$(git -C "$above" remote get-url origin | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p' | sed 's/\.git$//')"
@@ -369,7 +394,7 @@ init() {
   fi
   file="$above/.github/workflows/evolve.yml"
   if [ -e "$file" ]; then
-    sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/lane\.yml@)[0-9a-f]{40}$|\1$commit|" "$file"
+    pin_workflow lane "$commit" "$file"
   else
     mkdir -p "${file%/*}"
     sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file"
@@ -377,6 +402,8 @@ init() {
   printf '(wrote .github/workflows/evolve.yml (engine %s))\n' "$commit"
   cp "$root/framework/admission/start.yml" "$above/.github/workflows/evolve-start.yml"
   printf '(wrote .github/workflows/evolve-start.yml)\n'
+  file="$above/.github/workflows/graphide.yml"
+  [ ! -e "$file" ] || pin_workflow graphide "$commit" "$file"
   cat "$root/framework/admission/settings"
 }
 
@@ -598,26 +625,66 @@ build_engine() {
   engine_ready=1
 }
 
-library_text() {
+text_of() {
   local name placed
   local -a files=()
   while IFS= read -r name; do
     place_package "$name"
     files+=("$placed/package.evolve")
-  done < <(package_names)
+  done
   cat "${files[@]}"
 }
 
-opening() {
+limits() {
   printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
-  library_text
+}
+
+revocations() {
   [ ! -s "$home/revoked" ] || sed 's/.*/(revoke &)/' "$home/revoked"
+}
+
+run_engine() {
+  ${clock:+timeout -k 5 "$clock"} "$engine"
+}
+
+opening() {
+  limits
+  package_names | text_of
+  revocations
   [ -z "${problem_file:-}" ] || cat "$problem_file"
   [ -z "${log_file:-}" ] || cat "$log_file"
 }
 
 ask_engine() {
-  { opening; printf '(ask %s)\n' "$*"; } | ${clock:+timeout -k 5 "$clock"} "$engine"
+  { opening; printf '(ask %s)\n' "$*"; } | run_engine
+}
+
+ask_about() {
+  local used
+  local -a closure=()
+  closure_of "$2"
+  {
+    limits
+    for used in "${closure[@]}"; do
+      [[ "$used" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || printf '%s\n' "$used"
+    done | text_of
+    revocations
+    printf '(ask %s)\n' "$*"
+  } | run_engine
+}
+
+learn_closures() {
+  local name reply
+  local -a unknown=()
+  for name in "$@"; do
+    [ -n "${closures[$name]:-}" ] || unknown+=("$name")
+  done
+  [ "${#unknown[@]}" -gt 1 ] || return 0
+  while IFS= read -r reply; do
+    [[ "$reply" =~ ^\(closure\ (.*[^\ ])\)$ ]] || continue
+    reply="${BASH_REMATCH[1]}"
+    closures[${reply##* }]="$reply "
+  done < <({ opening; printf '(ask closure %s)\n' "${unknown[@]}"; } | run_engine)
 }
 
 refused() {
@@ -713,9 +780,9 @@ screen_package() {
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
-  reply="$(ask_engine canon "$name")"
+  reply="$(ask_about canon "$name")"
   ! refused "$reply" || fail "$name: $reply"
-  ask_engine canon "$name" | cmp -s - "$dir/package.evolve" \
+  printf '%s\n' "$reply" | cmp -s - "$dir/package.evolve" \
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
   [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
 }
@@ -741,6 +808,7 @@ bound_below() {
 
 lay_out() {
   local name used
+  learn_closures "$@"
   for name in "$@"; do
     closure_of "$name"
     for used in "${closure[@]}"; do
@@ -810,10 +878,10 @@ prove_package() {
   bound="$home/bound/${name}_bound"
   rm -rf "$bound"
   mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
-  ask_engine bound "$name" source > "$bound/src/lib.rt"
-  ask_engine bound "$name" specs > "$bound/specs/Lib.antt"
-  ask_engine bound "$name" proofs > "$bound/proofs/Lib.antt"
-  ask_engine bound "$name" invariants > "$bound/proofs/Invariants.antt"
+  ask_about bound "$name" source > "$bound/src/lib.rt"
+  ask_about bound "$name" specs > "$bound/specs/Lib.antt"
+  ask_about bound "$name" proofs > "$bound/proofs/Lib.antt"
+  ask_about bound "$name" invariants > "$bound/proofs/Invariants.antt"
   [ -s "$bound/proofs/Invariants.antt" ] || rm "$bound/proofs/Invariants.antt"
   for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
@@ -948,7 +1016,7 @@ realize() {
   done < "$out/order"
   cp "$problem_file" "$out/problem"
   [ -z "$log_file" ] || cp "$log_file" "$out/log"
-  library_text > "$out/library"
+  package_names | text_of > "$out/library"
   ask_engine plan > "$out/plan"
   ask_engine entries | tr -d '()' | tr ' ' '\n' | sed '1d;/^$/d' > "$out/entries"
   (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
@@ -1832,6 +1900,10 @@ case "${args[0]}" in
   init)
     [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"
     init "${args[@]:1}"
+    ;;
+  graphide)
+    [ "${#args[@]}" -eq 1 ] || fail "graphide takes no argument"
+    with_graphide
     ;;
   host)
     case "${args[1]:-}" in
