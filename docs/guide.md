@@ -305,6 +305,11 @@ only what does. So the list is as long as the choices added up, not multiplied. 
 `candidates DEPTH (PARAMETER TERM)` for the whole log, with the `state` steps that it needs. A log written by
 hand without them is refused as unproved, so ask for it instead.
 
+When no complete log is found, the list ends with the facts about functions that the search needed and could not prove,
+as `(gap ATOM (every ...))`. Some may be false: that function does not fit there. If one holds, prove it once as a `know`
+of the package that has the function, and every later search finds it, or give it in this log with
+`(state ATOM (NAMES) STEP...)`. It may not be the only thing missing.
+
 A list that is not complete says so before its first entry. `(stopped depth)` means that more statements
 could rest on each other: ask with a greater depth. `(stopped budget)` means that `candidates` has more, and
 `(stopped goals)` that the search ended before it had tried everything: raise `--budget`, which extends both, or
