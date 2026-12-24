@@ -102,6 +102,11 @@ branch therefore keeps its finished proofs in GitHub's cache, and every later ru
 from them: `verify`, the decision on a pull request, and the lane itself, which proves
 what a merge added in a job of its own.
 
+That job runs only when something that proofs rest on has changed: a package, EVOLVE itself or `evolve.host`. A merge that
+changes only pages or tools leaves the kept proofs as they are. Packages that are new wait for the next full hour and are
+then kept together; until then a run that needs one proves it itself. `evolve rests COMMIT` prints the name under
+which they are kept, leaving out the packages that `COMMIT` does not have.
+
 Where nothing is kept, after a new toolchain, a renamed default branch or a week without use, that
 job proves the library anew. If half an hour is not enough, it keeps what is finished as
 `evolve-proofs-part-*`, and its next run goes on from there.
