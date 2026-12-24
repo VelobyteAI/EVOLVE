@@ -9,6 +9,8 @@ permissions:
   id-token: write # lets GitHub sign which repository and commit is asking
 jobs:
   evolve:
+    # GitHub gives a pull request from a fork no identity token, and Graphide needs one.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: graphide
     timeout-minutes: 30
     steps:
@@ -19,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-            echo "::error::GitHub gave this run no identity token. Pull requests from forks don't get one, so EVOLVE can't run here."
+            echo "::error::GitHub gave this run no identity token, so Graphide can't tell which repository is asking."
             exit 1
           fi
           token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
