@@ -1,0 +1,58 @@
+# Runs the EVOLVE check on Graphide for every pull request and every push to main.
+# Needs the Graphide GitHub App on this repository. There are no secrets to set.
+name: graphide
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  id-token: write # lets GitHub sign which repository and commit is asking
+jobs:
+  evolve:
+    runs-on: graphide
+    timeout-minutes: 30
+    steps:
+      - name: Run EVOLVE on Graphide
+        env:
+          TEMPLATE: velobyte/evolve-library
+          API: https://api.graphide.com/v1/verified-checks/runs
+        run: |
+          set -euo pipefail
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::error::GitHub gave this run no identity token. Pull requests from forks don't get one, so EVOLVE can't run here."
+            exit 1
+          fi
+          token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=graphide-ci" | jq -er .value)
+          code=$(curl -sS -o run.json -w '%{http_code}' -X POST "$API" \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg t "$TEMPLATE" '{template_id: $t}')")
+          if [ "$code" != 201 ]; then
+            echo "::error::Graphide refused the run (HTTP $code): $(head -c 300 run.json)"
+            exit 1
+          fi
+          id=$(jq -er .run_id run.json)
+          echo "Graphide run $id"
+          # A run takes about a minute once a machine is ready, and can wait for one first.
+          status=queued
+          for _ in $(seq 150); do
+            sleep 10
+            curl -fsS -o run.json "$API/$id" || continue
+            status=$(jq -r .status run.json)
+            case "$status" in done|failed|cancelled) break ;; esac
+          done
+          verdict=$(jq -r .verdict run.json)
+          summary=$(jq -r '.summary // ""' run.json | tr '\r\n' '  ')
+          {
+            echo "**EVOLVE: $verdict**"
+            echo
+            echo "$summary"
+            echo
+            echo "Graphide run \`$id\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" = done ] && [ "$verdict" = pass ]; then
+            echo "$summary"
+          else
+            echo "::error::EVOLVE $status, verdict $verdict: $summary"
+            exit 1
+          fi
