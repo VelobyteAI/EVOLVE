@@ -191,8 +191,11 @@ pub fn cut(library: &Library, lowered: &Lowered, home: &[u8], named: impl Fn(&[u
                 let mut called = home.to_vec();
                 called.push(b'.');
                 called.extend_from_slice(&function);
+                let own = impl_for(&tail, called.clone());
+                let passed: Vec<Vec<u8>> = tail.state.inputs.iter().map(|binder| binder.name.clone()).collect();
+                size = size_of(&library, &own, &passed, &sizes);
                 let mut impls = library.impls.as_ref().clone();
-                impls.push(impl_for(&tail, called.clone()));
+                impls.push(own);
                 library.impls = Rc::new(impls);
                 lines.retain(|one| match one {
                     Line::Literal(_, _) => true,
@@ -203,10 +206,8 @@ pub fn cut(library: &Library, lowered: &Lowered, home: &[u8], named: impl Fn(&[u
                         shared.push(name.clone());
                     }
                 }
-                let passed: Vec<Vec<u8>> = tail.state.inputs.iter().map(|binder| binder.name.clone()).collect();
                 lines.push(Line::Call(made.clone(), called, passed, tail.proofs, tail.atoms));
                 tails.push((function, Lowered { state: tail.state, lines: tail.lines, result: made.clone(), idle: Vec::new() }));
-                size = 1;
             }
         }
         sizes.push((made, size));
