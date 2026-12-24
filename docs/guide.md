@@ -273,6 +273,7 @@ program, an agent or a person can hold it open.
 | `changes` | The offers that the last step lost and gained. |
 | `enable SITE RULE INDEX WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
+| `lacking ATOM` | Why a fact is refused as unproved: the smallest facts under it that nothing gives, and with which numbers each of them holds. |
 | `candidates` | For a problem with parameters: every complete selection that the library lists values for and that meets the problem, one log each. |
 | `candidates DEPTH (PARAMETER TERM)...` | The same with parts combined: up to that many statements may rest on each other. Hold one part fixed by naming it and leaving the other as a new name. |
 | `parts DEPTH (PARAMETER TERM)...` | The place to start in a large library: each open place once, with what fits there and the places that each choice opens in turn. A part that takes parts of its own kind points back to its own place. |
@@ -293,6 +294,11 @@ derivation was found within the depth of the request, so a later contribution ma
 prove it. `unfinished` means that the search stopped at its limit of 1,024 goals before
 it had tried everything within that depth. Goals are tried from the shallowest
 derivation to the deepest. `waiting` means that it depends on a parameter nobody has chosen.
+
+When a selection that you wrote is refused as unproved, copy the fact from the refusal and ask `lacking`. The answer
+`(gap (Limit 5) (holds (Limit 2) (Limit 4)))` says that the parts fit and that only the number is unknown. A `gap`
+with nothing under it holds with no other number either, so look for another part there. A `gap` with `(every ...)`
+under it is a fact about a function, which no search here proves by itself: give it with `(state ATOM (NAMES) STEP...)`.
 
 Choices at different places do not depend on each other: `parts` tries together whatever has to agree, and shows
 only what does. So the list is as long as the choices added up, not multiplied. Write down the term that you chose and ask

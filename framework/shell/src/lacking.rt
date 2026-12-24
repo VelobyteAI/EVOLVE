@@ -1,0 +1,222 @@
+#![dialect(Rust)]
+
+use crate::desk::Desk;
+use crate::print::{put, put_every, put_number, put_term};
+use evolve::course::is_test;
+use evolve::named::meant;
+use evolve::numbers::decide;
+use evolve::roles::{is_hole, spine};
+use evolve::solve::{fits, tried};
+use evolve::terms::{fill, fit, has_term, replace, same_term};
+use evolve::unify::{holes, unknowns};
+use evolve::{Know, Library, Setting, Term};
+
+const STEPS: u64 = 512;
+const LEVELS: usize = 64;
+const SHOWN: usize = 16;
+const NOTHING: u64 = 1024;
+
+#[derive(Clone, Drop)]
+struct Gap {
+    atom: Term,
+    tests: Vec<Term>,
+    others: Vec<Term>,
+    stated: bool,
+}
+
+struct Descent {
+    library: Library,
+    setting: Setting,
+    steps: u64,
+    tired: bool,
+    past: Vec<(Term, Vec<Gap>)>,
+}
+
+fn weight(gaps: &[Gap]) -> u64 {
+    gaps.iter().map(|gap| if gap.tests.is_empty() && gap.others.is_empty() && !gap.stated { NOTHING } else { 1 }).sum()
+}
+
+fn without_numbers(term: &Term, count: &mut u64) -> Term {
+    match term {
+        Term::Num(_) => {
+            *count += 1;
+            let mut name = b"number_".to_vec();
+            put_number(&mut name, *count);
+            Term::Hole(name)
+        }
+        Term::App(f, a) => {
+            let left = without_numbers(f, count);
+            Term::App(Box::new(left), Box::new(without_numbers(a, count)))
+        }
+        _ => term.clone(),
+    }
+}
+
+impl Descent {
+    fn holds(&mut self, atom: &Term) -> bool {
+        let (found, finished) = tried(self.setting.depth, &self.setting.knows, &self.setting.facts, atom);
+        if found.is_none() && !finished {
+            self.tired = true;
+        }
+        found.is_some()
+    }
+
+    fn with_other_numbers(&self, atom: &Term) -> Vec<Term> {
+        let mut count = 0;
+        let open = without_numbers(atom, &mut count);
+        let mut found = Vec::new();
+        if count > 0 {
+            for option in &fits(&open, &self.setting.facts, &Vec::new()) {
+                let other = fill(&option.0, &open);
+                if !has_term(&found, &other) {
+                    found.push(other);
+                }
+            }
+        }
+        found
+    }
+
+    fn by(&mut self, know: &Know, bindings: Vec<(Vec<u8>, Term)>, from: usize, above: &mut Vec<Term>) -> Option<Vec<Gap>> {
+        let mut gaps = Vec::new();
+        for place in from..know.premises.len() {
+            let goal = fill(&bindings, &know.premises[place]);
+            let mut open = Vec::new();
+            holes(&goal, &mut open);
+            if open.is_empty() {
+                gaps.append(&mut self.gaps(&goal, above)?);
+                continue;
+            }
+            let mut best: Option<Vec<Gap>> = None;
+            for option in &fits(&goal, &self.setting.facts, &bindings) {
+                if let Some(rest) = self.by(know, option.0.clone(), place + 1, above) {
+                    if best.as_ref().map_or(true, |known| weight(&rest) < weight(known)) {
+                        best = Some(rest);
+                    }
+                }
+            }
+            gaps.append(&mut best?);
+            return Some(gaps);
+        }
+        Some(gaps)
+    }
+
+    fn gaps(&mut self, atom: &Term, above: &mut Vec<Term>) -> Option<Vec<Gap>> {
+        if let Some(known) = self.past.iter().find(|one| same_term(&one.0, atom)) {
+            return Some(known.1.clone());
+        }
+        if has_term(above, atom) {
+            return None;
+        }
+        if self.steps == 0 || above.len() >= LEVELS {
+            self.tired = true;
+            return None;
+        }
+        self.steps -= 1;
+        if self.holds(atom) {
+            self.past.push((atom.clone(), Vec::new()));
+            return Some(Vec::new());
+        }
+        if is_test(atom) {
+            let tests = if decide(atom) == Some(false) { vec![atom.clone()] } else { Vec::new() };
+            return Some(vec![Gap { atom: atom.clone(), tests, others: Vec::new(), stated: false }]);
+        }
+        let mut best: Option<Vec<Gap>> = None;
+        above.push(atom.clone());
+        let knows = self.setting.knows.clone();
+        for know in knows.iter() {
+            for conclusion in &know.conclusions {
+                if is_hole(&spine(conclusion)) {
+                    continue;
+                }
+                if let Some(bindings) = fit(conclusion, atom, Vec::new()) {
+                    if let Some(found) = self.by(know, bindings, 0, above) {
+                        if best.as_ref().map_or(true, |known| weight(&found) < weight(known)) {
+                            best = Some(found);
+                        }
+                    }
+                }
+            }
+        }
+        above.pop();
+        let stated = meant(&self.library, atom).is_some();
+        let whole = |tests: Vec<Term>, others: Vec<Term>| vec![Gap { atom: atom.clone(), tests, others, stated }];
+        let gaps = match best {
+            Some(found) if found.is_empty() => found,
+            Some(found) if found.iter().all(|gap| is_test(&gap.atom) && !gap.tests.is_empty()) => {
+                whole(found.iter().map(|gap| gap.atom.clone()).collect(), self.with_other_numbers(atom))
+            }
+            Some(found) if weight(&found) < NOTHING => found,
+            other => {
+                let others = self.with_other_numbers(atom);
+                match other {
+                    Some(found) if others.is_empty() && !stated => found,
+                    _ => whole(Vec::new(), others),
+                }
+            }
+        };
+        if !self.tired {
+            self.past.push((atom.clone(), gaps.clone()));
+        }
+        Some(gaps)
+    }
+}
+
+fn put_atoms(out: &mut Vec<u8>, word: &[u8], atoms: &[Term]) {
+    if atoms.is_empty() {
+        return;
+    }
+    put(out, b"\n    (");
+    put(out, word);
+    for atom in atoms.iter().take(SHOWN) {
+        out.push(b' ');
+        put_term(out, atom, b"");
+    }
+    if atoms.len() > SHOWN {
+        put(out, b" (more ");
+        put_number(out, (atoms.len() - SHOWN) as u64);
+        out.push(b')');
+    }
+    out.push(b')');
+}
+
+pub fn show_lacking(desk: &Desk, atom: &Term) -> Vec<u8> {
+    let state = &desk.now().state;
+    let setting = desk.setting();
+    let goal = replace(&unknowns(state), &replace(&setting.flat, atom));
+    let mut out = b"(lacking".to_vec();
+    let mut open = Vec::new();
+    holes(&goal, &mut open);
+    if !open.is_empty() {
+        put(&mut out, b" waiting)\n");
+        return out;
+    }
+    let mut descent = Descent { library: desk.library.clone(), setting, steps: STEPS, tired: false, past: Vec::new() };
+    if descent.holds(&goal) {
+        put(&mut out, b" nothing)\n");
+        return out;
+    }
+    let found = descent.gaps(&goal, &mut Vec::new()).unwrap_or(Vec::new());
+    if descent.tired {
+        put(&mut out, b"\n  (stopped goals)");
+    } else if found.is_empty() {
+        put(&mut out, b" depth");
+    }
+    let mut told = Vec::new();
+    for gap in &found {
+        if has_term(&told, &gap.atom) {
+            continue;
+        }
+        told.push(gap.atom.clone());
+        put(&mut out, b"\n  (gap ");
+        put_term(&mut out, &gap.atom, b"");
+        put_atoms(&mut out, b"fails", &gap.tests);
+        put_atoms(&mut out, b"holds", &gap.others);
+        if let Some((own, facts, claim)) = meant(&desk.library, &gap.atom) {
+            put(&mut out, b"\n    ");
+            put_every(&mut out, &own, &facts, &claim);
+        }
+        out.push(b')');
+    }
+    put(&mut out, b")\n");
+    out
+}
