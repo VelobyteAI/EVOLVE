@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   id-token: write # lets GitHub sign which repository and commit is asking
 jobs:
@@ -12,7 +13,7 @@ jobs:
     # GitHub gives a pull request from a fork no identity token, and Graphide needs one.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: graphide
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Run EVOLVE on Graphide
         env:
@@ -24,33 +25,46 @@ jobs:
             echo "::error::GitHub gave this run no identity token, so Graphide can't tell which repository is asking."
             exit 1
           fi
-          token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=graphide-ci" | jq -er .value)
-          code=$(curl -sS -o run.json -w '%{http_code}' -X POST "$API" \
-            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-            -d "$(jq -nc --arg t "$TEMPLATE" '{template_id: $t}')")
-          if [ "$code" != 201 ]; then
-            echo "::error::Graphide refused the run (HTTP $code): $(head -c 300 run.json)"
-            exit 1
+          # judge: one run at Graphide, from asking for it to its end
+          judge() {
+            local token code
+            token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=graphide-ci" | jq -er .value)
+            code=$(curl -sS -o run.json -w '%{http_code}' -X POST "$API" \
+              -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+              -d "$(jq -nc --arg t "$TEMPLATE" '{template_id: $t}')")
+            if [ "$code" != 201 ]; then
+              echo "::error::Graphide refused the run (HTTP $code): $(head -c 300 run.json)"
+              exit 1
+            fi
+            id=$(jq -er .run_id run.json)
+            echo "Graphide run $id"
+            status=queued
+            for _ in $(seq 150); do
+              sleep "${PAUSE:-10}"
+              curl -fsS -o run.json "$API/$id" || continue
+              status=$(jq -r .status run.json)
+              case "$status" in done|failed|cancelled) break ;; esac
+            done
+            verdict=$(jq -r .verdict run.json)
+            summary=$(jq -r '.summary // ""' run.json | tr '\r\n' '  ')
+          }
+          judge
+          before=""
+          # A run that broke off says nothing about the change, so it gets one more try. A refusal is a verdict and stands.
+          if [ "$verdict" = error ]; then
+            first=$id
+            echo "Run $first reached no verdict, so it is asked once more."
+            judge
+            before=", after \`$first\` reached no verdict"
           fi
-          id=$(jq -er .run_id run.json)
-          echo "Graphide run $id"
-          # A run takes about a minute once a machine is ready, and can wait for one first.
-          status=queued
-          for _ in $(seq 150); do
-            sleep 10
-            curl -fsS -o run.json "$API/$id" || continue
-            status=$(jq -r .status run.json)
-            case "$status" in done|failed|cancelled) break ;; esac
-          done
-          verdict=$(jq -r .verdict run.json)
-          summary=$(jq -r '.summary // ""' run.json | tr '\r\n' '  ')
+          [ "$verdict" != error ] || summary="Graphide reached no verdict. This is not about your change; run it again."
           {
             echo "**EVOLVE: $verdict**"
             echo
             echo "$summary"
             echo
-            echo "Graphide run \`$id\`"
+            echo "Graphide run \`$id\`$before"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" = done ] && [ "$verdict" = pass ]; then
             echo "$summary"
