@@ -625,26 +625,66 @@ build_engine() {
   engine_ready=1
 }
 
-library_text() {
+text_of() {
   local name placed
   local -a files=()
   while IFS= read -r name; do
     place_package "$name"
     files+=("$placed/package.evolve")
-  done < <(package_names)
+  done
   cat "${files[@]}"
 }
 
-opening() {
+limits() {
   printf '(limits (depth %s) (budget %s) (forms %s))\n' "$depth" "$budget" "$forms"
-  library_text
+}
+
+revocations() {
   [ ! -s "$home/revoked" ] || sed 's/.*/(revoke &)/' "$home/revoked"
+}
+
+run_engine() {
+  ${clock:+timeout -k 5 "$clock"} "$engine"
+}
+
+opening() {
+  limits
+  package_names | text_of
+  revocations
   [ -z "${problem_file:-}" ] || cat "$problem_file"
   [ -z "${log_file:-}" ] || cat "$log_file"
 }
 
 ask_engine() {
-  { opening; printf '(ask %s)\n' "$*"; } | ${clock:+timeout -k 5 "$clock"} "$engine"
+  { opening; printf '(ask %s)\n' "$*"; } | run_engine
+}
+
+ask_about() {
+  local used
+  local -a closure=()
+  closure_of "$2"
+  {
+    limits
+    for used in "${closure[@]}"; do
+      [[ "$used" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || printf '%s\n' "$used"
+    done | text_of
+    revocations
+    printf '(ask %s)\n' "$*"
+  } | run_engine
+}
+
+learn_closures() {
+  local name reply
+  local -a unknown=()
+  for name in "$@"; do
+    [ -n "${closures[$name]:-}" ] || unknown+=("$name")
+  done
+  [ "${#unknown[@]}" -gt 1 ] || return 0
+  while IFS= read -r reply; do
+    [[ "$reply" =~ ^\(closure\ (.*[^\ ])\)$ ]] || continue
+    reply="${BASH_REMATCH[1]}"
+    closures[${reply##* }]="$reply "
+  done < <({ opening; printf '(ask closure %s)\n' "${unknown[@]}"; } | run_engine)
 }
 
 refused() {
@@ -740,9 +780,9 @@ screen_package() {
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
-  reply="$(ask_engine canon "$name")"
+  reply="$(ask_about canon "$name")"
   ! refused "$reply" || fail "$name: $reply"
-  ask_engine canon "$name" | cmp -s - "$dir/package.evolve" \
+  printf '%s\n' "$reply" | cmp -s - "$dir/package.evolve" \
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
   [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
 }
@@ -768,6 +808,7 @@ bound_below() {
 
 lay_out() {
   local name used
+  learn_closures "$@"
   for name in "$@"; do
     closure_of "$name"
     for used in "${closure[@]}"; do
@@ -837,10 +878,10 @@ prove_package() {
   bound="$home/bound/${name}_bound"
   rm -rf "$bound"
   mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
-  ask_engine bound "$name" source > "$bound/src/lib.rt"
-  ask_engine bound "$name" specs > "$bound/specs/Lib.antt"
-  ask_engine bound "$name" proofs > "$bound/proofs/Lib.antt"
-  ask_engine bound "$name" invariants > "$bound/proofs/Invariants.antt"
+  ask_about bound "$name" source > "$bound/src/lib.rt"
+  ask_about bound "$name" specs > "$bound/specs/Lib.antt"
+  ask_about bound "$name" proofs > "$bound/proofs/Lib.antt"
+  ask_about bound "$name" invariants > "$bound/proofs/Invariants.antt"
   [ -s "$bound/proofs/Invariants.antt" ] || rm "$bound/proofs/Invariants.antt"
   for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
@@ -975,7 +1016,7 @@ realize() {
   done < "$out/order"
   cp "$problem_file" "$out/problem"
   [ -z "$log_file" ] || cp "$log_file" "$out/log"
-  library_text > "$out/library"
+  package_names | text_of > "$out/library"
   ask_engine plan > "$out/plan"
   ask_engine entries | tr -d '()' | tr ' ' '\n' | sed '1d;/^$/d' > "$out/entries"
   (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
