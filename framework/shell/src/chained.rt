@@ -46,6 +46,7 @@ struct Search {
     asked: Vec<Binder>,
     inputs: Vec<Binder>,
     found: Vec<(Known, Vec<Term>, Vec<Term>)>,
+    shapes: Vec<(Known, Vec<Term>, Vec<Term>)>,
     told: BTreeMap<Vec<u8>, bool>,
     deeper: bool,
     tired: bool,
@@ -342,7 +343,14 @@ impl Search {
             text.push(b' ');
         }
         if self.told.insert(text, true).is_none() {
-            self.found.push((known.clone(), left, used.clone()));
+            let made = (known.clone(), left, used.clone());
+            if open.is_empty() && made.1.is_empty() {
+                self.found.push(made);
+            } else if (self.shapes.len() as u64) < self.most {
+                self.shapes.push(made);
+            } else {
+                self.full = true;
+            }
         }
     }
 
@@ -488,6 +496,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         inputs: state.inputs.clone(),
         names: Names { renamed: 0, sorts: Vec::new() },
         found: Vec::new(),
+        shapes: Vec::new(),
         told: BTreeMap::new(),
         deeper: false,
         tired: false,
@@ -498,6 +507,13 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         held.push((pair.0.clone(), unknown(state, &pair.1)));
     }
     search.look(&goals, &held, &Vec::new(), &Vec::new(), false);
+    for shape in std::mem::take(&mut search.shapes) {
+        if search.found.len() as u64 >= search.most {
+            search.full = true;
+            break;
+        }
+        search.found.push(shape);
+    }
     for (stopped, word) in [(search.deeper, &b"depth"[..]), (search.full, b"budget"), (search.tired, b"goals")] {
         if stopped {
             put(&mut out, b"\n  (stopped ");

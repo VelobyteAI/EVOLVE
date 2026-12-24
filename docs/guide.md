@@ -48,6 +48,32 @@ offered at every term it speaks of from the moment its package is there.
   (impl fold_wide_loop ((x Nat) (y Nat) (d Bytes)) ((le 16 x) (le 2 y)) (fold_wide x y d) Bytes))
 ```
 
+## State a range of numbers
+
+A setting that works for many numbers needs no line for each. Give the statement a premise that compares:
+
+```
+(know limit_2 () () ((Limit 2)))
+(know limit_4 () () ((Limit 4)))
+(know limit_any ((n Nat)) ((le n 65535)) ((Limit n)))
+```
+
+A selection may now use 384, and 70000 is refused. Premises can use `le`, `lt`, `same`, `not`, `add`, `sub`, `mul`,
+`div` and `mod`, so `(same (mod n 64) 0)` asks for a multiple of 64. EVOLVE checks the number and never proposes one
+from the range: your search picks it. Keep a few single values as starting points, since `candidates` and `parts` list those.
+
+## Let a search look inside a name
+
+A `mean` that names a finished engine hides its parts: `parts` finds no open place in it. State what it stands for:
+
+```
+(know usual_is () () ((same usual (chain (delay 3) tally))))
+```
+
+The proof is `refl`, and it fails when only one of the two is changed. The step `(rewrite SITE PACKAGE.usual_is 0 forth)`
+then puts the whole term in the name's place, and `state` prints it. Put a new name where you want to vary a part, and ask
+`parts DEPTH (PARAMETER TERM)`.
+
 ## Restructure what is already there
 
 Knowledge can be merged, split, generalized and recombined after it was admitted. A
