@@ -4,6 +4,7 @@ use crate::callers::{caller_of, COPIER};
 use crate::print::{local_name, put, put_number};
 use crate::recasts::{old_of, only, promised, recasts_of, shown, Old, Part, Shown};
 use crate::syntax::{contains, Decl, Package, Recast};
+use crate::tails::{cut, Cut};
 use evolve::carry::{carried, is_ghost, is_held, is_kind, passed as taken, Carry};
 use evolve::course::impl_of;
 use evolve::course::{hole_name, result_name, rule_of, setting_of, sides};
@@ -745,9 +746,9 @@ fn recast_functions(package: &Package, library: &Library, depth: u64) -> Result<
     Ok(found)
 }
 
-fn packages_of_part(part: &Part, found: &mut Vec<Vec<u8>>) {
+fn packages_of_part(library: &Library, part: &Part, found: &mut Vec<Vec<u8>>) {
     match part {
-        Part::Made(lowered, _) => packages_of(lowered, found),
+        Part::Made(lowered, _) => packages_of(library, lowered, found),
         Part::Proved(_, _) => {}
         Part::Cases(split, parts) => {
             packages_in(&split.at.goal, found);
@@ -756,7 +757,7 @@ fn packages_of_part(part: &Part, found: &mut Vec<Vec<u8>>) {
                 packages_in(hyp, found);
             }
             for one in parts {
-                packages_of_part(one, found);
+                packages_of_part(library, one, found);
             }
         }
     }
@@ -798,7 +799,7 @@ pub fn bound_source(package: &Package, library: &Library, depth: u64) -> Result<
         }
     }
     for whole in &functions {
-        packages_of_part(&whole.1, &mut packages);
+        packages_of_part(library, &whole.1, &mut packages);
     }
     if packages.len() > 0 {
         say(&mut page, "\n");
@@ -1519,7 +1520,14 @@ fn child(name: &[u8], part: &[u8]) -> Vec<u8> {
     full
 }
 
-fn packages_of(lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
+fn cut_here(library: &Library, home: &[u8], lowered: &Lowered, name: &[u8]) -> Cut {
+    cut(library, lowered, home, |made: &[u8]| child(name, made))
+}
+
+fn packages_of(library: &Library, lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
+    for (_, tail) in &cut_here(library, &[], lowered, b"any").tails {
+        packages_of(library, tail, found);
+    }
     for atom in &ensured(&lowered.state) {
         packages_in(atom, found);
     }
@@ -1528,7 +1536,7 @@ fn packages_of(lowered: &Lowered, found: &mut Vec<Vec<u8>>) {
     }
     for line in &lowered.lines {
         if let Line::Function(_, _, inner) = line {
-            packages_of(inner, found);
+            packages_of(library, inner, found);
         }
     }
 }
@@ -1537,7 +1545,7 @@ pub fn realized_source(library: &Library, lowered: &Lowered, name: &[u8]) -> Res
     let mut page = blank(library);
     say(&mut page, "#![targets(\"x86_64-linux\")]\n");
     let mut packages: Vec<Vec<u8>> = Vec::new();
-    packages_of(lowered, &mut packages);
+    packages_of(library, lowered, &mut packages);
     for binder in &lowered.state.inputs {
         if is_ghost(library, &binder.sort) {
             packages_in(&binder.sort, &mut packages);
@@ -2042,6 +2050,12 @@ fn law_part(page: &mut Page, rest: &Library, part: &Part, goal: Option<&Term>, d
 }
 
 fn function(page: &mut Page, lowered: &Lowered, name: &[u8], public: bool) -> Result<(), Vec<u8>> {
+    let whole = cut_here(&page.library, &page.home, lowered, name);
+    page.library = whole.library.clone();
+    for (called, tail) in &whole.tails {
+        function(page, tail, called, false)?;
+    }
+    let lowered = &whole.lowered;
     let state = &lowered.state;
     for line in &lowered.lines {
         if let Line::Function(variable, count, inner) = line {
@@ -2503,6 +2517,13 @@ fn held_goals(page: &mut Page, state: &State) {
 }
 
 fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: &[u8], depth: u64) -> Result<(), Refusal> {
+    let whole = cut_here(library, &page.home, lowered, name);
+    page.library = whole.library.clone();
+    let library = &whole.library;
+    for (called, tail) in &whole.tails {
+        function_proofs(page, library, tail, called, depth)?;
+    }
+    let lowered = &whole.lowered;
     let state = &lowered.state;
     for line in &lowered.lines {
         if let Line::Function(variable, _, inner) = line {

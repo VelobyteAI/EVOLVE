@@ -1,0 +1,223 @@
+#![dialect(Rust)]
+
+use crate::syntax::contains;
+use evolve::carry::{carried, is_held, passed as taken, Carry};
+use evolve::course::impl_of;
+use evolve::lower::{Line, Lowered};
+use evolve::terms::{fill, lookup, replace, same_term};
+use evolve::{Binder, Impl, Library, State, Term};
+use std::rc::Rc;
+
+const COPIES: u64 = 3;
+const LARGEST: u64 = 256;
+
+pub struct Cut {
+    pub library: Library,
+    pub lowered: Lowered,
+    pub tails: Vec<(Vec<u8>, Lowered)>,
+}
+
+struct Tail {
+    state: State,
+    lines: Vec<Line>,
+    proofs: Vec<Term>,
+    atoms: Vec<Term>,
+}
+
+fn held_call(library: &Library, line: &Line) -> Option<(Vec<u8>, Vec<Vec<u8>>, Impl)> {
+    if let Line::Call(made, name, arguments, _, _) = line {
+        let choice = impl_of(library, name)?;
+        if is_held(library, &choice.sort) {
+            return Some((made.clone(), arguments.clone(), choice));
+        }
+    }
+    None
+}
+
+fn is_plain(library: &Library, choice: &Impl) -> bool {
+    choice.binders.iter().all(|binder| match carried(library, &binder.sort) {
+        Carry::Lent | Carry::Held => true,
+        _ => false,
+    })
+}
+
+fn size_of(library: &Library, choice: &Impl, arguments: &[Vec<u8>], sizes: &[(Vec<u8>, u64)]) -> u64 {
+    let mut whole: u64 = 1;
+    for (binder, argument) in taken(library, choice).iter().zip(arguments.iter()) {
+        if is_held(library, &binder.sort) {
+            let part = sizes.iter().find(|one| &one.0 == argument).map_or(1, |one| one.1);
+            whole = whole.saturating_add(part.saturating_mul(COPIES));
+        }
+    }
+    whole
+}
+
+fn lines_behind(library: &Library, lines: &[Line], made: &Vec<u8>) -> Option<Vec<Line>> {
+    let mut needed = vec![made.clone()];
+    let mut found = Vec::new();
+    for line in lines.iter().rev() {
+        match line {
+            Line::Literal(name, _) if contains(&needed, name) => found.push(line.clone()),
+            Line::Function(name, _, _) if contains(&needed, name) => return None,
+            Line::Call(name, _, _, _, _) if contains(&needed, name) => {
+                if let Some((_, mut arguments, choice)) = held_call(library, line) {
+                    if !is_plain(library, &choice) {
+                        return None;
+                    }
+                    needed.append(&mut arguments);
+                    found.push(line.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    found.reverse();
+    Some(found)
+}
+
+fn given(index: usize) -> Term {
+    Term::App(Box::new(Term::Op(evolve::GIVEN)), Box::new(Term::Num(index as u64)))
+}
+
+fn tail_of(library: &Library, whole: &State, lines: &[Line], made: &Vec<u8>, sort: &Term) -> Option<Tail> {
+    let mut values: Vec<(Vec<u8>, Term)> = Vec::new();
+    let mut tail = Tail { state: whole.clone(), lines: Vec::new(), proofs: Vec::new(), atoms: Vec::new() };
+    tail.state.inputs = Vec::new();
+    tail.state.hyps = Vec::new();
+    for line in &lines_behind(library, lines, made)? {
+        let (name, called, arguments, proofs, atoms) = match line {
+            Line::Literal(name, value) => {
+                values.push((name.clone(), Term::Num(*value)));
+                tail.lines.push(line.clone());
+                continue;
+            }
+            Line::Call(name, called, arguments, proofs, atoms) => (name, called, arguments, proofs, atoms),
+            _ => return None,
+        };
+        let choice = impl_of(library, called)?;
+        let mut bindings = Vec::new();
+        for (binder, argument) in taken(library, &choice).iter().zip(arguments.iter()) {
+            if lookup(&values, argument).is_none() {
+                tail.state.inputs.push(Binder { name: argument.clone(), sort: binder.sort.clone() });
+                values.push((argument.clone(), Term::Var(argument.clone())));
+            }
+            bindings.push((binder.name.clone(), lookup(&values, argument)?));
+        }
+        let mut reasons = Vec::new();
+        let mut asked = Vec::new();
+        for (premise, (proof, atom)) in choice.premises.iter().zip(proofs.iter().zip(atoms.iter())) {
+            let here = fill(&bindings, premise);
+            let index = match tail.state.hyps.iter().position(|hyp| same_term(hyp, &here)) {
+                Some(found) => found,
+                None => {
+                    tail.state.hyps.push(here.clone());
+                    tail.proofs.push(proof.clone());
+                    tail.atoms.push(atom.clone());
+                    tail.state.hyps.len() - 1
+                }
+            };
+            reasons.push(given(index));
+            asked.push(here);
+        }
+        tail.lines.push(Line::Call(name.clone(), called.clone(), arguments.clone(), reasons, asked));
+        values.push((name.clone(), fill(&bindings, &choice.pattern)));
+    }
+    let goal = lookup(&values, made)?;
+    tail.state.params = Vec::new();
+    tail.state.duties = Vec::new();
+    tail.state.wires = Vec::new();
+    tail.state.out = goal.clone();
+    tail.state.goal = goal;
+    tail.state.sort = sort.clone();
+    tail.state.ensure = Vec::new();
+    tail.state.moves = Vec::new();
+    tail.state.picks = Vec::new();
+    tail.state.derived = Vec::new();
+    tail.state.bodies = Vec::new();
+    tail.state.named = Vec::new();
+    Some(tail)
+}
+
+fn impl_for(tail: &Tail, name: Vec<u8>) -> Impl {
+    let mut holes = Vec::new();
+    for binder in &tail.state.inputs {
+        holes.push((binder.name.clone(), Term::Hole(binder.name.clone())));
+    }
+    Impl {
+        name,
+        binders: tail.state.inputs.clone(),
+        premises: tail.state.hyps.iter().map(|hyp| replace(&holes, hyp)).collect(),
+        pattern: replace(&holes, &tail.state.goal),
+        sort: tail.state.sort.clone(),
+        total: tail.state.total,
+    }
+}
+
+fn made_by(line: &Line) -> &Vec<u8> {
+    match line {
+        Line::Call(made, _, _, _, _) => made,
+        Line::Literal(made, _) => made,
+        Line::Apply(made, _, _) => made,
+        Line::Function(made, _, _) => made,
+        Line::Copy(made, _) => made,
+    }
+}
+
+fn is_used(lines: &[Line], result: &Vec<u8>, name: &Vec<u8>) -> bool {
+    name == result
+        || lines.iter().any(|line| match line {
+            Line::Call(_, _, arguments, _, _) | Line::Apply(_, _, arguments) => contains(arguments, name),
+            Line::Copy(_, of) => of == name,
+            _ => false,
+        })
+}
+
+pub fn cut(library: &Library, lowered: &Lowered, home: &[u8], named: impl Fn(&[u8]) -> Vec<u8>) -> Cut {
+    let mut library = library.clone();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut sizes = Vec::new();
+    let mut tails = Vec::new();
+    let mut shared: Vec<Vec<u8>> = Vec::new();
+    for line in &lowered.lines {
+        lines.push(line.clone());
+        let (made, arguments, choice) = match held_call(&library, line) {
+            Some(found) => found,
+            None => continue,
+        };
+        let mut size = size_of(&library, &choice, &arguments, &sizes);
+        if size > LARGEST && made != lowered.result {
+            if let Some(tail) = tail_of(&library, &lowered.state, &lines, &made, &choice.sort) {
+                let function = named(&made);
+                let mut called = home.to_vec();
+                called.push(b'.');
+                called.extend_from_slice(&function);
+                let own = impl_for(&tail, called.clone());
+                let passed: Vec<Vec<u8>> = tail.state.inputs.iter().map(|binder| binder.name.clone()).collect();
+                size = size_of(&library, &own, &passed, &sizes);
+                let mut impls = library.impls.as_ref().clone();
+                impls.push(own);
+                library.impls = Rc::new(impls);
+                lines.retain(|one| match one {
+                    Line::Literal(_, _) => true,
+                    _ => !tail.lines.iter().any(|own| made_by(own) == made_by(one)),
+                });
+                for own in &tail.lines {
+                    if let Line::Literal(name, _) = own {
+                        shared.push(name.clone());
+                    }
+                }
+                lines.push(Line::Call(made.clone(), called, passed, tail.proofs, tail.atoms));
+                tails.push((function, Lowered { state: tail.state, lines: tail.lines, result: made.clone(), idle: Vec::new() }));
+            }
+        }
+        sizes.push((made, size));
+    }
+    let kept = lines
+        .iter()
+        .filter(|line| !contains(&shared, made_by(line)) || is_used(&lines, &lowered.result, made_by(line)))
+        .cloned()
+        .collect();
+    let mut whole = lowered.clone();
+    whole.lines = kept;
+    Cut { library, lowered: whole, tails }
+}
