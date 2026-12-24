@@ -17,6 +17,6 @@ sed -i 's/^at_least .*/at_least = refl/' "$OUT/moved/library/order/specs/Lib.ant
 rm -f "$OUT/some"
 "$OUT/moved/evolve" keep "$OUT/some" order 2>&1 | tail -n 1
 EVOLVE_HOME="$first" "$EVOLVE" keep "$OUT/some" order | sed 's/[0-9][0-9]*/N/'
-tar --zstd -tf "$OUT/some" | grep '^stamps/'
+tar --zstd -tf "$OUT/some" | grep -xE 'stamps/(cli|engine|shell|order|order_bound)'
 rm -f "$OUT/some"
 rm -rf "$OUT/moved" "$OUT/moved_home"
