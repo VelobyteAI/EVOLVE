@@ -598,6 +598,21 @@ propose loosened loosens
 propose shadowed shadows
 propose added adds
 
+git checkout -q -b rested main
+rested="$(./evolve rests)"
+printf 'page\n' >> README.md
+printf 'page\n' > library/text/PAGE.md
+git add -A
+git commit -q -m page
+[ "$(./evolve rests)" = "$rested" ] || { printf 'DIFFERS  a page changes what the proofs rest on\n'; failed=1; }
+printf '\n' >> library/text/package.evolve
+git commit -q -am change
+[ "$(./evolve rests main)" != "$rested" ] || { printf 'DIFFERS  a changed package waits\n'; failed=1; }
+git checkout -q added
+[ "$(./evolve rests)" != "$rested" ] || { printf 'DIFFERS  a new package does not change what the proofs rest on\n'; failed=1; }
+[ "$(./evolve rests added~1)" = "$rested" ] || { printf 'DIFFERS  a new package does not wait\n'; failed=1; }
+git checkout -q main
+
 rm -f "$trial/said"
 before="$(git -C "$trial/origin.git" rev-parse main)"
 expect mixed false 0 'left for review'

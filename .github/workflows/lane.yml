@@ -51,10 +51,13 @@ jobs:
     outputs:
       home: ${{ steps.pick.outputs.home }}
       pulls: ${{ steps.pick.outputs.pulls }}
+      rests: ${{ steps.rests.outputs.rests }}
       known: ${{ steps.known.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
           submodules: true
       - name: Take a few pull requests that nobody has decided at this head
@@ -73,12 +76,19 @@ jobs:
           fi
           printf 'home=%s\n' "$home" >> "$GITHUB_OUTPUT"
           printf 'pulls=%s\n' "$(cat "$RUNNER_TEMP/pulls")" >> "$GITHUB_OUTPUT"
-      - name: See whether the proofs of this commit are kept
+      - name: Name what the proofs rest on, without the packages that came in this hour
+        id: rests
+        env:
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          hour="$(git rev-list -1 --first-parent --before="$(date -u +%Y-%m-%dT%H:00:00Z)" HEAD)"
+          printf 'rests=%s\n' "$("$ENGINE/evolve" rests "${hour:-HEAD}")" >> "$GITHUB_OUTPUT"
+      - name: See whether they are kept
         id: known
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/kept-proofs
-          key: evolve-proofs-${{ github.sha }}
+          key: evolve-proofs-${{ steps.rests.outputs.rests }}
           lookup-only: true
   keep:
     needs: pick
@@ -101,7 +111,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/kept-proofs
-          key: evolve-proofs-${{ github.sha }}
+          key: evolve-proofs-${{ needs.pick.outputs.rests }}
           restore-keys: evolve-proofs-
       - name: Fetch the pinned toolchain
         if: inputs.toolchain == ''
@@ -113,6 +123,7 @@ jobs:
         env:
           EVOLVE_SDK_DIR: ${{ inputs.toolchain || format('{0}/toolchain', runner.temp) }}
           EVOLVE_HOME: ${{ runner.temp }}/evolve
+          RESTS: ${{ needs.pick.outputs.rests }}
         run: |
           set -o pipefail
           had=0
@@ -124,7 +135,7 @@ jobs:
           timeout 30m "$ENGINE/evolve" check || status=$?
           has="$("$ENGINE/evolve" keep "$RUNNER_TEMP/kept-proofs" | sed -nE 's/^\(kept ([0-9]+).*/\1/p')"
           printf '(had %s) (has %s) (status %s)\n' "$had" "$has" "$status"
-          key="evolve-proofs-$GITHUB_SHA"
+          key="evolve-proofs-$RESTS"
           if [ "$status" -ne 0 ]; then
             key="evolve-proofs-part-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             [ "$has" -gt "$had" ] || key=
