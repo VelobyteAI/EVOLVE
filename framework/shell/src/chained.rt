@@ -17,7 +17,6 @@ use std::rc::Rc;
 
 pub const REACH: u64 = 64;
 const GOALS: u64 = 16384;
-const ASIDE: usize = 1024;
 
 pub type Known = Vec<(Vec<u8>, Term)>;
 
@@ -38,13 +37,6 @@ pub struct Names {
     pub sorts: Known,
 }
 
-struct Branch {
-    goals: Vec<(Term, u64)>,
-    known: Known,
-    left: Vec<Term>,
-    used: Vec<Term>,
-}
-
 struct Search {
     names: Names,
     aim: Option<Aim>,
@@ -55,8 +47,6 @@ struct Search {
     inputs: Vec<Binder>,
     found: Vec<(Known, Vec<Term>, Vec<Term>)>,
     shapes: Vec<(Known, Vec<Term>, Vec<Term>)>,
-    shaping: bool,
-    aside: Vec<Branch>,
     told: BTreeMap<Vec<u8>, bool>,
     deeper: bool,
     tired: bool,
@@ -259,62 +249,8 @@ impl Search {
         }
     }
 
-    fn set_aside(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>) {
-        if self.aim.is_some() {
-            return;
-        }
-        if self.aside.len() < ASIDE {
-            self.aside.push(Branch { goals: goals.to_vec(), known: known.clone(), left: left.clone(), used: used.clone() });
-        } else {
-            self.tired = true;
-        }
-    }
-
-    fn stays_open(&self, met: &Term, goals: &[(Term, u64)], known: &Known) -> bool {
-        let mut freed = Vec::new();
-        holes(&resolve(known, met, REACH), &mut freed);
-        for goal in goals {
-            if freed.is_empty() {
-                return false;
-            }
-            let now = resolve(known, &goal.0, REACH);
-            if !is_test(&now) {
-                let mut bound = Vec::new();
-                holes(&now, &mut bound);
-                freed.retain(|hole| !contains(&bound, hole));
-            }
-        }
-        freed.retain(|hole| !self.is_supplied(hole, known));
-        if freed.is_empty() {
-            return false;
-        }
-        let mut open = Vec::new();
-        for value in &self.values(known) {
-            holes(value, &mut open);
-        }
-        freed.iter().any(|hole| contains(&open, hole))
-    }
-
-    fn go_on(&mut self, from: &Term, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>, met: bool) {
-        if !self.shaping && self.stays_open(from, goals, known) {
-            self.set_aside(goals, known, left, used);
-        } else {
-            self.look(goals, known, left, used, met);
-        }
-    }
-
-    fn is_supplied(&self, hole: &Vec<u8>, known: &Known) -> bool {
-        match evolve::terms::lookup(&self.names.sorts, hole) {
-            Some(found) => {
-                let sort = resolve(known, &found, REACH);
-                self.inputs.iter().any(|input| same_term(&input.sort, &sort))
-            }
-            None => false,
-        }
-    }
-
     fn look(&mut self, goals: &[(Term, u64)], known: &Known, left: &Vec<Term>, used: &Vec<Term>, met: bool) {
-        if (self.found.len() + self.shapes.len()) as u64 >= self.most {
+        if self.found.len() as u64 >= self.most {
             self.full = true;
             return;
         }
@@ -358,7 +294,7 @@ impl Search {
             let mut grown = known.clone();
             if unify(&mut grown, &goal, &fact.0) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&fact.1));
-                self.go_on(&goal, rest, &grown, left, used, met);
+                self.look(rest, &grown, left, used, met);
             }
         }
         let knows = self.setting.knows.clone();
@@ -386,7 +322,7 @@ impl Search {
                 }
                 let mut more = vec![goal.clone()];
                 more.extend_from_slice(used);
-                self.go_on(&goal, &with(asks, rest), &grown, left, &more, met);
+                self.look(&with(asks, rest), &grown, left, &more, met);
             }
         }
     }
@@ -410,8 +346,10 @@ impl Search {
             let made = (known.clone(), left, used.clone());
             if open.is_empty() && made.1.is_empty() {
                 self.found.push(made);
-            } else {
+            } else if (self.shapes.len() as u64) < self.most {
                 self.shapes.push(made);
+            } else {
+                self.full = true;
             }
         }
     }
@@ -432,10 +370,8 @@ impl Search {
         for value in &self.values(known) {
             holes(value, &mut open);
         }
-        if still.is_empty() && open.is_empty() || self.shaping {
+        if self.aim.is_none() || (still.is_empty() && open.is_empty()) {
             self.add(known, still, used);
-        } else {
-            self.set_aside(&[], known, left, used);
         }
         self.supply(known, left, used);
     }
@@ -561,8 +497,6 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         names: Names { renamed: 0, sorts: Vec::new() },
         found: Vec::new(),
         shapes: Vec::new(),
-        shaping: false,
-        aside: Vec::new(),
         told: BTreeMap::new(),
         deeper: false,
         tired: false,
@@ -573,15 +507,13 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         held.push((pair.0.clone(), unknown(state, &pair.1)));
     }
     search.look(&goals, &held, &Vec::new(), &Vec::new(), false);
-    search.shaping = true;
-    search.goals = search.goals.max(GOALS / 16);
-    for branch in std::mem::take(&mut search.aside) {
-        if !search.full {
-            search.look(&branch.goals, &branch.known, &branch.left, &branch.used, false);
+    for shape in std::mem::take(&mut search.shapes) {
+        if search.found.len() as u64 >= search.most {
+            search.full = true;
+            break;
         }
+        search.found.push(shape);
     }
-    let shapes = std::mem::take(&mut search.shapes);
-    search.found.extend(shapes);
     for (stopped, word) in [(search.deeper, &b"depth"[..]), (search.full, b"budget"), (search.tired, b"goals")] {
         if stopped {
             put(&mut out, b"\n  (stopped ");
