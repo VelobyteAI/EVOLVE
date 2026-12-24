@@ -11,12 +11,15 @@ refuse() {
 }
 
 refuse_where() {
-  local pattern="$1" why="$2" file
+  local pattern="$1" why="$2" file found status=0
   shift 2
+  found="$("$@" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$pattern")" || status=$?
+  [ "$status" -eq 0 ] || [ "$status" -eq 123 ] || refuse "the sources could not be searched"
+  [ -n "$found" ] || return 0
   while IFS= read -r file; do
     grep -nE "$pattern" "$file" | sed -n 1,3p
     refuse "$file $why"
-  done < <("$@" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$pattern" || true)
+  done <<< "$found"
 }
 
 unproved='(^|[^a-z])(axiom|unproved|\?[a-z])'

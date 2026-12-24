@@ -1322,33 +1322,43 @@ race() {
 }
 
 form_of() {
-  local dir name kind number=0
-  local -a changes=()
+  local dir name kind part number=0
+  local -a changes=() parts=(package.evolve)
   dir="$(package_dir "$1")"
   while read -r kind name; do
     number=$((number + 1))
     changes+=(-e "s/\\b$name\\b/_$number/g")
   done < <(sed -nE 's/^ *\((package|mean|know|impl|recast) ([a-z0-9_A-Z]+).*/\1 \2/p' "$dir/package.evolve")
-  (cd "$dir" && find package.evolve src specs proofs lemmas -type f -print0 2> /dev/null | LC_ALL=C sort -z | xargs -0 cat) \
+  for part in src specs proofs lemmas; do [ ! -d "$dir/$part" ] || parts+=("$part"); done
+  (cd "$dir" && find "${parts[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 cat) \
     | sed "${changes[@]}" | sha256sum | cut -d' ' -f1
 }
 
 as_long_as() {
-  local place
+  local place count name counts=""
+  local -A lines=()
   for place in "${libraries[@]}"; do
-    (cd "$place" && find . -regextype posix-extended -type f -regex '\./[^/]+/(package\.evolve|(src|specs|proofs|lemmas)/.*)' -print0 \
-      | xargs -0 -r wc -l)
-  done | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p' \
-    | awk -v name="$1" '{ lines[$2] += $1 } END { for (other in lines) if (lines[other] == lines[name]) print other }' | LC_ALL=C sort
+    counts+="$(cd "$place" && find . -regextype posix-extended -type f -regex '\./[^/]+/(package\.evolve|(src|specs|proofs|lemmas)/.*)' -print0 \
+      | xargs -0 -r wc -l | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p')"$'\n' || return 1
+  done
+  while read -r count name; do
+    [ -z "$name" ] || lines[$name]=$((${lines[$name]:-0} + count))
+  done <<< "$counts"
+  [ -n "${lines[$1]:-}" ] || return 1
+  for name in "${!lines[@]}"; do
+    [ "${lines[$name]}" -ne "${lines[$1]}" ] || printf '%s\n' "$name"
+  done
 }
 
 is_original() {
-  local name mine
-  mine="$(form_of "$1")"
+  local name mine others other
+  mine="$(form_of "$1")" || fail "$1 could not be compared with the library"
+  others="$(as_long_as "$1")" || fail "$1 could not be compared with the library"
   while IFS= read -r name; do
     [ "$name" != "$1" ] || continue
-    [ "$(form_of "$name")" != "$mine" ] || { printf '(%s is %s under other names)\n' "$1" "$name"; return 1; }
-  done < <(as_long_as "$1")
+    other="$(form_of "$name")" || fail "$1 could not be compared with $name"
+    [ "$other" != "$mine" ] || { printf '(%s is %s under other names)\n' "$1" "$name"; return 1; }
+  done <<< "$others"
 }
 
 brings_case() {
