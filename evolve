@@ -201,14 +201,16 @@ only_first() {
 }
 
 resting_on() {
-  local without="" name uses line grew=1
+  local without="" name uses line grew=1 placed
   local -a lines=()
   local -A rests=()
   for name in "$@"; do rests[$name]=1; done
   while IFS= read -r name; do
-    uses="$(tr '\n' ' ' < "$(package_dir "$name")/package.evolve")"
+    place_package "$name"
+    uses="$(< "$placed/package.evolve")"
     uses="${uses#*(use}"
-    lines+=("$name ${uses%%)*}")
+    uses="${uses%%)*}"
+    lines+=("$name ${uses//$'\n'/ }")
   done < <(package_names)
   while [ -n "$grew" ]; do
     grew=""
@@ -818,6 +820,7 @@ lay_out() {
       needs[$used]=""
     done
   done
+  learn_closures "${!needs[@]}"
   for name in "${!needs[@]}"; do
     package_dir "$name" > /dev/null
     closure_of "$name"
@@ -1330,13 +1333,22 @@ form_of() {
     | sed "${changes[@]}" | sha256sum | cut -d' ' -f1
 }
 
+as_long_as() {
+  local place
+  for place in "${libraries[@]}"; do
+    (cd "$place" && find . -regextype posix-extended -type f -regex '\./[^/]+/(package\.evolve|(src|specs|proofs|lemmas)/.*)' -print0 \
+      | xargs -0 -r wc -l)
+  done | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p' \
+    | awk -v name="$1" '{ lines[$2] += $1 } END { for (other in lines) if (lines[other] == lines[name]) print other }' | LC_ALL=C sort
+}
+
 is_original() {
   local name mine
   mine="$(form_of "$1")"
   while IFS= read -r name; do
-    [ "$name" != "$1" ] && [ "$name" != evolve ] && [ "$name" != untold ] || continue
+    [ "$name" != "$1" ] || continue
     [ "$(form_of "$name")" != "$mine" ] || { printf '(%s is %s under other names)\n' "$1" "$name"; return 1; }
-  done < <(package_names)
+  done < <(as_long_as "$1")
 }
 
 brings_case() {
