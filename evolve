@@ -50,6 +50,7 @@ usage:
   evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
   evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
+  evolve graphide                                 have Graphide check and sign every change of that repository, and say what this sends
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
   evolve stands BASE HEAD [FROM PACKAGE...]       say whether what was proved on BASE is proved on HEAD, or what changed
@@ -350,10 +351,34 @@ realize_samples() {
   done
 }
 
+carrier() {
+  above="$(git -C "$root" rev-parse --show-superproject-working-tree)"
+  [ -n "$above" ] || fail "$1 is for a repository that carries this one as a submodule"
+}
+
+pin_workflow() {
+  sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/$1\.yml@)[0-9a-f]{40}$|\1$2|" "$3"
+}
+
+with_graphide() {
+  local above commit file
+  carrier graphide
+  commit="$(git -C "$root" rev-parse HEAD)"
+  file="$above/.github/workflows/graphide.yml"
+  if [ -e "$file" ]; then
+    grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$file" || fail "$file is not a file that this wrote"
+    pin_workflow graphide "$commit" "$file"
+  else
+    mkdir -p "${file%/*}"
+    sed "s|COMMIT|$commit|" "$root/framework/admission/graphide.yml" > "$file"
+  fi
+  printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
+  sed -n 's/^# //p' "$file"
+}
+
 init() {
   local above place commit project file="$1" problem
-  above="$(git -C "$root" rev-parse --show-superproject-working-tree)"
-  [ -n "$above" ] || fail "init is for a repository that carries this one as a submodule"
+  carrier init
   place="$(realpath --relative-to "$above" "$root")"
   commit="$(git -C "$root" rev-parse HEAD)"
   project="$(git -C "$above" remote get-url origin | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p' | sed 's/\.git$//')"
@@ -368,7 +393,7 @@ init() {
   fi
   file="$above/.github/workflows/evolve.yml"
   if [ -e "$file" ]; then
-    sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/lane\.yml@)[0-9a-f]{40}$|\1$commit|" "$file"
+    pin_workflow lane "$commit" "$file"
   else
     mkdir -p "${file%/*}"
     sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file"
@@ -376,6 +401,8 @@ init() {
   printf '(wrote .github/workflows/evolve.yml (engine %s))\n' "$commit"
   cp "$root/framework/admission/start.yml" "$above/.github/workflows/evolve-start.yml"
   printf '(wrote .github/workflows/evolve-start.yml)\n'
+  file="$above/.github/workflows/graphide.yml"
+  [ ! -e "$file" ] || pin_workflow graphide "$commit" "$file"
   cat "$root/framework/admission/settings"
 }
 
@@ -1814,6 +1841,10 @@ case "${args[0]}" in
   init)
     [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"
     init "${args[@]:1}"
+    ;;
+  graphide)
+    [ "${#args[@]}" -eq 1 ] || fail "graphide takes no argument"
+    with_graphide
     ;;
   host)
     case "${args[1]:-}" in

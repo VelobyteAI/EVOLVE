@@ -167,6 +167,12 @@ the settings that only an owner can change. Run it again after you move the subm
 so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
 which is why there is a file to commit.
 
+`evolve/evolve graphide` adds one more workflow, if you want it. [Graphide](https://graphide.com) then checks every pull
+request and every push to the default branch by itself and signs the result, which goes to evocompiler.com, run by
+VelobyteAI. A run that passes also sends the source of the packages it proved. The command prints what is sent, to whom and
+for how long, and the same lines stand at the top of the file. `init` never adds this file. It only moves it to the
+submodule's commit if it is there.
+
 | Line of `evolve.host` | Says |
 | --- | --- |
 | `library DIR` | Where your packages live. One line. |
