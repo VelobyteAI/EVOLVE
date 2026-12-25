@@ -73,6 +73,10 @@ again once that one has landed, or have a maintainer start `admit` with the numb
    that was verified. It then reports the checks `report` and `framework` on that
    head, merges it by squash, and checks that the merge has that parent and tree.
 
+To stop a pull request, turn it back into a draft or close it. The publisher looks at that once more
+right before it merges, also when the round began earlier. Nothing is merged then, and a draft that is marked ready
+again is decided again.
+
 If `main` or the pull request moves in between, the publisher starts the workflow
 again, up to six times. An open review thread also holds a merge back. When the
 publisher updates a branch, GitHub may show a `verify` run that waits for approval and
