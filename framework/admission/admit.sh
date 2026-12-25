@@ -64,6 +64,20 @@ report() {
   gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$(field pull)/comments" -f body="$body" > /dev/null || true
 }
 
+standing() {
+  local state draft target
+  read -r state draft target < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq '[.state, .draft, .base.ref] | @tsv') || return 1
+  if [ "$state" = closed ]; then
+    printf 'closed\n'
+  elif [ "$state" = open ] && [ "$draft" = true ]; then
+    printf 'draft\n'
+  elif [ "$state" = open ] && [ "$draft" = false ]; then
+    if [ "$target" = "$home" ]; then printf 'wanted\n'; else printf 'elsewhere\n'; fi
+  else
+    return 1
+  fi
+}
+
 trusted() {
   local login authors
   authors="$("$gate/evolve" host author)"
@@ -75,21 +89,19 @@ trusted() {
 }
 
 decide() {
-  local head base="" tree="" lane reply status=0 package shelf
+  local head base="" tree="" lane reply status=0 package shelf state
   local -a packages=()
   pull="$1"
   [[ "$pull" =~ ^[1-9][0-9]*$ ]] || stop "malformed request"
   head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
-  branch="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)"
+  branch="$home"
   [[ "$head" =~ ^[0-9a-f]{40}$ && "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || stop "malformed pull request"
-  if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .state)" != open ]; then
-    settle closed "the pull request is closed"
-    return 0
-  fi
-  if [ "$branch" != "$home" ]; then
-    settle review "the pull request does not target $home"
-    return 0
-  fi
+  state="$(standing)" || stop "cannot tell whether the pull request is still wanted"
+  case "$state" in
+    wanted) ;;
+    elsewhere) settle review "the pull request does not target $home"; return 0 ;;
+    *) settle withdrawn "the pull request is $state"; return 0 ;;
+  esac
   if [ "${2:-}" != asked ] && ! trusted; then
     settle review "nothing was run: the author has no write access here, so someone who has starts admission with the number of this pull request"
     return 0
@@ -165,8 +177,15 @@ again() {
   printf 'the pull request or its base moved, so it is decided again\n'
 }
 
-aimed() {
-  [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .base.ref)" = "$home" ]
+withheld() {
+  local state
+  state="$(standing)" || stop "cannot tell whether the pull request is still wanted"
+  case "$state" in
+    wanted) return 1 ;;
+    closed) printf 'the pull request is closed, so nothing is merged\n' ;;
+    draft) report "the pull request is a draft, so nothing is merged. Mark it ready and it is decided again" "" ;;
+    elsewhere) report "refused, since the pull request no longer targets $branch" ;;
+  esac
 }
 
 tree_of() {
@@ -220,6 +239,7 @@ land() {
     made="$(beside "$onto")" || return 1
     merged="$(message | GIT_AUTHOR_NAME="$publisher" GIT_AUTHOR_EMAIL="$publisher_mail" GIT_COMMITTER_NAME="$publisher" GIT_COMMITTER_EMAIL="$publisher_mail" \
       git commit-tree "$made" -p "$onto" -p "$commit")" || return 1
+    [ "$(standing)" = wanted ] || return 1
     if origin push -q origin "$merged:refs/heads/$branch"; then
       report "admitted as $merged"
       return 0
@@ -235,7 +255,7 @@ publish() {
   case "$(field verdict)" in
     review) report "left for review"; return 0 ;;
     refused) report "refused"; return 0 ;;
-    closed) return 0 ;;
+    withdrawn) withheld || true; return 0 ;;
     verified) ;;
     *) stop "no decision to publish" ;;
   esac
@@ -244,10 +264,7 @@ publish() {
     return 0
   fi
   [ "$branch" = "$home" ] || stop "the decision is about another branch"
-  if ! aimed; then
-    report "refused, since the pull request no longer targets $branch"
-    return 0
-  fi
+  if withheld; then return 0; fi
   now="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.sha)"
   if [ "$now" != "$head" ]; then
     again
@@ -255,6 +272,7 @@ publish() {
   fi
   origin fetch -q --no-tags origin "$base" "$head"
   if [ -z "${EVOLVE_CERTIFIER:-}" ] && land "$head"; then return 0; fi
+  if withheld; then return 0; fi
   if [ "$(tip)" != "$base" ]; then
     again
     return 0
@@ -275,19 +293,20 @@ publish() {
     again
     return 0
   fi
-  aimed || { report "refused, since the pull request no longer targets $branch"; return 0; }
+  if withheld; then return 0; fi
   if ! certified "$now"; then
     printf 'verified, and %s has no certificate yet, so a later round decides it again\n' "$now"
     return 0
   fi
   if [ -n "${EVOLVE_CERTIFIER:-}" ] && land "$now"; then return 0; fi
+  if withheld; then return 0; fi
   for name in report framework; do
     gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f name="$name" -f head_sha="$now" -f status=completed \
       -f conclusion=success -f "output[title]=Verified by admission" \
       -f "output[summary]=The tree $tree was verified against $base." > /dev/null
   done
   for attempt in $(seq 1 60); do
-    aimed || { report "refused, since the pull request no longer targets $branch"; return 0; }
+    if withheld; then return 0; fi
     if merged="$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pull/merge" -f sha="$now" \
       -f merge_method=squash -f commit_title="$(message | head -n 1)" \
       -f commit_message="$(message | tail -n +3)" --jq .sha)"; then

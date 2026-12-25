@@ -39,6 +39,28 @@ propose() {
   git push -q "$trial/origin.git" HEAD
 }
 
+pose() {
+  export PATH="$trial/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=trial/trial
+  export GITHUB_SERVER_URL=https://example.invalid RUNNER_TEMP="$trial" GH_TOKEN=trial
+  export EVOLVE_ADMISSION_PAUSED="$1" TRIAL="$trial" TRIAL_TARGET="$2"
+  export TRIAL_PULL="$trial/pull" EVOLVE_ADMISSION_PACE=1 GITHUB_WORKFLOW_REF=trial/trial/.github/workflows/admit.yml@refs/heads/main
+}
+
+withdraw() {
+  local how="$1" words="$2" before
+  before="$(git -C "$trial/origin.git" rev-parse main)"
+  grep -q '^verdict verified$' "$trial/decision" || { printf 'DIFFERS  %s: nothing verified to withdraw\n' "$how"; failed=1; return 0; }
+  rm -f "$trial/asked" "$trial/again"
+  if (cd "$trial/work" && pose false "$how" && bash "$gate/framework/admission/admit.sh" publish "$trial/decision" main 1) > "$trial/$how.log" 2>&1 \
+    && grep -q -- "$words" "$trial/$how.log" && [ ! -e "$trial/again" ] && [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ]; then
+    printf 'same     %s\n' "$how"
+  else
+    printf 'DIFFERS  %s: wanted "%s" and nothing merged\n' "$how" "$words"
+    tail -n 30 "$trial/$how.log"
+    failed=1
+  fi
+}
+
 expect() {
   local branch="$1" paused="$2" status="$3" words="$4" target="${5:-main}" moves="${6:-}" head log
   head="$(git -C "$trial/origin.git" rev-parse "$branch")"
@@ -48,10 +70,7 @@ expect() {
   rm -f "$trial/decision"
   (
     cd "$trial/work"
-    export PATH="$trial/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=trial/trial
-    export GITHUB_SERVER_URL=https://example.invalid RUNNER_TEMP="$trial" GH_TOKEN=trial
-    export EVOLVE_ADMISSION_PAUSED="$paused" TRIAL="$trial" TRIAL_TARGET="$target"
-    export TRIAL_PULL="$trial/pull" EVOLVE_ADMISSION_PACE=1 GITHUB_WORKFLOW_REF=trial/trial/.github/workflows/admit.yml@refs/heads/main
+    pose "$paused" "$target"
     printf '%s\n' "$head" > "$TRIAL_PULL"
     for round in 1 2 3 4 5 6; do
       rm -f "$trial/again"
@@ -135,17 +154,23 @@ cat > "$trial/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
-  *"--jq .base.ref")
-    if [ -e "$TRIAL/decision" ]; then printf '%s\n' "$TRIAL_TARGET"; else printf 'main\n'; fi
+  *"| @tsv")
+    [ -e "$TRIAL/decision" ] || TRIAL_TARGET=main
+    case "$TRIAL_TARGET" in
+      closed) printf 'closed\tfalse\tmain\n' ;;
+      draft) printf 'open\ttrue\tmain\n' ;;
+      late)
+        if [ -e "$TRIAL/asked" ]; then printf 'open\ttrue\tmain\n'; else printf 'open\tfalse\tmain\n'; fi
+        touch "$TRIAL/asked"
+        ;;
+      *) printf 'open\tfalse\t%s\n' "$TRIAL_TARGET" ;;
+    esac
     ;;
   *"--jq .user.login")
     cat "$TRIAL/author"
     ;;
   *"/permission "*)
     if grep -qx stranger "$TRIAL/author"; then printf 'read\n'; else printf 'write\n'; fi
-    ;;
-  *"--jq .state")
-    printf 'open\n'
     ;;
   *"--jq .head.sha")
     cat "$TRIAL_PULL"
@@ -499,6 +524,9 @@ if [ "$part" = hosted ]; then
   expect rewritten false 0 'contract/plan is changed, not added'
   expect bumped false 0 'tools/evolve is changed, not added'
   expect shown true 0 '(mirror serves packages/mirror/case/problem)'
+  withdraw draft 'is a draft, so nothing is merged'
+  withdraw late 'is a draft, so nothing is merged'
+  withdraw closed 'is closed, so nothing is merged'
   grep -q '(realize served_1' "$trial/shown.log" || { printf 'DIFFERS  the case of a package is not realized\n'; failed=1; }
   expect misshown true 0 '(the case of likewise does not hold)'
   printf 'stranger\n' > "$trial/author"
@@ -647,6 +675,7 @@ expect by_case true 0 'once is needed by the case of whole'
 expect idling false 0 'nothing shows what nop is good for'
 expect smuggled false 0 'nothing shows what words is good for'
 expect added true 0 'publication is paused'
+withdraw late 'is a draft, so nothing is merged'
 expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
