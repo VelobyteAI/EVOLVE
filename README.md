@@ -100,7 +100,8 @@ person and cut the cost to a third. That is how EVOLVE gets better over time: pe
 
 ## See it on a program of your own
 
-EVOLVE needs Linux on x86-64, `bash`, `jq` and the pinned Rattle toolchain.
+**To start a project of your own, follow [these steps](docs/start.md).** What comes here is a first look, in a clone of this
+repository. EVOLVE needs Linux on x86-64, `bash`, `jq`, `zstd` and the pinned Rattle toolchain, which `gh`, signed in, fetches.
 
 ```sh
 ./evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
@@ -168,8 +169,8 @@ Your problems are the contract. A pull request that only adds proved packages is
 each one is a new choice for whoever selects.
 If you add a program that says what a run costs, pull requests can also change what your
 repository runs on, and are merged when it costs less by your own measure.
-[Admission](docs/admission.md#use-it-in-another-repository) has the details and the
-settings that an owner has to change.
+[Start a project of your own](docs/start.md) has every step, and
+[Admission](docs/admission.md#use-it-in-another-repository) the details.
 
 A library can also stay out of any repository. `-L DIR` adds packages that live somewhere else, and
 nothing about them leaves your machine.
@@ -196,6 +197,7 @@ trust and about what has never been tried. EVOLVE is an early preview.
 | --- | --- |
 | `evolve` | The command. |
 | `library/` | The packages. Contributions add to it. |
+| `docs/start.md` | A project of your own, step by step from an empty repository. |
 | `docs/guide.md` | How to describe a program, ask, select, realize and operate it. |
 | `framework/engine` | Terms, matching, the index, the solver, selection, lowering and novelty, as the Rattle crate `evolve`, with the laws of the index. |
 | `framework/board` | The matches of a program, how they follow a change, and the laws of that. |

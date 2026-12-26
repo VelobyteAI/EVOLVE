@@ -1,0 +1,43 @@
+# Asks evocompiler.com, run by VelobyteAI, which shared packages speak of the same things as a problem of yours.
+# It runs only when someone starts it, which `evolve find` does from your machine. By itself it never sends anything.
+# What a run sends:
+#   the identities it was started with, which are hashes of shared declarations. The site knows which one each is,
+#   so it learns what your problem is about. The problem itself, your code and names that are not shared stay here.
+#   a token from GitHub that names this repository, its owner, the branch, the commit, the workflow and who started it.
+# In a public repository everyone can read this run, and with it what was asked about.
+# Delete this file to stop. It needs nothing but a runner of GitHub, since nothing is proved here.
+name: evolve-find
+run-name: evolve-find ${{ inputs.ticket }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      identities:
+        description: The identities to ask about, 64 at most.
+        type: string
+        required: true
+      ticket:
+        description: A number by which whoever started this run finds it again.
+        type: string
+        default: ''
+
+permissions: {}
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Ask
+        env:
+          IDENTITIES: ${{ inputs.identities }}
+        run: |
+          read -r -a identities <<< "$IDENTITIES"
+          PLACE/evolve find "${identities[@]}"

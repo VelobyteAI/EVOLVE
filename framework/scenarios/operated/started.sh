@@ -1,0 +1,24 @@
+here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+source="$(dirname "$EVOLVE")"
+export EVOLVE_HOME="${EVOLVE_HOME:-$source/.evolve}"
+export GIT_CONFIG_GLOBAL="$OUT/started.git" GIT_CONFIG_SYSTEM=/dev/null
+export GIT_AUTHOR_NAME=trial GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_NAME=trial GIT_COMMITTER_EMAIL=trial@example.invalid
+rm -rf "$OUT/started" "$OUT/seed" "$GIT_CONFIG_GLOBAL"
+mkdir "$OUT/seed" "$OUT/started"
+cp -R "$source/evolve" "$source/evolve.config" "$source/framework" "$source/library" "$OUT/seed/"
+git -C "$OUT/seed" init -q
+git -C "$OUT/seed" add -A
+git -C "$OUT/seed" commit -q -m seed
+git config --global protocol.file.allow always
+git config --global "url.$OUT/seed.insteadOf" https://github.com/VelobyteAI/EVOLVE
+git -C "$OUT/started" init -q
+git -C "$OUT/started" remote add origin https://github.com/someone/new.git
+sed -n '/^```sh$/,/^```$/p' "$here/../../../docs/start.md" | grep -v -e '^```' -e 'evolve toolchain' > "$OUT/started.steps"
+(cd "$OUT/started" && bash -euo pipefail "$OUT/started.steps") > "$OUT/started.said" 2>&1 || { printf 'the page stopped:\n'; tail -n 20 "$OUT/started.said"; }
+grep -xE '\(wrote .*\)|\(verified .*\)' "$OUT/started.said" | sed -E 's/[0-9a-f]{40}/COMMIT/'
+grep -o 'rewrite first_join.twice_joins 0 forth' "$OUT/started.said" | head -n 1
+tail -n 1 "$OUT/started.said"
+printf '\n'
+cat "$OUT/started/evolve.host"
+(cd "$OUT/started" && evolve/evolve init library contract/none 2>&1; rm evolve.host; evolve/evolve init library contract/none 2>&1; ls evolve.host 2>&1) | grep -E '^evolve:|^ls:' | sed "s|$OUT|OUT|g"
+rm -rf "$OUT/started" "$OUT/seed" "$OUT/started.git" "$OUT/started.steps" "$OUT/started.said"

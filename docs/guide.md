@@ -495,6 +495,11 @@ are before it does:
 It never sends the problem or its shape, a selection, any code, or the name or the identity of anything that is
 not shared. What is left out for that reason is printed as `(not asked about ...)`.
 
-Only a job in GitHub Actions with `permissions: id-token: write` can ask. Anywhere else the command prints what it
-would ask about, sends nothing and ends with status 3, so you can look first. The public list is read
+GitHub gives such a token only to a job, so from your machine the command starts one: the workflow
+`evolve-find.yml` in your repository, which `evolve init` writes and you commit. It uses your own `gh`, waits for the run and
+reads the answer from its log. Your sign-in to GitHub stays between you and GitHub. **In a public repository everyone can read
+that run**, so everyone can see which shared declarations you asked about. Delete the file and nothing can be asked.
+
+Without that workflow, a repository or `gh`, the command prints what it would ask about, says what is missing, sends
+nothing and ends with status 3. In a job with `permissions: id-token: write` it asks directly. The public list is read
 either way, as by `fetch`.
