@@ -479,7 +479,7 @@ comes without one. Ubuntu has a profile for it in another package. Whoever admin
 sudo apt install bubblewrap apparmor-profiles
 sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
-bwrap --unshare-user --ro-bind / / true && echo works
+bwrap --unshare-all --ro-bind / / true && echo works
 ```
 
 This is a change to the whole machine: every program may then use `bwrap` to start a sandbox. What runs inside
