@@ -99,8 +99,10 @@ gh pr create --fill
 
 Before that works, once:
 
-- Install the [Graphide](https://graphide.com) app on the repository. Its runners do the proving. You can use runners
-  of your own instead, see [Admission](admission.md#use-it-in-another-repository).
+- Turn on Graphide for the repository. [Its pages](https://graphide.com/docs) say how: sign in, connect GitHub, choose the
+  repository and name an organization there. Its runners do the proving. It gives each organization some minutes
+  a month for free and charges for more. It may ask you to wait for approval, or for a card. You can use runners of your own instead,
+  see [Admission](admission.md#use-it-in-another-repository).
 - Under Settings, Actions, General, allow actions and reusable workflows from other owners.
 
 The pull request is proved, and merged if it only adds packages that hold. A comment says what was decided and why.
@@ -121,8 +123,12 @@ long it is kept. The second puts every package in `library` under the Apache Lic
 you add later as well. So share a library when it holds something that others can use, and not for `first_join`.
 Commit both files to your default branch.
 
-Whose packages are listed is decided by evocompiler.com, not by this repository.
-[The library](https://evocompiler.com/network/library) shows what is there and says who checked it.
+**From then on, a pull request shares its packages as soon as Graphide passes it, also if you never merge it.** They appear in
+[the library](https://evocompiler.com/network/library) about a minute after that run.
+
+For now evocompiler.com lists only packages of accounts that VelobyteAI has let in. [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues)
+with the name of your repository to ask for that. Until then its results arrive there and stay private. What is listed was proved and
+checked by Graphide. Nobody else has looked at it, so the library's word is Graphide's word.
 
 ## 7. Search what others shared
 
@@ -130,6 +136,9 @@ Whose packages are listed is decided by evocompiler.com, not by this repository.
 evolve/evolve find -p contract/plan
 evolve/evolve fetch library NAME
 ```
+
+The site answers `find` for projects of accounts that were let in, and for those that share a package and were
+measured. Others can use `fetch`, which works for everyone.
 
 `find` asks which shared packages speak of the same things as your problem. It prints
 [what it sends](guide.md#ask-what-others-found-for-your-problem) and asks through a workflow of your
