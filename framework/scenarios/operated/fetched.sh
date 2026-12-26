@@ -4,10 +4,15 @@ rm -rf "$shared" "$OUT/bin" "$OUT/mine"
 mkdir -p "$shared/packages" "$OUT/bin"
 cat > "$OUT/bin/curl" << 'EOF'
 #!/usr/bin/env bash
-place="$SHARED/${*: -1:1}"
-place="${place/https:\/\/shared.invalid\//}"
-[ ! -d "$place" ] || place="$place/index"
-cat "$place"
+if [ "${*: -2}" = "-K -" ]; then
+  while read -r word _ address && read -r _ _ into; do
+    address="${address#\"https://shared.invalid/}"
+    into="${into#\"}"
+    [ "$word" = url ] && cp "$SHARED/${address%\"}" "${into%\"}" || exit 22
+  done
+  exit 0
+fi
+[ "${*: -1:1}" = https://shared.invalid/packages ] && cat "$SHARED/packages/index"
 EOF
 chmod +x "$OUT/bin/curl"
 export PATH="$OUT/bin:$PATH" SHARED="$shared" EVOLVE_SHARED=https://shared.invalid

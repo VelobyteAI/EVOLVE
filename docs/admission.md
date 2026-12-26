@@ -160,6 +160,8 @@ A change to the race itself or to what it draws from is reviewed by a person.
 
 ## Use it in another repository
 
+[Start a project of your own](start.md) goes through this step by step, from an empty repository.
+
 A repository that carries EVOLVE as a submodule has a contract and a library of its
 own. Pull requests that add to that library are then verified and merged there in the
 same way:
@@ -171,7 +173,8 @@ evolve/evolve init library/programs contract/reply contract/plan
 
 `init` takes the directory of your packages and the problems that are your contract.
 It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
-calls the workflow of this repository at the commit of the submodule, and `evolve-start.yml`, which starts it. It then prints
+calls the workflow of this repository at the commit of the submodule, `evolve-start.yml`, which starts it, and
+`evolve-find.yml`, which runs only for [`evolve find`](guide.md#ask-what-others-found-for-your-problem). It then prints
 the settings that only an owner can change. Run it again after you move the submodule,
 so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
 which is why there is a file to commit.

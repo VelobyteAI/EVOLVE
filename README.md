@@ -34,9 +34,9 @@ having been run.
 | Prove and merge contributions by machine in this repository | Works, also for pull requests from outside |
 | Ask the library what fits a contract, and build what you select | Works, also for parts with memory that are joined into a whole, and for a part that is opened afresh for each of many values |
 | Bring EVOLVE into your own repository with one command | Works. [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM) takes in its packages this way |
-| Checks signed by an independent runner ([Graphide](https://graphide.com)) | The first signed runs have arrived and were checked, on a sample repository. No project's own code has come this way yet |
+| Checks signed by an independent runner ([Graphide](https://graphide.com)) | Works. The packages of EVOLVE and of EVOLVE-LLM have come this way |
 | A second independent check that contributed code is not hostile | Planned |
-| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. So far it holds the packages that come with EVOLVE |
+| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. It holds those of EVOLVE and of [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM), about 650, all checked by Graphide and by nobody else. Whose packages are listed is still [decided by hand](docs/start.md#6-share-it-if-you-want-to) |
 | Asking the website which shared packages speak of your problem | `evolve find` [says what it sends](docs/guide.md#ask-what-others-found-for-your-problem) and is ready. The website does not answer it yet |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
 
@@ -100,7 +100,8 @@ person and cut the cost to a third. That is how EVOLVE gets better over time: pe
 
 ## See it on a program of your own
 
-EVOLVE needs Linux on x86-64, `bash`, `jq` and the pinned Rattle toolchain.
+**To start a project of your own, follow [these steps](docs/start.md).** What comes here is a first look, in a clone of this
+repository. EVOLVE needs Linux on x86-64, `bash`, `jq`, `zstd` and the pinned Rattle toolchain, which `gh`, signed in, fetches.
 
 ```sh
 ./evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
@@ -168,8 +169,8 @@ Your problems are the contract. A pull request that only adds proved packages is
 each one is a new choice for whoever selects.
 If you add a program that says what a run costs, pull requests can also change what your
 repository runs on, and are merged when it costs less by your own measure.
-[Admission](docs/admission.md#use-it-in-another-repository) has the details and the
-settings that an owner has to change.
+[Start a project of your own](docs/start.md) has every step, and
+[Admission](docs/admission.md#use-it-in-another-repository) the details.
 
 A library can also stay out of any repository. `-L DIR` adds packages that live somewhere else, and
 nothing about them leaves your machine.
@@ -196,6 +197,7 @@ trust and about what has never been tried. EVOLVE is an early preview.
 | --- | --- |
 | `evolve` | The command. |
 | `library/` | The packages. Contributions add to it. |
+| `docs/start.md` | A project of your own, step by step from an empty repository. |
 | `docs/guide.md` | How to describe a program, ask, select, realize and operate it. |
 | `framework/engine` | Terms, matching, the index, the solver, selection, lowering and novelty, as the Rattle crate `evolve`, with the laws of the index. |
 | `framework/board` | The matches of a program, how they follow a change, and the laws of that. |
