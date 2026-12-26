@@ -1212,7 +1212,7 @@ ask_from_home() {
 }
 
 find_shared() {
-  local list word name source identity found more=""
+  local list word name source identity found more="" had=0 new=0
   local -a uses=()
   list="$(shared_list)" || exit 1
   while IFS= read -r word; do
@@ -1235,9 +1235,17 @@ find_shared() {
   while IFS= read -r word; do
     [ -n "$word" ] || continue
     name="${word%%@*}"
-    ! { [ -f "$(package_dir "$name")/package.evolve" ] && [ "$(public_source "$(package_dir "$name")")" = "${word#*@}" ]; } || continue
+    ! { [ -f "$(package_dir "$name")/package.evolve" ] && [ "$(public_source "$(package_dir "$name")")" = "${word#*@}" ]; } || { had=$((had + 1)); continue; }
+    new=$((new + 1))
     printf '(found %s)\n' "$word"
   done <<< "$found"
+  if [ "$((new + had))" -eq 0 ]; then
+    printf '(nothing found)\n'
+  elif [ "$new" -eq 0 ]; then
+    printf '(%s found, and you have them all)\n' "$had"
+  elif [ "$had" -gt 0 ]; then
+    printf '(%s more found, which you have)\n' "$had"
+  fi
 }
 
 declared() {

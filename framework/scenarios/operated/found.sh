@@ -83,6 +83,10 @@ stamp=2026-01-01T00:00:00.0000000Z
 } > "$shared/log"
 ask "$OUT/asked.problem"
 [ "$(head -n 1 "$shared/started")" = "$(printf '%s plans.Limit\n' "$source" | sha256sum | cut -d' ' -f1)" ] && printf 'only the shared one was asked about\n'
+sed -i 1d "$shared/log"
+ask "$OUT/asked.problem"
+: > "$shared/log"
+ask "$OUT/asked.problem"
 printf 'failure\n' > "$shared/conclusion"
 printf 'find\tAsk\t%s evolve: no answer today\n' "$stamp" > "$shared/log"
 ask "$OUT/asked.problem"
