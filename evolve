@@ -1130,8 +1130,6 @@ fetch() {
       printf '(here already %s)\n' "$name"
       continue
     fi
-    shared_package "$name" "$source" "$scratch.library/$name"
-    [ "$(sources_digest "$scratch.library/$name")" = "$source" ] || fail "what arrived is not $name@$source"
     taken[$name]="$source"
     names+=("$name")
     for other in ${needs[$name@$source]}; do
@@ -1139,6 +1137,12 @@ fetch() {
     done
   done
   [ "${#names[@]}" -gt 0 ] || return 0
+  queue=()
+  for name in "${names[@]}"; do queue+=("$name@${taken[$name]}"); done
+  shared_packages "$scratch.library" "${queue[@]}"
+  for name in "${names[@]}"; do
+    [ "$(sources_digest "$scratch.library/$name")" = "${taken[$name]}" ] || fail "what arrived is not $name@${taken[$name]}"
+  done
   if [ -n "$unproved" ]; then
     mkdir -p "$(dirname "$place")"
     mv -nT "$scratch.library" "$place"

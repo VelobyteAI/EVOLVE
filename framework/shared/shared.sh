@@ -2,9 +2,12 @@
 
 shared_place="${EVOLVE_SHARED:-https://evocompiler.com/network}"
 
+shared_curl() {
+  curl -fsS --compressed --proto =https --max-time 120 --max-filesize 67108864 -A evolve "$@"
+}
+
 shared_get() {
-  curl -fsS --proto =https --max-time 120 --max-filesize 67108864 -A evolve "$shared_place/$1" \
-    || fail "no answer from $shared_place/$1"
+  shared_curl "$shared_place/$1" || fail "no answer from $shared_place/$1"
 }
 
 shared_list() {
@@ -59,11 +62,19 @@ shared_through() {
   sed -nE 's/^.*[0-9]Z \(found ([a-z][a-z0-9_]*@[0-9a-f]{64})\)$/\1/p' <<< "$said"
 }
 
-shared_package() {
+shared_packages() {
+  local into="$1" wanted
+  shift
+  for wanted in "$@"; do
+    printf 'url = "%s"\noutput = "%s"\n' "$shared_place/packages/${wanted#*@}" "$into/${wanted%%@*}.reply"
+  done | shared_curl --retry 5 --parallel --parallel-max 4 --fail-early -K - || fail "not every package arrived from $shared_place"
+  for wanted in "$@"; do unpack_shared "${wanted%%@*}" "${wanted#*@}" "$into/${wanted%%@*}"; done
+}
+
+unpack_shared() {
   local name="$1" source="$2" dir="$3" reply at
   local -a lines=()
   reply="$dir.reply"
-  shared_get "packages/$source" > "$reply" || exit 1
   jq -e --arg form "\\A$package_file\\z" '.files | type == "object" and length > 0
     and all(to_entries[]; (.key | test($form)) and (.value | type == "string" and utf8bytelength <= 262144))' \
     "$reply" > /dev/null 2>&1 || fail "$name@$source has files that a package cannot have"
