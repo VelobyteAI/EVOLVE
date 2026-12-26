@@ -37,7 +37,7 @@ having been run.
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | Works. The packages of EVOLVE and of EVOLVE-LLM have come this way |
 | A second independent check that contributed code is not hostile | Planned |
 | Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. It holds those of EVOLVE and of [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM), about 650, all checked by Graphide and by nobody else. Whose packages are listed is still [decided by hand](docs/start.md#6-share-it-if-you-want-to) |
-| Asking the website which shared packages speak of your problem | `evolve find` [says what it sends](docs/guide.md#ask-what-others-found-for-your-problem) and is ready. The website does not answer it yet |
+| Asking the website which shared packages speak of your problem | `evolve find` [says what it sends](docs/guide.md#ask-what-others-found-for-your-problem) and works, also from your own machine, for projects of [accounts that were let in](docs/start.md#7-search-what-others-shared) and those that share a measured package |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
 
 ## Why a library and not a pile of patches

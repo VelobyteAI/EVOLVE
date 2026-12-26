@@ -462,14 +462,30 @@ directory of its library and send the change as a pull request like any other.
   that it comes from `evolve`. `EVOLVE_SHARED` names another place to ask. `evolve find` says more, and
   [only when you run it](#ask-what-others-found-for-your-problem).
 
-Where no sandbox can be had, `fetch` adds nothing. That is so on Ubuntu from 23.10 until its administrator
-gives `bwrap` an AppArmor profile that allows namespaces. `evolve fetch NEW_DIR NAME --unproved` then
+Where no sandbox can be had, `fetch` adds nothing, and `evolve fetch NEW_DIR NAME --unproved`
 puts the sources, with all that they use and you do not have, in a directory of their own for you to read. Nothing is run and nothing
 is proved. If you trust them, `evolve -L NEW_DIR admit NAME` proves them without a sandbox.
 
 This needs `curl` and `bubblewrap`. After it was added, a package is treated like one of
 yours, so later builds prove it again outside the sandbox when they have to. [What that
 means](trust.md) if somebody wants to deceive the prover is the same as for every contribution.
+
+#### Give Ubuntu's `bwrap` a sandbox
+
+Ubuntu 24.04 lets only programs with an AppArmor profile start a sandbox, and `bwrap`, from the package `bubblewrap`,
+comes without one. Ubuntu has a profile for it in another package. Whoever administers the machine turns it on once:
+
+```
+sudo apt install bubblewrap apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+bwrap --unshare-all --ro-bind / / true && echo works
+```
+
+This is a change to the whole machine: every program may then use `bwrap` to start a sandbox. What runs inside
+gets no more rights than before, and the restriction stays on for everything else. To undo it, run
+`sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` and delete that file. If the machine has a profile for
+`bwrap` of its own already, ask whoever made it instead.
 
 ### Ask what others found for your problem
 

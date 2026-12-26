@@ -146,5 +146,6 @@ repository, so `gh` starts a run there and reads the answer from it. In a public
 
 `fetch` without a name lists everything that is shared and says nothing about you. With a name it takes that package and all it
 uses, proves them on your machine, and only then adds them to your library. So you do not have to trust us, whoever
-wrote it or whoever checked it. It needs `bubblewrap`. [Ubuntu](guide.md#take-what-others-share) needs one more setting for that.
+wrote it or whoever checked it. It needs `bubblewrap`. On Ubuntu that needs [one setting](guide.md#give-ubuntus-bwrap-a-sandbox) by
+whoever administers the machine.
 Send what it added as a pull request, like a package of your own.

@@ -17,7 +17,7 @@ sandbox_help() {
   if ! command -v bwrap > /dev/null; then
     printf 'Install bubblewrap.\n'
   elif [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null || true)" = 1 ]; then
-    printf 'This system allows namespaces only to programs with an AppArmor profile, which is the default of Ubuntu, and bwrap has none that grants them. Its administrator can add one for bwrap. The restriction itself can stay on.\n'
+    printf 'This system allows namespaces only to programs with an AppArmor profile, which is the default of Ubuntu, and bwrap has none that grants them. Ubuntu has one ready, and its administrator turns it on with three commands:\n  https://github.com/VelobyteAI/EVOLVE/blob/main/docs/guide.md#give-ubuntus-bwrap-a-sandbox\n'
   else
     printf 'bwrap cannot start a namespace here.\n'
   fi
