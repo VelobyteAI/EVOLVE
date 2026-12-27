@@ -5,12 +5,14 @@ fill() {
   {
     printf '(package many\n  (use)\n  (mean Step () (fn Nat Prop))'
     seq "$1" | sed 's/.*/\n  (know step_& () () ((Step &)))/' | grep .
+    printf '\n  (know any ((n Nat)) () ((Step n)))\n  (mean half () (fn Nat Nat))'
+    seq $(($1 / 10)) | sed 's/.*/\n  (know half_& () () ((same (half &) (add & 1))))\n  (recast again_& step_& () (any))/' | grep .
     printf ')\n'
   } > "$OUT/grows/$2/many/package.evolve"
 }
 fill 1000 small
 fill 4000 large
-{ for _ in $(seq 60); do printf '(do (state (many.Step 7)))\n(undo)\n'; done; } > "$OUT/grows/asked"
+{ for _ in $(seq 60); do printf '(do (state (many.Step 7)))\n(ask offers)\n(undo)\n'; done; } > "$OUT/grows/asked"
 "$EVOLVE" -L "$OUT/grows/large" session -p "$OUT/grows/problem" < "$OUT/grows/asked" | grep -c '^(done '
 spent() {
   local TIMEFORMAT=%U best="" took
