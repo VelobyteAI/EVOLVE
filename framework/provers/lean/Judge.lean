@@ -109,7 +109,8 @@ def isOnSide (base : Environment) (name : Name) : ConstantInfo → Bool
 where
   isUnder : Name → Bool
     | .anonymous => false
-    | place => base.contains place || isUnder place.getPrefix
+    | .str above part => base.contains (.str above part) || isUnder above
+    | .num above _ => isUnder above
 
 def allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -210,12 +211,13 @@ def declare (home : String) (used : List String) (infos : Array ConstantInfo) : 
     match line with
     | some line => lines := lines.push (isKnow, name, line)
     | none => IO.eprintln s!"(not declared {name}, whose statement cannot be written in a package)"
-  let ordered := (lines.filter (!·.1)) ++ (lines.filter (·.1))
+  let sorted := lines.qsort fun a b => a.2.1 < b.2.1
+  let ordered := (sorted.filter (!·.1)) ++ (sorted.filter (·.1))
   IO.println s!"(package {home}\n  (in lean)\n  (use{String.join (used.map (" " ++ ·))})\n{"\n".intercalate (ordered.toList.map (·.2.2))})"
 
 unsafe def main (args : List String) : IO UInt32 := do
   let home :: file :: rest := args | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
-  initSearchPath (← findSysroot) (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
+  initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
   let asks := file == "-"
   let form ← if asks then pure (Form.list []) else match parse (tokens (← IO.FS.readFile file)) with | .ok f => pure f | .error e => IO.eprintln e; return 1
   let modOf := fun (p : String) => (`Evolve).str p
@@ -230,7 +232,8 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut news := {}
   for name in data.constNames, info in data.constants do
     let shown := (privateToUserName? name).getD name
-    unless shown.getRoot == Name.mkSimple home || isOnSide base shown info do IO.eprintln s!"{name} is declared outside of {home}"; return 1
+    let isPrivate := privatePrefix? name == some (.num (`_private ++ mine) 0)
+    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide base shown info do IO.eprintln s!"{name} is declared outside of {home}"; return 1
     news := news.insert name info
   let env ← try pure (Environment.ofKernelEnv (← base.toKernelEnv.replay news)) catch e => IO.eprintln s!"the kernel refuses {home}: {e}"; return 1
   try
