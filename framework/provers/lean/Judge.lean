@@ -267,32 +267,129 @@ def declare (home : String) (used : List String) (tongue : Tongue) (infos : Arra
   let ordered := (sorted.filter (!·.1)) ++ (sorted.filter (·.1))
   IO.println s!"(package {home}\n  (in lean)\n  (use{String.join (used.map (" " ++ ·))})\n{"\n".intercalate (ordered.toList.map (·.2.2))})"
 
-unsafe def main (args : List String) : IO UInt32 := do
+structure Text where
+  names : Array Name := #[.anonymous]
+  levels : Array Level := #[.zero]
+  terms : Array Expr := #[]
+  imports : Array Name := #[]
+  constants : Array ConstantInfo := #[]
+
+def unhex (word : String) : Except String String := do
+  let digit := fun (c : Char) => if c.isDigit then some (c.toNat - 48) else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 87) else none
+  let 'x' :: digits := word.toList | throw "not a text"
+  let mut bytes := ByteArray.empty
+  let mut rest := digits
+  while !rest.isEmpty do
+    let a :: b :: more := rest | throw "half a byte"
+    let (some a, some b) := (digit a, digit b) | throw "not a byte"
+    bytes := bytes.push (a * 16 + b).toUInt8
+    rest := more
+  match String.fromUTF8? bytes with
+  | some text => return text
+  | none => throw "not UTF-8"
+
+def number (word : String) : Except String Nat :=
+  match word.toNat? with
+  | some n => .ok n
+  | none => .error s!"not a number: {word}"
+
+def pick {α : Type} (among : Array α) (word : String) : Except String α := do
+  match among[← number word]? with
+  | some it => return it
+  | none => throw s!"nothing has the number {word}"
+
+def Text.line (text : Text) (line : String) : Except String Text := do
+  let nat := number
+  let name := fun (word : String) => pick text.names word
+  let level := fun (word : String) => pick text.levels word
+  let term := fun (word : String) => pick text.terms word
+  let kind := fun (word : String) => match word with
+    | "d" => pure BinderInfo.default | "i" => pure .implicit | "s" => pure .strictImplicit | "c" => pure .instImplicit | _ => throw "not a binder"
+  let addName := fun (it : Name) => { text with names := text.names.push it }
+  let addLevel := fun (it : Level) => { text with levels := text.levels.push it }
+  let addTerm := fun (it : Expr) => { text with terms := text.terms.push it }
+  let add := fun (it : ConstantInfo) => { text with constants := text.constants.push it }
+  match line.splitOn " " with
+  | ["m", a] => return { text with imports := text.imports.push (← name a) }
+  | ["n", "s", up, part] => return addName (.str (← name up) (← unhex part))
+  | ["n", "n", up, part] => return addName (.num (← name up) (← nat part))
+  | ["u", "s", a] => return addLevel (.succ (← level a))
+  | ["u", "m", a, b] => return addLevel (.max (← level a) (← level b))
+  | ["u", "i", a, b] => return addLevel (.imax (← level a) (← level b))
+  | ["u", "p", a] => return addLevel (.param (← name a))
+  | ["e", "v", a] => return addTerm (.bvar (← nat a))
+  | ["e", "s", a] => return addTerm (.sort (← level a))
+  | "e" :: "c" :: a :: levels => return addTerm (.const (← name a) (← levels.mapM level))
+  | ["e", "a", f, a] => return addTerm (.app (← term f) (← term a))
+  | ["e", "l", k, n, t, b] => return addTerm (.lam (← name n) (← term t) (← term b) (← kind k))
+  | ["e", "p", k, n, t, b] => return addTerm (.forallE (← name n) (← term t) (← term b) (← kind k))
+  | ["e", "z", n, t, v, b] => return addTerm (.letE (← name n) (← term t) (← term v) (← term b) false)
+  | ["e", "n", a] => return addTerm (.lit (.natVal (← nat a)))
+  | ["e", "t", a] => return addTerm (.lit (.strVal (← unhex a)))
+  | ["e", "j", n, at_, o] => return addTerm (.proj (← name n) (← nat at_) (← term o))
+  | "a" :: n :: t :: params => return add (.axiomInfo { name := ← name n, type := ← term t, levelParams := ← params.mapM name, isUnsafe := false })
+  | "t" :: n :: t :: v :: params => return add (.thmInfo { name := ← name n, type := ← term t, value := ← term v, levelParams := ← params.mapM name })
+  | "o" :: n :: t :: v :: params =>
+    return add (.opaqueInfo { name := ← name n, type := ← term t, value := ← term v, levelParams := ← params.mapM name, isUnsafe := false })
+  | "d" :: h :: n :: t :: v :: params =>
+    let hints ← match h with
+      | "o" => pure ReducibilityHints.opaque
+      | "a" => pure ReducibilityHints.abbrev
+      | _ => ReducibilityHints.regular <$> (·.toUInt32) <$> nat h
+    return add (.defnInfo { name := ← name n, type := ← term t, value := ← term v, levelParams := ← params.mapM name, hints, safety := .safe })
+  | "i" :: n :: t :: params_ :: indices :: nested :: isRec :: isReflexive :: many :: ctors :: rest =>
+    let many ← nat many
+    let ctors ← nat ctors
+    unless many + ctors ≤ rest.length do throw "an inductive type is cut short"
+    return add (.inductInfo {
+      name := ← name n, type := ← term t, numParams := ← nat params_, numIndices := ← nat indices, numNested := ← nat nested,
+      isRec := isRec == "1", isReflexive := isReflexive == "1", isUnsafe := false, all := ← (rest.take many).mapM name,
+      ctors := ← ((rest.drop many).take ctors).mapM name, levelParams := ← (rest.drop (many + ctors)).mapM name })
+  | "c" :: n :: t :: induct :: cidx :: params_ :: fields :: params =>
+    return add (.ctorInfo {
+      name := ← name n, type := ← term t, induct := ← name induct, cidx := ← nat cidx, numParams := ← nat params_, numFields := ← nat fields,
+      levelParams := ← params.mapM name, isUnsafe := false })
+  | _ => throw s!"not a line of a package: {line.take 80}"
+
+def readText (home : String) : IO Text := do
+  let mut text : Text := {}
+  for line in (← IO.FS.readFile s!"{home}.text").splitOn "\n" do
+    unless line.isEmpty do
+      match text.line line with
+      | .ok next => text := next
+      | .error problem => throw (IO.userError s!"{home}: {problem}")
+  return text
+
+def replayed (env : Kernel.Environment) (text : Text) : IO Kernel.Environment :=
+  env.replay (Std.HashMap.ofList (text.constants.toList.map fun info => (info.name, info)))
+
+def main (args : List String) : IO UInt32 := do
   let isLake := args.contains "--lake"
-  let home :: file :: rest := args.filter (· != "--lake") | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
+  let home :: file :: used := args.filter (· != "--lake") | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
   initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
   let asks := file == "-"
   let form ← if asks then pure (Form.list []) else match parse (tokens (← IO.FS.readFile file)) with | .ok f => pure f | .error e => IO.eprintln e; return 1
-  let modOf := fun (p : String) => (`Evolve).str p
-  let mine := modOf home
-  let (data, _) ← readModuleData (← findOLean mine)
-  let rest := if asks then data.imports.toList.filterMap fun one => match one.module with | .str `Evolve p => some p | _ => none else rest
-  let used := rest.map modOf
-  for one in data.imports do
-    unless one.module == `Init || used.contains one.module || isLake && one.module.getRoot != `Evolve do
-      IO.eprintln s!"{home} imports {one.module}, which it does not declare to use"; return 1
-  let base ← importModules (#[{ module := `Init }] ++ data.imports ++ (used.toArray.map fun m => { module := m })) {}
-  let mut shared := #[]
-  for module in base.header.moduleNames, below in base.header.moduleData do if used.contains module then shared := shared ++ below.constants
-  let mut news := {}
-  for name in data.constNames, info in data.constants do
+  let packageOf := fun (module : Name) => match module with | .str `Evolve package => some package | _ => none
+  let mine := (`Evolve).str home
+  let text ← readText home
+  for one in text.imports do
+    let isKnown := match packageOf one with | some package => used.contains package | none => one == `Init || isLake && one.getRoot != `Evolve
+    unless isKnown do IO.eprintln s!"{home} imports {one}, which it does not declare to use"; return 1
+  let below ← used.mapM readText
+  let outside := (#[`Init] ++ (text :: below).toArray.flatMap (·.imports)).filter fun module => (packageOf module).isNone
+  let mut base := (← importModules (outside.map fun module => { module }) {}).toKernelEnv
+  for one in below do base ← replayed base one
+  let known := Environment.ofKernelEnv base
+  for info in text.constants do
+    let name := info.name
     let shown := (privateToUserName? name).getD name
     let isPrivate := privatePrefix? name == some (.num (`_private ++ mine) 0)
-    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide base shown info do IO.eprintln s!"{name} is declared outside of {home}"; return 1
-    news := news.insert name info
-  let env ← try pure (Environment.ofKernelEnv (← base.toKernelEnv.replay news)) catch e => IO.eprintln s!"the kernel refuses {home}: {e}"; return 1
+    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide known shown info do IO.eprintln s!"{name} is declared outside of {home}"; return 1
+  let env ← try pure (Environment.ofKernelEnv (← replayed base text)) catch e => IO.eprintln s!"the kernel refuses {home}: {e}"; return 1
   try
-    let run := if asks then declare home rest (tongueOf home (home :: rest) (data.constants.toList ++ shared.toList)) (data.constants.filter fun info => !isPrivateName info.name) else judge home form
+    let direct := text.imports.toList.filterMap packageOf
+    let shared := below.flatMap (·.constants.toList)
+    let run := if asks then declare home direct (tongueOf home (home :: direct) (text.constants.toList ++ shared)) (text.constants.filter fun info => !isPrivateName info.name) else judge home form
     let _ ← run.toIO { fileName := file, fileMap := default } { env }
     return 0
   catch e => IO.eprintln s!"{e}"; return 1

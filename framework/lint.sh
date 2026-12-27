@@ -44,7 +44,7 @@ while IFS= read -r file; do
 done < <(ours -name '*.sh'; printf 'evolve\n')
 while IFS= read -r file; do
   case "$file" in
-    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | framework/provers/*/*.lean | */reply | framework/provers/*/trial/lake/* | */problem | */case/log | framework/admission/settings | framework/admission/*.yml | framework/scenarios/packages | framework/race/library) ;;
+    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | framework/provers/*/*.lean | */reply | framework/provers/*/trial/forged/*.text | framework/provers/*/trial/lake/* | */problem | */case/log | framework/admission/settings | framework/admission/*.yml | framework/scenarios/packages | framework/race/library) ;;
     *) refuse "$file is of no known kind" ;;
   esac
 done < <(ours)

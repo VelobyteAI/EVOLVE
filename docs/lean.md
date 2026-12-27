@@ -93,8 +93,8 @@ With a problem that yields `(words.fold (words.fold x))` this offers `word_facts
 
 ## What is checked
 
-`admit` compiles the file and then asks Lean's kernel three things about the result, by a program of EVOLVE that reads nothing but the
-compiled file and `package.evolve`:
+`admit` compiles the file, has the result written out as plain text, and then asks Lean's kernel three things, by a program of EVOLVE that
+reads nothing but that text, the texts of the packages below and `package.evolve`:
 
 1. Every definition and proof is checked again from the beginning, on top of what it imports.
 2. Each entry has exactly the statement that `package.evolve` gives it. The statement is built from that file and not from the
@@ -106,8 +106,8 @@ is gone before anything is judged. The checker gets fresh copies, and its own sa
 Ubuntu [one setting](guide.md#give-ubuntus-bwrap-a-sandbox). Where there is none, nothing is compiled, unless you set `EVOLVE_TRUST_LEAN=1`
 because you trust every Lean file in the library. Admission never takes that setting over.
 
-What this leaves to trust: Lean's kernel, the reader of compiled files, which is not made for hostile ones, and that a definition
-means what you think.
+What this leaves to trust: Lean's kernel, the short program that reads the text, what the project imports as it was built, and that a definition
+means what you think. No compiled file of a package is read when it is judged.
 
 ## Look at a Lean project that you have
 

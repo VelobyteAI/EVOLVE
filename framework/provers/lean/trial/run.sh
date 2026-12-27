@@ -51,6 +51,12 @@ export EVOLVE_HOST="$trial"
   "${within[@]}" "$(realpath "$evolve")" admit meddles 2>&1 | grep -vE 'warning|^$' | tail -n 3
   "$evolve" realize -p "$here/problem" made "$trial/made" 2>&1 || true
 } > "$trial/reply" || true
+for text in proof anew; do
+  mkdir "$trial/$text"
+  cp "$here/forged/package.evolve" "$trial/$text/"
+  cp "$here/forged/$text.text" "$trial/$text/forged.text"
+  (cd "$trial/$text" && "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Judge.lean" forged package.evolve 2>&1 | head -n 2) >> "$trial/reply" || true
+done
 made="$trial/project/.lake/build/lib"
 mkdir -p "$made/Evolve"
 for name in words evens; do cp "$("$evolve" artifacts "$name")/$name.olean" "$made/Evolve/$name.olean"; done

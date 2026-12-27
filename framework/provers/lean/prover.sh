@@ -117,30 +117,33 @@ confined() {
 }
 
 compile_lean() {
-  local name="$1" stage="$2" used
+  local name="$1" stage="$2" used own="$root/framework/provers/lean"
   shift 2
   rm -rf "$stage"
-  mkdir -p "$stage/source/Evolve" "$stage/below/Evolve" "$stage/written" "$stage/judged/Evolve"
-  cp -L "$(package_dir "$name")/Lib.lean" "$stage/source/Evolve/$name.lean" 2> /dev/null || fail "the package $name has no Lib.lean"
-  for used in "$@"; do cp -L "$work/$toolchain_out/$used/$used.olean" "$stage/below/Evolve/$used.olean"; done
-  confined "$stage" "$stage/written" "$stage/below" "$EVOLVE_LEAN_DIR/bin/lean" -R source -o "written/$name.olean" "source/Evolve/$name.lean" >&2 \
-    || fail "Lean refused package $name (status $?)"
-  [ -f "$stage/written/$name.olean" ] && [ ! -L "$stage/written/$name.olean" ] || fail "Lean refused package $name: it left no compiled file"
-  cp "$stage"/below/Evolve/* "$stage/judged/Evolve/" 2> /dev/null || true
-  cp "$stage/written/$name.olean" "$stage/judged/Evolve/$name.olean"
+  mkdir -p "$stage/compiled/source/Evolve" "$stage/compiled/below/Evolve" "$stage/compiled/written" "$stage/judged"
+  cp -L "$(package_dir "$name")/Lib.lean" "$stage/compiled/source/Evolve/$name.lean" 2> /dev/null || fail "the package $name has no Lib.lean"
+  for used in "$@"; do
+    cp -L "$work/$toolchain_out/$used/$used.olean" "$stage/compiled/below/Evolve/$used.olean"
+    cp -L "$work/$toolchain_out/$used/$used.text" "$stage/judged/$used.text"
+  done
+  confined "$stage/compiled" "$stage/compiled/written" "$stage/compiled/below" \
+    "$EVOLVE_LEAN_DIR/bin/lean" -R source -o "written/$name.olean" "source/Evolve/$name.lean" >&2 || fail "Lean refused package $name (status $?)"
+  [ -f "$stage/compiled/written/$name.olean" ] && [ ! -L "$stage/compiled/written/$name.olean" ] || fail "Lean refused package $name: it left no compiled file"
+  confined "$stage/compiled" "" "" "$EVOLVE_LEAN_DIR/bin/lean" --run "$own/Export.lean" "written/$name.olean" | head -c 268435456 > "$stage/judged/$name.text" \
+    || fail "Lean refused package $name: it cannot be written out"
 }
 
 judge_lean() {
   local stage="$1"
   shift
-  confined "$stage" "" "$stage/judged" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Judge.lean" $lake_word "$@"
+  confined "$stage/judged" "" "" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Judge.lean" $lake_word "$@"
 }
 
 lean_stamp() {
   local used
   {
     lean_identity
-    sha256sum < "$root/framework/provers/lean/Judge.lean"
+    cat "$root"/framework/provers/lean/{Export,Judge}.lean | sha256sum
     (cd "$(package_dir "$1")" && sha256sum package.evolve Lib.lean)
     for used in "${@:2}"; do cat "$home/stamps/$used"; done
   } | sha256sum | cut -d' ' -f1
@@ -159,10 +162,11 @@ lean_package() {
     open_lean
     rm -rf "$out" "$home/stamps/$name"
     compile_lean "$name" "$stage" "${below[@]}"
-    cp "$(package_dir "$name")/package.evolve" "$stage/package.evolve"
+    cp "$(package_dir "$name")/package.evolve" "$stage/judged/package.evolve"
     judge_lean "$stage" "$name" package.evolve "${below[@]}" > "$stage/said" || fail "Lean refused package $name (status $?)"
     mkdir -p "$out" "$home/stamps"
-    mv "$stage/judged/Evolve/$name.olean" "$out/$name.olean"
+    mv "$stage/compiled/written/$name.olean" "$out/$name.olean"
+    mv "$stage/judged/$name.text" "$out/$name.text"
     mv "$stage/said" "$out/$name.theorem"
     printf '%s\n' "$stamp" > "$home/stamps/$name"
     rm -rf "$stage"
@@ -192,7 +196,7 @@ declare_package() {
   done
   mapfile -t all < <(printf '%s\n' "${all[@]}" | sed '/^$/d' | LC_ALL=C sort -u)
   compile_lean "$name" "$stage" "${all[@]}"
-  judge_lean "$stage" "$name" - > "$stage/declared" || fail "Lean refused package $name"
+  judge_lean "$stage" "$name" - "${all[@]}" > "$stage/declared" || fail "Lean refused package $name"
   cp "$stage/declared" "$dir/package.evolve"
   rm -rf "$stage"
   printf '(wrote %s)\n' "$dir/package.evolve"
