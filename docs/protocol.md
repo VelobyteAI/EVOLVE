@@ -265,6 +265,8 @@ fits there, as `(everywhere N (ask everywhere SITE))`, since their number grows 
 them at a site. `class` follows equations through at most `forms` forms.
 Asked about one site, `offers` also counts the facts about each number below it, as `(about SITE N (ask offers SITE))`, since every package that
 names a number adds to them. A number that an open binder needs is in `finds` of the offer that opens it.
+`candidates DEPTH` and `parts` leave out a statement that a recast without conditions replaces, if one of those that replace it gives the
+same from the same premises and no deeper. Otherwise both are searched, so a more general statement never takes a choice away.
 `(exhausted yes)` says that there are no others, and `(exhausted no)` that there
 may be.
 

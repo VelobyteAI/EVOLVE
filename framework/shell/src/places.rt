@@ -80,7 +80,7 @@ impl Map {
     fn ways(&mut self, goal: &Goal, known: &Known) -> Vec<(Known, Vec<Goal>)> {
         let mut found = Vec::new();
         for fact in &self.setting.facts {
-            if self.retired.fact(fact) {
+            if self.retired.fact(fact, goal.1) {
                 continue;
             }
             let mut grown = known.clone();
@@ -305,11 +305,13 @@ pub fn show_places(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u8
     for atom in &asked(state) {
         goals.push((replace(&named, atom), depth));
     }
+    let setting = setting_of(&desk.library, state, desk.depth);
+    let retired = Retired::of(desk, &None, &setting.facts);
     let mut map = Map {
         library: desk.library.clone(),
-        setting: setting_of(&desk.library, state, desk.depth),
+        setting,
         names: Names { renamed: 0, sorts: Vec::new() },
-        retired: Retired::of(desk, &None),
+        retired,
         left: GOALS.saturating_mul(1 + desk.budget / 64),
         places: Vec::new(),
         deeper: false,
