@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 
+use crate::emit::{realized_proofs, realized_source};
 use crate::syntax::{contains, Decl, Package};
 use evolve::course::{apply, setting_of, sides};
 use evolve::lower::{lower, parts_of};
@@ -201,7 +202,10 @@ pub fn hollowed(package: &Package, know: &Know, newcomers: &[Package]) -> Vec<Kn
 
 pub fn buildable(library: &Library, state: &State, depth: u64, fuel: &mut u64) -> bool {
     let (site, term) = match lower(library, state, depth) {
-        Ok(_) => return true,
+        Ok(lowered) => {
+            let name = b"built";
+            return realized_source(library, &lowered, name).is_ok() && realized_proofs(library, &lowered, name, depth).is_ok();
+        }
         Err(Refusal::NoCover(site, term)) => (site, term),
         Err(_) => return false,
     };

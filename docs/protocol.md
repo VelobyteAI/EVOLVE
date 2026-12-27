@@ -203,7 +203,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask revoked)` | `(revoked NAME...)` |
 | `(ask check)` | `(check (params ...) (needs NEED...) (ensures NEED...)?)` |
 | `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (fails NEED...)? (shown N of M) (more RULE...)? (ranges ATOM (by ...)...)... (tied ATOM...)? ELIGIBLE)` |
-| `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library builds the program as it stands. `plan` tries the defaults alone, and `unknown` means that 256 choices did not settle it |
+| `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library realizes the program as it stands, with what the problem ensures. `plan` tries the defaults alone and leaves aside what is ensured, and `unknown` means that 256 choices did not settle it |
 | `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no) (output untold)?)`: `untold` says that nothing is proved about what the program writes. `(program no)` with a problem from bytes to bytes means that it has an assumption: a caller in Rattle proves it, and nobody does for what comes in on the command line |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
