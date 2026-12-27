@@ -321,6 +321,11 @@ room 32))` says whether every remaining value satisfies the atom, whether none
 does, or that it is unresolved. The statements that decide it are the library's:
 `library/order` gives the ones about numbers.
 
+Give the parameters values, as in `(ask domain (same a 51) (same g 65))`, and `domain` says whether they are allowed together, and
+which condition fails if they are not. For a parameter with a [range](#state-a-range-of-numbers), `(ranges ATOM (by RULE (needs ...)))`
+names the comparison that a value has to meet, and `tied` what has to hold between parameters, so your search can draw from them. To try many points, `bind` them in an open
+[session](#keep-a-program-open).
+
 An answer that may be incomplete says so: `domain` names the statements that could
 give more values, `class` says whether it is exhausted, and `offers` lists apart the
 equations that fit everywhere.
@@ -419,6 +424,11 @@ so `run`, `rebuild`, `activate` and `adopt` refuse it.
 ## Operate
 
 Commands that build take turns in one `EVOLVE_HOME`: a second one waits for the first.
+
+The first command of a version proves and builds EVOLVE's engine, which takes minutes. It is then kept in `~/.cache/evolve/engines` for
+your other checkouts and worktrees, up to three versions. An empty `EVOLVE_HOME` starts from there. Each part is taken only if everything
+it was made from is the same, and anything else is proved again. `EVOLVE_ENGINES` names another place, and an empty value turns this off. Like
+`EVOLVE_HOME`, let nobody write there whom you do not trust.
 Give each its own home to run them side by side.
 
 | Command | Does |

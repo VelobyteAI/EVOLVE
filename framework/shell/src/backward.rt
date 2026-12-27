@@ -5,7 +5,7 @@ use crate::desk::Desk;
 use crate::print::{put, put_bindings, put_need, put_number, put_site, put_term};
 use crate::recasts::put_instead;
 use crate::syntax::{atom_of, list_of, number_of, open_scope, site_of, step_of, term_of, word, Sexp};
-use evolve::course::{holder, rule_of, setting_of, sides, turned};
+use evolve::course::{holder, is_test, rule_of, setting_of, sides, turned};
 use evolve::novelty::{at, computed, forms_of};
 use evolve::sites::{part, walk};
 use evolve::solve::judge;
@@ -42,6 +42,26 @@ fn put_ways(out: &mut Vec<u8>, ways: &[Way], margin: &[u8]) {
             put_need(out, need);
         }
         put(out, b"))");
+    }
+}
+
+pub fn put_ranges(out: &mut Vec<u8>, desk: &Desk, atoms: &[Term], rules: &[Vec<u8>]) {
+    for atom in atoms {
+        if is_test(atom) {
+            continue;
+        }
+        let mut ways = Vec::new();
+        for way in sufficient(&desk.library, &desk.now().state, atom, desk.depth) {
+            if evolve::terms::has_name(rules, &way.rule) {
+                ways.push(way);
+            }
+        }
+        if ways.len() > 0 {
+            put(out, b"\n  (ranges ");
+            put_term(out, atom, b"");
+            put_ways(out, &ways, b"\n    ");
+            out.push(b')');
+        }
     }
 }
 

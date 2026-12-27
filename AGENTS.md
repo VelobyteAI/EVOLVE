@@ -21,6 +21,21 @@ checks that it arrived. You need no further instructions for that.
 - You are done when [the check at its end](docs/start.md#8-check-that-it-worked) passes, and not when the files are written. If
   something is still missing, say what.
 
+## Work in a project that has it
+
+If there is an `evolve.host` above this directory, the project is built with EVOLVE already. What it computes goes through EVOLVE
+without anybody asking for that:
+
+- For anything that a contract of `evolve.host` covers, ask first what is there: `evolve/evolve ask -p CONTRACT offers`. Select from it
+  before you write code.
+- What is missing goes into the library that `evolve.host` names, as a package in a pull request. [Contributing](CONTRIBUTING.md)
+  says how. It is proved and merged by the machine. Do not write that logic elsewhere.
+- For something new to compute, write a contract and [add it to the same repository](docs/start.md#a-second-goal-in-the-same-repository).
+- What no contract can say, such as an interface or a deployment, is written as usual.
+- The first command may build EVOLVE for some minutes. Let it finish. It happens once for a version.
+- If there is a file `SHARE` in the library, its packages become public under Apache-2.0. [The terms](docs/terms.md) say more.
+- If the project's `AGENTS.md` or `CLAUDE.md` does not link to this page, run `evolve/evolve init LIBRARY` with that library, and commit it.
+
 The rest of this file is for work on EVOLVE itself.
 
 ## Add to the library
