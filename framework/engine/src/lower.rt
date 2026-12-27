@@ -495,9 +495,14 @@ fn plan(library: &Library, state: &State, depth: u64, level: u64) -> Result<(Vec
     let setting = setting_of(library, state, depth);
     let mut work = Work { level, lines: Vec::new(), built: Vec::new(), counter: 0, used: Vec::new() };
     let top = Site { wire: state.wires.len() as u64, path: Vec::new() };
-    let result = value_at(library, &setting, state, &mut work, &top)?;
-    if is_input(state, &result) {
-        return Err(Refusal::BareInput);
+    let mut result = value_at(library, &setting, state, &mut work, &top)?;
+    if let Some(input) = state.inputs.iter().find(|input| input.name == result) {
+        if !crate::carry::is_copied(library, &input.sort) {
+            return Err(Refusal::BareInput);
+        }
+        let copy = fresh(&mut work);
+        work.lines.push(Line::Copy(copy.clone(), result));
+        result = copy;
     }
     if let Some(name) = crate::carry::spent(library, &state.inputs, &work.lines) {
         return Err(Refusal::Spent(name));
