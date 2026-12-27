@@ -28,10 +28,17 @@ pub struct Frame {
     closed: Vec<u8>,
 }
 
-pub struct Memo {
-    hyps: Vec<Term>,
+const SHELVES: u64 = 8;
+
+struct Shelf {
+    own: Vec<Term>,
     verdicts: BTreeMap<Vec<u8>, Verdict>,
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
+}
+
+pub struct Memo {
+    now: Shelf,
+    before: Vec<Shelf>,
     pub judged: u64,
 }
 
@@ -65,7 +72,25 @@ pub struct Desk {
 }
 
 pub fn blank() -> Memo {
-    Memo { hyps: Vec::new(), verdicts: BTreeMap::new(), solutions: BTreeMap::new(), judged: 0 }
+    Memo { now: empty(Vec::new()), before: Vec::new(), judged: 0 }
+}
+
+fn empty(own: Vec<Term>) -> Shelf {
+    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new() }
+}
+
+fn alike(some: &[Term], others: &[Term]) -> bool {
+    some.len() == others.len() && some.iter().zip(others.iter()).all(|(one, other)| same_term(one, other))
+}
+
+fn those(verdicts: &BTreeMap<Vec<u8>, Verdict>, stays: fn(&Verdict) -> bool) -> BTreeMap<Vec<u8>, Verdict> {
+    let mut kept = BTreeMap::new();
+    for (key, verdict) in verdicts {
+        if stays(verdict) {
+            kept.insert(key.clone(), verdict.clone());
+        }
+    }
+    kept
 }
 
 pub fn open() -> Desk {
@@ -227,33 +252,29 @@ fn cites_given(proof: &Term) -> bool {
 
 impl Memo {
     fn keep(&mut self, stays: fn(&Verdict) -> bool) {
-        let mut kept = BTreeMap::new();
-        for (key, verdict) in &self.verdicts {
-            if stays(verdict) {
-                kept.insert(key.clone(), verdict.clone());
-            }
-        }
-        self.verdicts = kept;
-        self.solutions = BTreeMap::new();
+        self.now.verdicts = those(&self.now.verdicts, stays);
+        self.now.solutions = BTreeMap::new();
+        self.before = Vec::new();
     }
 
     fn align(&mut self, setting: &Setting) {
-        let mut hyps = Vec::new();
-        for fact in &setting.facts {
-            if cites_given(&fact.1) {
-                hyps.push(fact.0.clone());
+        if alike(&self.now.own, &setting.own) {
+            return;
+        }
+        let next = match self.before.iter().position(|shelf| alike(&shelf.own, &setting.own)) {
+            Some(place) => self.before.remove(place),
+            None => {
+                let mut fresh = empty(setting.own.clone());
+                if self.now.own.iter().all(|atom| evolve::terms::has_term(&setting.own, atom)) {
+                    fresh.verdicts = those(&self.now.verdicts, holds_anyway);
+                }
+                fresh
             }
+        };
+        if self.before.len() as u64 == SHELVES {
+            self.before.remove(0);
         }
-        let mut same = hyps.len() == self.hyps.len();
-        let mut index = 0;
-        while same && index < hyps.len() {
-            same = same_term(&hyps[index], &self.hyps[index]);
-            index += 1;
-        }
-        if !same {
-            self.keep(holds_anyway);
-            self.hyps = hyps;
-        }
+        self.before.push(std::mem::replace(&mut self.now, next));
     }
 
     pub fn verdict(&mut self, setting: &Setting, atom: &Term) -> Verdict {
@@ -263,12 +284,12 @@ impl Memo {
         self.align(setting);
         let mut key = Vec::new();
         put_term(&mut key, atom, b"");
-        if let Some(known) = self.verdicts.get(&key) {
+        if let Some(known) = self.now.verdicts.get(&key) {
             return known.clone();
         }
         self.judged += 1;
         let found = judge(setting.depth, &setting.knows, &setting.facts, atom);
-        self.verdicts.insert(key, found.clone());
+        self.now.verdicts.insert(key, found.clone());
         found
     }
 
@@ -295,7 +316,7 @@ impl Memo {
             key.push(b' ');
             put_term(&mut key, &entry.1, b"");
         }
-        if let Some(known) = self.solutions.get(&key) {
+        if let Some(known) = self.now.solutions.get(&key) {
             return known.clone();
         }
         self.judged += 1;
@@ -310,7 +331,7 @@ impl Memo {
             Some(solution) => Some(solution.0[bindings.len()..].to_vec()),
             None => None,
         };
-        self.solutions.insert(key, found.clone());
+        self.now.solutions.insert(key, found.clone());
         found
     }
 }
