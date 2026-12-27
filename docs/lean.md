@@ -92,7 +92,7 @@ lake env lean --run evolve/framework/provers/lean/Report.lean MyProject.Module
 ```
 
 It prints one line of JSON for each declaration that somebody wrote in the project's own modules: its module and line, name, kind and statement,
-what it uses in the project (`uses`) and beyond it (`uses_outside`), and every axiom that it rests on at any depth, `sorryAx` among them. The last
+what it uses in the project (`uses`) and beyond it (`uses_outside`), where a private or generated declaration stands for what it uses itself, and every axiom that it rests on at any depth, `sorryAx` among them. The last
 line says how many modules it trusted as they were built, such as those of Mathlib. With `--recheck` Lean's kernel checks the
 project's own modules again on top of those. It writes nothing, and says nothing to anybody. Like every import of your project, it runs
 what the modules initialize.

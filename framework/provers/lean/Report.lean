@@ -54,6 +54,25 @@ partial def axiomsOf (env : Environment) (name : Name) : StateM Found (Array Nam
       for one in belowUnit env name do unless (← get).axioms.contains one do stack := (one, false) :: stack
   return (← get).axioms.getD start #[]
 
+def isWritten (name : Name) : Bool :=
+  !name.isInternalDetail && !isPrivateName name
+
+def seenThrough (env : Environment) (isShown isLocal : Name → Bool) (start : Name) (info : ConstantInfo) : NameSet × NameSet := Id.run do
+  let mut near : NameSet := {}
+  let mut far : NameSet := {}
+  let mut passed : NameSet := ({} : NameSet).insert start
+  let mut stack := (usedBy info).toList
+  while !stack.isEmpty do
+    let one := stack.head!
+    stack := stack.tail!
+    if passed.contains one then continue
+    passed := passed.insert one
+    if isLocal one then
+      if isShown one then near := near.insert one
+      else if let some hidden := env.find? one then stack := (usedBy hidden).toList ++ stack
+    else if isWritten one then far := far.insert one
+  return (near, far)
+
 def kindOf : ConstantInfo → String
   | .thmInfo _ => "theorem"
   | .defnInfo _ => "definition"
@@ -63,9 +82,6 @@ def kindOf : ConstantInfo → String
   | .ctorInfo _ => "constructor"
   | .recInfo _ => "recursor"
   | .quotInfo _ => "quotient"
-
-def isWritten (name : Name) : Bool :=
-  !name.isInternalDetail && !isPrivateName name
 
 def names (all : Array Name) : Json :=
   toJson ((all.map toString).qsort (· < ·)).toList.eraseReps
@@ -87,39 +103,44 @@ unsafe def main (args : List String) : IO UInt32 := do
   let env ← importModules (wanted.toArray.map fun module => { module }) {} (loadExts := true)
   let mut mine : Std.HashSet Name := {}
   for module in env.header.moduleNames do if ← isLocal module then mine := mine.insert module
+  let context : Core.Context := { fileName := "", fileMap := default, options := {} }
+  let mut lines : Std.HashMap Name Nat := {}
+  for module in env.header.moduleNames, data in env.header.moduleData do
+    unless mine.contains module do continue
+    for name in data.constNames do
+      unless isWritten name do continue
+      let (ranges, _) ← (MetaM.run' (findDeclarationRangesCore? name)).toIO context { env }
+      if let some found := ranges then lines := lines.insert name found.range.pos.line
+  let isLocalName := fun (name : Name) => match env.getModuleIdxFor? name with
+    | some at_ => mine.contains env.header.moduleNames[at_.toNat]!
+    | none => false
   let mut state : Found := {}
   let mut count := 0
   for module in env.header.moduleNames, data in env.header.moduleData do
     unless mine.contains module do continue
     for name in data.constNames.qsort Name.lt do
       let some info := env.find? name | continue
-      unless isWritten name do continue
-      let context : Core.Context := { fileName := "", fileMap := default, options := {} }
-      let ((type, line), _) ← (MetaM.run' do
-        let ranges ← findDeclarationRangesCore? name
-        return (toString (← ppExpr info.type), ranges.map (·.range.pos.line))).toIO context { env }
-      let some line := line | continue
+      let some line := lines[name]? | continue
+      let (type, _) ← (MetaM.run' do return toString (← ppExpr info.type)).toIO context { env }
       let (axioms, next) := (axiomsOf env name).run state
       state := next
-      let mut near := #[]
-      let mut far := #[]
-      for one in usedBy info do
-        if one == name || !isWritten one then continue
-        match env.getModuleIdxFor? one with
-        | some at_ => if mine.contains env.header.moduleNames[at_.toNat]! then near := near.push one else far := far.push one
-        | none => pure ()
+      let (near, far) := seenThrough env lines.contains isLocalName name info
       count := count + 1
       IO.println (Json.mkObj [("module", toJson (toString module)), ("line", toJson line), ("name", toJson (toString name)), ("kind", toJson (kindOf info)),
-        ("type", toJson type), ("uses", names near), ("uses_outside", names far), ("axioms", names axioms)]).compress
+        ("type", toJson type), ("uses", names near.toArray), ("uses_outside", names far.toArray), ("axioms", names axioms)]).compress
   let modules := env.header.moduleNames.filter mine.contains
   let mut refused := #[]
   if recheck then
-    for module in modules do
-      let (data, _) ← readModuleData (← findOLean module)
-      let below ← importModules data.imports {}
+    let mut outside : Std.HashSet Name := {}
+    for module in env.header.moduleNames, data in env.header.moduleData do
+      if mine.contains module then
+        for one in data.imports do unless mine.contains one.module do outside := outside.insert one.module
+    let mut checked := (← importModules (outside.toArray.map fun module => { module }) {}).toKernelEnv
+    for module in env.header.moduleNames, data in env.header.moduleData do
+      unless mine.contains module do continue
       let mut news := {}
       for name in data.constNames, info in data.constants do news := news.insert name info
-      try let _ ← below.toKernelEnv.replay news
+      try checked ← checked.replay news
       catch problem => refused := refused.push s!"{module}: {problem}"
   IO.println (Json.mkObj [("lean", toJson Lean.versionString), ("local_modules", names modules), ("declarations", toJson count),
     ("trusted_modules", toJson (env.header.moduleNames.size - modules.size)),
