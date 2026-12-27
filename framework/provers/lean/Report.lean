@@ -78,10 +78,11 @@ unsafe def main (args : List String) : IO UInt32 := do
     return 2
   initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
   let here ← IO.FS.realPath (← IO.currentDir)
+  let lean := (← IO.FS.realPath (← IO.appDir)).parent.get!.components
   let isLocal := fun (module : Name) => do
-    let place := (← IO.FS.realPath (← findOLean module)).normalize.components
-    let inside := here.normalize.components
-    return inside.isPrefixOf place && !place.contains "packages"
+    let place := (← IO.FS.realPath (← findOLean module)).components
+    let inside := here.components
+    return inside.isPrefixOf place && !lean.isPrefixOf place && !(place.drop inside.length).contains "packages"
   enableInitializersExecution
   let env ← importModules (wanted.toArray.map fun module => { module }) {} (loadExts := true)
   let mut mine : Std.HashSet Name := {}

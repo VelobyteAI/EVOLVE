@@ -33,6 +33,10 @@ def parse (words : List String) : Except String Form := do
 
 def nat := mkConst ``Nat
 
+def natDiv (a b : Expr) : Expr := mkApp6 (mkConst ``HDiv.hDiv [Level.zero, Level.zero, Level.zero]) nat nat nat (mkApp2 (mkConst ``instHDiv [Level.zero]) nat (mkConst ``Nat.instDiv)) a b
+
+def natMod (a b : Expr) : Expr := mkApp6 (mkConst ``HMod.hMod [Level.zero, Level.zero, Level.zero]) nat nat nat (mkApp2 (mkConst ``instHMod [Level.zero]) nat (mkConst ``Nat.instMod)) a b
+
 def mkNatLT (a b : Expr) : Expr := mkApp4 (mkConst ``LT.lt [Level.zero]) nat (mkConst ``instLTNat) a b
 
 abbrev Scope := List (String × Expr)
@@ -65,8 +69,8 @@ where
     | .list [.atom "add", a, b] => return mkNatAdd (← asTerm home scope a) (← asTerm home scope b)
     | .list [.atom "mul", a, b] => return mkNatMul (← asTerm home scope a) (← asTerm home scope b)
     | .list [.atom "sub", a, b] => return mkNatSub (← asTerm home scope a) (← asTerm home scope b)
-    | .list [.atom "div", a, b] => return mkNatDiv (← asTerm home scope a) (← asTerm home scope b)
-    | .list [.atom "mod", a, b] => return mkNatMod (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "div", a, b] => return natDiv (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "mod", a, b] => return natMod (← asTerm home scope a) (← asTerm home scope b)
     | .list [.atom "le", a, b] => return mkNatLE (← asTerm home scope a) (← asTerm home scope b)
     | .list [.atom "lt", a, b] => return mkNatLT (← asTerm home scope a) (← asTerm home scope b)
     | .list (head :: rest) => do return mkAppN (← asTerm home scope head) (← rest.toArray.mapM (asTerm home scope))
