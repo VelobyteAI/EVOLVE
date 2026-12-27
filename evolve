@@ -420,8 +420,20 @@ with_graphide() {
 }
 
 project_of() {
-  git -C "$1" remote get-url origin 2> /dev/null \
-    | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p' | sed 's/\.git$//'
+  local remote place=github.com
+  remote="$(git -C "$1" remote get-url origin 2> /dev/null)" || return 0
+  if [[ "$remote" =~ ^(ssh://)?git@([A-Za-z0-9._-]+)[:/](.*)$ ]]; then
+    place="${BASH_REMATCH[2]}"
+    remote="${BASH_REMATCH[3]}"
+    [ "$place" = github.com ] || place="$(ssh -G "$place" 2> /dev/null | sed -n 's/^hostname //p')"
+  else
+    [[ "$remote" == https://github.com/* ]] || return 0
+    remote="${remote#https://github.com/}"
+  fi
+  remote="${remote%/}"
+  remote="${remote%.git}"
+  [[ "$place" =~ ^(ssh\.)?github\.com$ && "$remote" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
+  printf '%s\n' "$remote"
 }
 
 init() {
@@ -465,6 +477,9 @@ init() {
   fi
   cat "$root/framework/admission/settings"
   [ ! -e "$file" ] || terms_of "$above"
+  if [ -n "$starts" ] && [ "$(gh api "repos/$project" --jq .visibility 2> /dev/null)" = private ]; then
+    printf '%s is private. Sharing makes its packages public and nothing else of it. Ask whoever it belongs to before you commit.\n' "$project"
+  fi
 }
 
 check_libraries() {

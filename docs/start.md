@@ -3,7 +3,8 @@
 From an empty repository on GitHub to a library that machines add to and that others can take from. Every command of the first four steps is run by EVOLVE's own tests, as it stands here.
 
 You need Linux on x86-64 with `bash`, `git`, `jq`, `curl`, `tar` and `zstd`, and [`gh`](https://cli.github.com),
-signed in with `gh auth login`. Start in a clone of your repository.
+signed in with `gh auth login`, and `gh auth setup-git` so that `git` uses the same sign-in. Start in a clone of your
+repository, as from `gh repo clone OWNER/NAME`.
 
 ## 1. Say what you need
 
@@ -37,7 +38,13 @@ evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 project takes part in the library that all projects can take from: **packages that you contribute are shared publicly under Apache-2.0**.
 [The terms](terms.md) say what is sent and how to keep it private. Nothing is sent before you push.
 
-The toolchain is Rattle, which does the proving. You fetch it once for all your projects.
+- **In a public repository**, go on with that. If you do this for somebody, tell them so in one sentence.
+- **In a private repository**, ask whoever it belongs to, unless they said already: "May the packages of this project be public in the
+  shared library? Everything else in it stays private." If they say no, delete `library/SHARE`. Everything here
+  works without it, but the shared library stays closed to the project.
+
+The toolchain is Rattle, which does the proving. You fetch it once for all your projects. It takes 3.2 GB.
+To keep it in another place, name that in the command and in `EVOLVE_SDK_DIR`.
 
 ## 3. Add a first package
 
@@ -92,7 +99,8 @@ Put everything that `init` wrote on your default branch, with the contract and t
 
 ```
 printf '/out\n' >> .gitignore
-git add .gitignore .gitmodules evolve evolve.host contract .github library/SHARE
+git add .gitignore .gitmodules evolve evolve.host contract/plan .github
+[ ! -e library/SHARE ] || git add library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 git switch -c first-join
 git add library && git commit -m "Add first_join" && git push -u origin first-join
@@ -101,6 +109,8 @@ gh pr create --fill
 
 The pull request is proved, and merged if it only adds packages that hold. A comment says what was decided and why.
 To stop one, turn it back into a draft.
+
+`contract/plan.log` rests on the package, so commit it to the default branch after the merge.
 
 ### What only a person can do
 
@@ -155,6 +165,7 @@ evolve/evolve fetch library | grep first_join
 | --- | --- |
 | `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
 | `completed success` | `gh run view ID --log-failed` names the step that refused. |
-| A line with your package | The run is not through, there was no `library/SHARE`, or your account is not let in yet. |
+| A line with your package, if there is a `library/SHARE` | The run is not through, or your account is not let in yet. |
 
-All three together mean that others can now find and take what you contributed.
+All three together mean that others can now find and take what you contributed. A project without `library/SHARE` is
+done with the first two.
