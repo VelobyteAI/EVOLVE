@@ -422,10 +422,21 @@ pin_workflow() {
   sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/$1\.yml@)[0-9a-f]{40}$|\1$2|" "$3"
 }
 
+without_choices() {
+  sed -E -e '/^ *#/d' -e '/^ *$/d' -e "/^ *(- cron|runner|publisher|toolchain):/d" -e 's/@[0-9a-f]{40}$/@/'
+}
+
+is_our_graphide() {
+  grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$1"
+}
+
 write_graphide() {
-  local above="$1" commit="$2" file="$1/.github/workflows/graphide.yml"
+  local above="$1" commit="$2" file="$1/.github/workflows/graphide.yml" was=""
   mkdir -p "${file%/*}"
+  [ ! -f "$file" ] || was="$(without_choices < "$file")"
   sed "s|COMMIT|$commit|" "$root/framework/admission/graphide.yml" > "$file"
+  [ -z "$was" ] || [ "$was" = "$(without_choices < "$file")" ] \
+    || printf '(graphide.yml was of an older form or changed, so it is written anew; the old one is in Git)\n'
   printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
 }
 
@@ -445,12 +456,9 @@ with_graphide() {
   commit="$(git -C "$root" rev-parse HEAD)"
   file="$above/.github/workflows/graphide.yml"
   if [ -e "$file" ]; then
-    grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$file" || fail "$file is not a file that this wrote"
-    pin_workflow graphide "$commit" "$file"
-    printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
-  else
-    write_graphide "$above" "$commit"
+    is_our_graphide "$file" || fail "$file is not a file that this wrote"
   fi
+  write_graphide "$above" "$commit"
   terms_of "$above"
 }
 
@@ -536,11 +544,15 @@ init() {
   fi
   tell_agents "$above" "$place"
   file="$above/.github/workflows/evolve.yml"
+  mkdir -p "${file%/*}"
+  sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file.next"
   if [ -e "$file" ]; then
     pin_workflow lane "$commit" "$file"
+    [ "$(without_choices < "$file")" = "$(without_choices < "$file.next")" ] \
+      || printf '(evolve.yml is of an older form or changed, and only its pin was moved; delete it and run init again for the present form)\n'
+    rm "$file.next"
   else
-    mkdir -p "${file%/*}"
-    sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file"
+    mv "$file.next" "$file"
   fi
   printf '(wrote .github/workflows/evolve.yml (engine %s))\n' "$commit"
   cp "$root/framework/admission/start.yml" "$above/.github/workflows/evolve-start.yml"
@@ -554,7 +566,7 @@ init() {
   fi
   file="$above/.github/workflows/graphide.yml"
   if [ -e "$file" ]; then
-    pin_workflow graphide "$commit" "$file"
+    if is_our_graphide "$file"; then write_graphide "$above" "$commit"; else printf '(left .github/workflows/graphide.yml alone, since init did not write it)\n'; fi
   elif [ -n "$starts" ]; then
     write_graphide "$above" "$commit"
   fi
