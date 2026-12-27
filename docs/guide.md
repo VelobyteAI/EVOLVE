@@ -93,10 +93,12 @@ conditions do, by those entries alone. The engine replays the steps with nothing
 else at hand and writes the old statement as a theorem, or the old implementation as
 a function with the old contract. Rattle proves it, and it stays in the library.
 
-- With no conditions, the old entry stops being a choice of its own. `offers` lists
-  it apart, as `(restructured SITE WAY (by NAME)...)`. It keeps its name, its
+- With no conditions, the old entry stops being a choice of its own where its replacement does as well. For a statement that means that one
+  of those that replace it gives the same from the same premises. Then `offers` lists the old one
+  apart, as `(restructured SITE WAY (by NAME)...)`, and `parts` and `candidates DEPTH` leave it out. Otherwise both stay in all lists, since
+  a more general statement must not take a choice away. The old one keeps its name, its
   identity and every program that uses it, and it can still be taken as a step.
-  `parts` and `candidates DEPTH` leave it out, since its replacement stands there. A statement about numbers alone stays, such as
+  In `parts` and `candidates DEPTH` a statement about numbers alone stays too, such as
   `(Limit 64)`: it is where a search starts, and a range proposes no number.
 - With conditions, the old entry stays, since it still says more.
 - Conditional recasts add up. A recast can end in cases, which map every setting of

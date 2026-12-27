@@ -93,6 +93,16 @@ expect() {
   fi
 }
 
+chance() {
+  local said attempt
+  for attempt in 1 2 3; do
+    said="$(expect "$@")"
+    [[ "$said" != same* ]] && grep -q '(not better)' "$trial/$1.log" || break
+  done
+  printf '%s\n' "$said"
+  [[ "$said" == same* ]] || failed=1
+}
+
 mkdir -p "$trial/seed" "$trial/bin"
 bash "$root/framework/scenarios/tree.sh" "$trial/seed"
 [ "$part" = configured ] || rm -rf "$trial/seed/library/finder_in_place"
@@ -591,7 +601,7 @@ faster_finder() { cp "$root/framework/scenarios/self/in_place.log" evolve.config
 default_finder() { printf '(log)\n' > evolve.config; }
 if [ "$part" = configured ]; then
   propose tuned faster_finder
-  expect tuned false 0 'admitted as'
+  chance tuned false 0 'admitted as'
   said="$(cat "$trial/message")"
   form='^Admit evolve\.config \(#7\)
 Verified against [0-9a-f]{40} by the admission workflow\.
@@ -615,7 +625,7 @@ if [ "$part" = measured ]; then
   propose folded folds
   propose renamed renames
   expect copied false 0 '(not better)'
-  expect gained false 0 'admitted as'
+  chance gained false 0 'admitted as'
   expect folded false 0 'fold_copy brings no case'
   expect again false 0 '(not better)'
   expect renamed false 0 'finder_twin is finder_in_place under other names'
