@@ -363,29 +363,26 @@ pub fn offers_in(library: &Library, frame: &Frame, scope: &Option<Site>) -> Vec<
         misplaced(library, &frame.state, &binders, &offer.found.bindings).is_none()
     });
     let mut kept: Vec<Offer> = Vec::new();
+    let mut facts: BTreeMap<(Vec<u8>, u64), Vec<usize>> = BTreeMap::new();
     for offer in found {
-        let mut again = false;
-        if !is_rewrite(library, &offer.found) {
-            let mut place = kept.len();
-            while place > 0 && !again && same_site(&kept[place - 1].site, &offer.site) {
-                place -= 1;
-                again = one_fact(&kept[place].found, &offer.found);
+        if kept.last().is_some_and(|one| !same_site(&one.site, &offer.site)) {
+            facts = BTreeMap::new();
+        }
+        if offer.found.kind == 0 && !is_rewrite(library, &offer.found) {
+            let places = facts.entry((offer.found.rule.clone(), offer.found.conclusion)).or_default();
+            if places.iter().any(|place| same_bindings(&kept[*place].found.bindings, &offer.found.bindings)) {
+                continue;
             }
+            places.push(kept.len());
         }
-        if !again {
-            kept.push(offer);
-        }
+        kept.push(offer);
     }
     kept
 }
 
-fn one_fact(one: &Match, other: &Match) -> bool {
-    one.kind == 0
-        && other.kind == 0
-        && one.conclusion == other.conclusion
-        && one.rule == other.rule
-        && one.bindings.len() == other.bindings.len()
-        && one.bindings.iter().zip(other.bindings.iter()).all(|(some, more)| some.0 == more.0 && same_term(&some.1, &more.1))
+fn same_bindings(some: &[(Vec<u8>, Term)], others: &[(Vec<u8>, Term)]) -> bool {
+    some.len() == others.len()
+        && some.iter().zip(others.iter()).all(|(one, other)| one.0 == other.0 && same_term(&one.1, &other.1))
 }
 
 pub fn is_rewrite(library: &Library, found: &Match) -> bool {
