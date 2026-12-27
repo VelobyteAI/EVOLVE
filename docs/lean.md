@@ -7,6 +7,9 @@ fits a term, says what is missing, puts facts together and merges what is proved
 [recasts](guide.md#what-the-library-holds). Mathlib is not there. A project has one prover, and packages of one prover cannot use those of
 another: a fact that is proved in Lean says nothing to Rattle.
 
+The shared library on evocompiler.com does not take Lean packages yet, so `init` does not connect such a project to it. Pull requests are proved
+and merged in your own repository.
+
 ## Start
 
 ```

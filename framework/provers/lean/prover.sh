@@ -2,6 +2,7 @@
 
 package_file='(package\.evolve|Lib\.lean)'
 prover_builds=""
+prover_is_shared=""
 lean_version=4.37.1
 lean_archive_sha=dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
 export EVOLVE_LEAN_DIR="${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}"

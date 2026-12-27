@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 prover_builds=1
+prover_is_shared=1
 prover_settings=()
 prover_packages=(evolve untold)
 package_file='(package\.evolve|src/[A-Za-z0-9_/]+\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
