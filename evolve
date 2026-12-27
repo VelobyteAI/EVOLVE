@@ -535,6 +535,19 @@ project_of() {
   printf '%s\n' "$remote"
 }
 
+its_project() {
+  local project remote
+  project="$(project_of "$1" || true)"
+  if [ -z "$project" ]; then
+    remote="$(git -C "$1" remote get-url origin 2> /dev/null || true)"
+    if [[ "$remote" =~ ^(ssh://)?git@([A-Za-z0-9._-]+)[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$ ]] && [ "${BASH_REMATCH[2]}" != github.com ]; then
+      fail "the origin of $1 is at ${BASH_REMATCH[2]}, and ssh does not know that name here as another one for github.com. If it is one, spell it out: git remote set-url origin git@github.com:${BASH_REMATCH[3]}"
+    fi
+    fail "the origin of $1 is not a repository on GitHub"
+  fi
+  printf '%s\n' "$project"
+}
+
 settle_host() {
   (sound_host "$1.next") || { rm -f "$1.next"; fail "evolve.host cannot say that, so nothing was written"; }
   mv "$1.next" "$1"
@@ -574,8 +587,7 @@ init() {
   carrier init
   place="$(realpath --relative-to "$above" "$root")"
   commit="$(git -C "$root" rev-parse HEAD)"
-  project="$(project_of "$above" || true)"
-  [ -n "$project" ] || fail "the origin of $above is not a repository on GitHub"
+  project="$(its_project "$above")" || exit 1
   for problem in "${@:2}"; do
     [ -f "$above/$problem" ] || fail "no problem at $above/$problem, so nothing was written"
   done
@@ -1101,8 +1113,7 @@ public_source() {
 shared_project() {
   local project
   [ -n "$host" ] || fail "only a project that carries EVOLVE and ran evolve init can take from the library. See docs/start.md"
-  project="$(project_of "$host" || true)"
-  [ -n "$project" ] || fail "the origin of $host is not a repository on GitHub"
+  project="$(its_project "$host")" || exit 1
   printf '%s\n' "$project"
 }
 
