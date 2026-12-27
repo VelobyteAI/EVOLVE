@@ -12,6 +12,7 @@ use crate::print::{
     put, put_binders, put_bindings, put_need, put_number, put_refusal, put_site, put_term,
 };
 use crate::recasts::{put_instead, put_recast};
+use crate::ways::More;
 use crate::syntax::{atom_of, body_of, contains, fault, open_scope, site_of, step_of, term_of, word, Sexp};
 use board::Board;
 use evolve::course::{apart, body_at, domain, holder, impl_of, is_test, review, rule_of, same_site, setting_of, sides, Domain};
@@ -508,7 +509,16 @@ fn offer_text(
         Some(solution) => {
             put(&mut out, b"\n    (finds");
             put_bindings(&mut out, &solution);
-            put(&mut out, b")\n    (status ready))");
+            out.push(b')');
+            let others = crate::ways::more(library, setting, &offer.found, &premises, &settled);
+            if let More::Some | More::Unknown = others {
+                put(&mut out, if let More::Some = others { b"\n    (ways more (ask ways ".as_slice() } else { b"\n    (ways unknown (ask ways ".as_slice() });
+                put_site(&mut out, &offer.site, state);
+                out.push(b' ');
+                put_way(&mut out, library, &offer.found);
+                put(&mut out, b"))");
+            }
+            put(&mut out, b"\n    (status ready))");
         }
         None => {
             let mut open = binders.clone();
@@ -1393,6 +1403,9 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     if kind == b"offers" {
         let scope = if ask.len() > 1 { Some(site_of(&ask[1], &desk.now().state)?) } else { None };
         return Ok(show_offers(desk, &scope));
+    }
+    if kind == b"ways" && ask.len() == 3 {
+        return crate::ways::show_ways(desk, &ask[1..]);
     }
     if kind == b"missing" {
         return Ok(show_missing(desk));

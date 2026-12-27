@@ -1,0 +1,134 @@
+#![dialect(Rust)]
+
+use crate::answers::{inlined, offers_in, put_way, terms_of_match};
+use crate::desk::Desk;
+use crate::print::{put, put_bindings, put_sexp, put_site};
+use crate::syntax::{site_of, word, Sexp};
+use evolve::course::{rule_of, same_site};
+use evolve::solve::prove;
+use evolve::terms::{fill, fit, is_ground, lookup, same_term};
+use evolve::unify::holes;
+use evolve::{Library, Match, Setting, Term};
+
+type Known = Vec<(Vec<u8>, Term)>;
+
+pub struct Ways {
+    pub found: Vec<Known>,
+    most: usize,
+    left: u64,
+}
+
+pub enum More {
+    None,
+    Some,
+    Unknown,
+}
+
+pub fn matters(library: &Library, found: &Match) -> Vec<Vec<u8>> {
+    let mut names = Vec::new();
+    if found.kind == 0 {
+        if let Some(rule) = rule_of(library, &found.rule) {
+            holes(&rule.conclusions[found.conclusion as usize], &mut names);
+        }
+    }
+    names.retain(|name| lookup(&found.bindings, name).is_none());
+    names
+}
+
+impl Ways {
+    pub fn of(setting: &Setting, premises: &[Term], settled: &Known, matter: &[Vec<u8>], most: usize, left: u64) -> Ways {
+        let mut ways = Ways { found: Vec::new(), most, left };
+        ways.look(setting, premises, settled, matter);
+        ways
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.left == 0 || self.found.len() == self.most
+    }
+
+    fn look(&mut self, setting: &Setting, premises: &[Term], known: &Known, matter: &[Vec<u8>]) {
+        if self.stopped() {
+            return;
+        }
+        let Some((premise, later)) = premises.split_first() else {
+            if !self.found.iter().any(|one| alike(one, known, matter)) {
+                self.found.push(known.clone());
+            }
+            return;
+        };
+        self.left -= 1;
+        let goal = fill(known, premise);
+        if is_ground(&goal) {
+            if prove(setting.depth, &setting.knows, &setting.facts, &goal).is_some() {
+                self.look(setting, later, known, matter);
+            }
+            return;
+        }
+        for fact in &setting.facts {
+            if let Some(grown) = fit(&goal, &fact.0, known.clone()) {
+                self.look(setting, later, &grown, matter);
+                if self.stopped() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn alike(one: &Known, other: &Known, matter: &[Vec<u8>]) -> bool {
+    matter.iter().all(|name| match (lookup(one, name), lookup(other, name)) {
+        (Some(left), Some(right)) => same_term(&left, &right),
+        (None, None) => true,
+        _ => false,
+    })
+}
+
+pub fn more(library: &Library, setting: &Setting, found: &Match, premises: &[Term], settled: &Known) -> More {
+    let matter = matters(library, found);
+    if matter.is_empty() {
+        return More::None;
+    }
+    let ways = Ways::of(setting, premises, settled, &matter, 2, 64);
+    if ways.found.len() == 2 {
+        More::Some
+    } else if ways.left == 0 {
+        More::Unknown
+    } else {
+        More::None
+    }
+}
+
+pub fn show_ways(desk: &Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
+    let state = &desk.now().state;
+    let site = site_of(&ask[0], state)?;
+    let mut wanted = Vec::new();
+    put_sexp(&mut wanted, &ask[1]);
+    for offer in &offers_in(&desk.library, desk.now(), &Some(site.clone())) {
+        let mut way = Vec::new();
+        put_way(&mut way, &desk.library, &offer.found);
+        if way != wanted || !same_site(&offer.site, &site) {
+            continue;
+        }
+        let setting = desk.setting();
+        let settled = inlined(&setting, &offer.found.bindings);
+        let (_, premises) = terms_of_match(&desk.library, &offer.found);
+        let matter = matters(&desk.library, &offer.found);
+        let ways = Ways::of(&setting, &premises, &settled, &matter, desk.budget as usize, 64 * desk.budget);
+        let mut out = Vec::new();
+        put(&mut out, b"(ways ");
+        put_site(&mut out, &site, state);
+        out.push(b' ');
+        put(&mut out, &way);
+        for known in &ways.found {
+            put(&mut out, b"\n  (finds");
+            put_bindings(&mut out, &known[settled.len()..]);
+            out.push(b')');
+        }
+        if ways.stopped() {
+            put(&mut out, b"\n  (stopped budget)");
+        }
+        put(&mut out, b")\n");
+        return Ok(out);
+    }
+    Err(word(b"no such offer at this site"))
+}
