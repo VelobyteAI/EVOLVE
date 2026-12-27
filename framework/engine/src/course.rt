@@ -75,24 +75,43 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
 pub fn facts_with(hyps: &[Term], derived: &[(Term, Term)], knows: &[Know], depth: u64) -> Vec<(Term, Term)> {
     let mut facts = derived.to_vec();
     facts.append(&mut facts_of(hyps, knows, depth));
-    let mut valued = Vec::new();
+    let mut added = Vec::new();
+    let mut equations = Vec::new();
     for fact in &facts {
-        let atom = crate::numbers::worked(&fact.0);
-        if !facts.iter().any(|one| same_term(&one.0, &atom)) {
-            valued.push((atom, fact.1.clone()));
+        if has_sum(&fact.0) {
+            let atom = crate::numbers::worked(&fact.0);
+            if !facts.iter().any(|one| same_term(&one.0, &atom)) {
+                added.push((atom, fact.1.clone()));
+            }
+        }
+        if sides(&fact.0).is_some() {
+            equations.push(fact.clone());
         }
     }
-    facts.append(&mut valued);
-    let mut mirrored = Vec::new();
-    for fact in &facts {
+    for fact in &added {
+        if sides(&fact.0).is_some() {
+            equations.push(fact.clone());
+        }
+    }
+    for fact in &equations {
         if let Some(other) = mirror(fact) {
-            if !facts.iter().any(|one| same_term(&one.0, &other.0)) {
-                mirrored.push(other);
+            if !equations.iter().any(|one| same_term(&one.0, &other.0)) {
+                added.push(other);
             }
         }
     }
-    facts.append(&mut mirrored);
+    facts.append(&mut added);
     facts
+}
+
+fn has_sum(term: &Term) -> bool {
+    match term {
+        Term::App(f, a) => match crate::numbers::read(term) {
+            crate::Reading::Whole(_) => true,
+            _ => has_sum(f) || has_sum(a),
+        },
+        _ => false,
+    }
 }
 
 fn equation(left: &Term, right: &Term) -> Term {
