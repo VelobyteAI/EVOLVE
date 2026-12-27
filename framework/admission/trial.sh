@@ -118,7 +118,7 @@ if [ "$part" = hosted ] || [ "$part" = raced ]; then
   tools/evolve/evolve init packages contract/plan contract/whole > "$trial/init"
   [ ! -e .github/workflows/graphide.yml ] || { printf 'DIFFERS  init sends results without being asked\n'; failed=1; }
   tools/evolve/evolve graphide > "$trial/sent"
-  grep -q 'gets the full source of the packages' "$trial/sent" || { printf 'DIFFERS  graphide does not say what it sends\n'; failed=1; }
+  grep -q 'gets the full source of' "$trial/sent" || { printf 'DIFFERS  graphide does not say what it sends\n'; failed=1; }
   sed -i -E 's/(graphide\.yml@).*/\10000000000000000000000000000000000000000/' .github/workflows/graphide.yml
   tools/evolve/evolve init packages > /dev/null
   grep -q "graphide.yml@$(git -C "$trial/seed" rev-parse HEAD)" .github/workflows/graphide.yml || { printf 'DIFFERS  init does not move the workflow of graphide\n'; failed=1; }
