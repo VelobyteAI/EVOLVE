@@ -5,6 +5,10 @@ vocabulary, proved knowledge, implementations, or any mix of the three. Nobody
 edits the framework to make room for it: the engine reads every package entry and
 offers the new work wherever it applies.
 
+**What you contribute here is shared publicly under the [Apache License 2.0](LICENSE.md)**, with every project that takes from the
+library on evocompiler.com, as soon as Graphide passes your pull request, also if it is never merged.
+[The terms](docs/terms.md) say what is sent.
+
 ```
 library/<name>/
   package.evolve      what the package declares
