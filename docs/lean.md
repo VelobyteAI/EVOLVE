@@ -68,7 +68,7 @@ Then `lean-toolchain` says which Lean is used and `lake-manifest.json` which dep
 a proof rests on, so a change of either has everything proved again. A package can import what the manifest pins, such as Mathlib. Of the
 project's own modules it can import only [those that you name](#build-on-the-modules-that-you-have). Build the project first, or let `evolve toolchain DEST` fetch that Lean
 and build what the packages import. EVOLVE's tests use Lean 4.37.1, and 4.35.0 was tried by hand. What is imported is trusted
-as it was built. Each package loads its imports once more, so with Mathlib each takes a while.
+as it was built. Compiling a file loads its imports each time, as Lean always does. Judging loads them once for all packages of one `admit`.
 
 ### Build on the modules that you have
 

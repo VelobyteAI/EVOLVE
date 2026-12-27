@@ -374,33 +374,54 @@ def readText (home : String) : IO Text := do
 def replayed (env : Kernel.Environment) (text : Text) : IO Kernel.Environment :=
   env.replay (Std.HashMap.ofList (text.constants.toList.map fun info => (info.name, info)))
 
-def main (args : List String) : IO UInt32 := do
-  let isLake := args.contains "--lake"
-  let home :: file :: used := args.filter (· != "--lake") | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
-  initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
-  let asks := file == "-"
-  let form ← if asks then pure (Form.list []) else match parse (tokens (← IO.FS.readFile file)) with | .ok f => pure f | .error e => IO.eprintln e; return 1
-  let packageOf := fun (module : Name) => match module with | .str `Evolve package => some package | _ => none
+structure Bench where
+  env : Kernel.Environment
+  texts : Std.HashMap String Text := {}
+
+def packageOf : Name → Option String
+  | .str `Evolve package => some package
+  | _ => none
+
+def rootOf (name : Name) : Name :=
+  ((privateToUserName? name).getD name).getRoot
+
+def Bench.take (bench : Bench) (isLake : Bool) (text : Text) (home file : String) (used : List String) : IO Bench := do
+  let refuse := fun {α : Type} (why : String) => (throw (IO.userError why) : IO α)
+  let next := fun env => { env, texts := bench.texts.insert home text : Bench }
+  if file == "=" then return next (← replayed bench.env text)
   let mine := (`Evolve).str home
-  let text ← readText home
+  for one in used do unless bench.texts.contains one do refuse s!"{one} is not there for {home}"
   for one in text.imports do
     let isKnown := match packageOf one with | some package => used.contains package | none => one == `Init || isLake && one.getRoot != `Evolve
-    unless isKnown do IO.eprintln s!"{home} imports {one}, which it does not declare to use"; return 1
-  let below ← used.mapM readText
-  let outside := (#[`Init] ++ (text :: below).toArray.flatMap (·.imports)).filter fun module => (packageOf module).isNone
-  let mut base := (← importModules (outside.map fun module => { module }) {}).toKernelEnv
-  for one in below do base ← replayed base one
-  let known := Environment.ofKernelEnv base
+    unless isKnown do refuse s!"{home} imports {one}, which it does not declare to use"
+  let known := Environment.ofKernelEnv bench.env
   for info in text.constants do
     let name := info.name
     let shown := (privateToUserName? name).getD name
     let isPrivate := privatePrefix? name == some (.num (`_private ++ mine) 0)
-    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide known shown info do IO.eprintln s!"{name} is declared outside of {home}"; return 1
-  let env ← try pure (Environment.ofKernelEnv (← replayed base text)) catch e => IO.eprintln s!"the kernel refuses {home}: {e}"; return 1
-  try
-    let direct := text.imports.toList.filterMap packageOf
-    let shared := below.flatMap (·.constants.toList)
-    let run := if asks then declare home direct (tongueOf home (home :: direct) (text.constants.toList ++ shared)) (text.constants.filter fun info => !isPrivateName info.name) else judge home form
-    let _ ← run.toIO { fileName := file, fileMap := default } { env }
-    return 0
-  catch e => IO.eprintln s!"{e}"; return 1
+    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide known shown info do refuse s!"{name} is declared outside of {home}"
+    for one in info.getUsedConstantsAsSet do
+      let root := (rootOf one).toString
+      if root != home && bench.texts.contains root && !used.contains root then refuse s!"{home} speaks of {one}, which it does not declare to use"
+  let env ← try replayed bench.env text catch e => refuse s!"the kernel refuses {home}: {e}"
+  let direct := text.imports.toList.filterMap packageOf
+  let shared := direct.flatMap fun one => ((bench.texts.get? one).getD {}).constants.toList
+  let run ← if file == "-" then
+      pure (declare home direct (tongueOf home (home :: direct) (text.constants.toList ++ shared)) (text.constants.filter fun info => !isPrivateName info.name))
+    else match parse (tokens (← IO.FS.readFile file)) with
+      | .ok form => pure (judge home form)
+      | .error problem => refuse s!"{home}: {problem}"
+  let _ ← run.toIO { fileName := file, fileMap := default } { env := .ofKernelEnv env }
+  return next env
+
+def main (args : List String) : IO UInt32 := do
+  initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
+  let mut steps := []
+  for line in (← IO.FS.readFile "plan").splitOn "\n" do
+    if let home :: file :: used := line.splitOn " " then steps := (home, file, used, ← readText home) :: steps
+  let outside := (steps.toArray.flatMap fun (_, _, _, text) => text.imports).filter fun module => (packageOf module).isNone
+  let mut bench : Bench := { env := (← importModules ((#[`Init] ++ outside.filter (args.contains "--lake" || · == `Init)).map fun module => { module }) {}).toKernelEnv }
+  for (home, file, used, text) in steps.reverse do
+    try bench ← bench.take (args.contains "--lake") text home file used
+    catch e => IO.eprintln s!"{e}"; return 1
+  return 0

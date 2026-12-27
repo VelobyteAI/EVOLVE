@@ -12,6 +12,7 @@ lean_ready=""
 lake_path=""
 lake_word=""
 lean_base=""
+declare -A lean_stamps=()
 lake_place="$([ -z "$host" ] || host_says lake)"
 [ -z "$lake_place" ] || lake_place="$host/$lake_place"
 
@@ -145,27 +146,26 @@ confined() {
   fi
 }
 
+compiled_at() {
+  if [ -f "$home/lean/$1/written/$1.olean" ]; then printf '%s\n' "$home/lean/$1/written/$1.olean"; else printf '%s\n' "$work/$toolchain_out/$1/$1.olean"; fi
+}
+
 compile_lean() {
-  local name="$1" stage="$2" used own="$root/framework/provers/lean"
-  shift 2
+  local name="$1" stage="$home/lean/$1" used
+  shift
   rm -rf "$stage"
-  mkdir -p "$stage/compiled/source/Evolve" "$stage/compiled/below/Evolve" "$stage/compiled/written" "$stage/judged"
-  cp -L "$(package_dir "$name")/Lib.lean" "$stage/compiled/source/Evolve/$name.lean" 2> /dev/null || fail "the package $name has no Lib.lean"
-  for used in "$@"; do
-    cp -L "$work/$toolchain_out/$used/$used.olean" "$stage/compiled/below/Evolve/$used.olean"
-    cp -L "$work/$toolchain_out/$used/$used.text" "$stage/judged/$used.text"
-  done
-  confined "$stage/compiled" "$stage/compiled/written" "$stage/compiled/below" \
+  mkdir -p "$stage/source/Evolve" "$stage/below/Evolve" "$stage/written"
+  cp -L "$(package_dir "$name")/Lib.lean" "$stage/source/Evolve/$name.lean" 2> /dev/null || fail "the package $name has no Lib.lean"
+  for used in "$@"; do cp -L "$(compiled_at "$used")" "$stage/below/Evolve/$used.olean"; done
+  confined "$stage" "$stage/written" "$stage/below" \
     "$EVOLVE_LEAN_DIR/bin/lean" -R source -o "written/$name.olean" "source/Evolve/$name.lean" >&2 || fail "Lean refused package $name (status $?)"
-  [ -f "$stage/compiled/written/$name.olean" ] && [ ! -L "$stage/compiled/written/$name.olean" ] || fail "Lean refused package $name: it left no compiled file"
-  confined "$stage/compiled" "" "" "$EVOLVE_LEAN_DIR/bin/lean" --run "$own/Export.lean" "written/$name.olean" | head -c 268435456 > "$stage/judged/$name.text" \
-    || fail "Lean refused package $name: it cannot be written out"
+  [ -f "$stage/written/$name.olean" ] && [ ! -L "$stage/written/$name.olean" ] || fail "Lean refused package $name: it left no compiled file"
+  confined "$stage" "" "" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Export.lean" "written/$name.olean" \
+    | head -c 268435456 > "$home/lean_judged/$name.text" || fail "Lean refused package $name: it cannot be written out"
 }
 
 judge_lean() {
-  local stage="$1"
-  shift
-  confined "$stage/judged" "" "" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Judge.lean" $lake_word "$@"
+  confined "$home/lean_judged" "" "" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Judge.lean" $lake_word
 }
 
 lean_stamp() {
@@ -175,61 +175,88 @@ lean_stamp() {
     printf '%s\n' "$lean_base"
     cat "$root"/framework/provers/lean/{Export,Judge}.lean | sha256sum
     (cd "$(package_dir "$1")" && sha256sum package.evolve Lib.lean)
-    for used in "${@:2}"; do cat "$home/stamps/$used"; done
+    for used in "${@:2}"; do printf '%s\n' "${lean_stamps[$used]}"; done
   } | sha256sum | cut -d' ' -f1
 }
 
-lean_package() {
-  local name="$1" stamp used out stage="$home/lean/$1"
-  [ -z "${proved[$name]:-}" ] || return 0
-  screen_package "$name"
-  closure_of "$name"
-  local -a below=("${closure[@]:0:${#closure[@]}-1}")
-  for used in "${below[@]}"; do lean_package "$used"; done
-  out="$work/$toolchain_out/$name"
+in_order() {
+  local name
+  for name in "$@"; do
+    closure_of "$name"
+    printf '%s\n' "${closure[@]}"
+  done | awk '!seen[$0]++'
+}
+
+lean_packages() {
+  local name out
+  local -a all=() below=()
   [ -z "$lake_place" ] || open_lean
-  stamp="$(lean_stamp "$name" "${below[@]}")" || fail "the package $name has no Lib.lean"
-  if [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" != "$stamp" ] || [ ! -f "$out/$name.theorem" ]; then
+  learn_closures "$@"
+  mapfile -t all < <(in_order "$@")
+  learn_closures "${all[@]}"
+  rm -rf "$home/lean" "$home/lean_judged"
+  mkdir -p "$home/lean" "$home/lean_judged" "$home/stamps"
+  for name in "${all[@]}"; do
+    [ -n "${proved[$name]:-}" ] || screen_package "$name"
+    closure_of "$name"
+    below=("${closure[@]:0:${#closure[@]}-1}")
+    out="$work/$toolchain_out/$name"
+    lean_stamps[$name]="$(lean_stamp "$name" "${below[@]}")" || fail "the package $name has no Lib.lean"
+    if [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" = "${lean_stamps[$name]}" ] && [ -f "$out/$name.theorem" ]; then
+      cp -L "$out/$name.text" "$home/lean_judged/$name.text"
+      printf '%s =\n' "$name" >> "$home/lean_judged/plan"
+      continue
+    fi
     open_lean
     rm -rf "$out" "$home/stamps/$name"
-    compile_lean "$name" "$stage" "${below[@]}"
-    cp "$(package_dir "$name")/package.evolve" "$stage/judged/package.evolve"
-    judge_lean "$stage" "$name" package.evolve "${below[@]}" > "$stage/said" || fail "Lean refused package $name (status $?)"
-    mkdir -p "$out" "$home/stamps"
-    mv "$stage/compiled/written/$name.olean" "$out/$name.olean"
-    mv "$stage/judged/$name.text" "$out/$name.text"
-    mv "$stage/said" "$out/$name.theorem"
-    printf '%s\n' "$stamp" > "$home/stamps/$name"
-    rm -rf "$stage"
+    compile_lean "$name" "${below[@]}"
+    cp -L "$(package_dir "$name")/package.evolve" "$home/lean_judged/$name.evolve"
+    printf '%s %s\n' "$name" "$name.evolve ${below[*]}" | sed 's/ $//' >> "$home/lean_judged/plan"
+    fresh+=("$name")
+  done
+}
+
+settle_packages() {
+  local name out status=0
+  local -a fresh=()
+  lean_packages "$@"
+  if [ "${#fresh[@]}" -gt 0 ]; then
+    judge_lean > "$home/lean_said" || status=$?
+    for name in "${fresh[@]}"; do
+      grep -qxF "(verified $name)" "$home/lean_said" || fail "Lean refused package $name (status $status)"
+      out="$work/$toolchain_out/$name"
+      mkdir -p "$out"
+      mv "$home/lean/$name/written/$name.olean" "$out/$name.olean"
+      mv "$home/lean_judged/$name.text" "$out/$name.text"
+      printf '(verified %s)\n' "$name" > "$out/$name.theorem"
+      printf '%s\n' "${lean_stamps[$name]}" > "$home/stamps/$name"
+    done
   fi
-  proved[$name]=1
+  for name in "$@"; do proved[$name]=1; done
 }
 
 prove_ahead() {
-  :
+  settle_packages "$@"
 }
 
 verify_package() {
-  lean_package "$1"
+  [ -n "${proved[$1]:-}" ] || settle_packages "$1"
 }
 
 declare_package() {
-  local name="$1" used stage="$home/lean/$1" dir
-  local -a uses=() all=()
+  local name="$1" dir
+  local -a uses=() all=() fresh=()
   dir="$(package_dir "$name")"
   [ -f "$dir/Lib.lean" ] || fail "the package $name has no Lib.lean"
   open_lean
   mapfile -t uses < <(sed -nE 's/^(public )?import Evolve\.([a-z][a-z0-9_]*)$/\2/p' "$dir/Lib.lean")
-  for used in "${uses[@]}"; do
-    lean_package "$used"
-    closure_of "$used"
-    all+=("${closure[@]}")
-  done
-  mapfile -t all < <(printf '%s\n' "${all[@]}" | sed '/^$/d' | LC_ALL=C sort -u)
-  compile_lean "$name" "$stage" "${all[@]}"
-  judge_lean "$stage" "$name" - "${all[@]}" > "$stage/declared" || fail "Lean refused package $name"
-  cp "$stage/declared" "$dir/package.evolve"
-  rm -rf "$stage"
+  [ "${#uses[@]}" -eq 0 ] || settle_packages "${uses[@]}"
+  lean_packages "${uses[@]}"
+  mapfile -t all < <(in_order "${uses[@]}")
+  compile_lean "$name" "${all[@]}"
+  printf '%s %s\n' "$name" "- ${all[*]}" | sed 's/ $//' >> "$home/lean_judged/plan"
+  judge_lean > "$home/lean_said" || fail "Lean refused package $name"
+  cp "$home/lean_said" "$dir/package.evolve"
   printf '(wrote %s)\n' "$dir/package.evolve"
 }
 

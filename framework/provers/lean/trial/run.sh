@@ -55,7 +55,8 @@ for text in proof anew; do
   mkdir "$trial/$text"
   cp "$here/forged/package.evolve" "$trial/$text/"
   cp "$here/forged/$text.text" "$trial/$text/forged.text"
-  (cd "$trial/$text" && "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Judge.lean" forged package.evolve 2>&1 | head -n 2) >> "$trial/reply" || true
+  printf 'forged package.evolve\n' > "$trial/$text/plan"
+  (cd "$trial/$text" && "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Judge.lean" 2>&1 | head -n 2) >> "$trial/reply" || true
 done
 made="$trial/project/.lake/build/lib"
 mkdir -p "$made/Evolve"
