@@ -9,6 +9,6 @@ both() {
   if grep -q "(ways more (ask ways (yield) $way))" <<< "$offer"; then printf 'there are more\n'; fi
   asked "ways (yield) $way"
 }
-both '(text_facts.Low x) (text_facts.Low y) (text_facts.Tight x) (text_facts.Tight y)'
-both '(text_facts.Low x) (text_facts.Low y)'
+both '(twofold.One x) (twofold.One y) (twofold.Two x) (twofold.Two y)'
+both '(twofold.One x) (twofold.One y)'
 rm -f "$OUT/ways"
