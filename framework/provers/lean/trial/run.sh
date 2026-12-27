@@ -51,12 +51,18 @@ export EVOLVE_HOST="$trial"
   "${within[@]}" "$(realpath "$evolve")" admit meddles 2>&1 | grep -vE 'warning|^$' | tail -n 3
   "$evolve" realize -p "$here/problem" made "$trial/made" 2>&1 || true
 } > "$trial/reply" || true
-for text in proof anew; do
-  mkdir "$trial/$text"
-  cp "$here/forged/package.evolve" "$trial/$text/"
-  cp "$here/forged/$text.text" "$trial/$text/forged.text"
-  printf 'forged package.evolve\n' > "$trial/$text/plan"
-  (cd "$trial/$text" && "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Judge.lean" 2>&1 | head -n 2) >> "$trial/reply" || true
+for case in "$here"/forged/*/; do
+  name="$(basename "$case")"
+  cp -R "$case" "$trial/forged_$name"
+  package="$(sed -n '1s/^(package //p' "$case/package.evolve")"
+  below="$(sed -nE 's/^  \(use ?(.*)\)$/\1/p' "$case/package.evolve")"
+  { for used in $below; do printf '%s =\n' "$used"; done; printf '%s package.evolve %s\n' "$package" "$below" | sed 's/ $//'; } > "$trial/forged_$name/plan"
+  (
+    cd "$trial/forged_$name"
+    ulimit -c 0
+    LEAN_ABORT_ON_PANIC=1 "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Judge.lean" > said 2>&1 || printf 'refused\n' >> said
+    printf '%s: %s, %s\n' "$name" "$(tail -n 1 said)" "$(grep -v PANIC said | head -n 1)"
+  ) >> "$trial/reply"
 done
 made="$trial/project/.lake/build/lib"
 mkdir -p "$made/Evolve"
