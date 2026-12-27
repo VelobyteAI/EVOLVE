@@ -139,12 +139,43 @@ def judge (home : String) (form : Form) : MetaM Unit := do
 def isPlain (word : String) : Bool :=
   !word.isEmpty && !word.front.isDigit && word.all fun c => c.isAlphanum && c.toNat < 128 || c == '_'
 
+structure Tongue where
+  home : String
+  values : Std.HashMap Name Expr
+  short : List (Expr × String)
+
+partial def flat (values : Std.HashMap Name Expr) (e : Expr) : Expr :=
+  e.replace fun
+    | .const name _ => (values.get? name).map (flat values)
+    | .mdata _ inner => some (flat values inner)
+    | _ => none
+
+def Tongue.nameOf (tongue : Tongue) (e : Expr) : Option String :=
+  tongue.short.lookup (flat tongue.values e)
+
 def operators : List (Name × String) :=
   [(``HAdd.hAdd, "add"), (``HSub.hSub, "sub"), (``HMul.hMul, "mul"), (``HDiv.hDiv, "div"), (``HMod.hMod, "mod")]
 
-partial def written (home : String) (names : List (FVarId × String)) (e : Expr) : OptionT MetaM String := do
+partial def written (tongue : Tongue) (names : List (FVarId × String)) (e : Expr) : OptionT MetaM String := do
   let e := e.consumeMData
-  let both := fun (word : String) (a b : Expr) => return s!"({word} {← written home names a} {← written home names b})"
+  OptionT.mk do
+    match ← OptionT.run (spelled e) with
+    | some words => return some words
+    | none => shortened e
+where
+  shortened (e : Expr) : MetaM (Option String) := do
+    let arguments := e.getAppArgs
+    for left in [0:arguments.size + 1] do
+      let taken := arguments.size - left
+      if let some name := tongue.nameOf (mkAppN e.getAppFn (arguments.extract 0 taken)) then
+        let mut words := [name]
+        for argument in arguments.extract taken arguments.size do
+          let some more ← (written tongue names argument).run | return none
+          words := words ++ [more]
+        return some (if words.length == 1 then name else s!"({" ".intercalate words})")
+    return none
+  spelled (e : Expr) : OptionT MetaM String := do
+  let both := fun (word : String) (a b : Expr) => return s!"({word} {← written tongue names a} {← written tongue names b})"
   match e.getAppFnArgs with
   | (``Nat, #[]) => return "Nat"
   | (``List, #[.const ``Nat _]) => return "Bytes"
@@ -153,7 +184,7 @@ partial def written (home : String) (names : List (FVarId × String)) (e : Expr)
   | (``LT.lt, #[.const ``Nat _, _, a, b]) => both "lt" a b
   | (``GE.ge, #[.const ``Nat _, _, a, b]) => both "le" b a
   | (``GT.gt, #[.const ``Nat _, _, a, b]) => both "lt" b a
-  | (``Not, #[a]) => return s!"(not {← written home names a})"
+  | (``Not, #[a]) => return s!"(not {← written tongue names a})"
   | (``OfNat.ofNat, #[.const ``Nat _, .lit (.natVal n), _]) => return toString n
   | (operator, #[.const ``Nat _, .const ``Nat _, .const ``Nat _, _, a, b]) =>
     match operators.lookup operator with
@@ -167,42 +198,56 @@ partial def written (home : String) (names : List (FVarId × String)) (e : Expr)
     | .fvar id => OptionT.mk (pure (names.lookup id))
     | .const (.str (.str .anonymous package) name) [] =>
       guard (isPlain name)
-      return if package == home then name else s!"{package}.{name}"
+      return if package == tongue.home then name else s!"{package}.{name}"
     | .forallE _ a b _ =>
       guard !b.hasLooseBVars
-      return s!"(fn {← written home names a} {← written home names b})"
+      return s!"(fn {← written tongue names a} {← written tongue names b})"
     | .app .. =>
-      let parts ← (e.getAppFn :: e.getAppArgs.toList).mapM (written home names)
+      let parts ← (e.getAppFn :: e.getAppArgs.toList).mapM (written tongue names)
       return s!"({" ".intercalate parts})"
     | _ => failure
 
-partial def conclusionsOf (home : String) (names : List (FVarId × String)) (e : Expr) : OptionT MetaM (List String) := do
+partial def conclusionsOf (tongue : Tongue) (names : List (FVarId × String)) (e : Expr) : OptionT MetaM (List String) := do
   match e.consumeMData.getAppFnArgs with
-  | (``And, #[a, b]) => return (← written home names a) :: (← conclusionsOf home names b)
-  | _ => return [← written home names e]
+  | (``And, #[a, b]) => return (← written tongue names a) :: (← conclusionsOf tongue names b)
+  | _ => return [← written tongue names e]
 
-partial def lineOf (home name : String) (isKnow : Bool) (names : List (FVarId × String)) (binders premises : List String) (type : Expr) :
+partial def lineOf (tongue : Tongue) (name : String) (isKnow : Bool) (names : List (FVarId × String)) (binders premises : List String) (type : Expr) :
     OptionT MetaM String := do
   match type.consumeMData with
   | .forallE wanted a b _ =>
     if isKnow && (← isProp a) then
       guard !b.hasLooseBVars
-      return ← lineOf home name isKnow names binders (premises ++ [← written home names a]) b
+      return ← lineOf tongue name isKnow names binders (premises ++ [← written tongue names a]) b
     if isKnow || b.hasLooseBVars then
       guard premises.isEmpty
       let first := if isPlain wanted.eraseMacroScopes.toString then wanted.eraseMacroScopes.toString else "x"
       let taken := names.map (·.2)
       let mine := if taken.contains first then s!"{first}_{taken.length + 1}" else first
-      let sort ← written home names a
+      let sort ← written tongue names a
       let id ← mkFreshFVarId
-      let inner : OptionT MetaM String := lineOf home name isKnow ((id, mine) :: names) (binders ++ [s!"({mine} {sort})"]) premises (b.instantiate1 (.fvar id))
+      let inner : OptionT MetaM String := lineOf tongue name isKnow ((id, mine) :: names) (binders ++ [s!"({mine} {sort})"]) premises (b.instantiate1 (.fvar id))
       return ← OptionT.mk (withLCtx ((← getLCtx).mkLocalDecl id wanted a) (← getLocalInstances) inner.run)
-    return s!"  (mean {name} ({" ".intercalate binders}) {← written home names type})"
+    return s!"  (mean {name} ({" ".intercalate binders}) {← written tongue names type})"
   | _ =>
-    if isKnow then return s!"  (know {name} ({" ".intercalate binders}) ({" ".intercalate premises}) ({" ".intercalate (← conclusionsOf home names type)}))"
-    return s!"  (mean {name} ({" ".intercalate binders}) {← written home names type})"
+    if isKnow then return s!"  (know {name} ({" ".intercalate binders}) ({" ".intercalate premises}) ({" ".intercalate (← conclusionsOf tongue names type)}))"
+    return s!"  (mean {name} ({" ".intercalate binders}) {← written tongue names type})"
 
-def declare (home : String) (used : List String) (infos : Array ConstantInfo) : MetaM Unit := do
+/-- An `abbrev` with no parameters is a short name: where its value stands in a statement, the name can stand. -/
+def tongueOf (home : String) (packages : List String) (infos : List ConstantInfo) : Tongue :=
+  let found := infos.filterMap fun info => match info with
+    | .defnInfo { name := .str (.str .anonymous package) name, value, hints := .abbrev, levelParams := [], .. } =>
+      if packages.contains package && isPlain name then some ((Name.mkSimple package).str name, value, if package == home then name else s!"{package}.{name}") else none
+    | _ => none
+  let values := Std.HashMap.ofList (found.map fun (name, value, _) => (name, value))
+  { home, values, short := found.map fun (_, value, name) => (flat values value, name) }
+
+def unnamed (packages : List String) (type : Expr) : List Name :=
+  let known := [``Nat, ``List, ``Eq, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Not, ``And, ``OfNat.ofNat, ``instOfNatNat, ``instLENat, ``instLTNat,
+    ``instHAdd, ``instHSub, ``instHMul, ``instHDiv, ``Nat.instDiv, ``instHMod, ``Nat.instMod, ``instAddNat, ``instSubNat, ``instMulNat] ++ operators.map (·.1)
+  type.getUsedConstants.toList.filter fun name => !known.contains name && !packages.contains name.getRoot.toString
+
+def declare (home : String) (used : List String) (tongue : Tongue) (infos : Array ConstantInfo) : MetaM Unit := do
   let mut lines := #[]
   for info in infos do
     let .str (.str .anonymous root) name := info.name | continue
@@ -211,16 +256,20 @@ def declare (home : String) (used : List String) (infos : Array ConstantInfo) : 
     match info with
     | .thmInfo _ | .defnInfo _ | .inductInfo _ | .opaqueInfo _ => pure ()
     | _ => continue
-    let line ← if info.levelParams.isEmpty then (lineOf home name isKnow [] [] [] info.type).run else pure none
+    let line ← if info.levelParams.isEmpty then (lineOf tongue name isKnow [] [] [] info.type).run else pure none
     match line with
     | some line => lines := lines.push (isKnow, name, line)
-    | none => IO.eprintln s!"(not declared {name}, whose statement cannot be written in a package)"
+    | none =>
+      let names := unnamed (home :: used) info.type
+      let why := if names.isEmpty then "its form" else ", ".intercalate (names.map toString)
+      IO.eprintln s!"(not declared {name}, which speaks of what no package names: {why})"
   let sorted := lines.qsort fun a b => a.2.1 < b.2.1
   let ordered := (sorted.filter (!·.1)) ++ (sorted.filter (·.1))
   IO.println s!"(package {home}\n  (in lean)\n  (use{String.join (used.map (" " ++ ·))})\n{"\n".intercalate (ordered.toList.map (·.2.2))})"
 
 unsafe def main (args : List String) : IO UInt32 := do
-  let home :: file :: rest := args | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
+  let isLake := args.contains "--lake"
+  let home :: file :: rest := args.filter (· != "--lake") | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
   initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
   let asks := file == "-"
   let form ← if asks then pure (Form.list []) else match parse (tokens (← IO.FS.readFile file)) with | .ok f => pure f | .error e => IO.eprintln e; return 1
@@ -230,9 +279,11 @@ unsafe def main (args : List String) : IO UInt32 := do
   let rest := if asks then data.imports.toList.filterMap fun one => match one.module with | .str `Evolve p => some p | _ => none else rest
   let used := rest.map modOf
   for one in data.imports do
-    unless one.module == `Init || used.contains one.module do
+    unless one.module == `Init || used.contains one.module || isLake && one.module.getRoot != `Evolve do
       IO.eprintln s!"{home} imports {one.module}, which it does not declare to use"; return 1
-  let base ← importModules (#[{ module := `Init }] ++ (used.toArray.map fun m => { module := m })) {}
+  let base ← importModules (#[{ module := `Init }] ++ data.imports ++ (used.toArray.map fun m => { module := m })) {}
+  let mut shared := #[]
+  for module in base.header.moduleNames, below in base.header.moduleData do if used.contains module then shared := shared ++ below.constants
   let mut news := {}
   for name in data.constNames, info in data.constants do
     let shown := (privateToUserName? name).getD name
@@ -241,7 +292,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     news := news.insert name info
   let env ← try pure (Environment.ofKernelEnv (← base.toKernelEnv.replay news)) catch e => IO.eprintln s!"the kernel refuses {home}: {e}"; return 1
   try
-    let run := if asks then declare home rest (data.constants.filter fun info => !isPrivateName info.name) else judge home form
+    let run := if asks then declare home rest (tongueOf home (home :: rest) (data.constants.toList ++ shared.toList)) (data.constants.filter fun info => !isPrivateName info.name) else judge home form
     let _ ← run.toIO { fileName := file, fileMap := default } { env }
     return 0
   catch e => IO.eprintln s!"{e}"; return 1

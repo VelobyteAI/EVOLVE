@@ -189,6 +189,8 @@ which is why there is a file to commit.
 | `library DIR` | Where your packages live. One line. |
 | `contract PROBLEM [DEPTH]` | A problem with parameters that packages have to serve. `DEPTH` is how many statements may rest on each other to meet it, 3 if it is left out, so a contract for a whole is served by a package with a part. Any number of lines. |
 | `run PROBLEM LOG COST [MARGIN] [advisory]` | What your repository runs on, and the program that measures it. See [below](#let-it-improve-by-your-own-measure). Any number of lines. |
+| `prover NAME` | Who proves the packages, `rattle` if it is left out, or [`lean`](lean.md). One line. |
+| `lake DIR` | For Lean: the Lake project whose Lean version and dependencies are used. One line. |
 | `author LOGIN` | Someone whose pull requests are decided unasked, beside everyone with write access. `author *` means anyone. |
 
 **The contract is the boundary, not a filter.** A pull request is merged if it only adds

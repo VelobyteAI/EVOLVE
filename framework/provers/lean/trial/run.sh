@@ -44,6 +44,29 @@ mkdir -p "$made/Evolve"
 for name in words evens; do cp "$("$evolve" artifacts "$name")/$name.olean" "$made/Evolve/$name.olean"; done
 (cd "$trial/project" && LEAN_PATH="$made" "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Report.lean" --recheck Evolve.evens) \
   | jq -r 'def said: if length == 0 then "nothing" else join(" ") end; if .name then "\(.line) \(.kind) \(.name) uses \(.uses | said), rests on \(.axioms | said)" else "\(.local_modules | join(" ")), checked again \(.rechecked_by_the_kernel)" end' >> "$trial/reply"
+lean="$(cd "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}" && pwd -P)"
+export PATH="$lean/bin:$PATH" GIT_CONFIG_GLOBAL="$trial/git" LAKE_NO_CACHE=1
+git config --global user.name trial
+git config --global user.email trial@example.invalid
+for place in imported project; do
+  cp -R "$here/lake/$place" "$trial/lake_$place"
+  "$lean/bin/lean" --version | sed -E 's/.*version ([^,]*),.*/leanprover\/lean4:v\1/' > "$trial/lake_$place/lean-toolchain"
+done
+git -C "$trial/lake_imported" init -q -b main
+git -C "$trial/lake_imported" add -A
+git -C "$trial/lake_imported" commit -q -m imported
+sed -i "s|PLACE|$trial/lake_imported|" "$trial/lake_project/lakefile.toml"
+(cd "$trial/lake_project" && lake build) > "$trial/built" 2>&1 || { cat "$trial/built"; exit 1; }
+{
+  export EVOLVE_HOST="$trial/lake_project"
+  for name in squares moves; do
+    "$evolve" declare "$name" 2>&1 | sed "s|$trial|TRIAL|"
+    sed 's/^/  /' "$EVOLVE_HOST/library/$name/package.evolve"
+  done
+  "$evolve" admit squares moves 2>&1 | tail -n 2
+  sed -i 's/^import Boards$/import Chessy/' "$EVOLVE_HOST/library/moves/Lib.lean"
+  "$evolve" admit moves 2>&1 | tail -n 1
+} >> "$trial/reply"
 if [ "${1:-}" = --record ]; then
   cp "$trial/reply" "$here/reply"
 elif diff "$here/reply" "$trial/reply"; then
