@@ -347,7 +347,7 @@ rebuild() {
 }
 
 prover_fetch() {
-  toolchain_fetch "$1" "$2"
+  printf 'Rattle needs nothing beside its own toolchain\n'
 }
 
 declare_package() {

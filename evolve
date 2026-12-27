@@ -58,6 +58,8 @@ usage:
   evolve stands BASE HEAD [FROM PACKAGE...]       say whether what was proved on BASE is proved on HEAD, or what changed
   evolve rests [COMMIT]                           print one name for all that the library's proofs rest on, without the packages that COMMIT lacks
   evolve toolchain DEST REPOSITORY                fetch the pinned Rattle toolchain
+  evolve toolchain DEST                           fetch what the prover of this project needs beside it
+  evolve declare PACKAGE                          write package.evolve from what a Lean package states
 
 questions for ask:
   state  sites  offers [SITE]  changes  check  domain [ATOM...]  sufficient ATOM  lacking ATOM  candidates  class SITE  general
@@ -69,6 +71,7 @@ options:
   --depth N    how many rule applications a derivation may nest (default 6)
   --budget N   how many joint parameter choices to list (default 64)
   --forms N    how many equal forms of a term the novelty check explores (default 64)
+  --prover P   make init start a project whose packages P proves, rattle or lean (default rattle)
   --unproved   make fetch put packages at DIR, which must not exist, to be read before anything is run
   --unlinked   make realize leave out the last verdict and the record, for whoever links the function into a program of their own
   --eligible   make admit stop with status 3, before any proof, unless every package is eligible
@@ -147,10 +150,11 @@ host_says() {
 }
 
 open_prover() {
-  prover="$([ -z "$host" ] || host_says prover)"
-  prover="${prover:-rattle}"
+  [ -z "$host" ] || prover="$(host_says prover)"
+  prover="${prover:-$default_prover}"
   [ -f "$root/framework/provers/$prover/prover.sh" ] || fail "no prover is called $prover here"
   source "$root/framework/provers/$prover/prover.sh"
+  [ -n "$(proved_here "$root"/library/*/package.evolve)" ] || libraries=("${libraries[@]:1}")
 }
 
 open_host() {
@@ -458,6 +462,7 @@ init() {
     done
     printf 'library %s\n' "$1" > "$above/evolve.host"
     for problem in "${@:2}"; do printf 'contract %s\n' "$problem" >> "$above/evolve.host"; done
+    [ "$prover" = "$default_prover" ] || printf 'prover %s\n' "$prover" >> "$above/evolve.host"
     printf '(wrote evolve.host)\n'
     if [ ! -e "$above/$1/SHARE" ]; then
       mkdir -p "$above/$1"
@@ -1400,7 +1405,7 @@ lane() {
     fi
     if git -C "$repository" cat-file -e "$base:$shelf/$package" 2>/dev/null \
       || git -C "$repository" cat-file -e "$fork:$shelf/$package" 2>/dev/null \
-      || { [ -n "$host" ] && [ -e "$root/library/$package" ]; }; then
+      || { [ -n "$host" ] && [[ " ${libraries[*]} " == *" $root/library "* ]] && [ -e "$root/library/$package" ]; }; then
       printf 'review the package %s already exists\n' "$package"
       return 0
     fi
@@ -1499,6 +1504,7 @@ eligible=""
 unlinked=""
 unproved=""
 prover=""
+default_prover=rattle
 args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -1511,6 +1517,7 @@ while [ "$#" -gt 0 ]; do
     --eligible) eligible=1; shift ;;
     --unlinked) unlinked=1; shift ;;
     --unproved) unproved=1; shift ;;
+    --prover) prover="$2"; shift 2 ;;
     -h | --help) args=(help); break ;;
     *) args+=("$1"); shift ;;
   esac
@@ -1757,8 +1764,12 @@ case "${args[0]}" in
     rests "${args[1]:-HEAD}"
     ;;
   toolchain)
-    [ "${#args[@]}" -ge 2 ] || fail "toolchain needs DEST, and for Rattle a REPOSITORY"
-    prover_fetch "${args[1]}" "${args[2]:-VelobyteAI/EVOLVE}"
+    if [ "${#args[@]}" -eq 3 ]; then
+      toolchain_fetch "${args[1]}" "${args[2]}"
+    else
+      [ "${#args[@]}" -eq 2 ] || fail "toolchain needs DEST and REPOSITORY, or DEST alone for the prover of this project"
+      prover_fetch "${args[1]}"
+    fi
     ;;
   *)
     usage >&2

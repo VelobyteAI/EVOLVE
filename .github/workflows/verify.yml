@@ -35,7 +35,7 @@ jobs:
           lane=review
           if [ -n "$BASE" ]; then lane="$(./evolve lane "$BASE" "$HEAD")"; fi
           printf '%s\n' "$lane"
-          commands='["./evolve check","bash framework/scenarios/run.sh 1/3","bash framework/scenarios/run.sh 2/3","bash framework/scenarios/run.sh 3/3","bash framework/admission/trial.sh lanes","bash framework/admission/trial.sh measured","bash framework/admission/trial.sh configured","bash framework/admission/trial.sh hosted","bash framework/admission/trial.sh raced"]'
+          commands='["./evolve check","bash framework/scenarios/run.sh 1/3","bash framework/scenarios/run.sh 2/3","bash framework/scenarios/run.sh 3/3","bash framework/admission/trial.sh lanes","bash framework/admission/trial.sh measured","bash framework/admission/trial.sh configured","bash framework/admission/trial.sh hosted","bash framework/admission/trial.sh raced","bash framework/provers/lean/trial/run.sh"]'
           if [[ "$lane" == machine\ * ]]; then commands="[\"./evolve admit ${lane#machine }\"]"; fi
           if [[ "$lane" == config\ * ]]; then commands='["./evolve build"]'; fi
           printf 'commands=%s\n' "$commands" >> "$GITHUB_OUTPUT"
@@ -67,6 +67,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./evolve toolchain "$RUNNER_TEMP/toolchain" "$GITHUB_REPOSITORY"
+      - name: Fetch Lean
+        if: contains(matrix.command, 'provers/lean')
+        run: |
+          mkdir "$RUNNER_TEMP/host"
+          printf 'library library\nprover lean\n' > "$RUNNER_TEMP/host/evolve.host"
+          EVOLVE_HOST="$RUNNER_TEMP/host" ./evolve toolchain "$RUNNER_TEMP/lean"
+          printf 'EVOLVE_LEAN_DIR=%s\n' "$RUNNER_TEMP/lean" >> "$GITHUB_ENV"
       - name: Verify
         env:
           EVOLVE_SDK_DIR: ${{ vars.EVOLVE_SDK_DIR || format('{0}/toolchain', runner.temp) }}
