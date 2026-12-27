@@ -85,17 +85,17 @@ sed -i "s|PLACE|$trial/lake_imported|" "$trial/lake_project/lakefile.toml"
   sed -i 's/^import Boards$/import Chessy.Rules/' "$EVOLVE_HOST/library/moves/Lib.lean"
   "$evolve" admit moves 2>&1 | tail -n 1
   printf 'base Chessy.Rules\n' >> "$EVOLVE_HOST/evolve.host"
-  "$evolve" admit moves 2>&1 | tail -n 3
-  "$evolve" admit moves 2>&1 | tail -n 3
+  "$evolve" admit moves 2>&1 | grep -E '^\((checks|verified)'
+  "$evolve" admit moves 2>&1 | grep -E '^\((checks|verified)'
   sed -i 's/^import Chessy.Rules$/import Chessy/' "$EVOLVE_HOST/library/moves/Lib.lean"
   "$evolve" admit moves 2>&1 | tail -n 1
   sed -i 's/^import Chessy$/import Chessy.Rules/' "$EVOLVE_HOST/library/moves/Lib.lean"
   printf '\ntheorem later : True := trivial\n' >> "$EVOLVE_HOST/Chessy.lean"
   (cd "$EVOLVE_HOST" && lake build) > /dev/null 2>&1
-  "$evolve" admit moves 2>&1 | tail -n 3
+  "$evolve" admit moves 2>&1 | grep -E '^\((checks|verified)'
   printf '\ntheorem more : True := trivial\n' >> "$EVOLVE_HOST/Chessy/Terms.lean"
   (cd "$EVOLVE_HOST" && lake build) > /dev/null 2>&1
-  "$evolve" admit moves 2>&1 | tail -n 3
+  "$evolve" admit moves 2>&1 | grep -E '^\((checks|verified)'
 } >> "$trial/reply" || true
 if [ "${1:-}" = --record ]; then
   cp "$trial/reply" "$here/reply"
