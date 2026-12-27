@@ -153,6 +153,29 @@ wrote it or whoever checked it. It needs `bubblewrap`. On Ubuntu that needs [one
 whoever administers the machine.
 Send what it added as a pull request, like a package of your own.
 
+## A second goal in the same repository
+
+A repository has one library, for all its goals. Write the new problem wherever you like and name it:
+
+```
+evolve/evolve init library fermat/contract/problem
+```
+
+This adds the line `contract fermat/contract/problem` to `evolve.host`. Commit that to the default branch. The new goal then has everything
+the first one has: its packages go into the same `library`, are checked, merged and shared like the others, and both goals can use what the
+other proved. If the project shares nothing, that stays so.
+
+**Do not write a second `evolve.host` in a subdirectory.** Only the one at the top is read when changes are checked, merged and shared, and
+EVOLVE says so when you work below it. If you have one already, with packages in `fermat/library`:
+
+1. If there is a `library/SHARE`, the packages become public with this. In a private repository, ask first, as in [step 2](#2-bring-evolve-in).
+2. Run `init` as above for each `contract` line of `fermat/evolve.host`. Copy its `run` lines too, with paths from the top of the repository.
+3. Commit that to the default branch, without `fermat/evolve.host`, and stop setting `EVOLVE_HOST`.
+4. Move the packages in a pull request: `git mv fermat/library/NAME library/NAME`. A name can be there only once.
+
+All packages of a repository have one prover. A goal whose packages another prover proves needs a repository of its own to be checked and shared,
+since neither prover can use what the other proved.
+
 ## 8. Check that it worked
 
 ```

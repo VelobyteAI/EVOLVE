@@ -172,6 +172,7 @@ evolve/evolve init library/programs contract/reply contract/plan
 ```
 
 `init` takes the directory of your packages and the problems that are your contract.
+Run it again with further problems to [add goals](start.md#a-second-goal-in-the-same-repository).
 It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
 calls the workflow of this repository at the commit of the submodule, `evolve-start.yml`, which starts it, and
 `evolve-key.yml`, which runs only to [connect a machine of yours](guide.md#connect-a-machine) to the library. When a project starts it also writes `SHARE` beside

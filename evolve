@@ -51,7 +51,7 @@ usage:
   evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
   evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
   evolve connect HASH                             let the key with this hash take from the library, from a job of this project in GitHub Actions
-  evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
+  evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself, or add goals to it
   evolve graphide                                 have Graphide check and sign every change of a repository that init did not connect
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
@@ -150,29 +150,51 @@ host_says() {
 }
 
 open_prover() {
-  [ -z "$host" ] || prover="$(host_says prover)"
+  local own
+  if [ -n "$host" ]; then
+    own="$(host_says prover)"
+    own="${own:-$default_prover}"
+    [ "${prover:-$own}" = "$own" ] || fail "the packages of $host are proved by $own, and a repository has one prover"
+    prover="$own"
+  fi
   prover="${prover:-$default_prover}"
   [ -f "$root/framework/provers/$prover/prover.sh" ] || fail "no prover is called $prover here"
   source "$root/framework/provers/$prover/prover.sh"
   [ -n "$(proved_here "$root"/library/*/package.evolve)" ] || libraries=("${libraries[@]:1}")
 }
 
+host_above() {
+  local above
+  above="$(git -C "$root" rev-parse --show-superproject-working-tree 2> /dev/null || true)"
+  [ -z "$above" ] || [ ! -f "$above/evolve.host" ] || printf '%s\n' "$above"
+}
+
+sound_host() {
+  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$|^prover [a-z]+$|^lake (\.|[A-Za-z0-9_][A-Za-z0-9._/-]*)$|^base [A-Za-z0-9_][A-Za-z0-9_.]*$|^run( [A-Za-z0-9_][A-Za-z0-9._/-]*){3}( [1-9][0-9]?)?( advisory)?$' "$1" >&2 \
+    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], run PROBLEM LOG COST [MARGIN] [advisory], author LOGIN, prover NAME, lake DIR, base MODULE"
+  ! grep -F .. "$1" > /dev/null || fail "evolve.host names a path outside the repository"
+}
+
+told_apart() {
+  local top
+  top="$(git -C "$host" rev-parse --show-toplevel 2> /dev/null)" || return 0
+  [ "$top" != "$host" ] && [ -f "$top/evolve.host" ] || return 0
+  printf 'evolve: %s/evolve.host lies in a repository that has an evolve.host of its own. Only that one is read when changes are checked, merged and shared, so nothing here is. To make this a goal of the repository, see: %s\n' \
+    "$host" "https://github.com/VelobyteAI/EVOLVE/blob/main/docs/start.md#a-second-goal-in-the-same-repository" >&2
+}
+
 open_host() {
-  local above said problem log cost
-  if [ -z "${EVOLVE_HOST+given}" ]; then
-    above="$(git -C "$root" rev-parse --show-superproject-working-tree 2> /dev/null || true)"
-    [ -z "$above" ] || [ ! -f "$above/evolve.host" ] || host="$above"
-  fi
+  local said problem log cost
+  [ -n "${EVOLVE_HOST+given}" ] || host="$(host_above)"
   [ -n "$host" ] || return 0
   [ -f "$host/evolve.host" ] || fail "$host has no evolve.host; see: evolve init"
   host="$(cd "$host" && pwd -P)"
-  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$|^prover [a-z]+$|^lake (\.|[A-Za-z0-9_][A-Za-z0-9._/-]*)$|^base [A-Za-z0-9_][A-Za-z0-9_.]*$|^run( [A-Za-z0-9_][A-Za-z0-9._/-]*){3}( [1-9][0-9]?)?( advisory)?$' "$host/evolve.host" >&2 \
-    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], run PROBLEM LOG COST [MARGIN] [advisory], author LOGIN, prover NAME, lake DIR, base MODULE"
-  ! grep -F .. "$host/evolve.host" > /dev/null || fail "evolve.host names a path outside the repository"
+  sound_host "$host/evolve.host"
   shelf="$(host_says library)"
   [ -n "$shelf" ] && [ "$(wc -l <<< "$shelf")" -eq 1 ] || fail "evolve.host needs one library"
   shelf="${shelf%/}"
   repository="$host"
+  told_apart
   while IFS= read -r said; do
     [ -f "$host/${said% *}" ] || fail "no contract at $host/${said% *}"
   done < <(host_says contract)
@@ -448,21 +470,45 @@ project_of() {
   printf '%s\n' "$remote"
 }
 
+settle_host() {
+  (sound_host "$1.next") || { rm -f "$1.next"; fail "evolve.host cannot say that, so nothing was written"; }
+  mv "$1.next" "$1"
+}
+
+add_contracts() {
+  local file="$1" problem
+  local -a new=()
+  for problem in "${@:2}"; do
+    [[ $'\n'"$(sed -n 's/^contract \([^ ]*\).*/\1/p' "$file"; printf '%s\n' "${new[@]}")"$'\n' == *$'\n'"$problem"$'\n'* ]] || new+=("$problem")
+  done
+  [ "${#new[@]}" -gt 0 ] || return 0
+  { sed '$a\' "$file"; printf 'contract %s\n' "${new[@]}"; } > "$file.next"
+  settle_host "$file"
+  printf '(added contract %s)\n' "${new[@]}"
+}
+
 init() {
-  local above place commit project file="$1" problem starts=
+  local above place commit project file="$1" problem own starts=
   carrier init
   place="$(realpath --relative-to "$above" "$root")"
   commit="$(git -C "$root" rev-parse HEAD)"
   project="$(project_of "$above" || true)"
   [ -n "$project" ] || fail "the origin of $above is not a repository on GitHub"
-  if [ ! -e "$above/evolve.host" ]; then
+  for problem in "${@:2}"; do
+    [ -f "$above/$problem" ] || fail "no problem at $above/$problem, so nothing was written"
+  done
+  if [ -e "$above/evolve.host" ]; then
+    own="$(sed -n 's/^library //p' "$above/evolve.host")"
+    [ "${own%/}" = "${1%/}" ] || fail "the library of this repository is $own, and it has one for all its goals, so nothing was written; run: evolve init $own ${*:2}"
+    add_contracts "$above/evolve.host" "${@:2}"
+  else
     starts="$prover_is_shared"
-    for problem in "${@:2}"; do
-      [ -f "$above/$problem" ] || fail "no problem at $above/$problem, so nothing was written"
-    done
-    printf 'library %s\n' "$1" > "$above/evolve.host"
-    for problem in "${@:2}"; do printf 'contract %s\n' "$problem" >> "$above/evolve.host"; done
-    [ "$prover" = "$default_prover" ] || printf 'prover %s\n' "$prover" >> "$above/evolve.host"
+    {
+      printf 'library %s\n' "$1"
+      for problem in "${@:2}"; do printf 'contract %s\n' "$problem"; done
+      [ "$prover" = "$default_prover" ] || printf 'prover %s\n' "$prover"
+    } > "$above/evolve.host.next"
+    settle_host "$above/evolve.host"
     printf '(wrote evolve.host)\n'
     if [ -n "$prover_is_shared" ] && [ ! -e "$above/$1/SHARE" ]; then
       mkdir -p "$above/$1"
@@ -1524,7 +1570,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
 [ -z "$unlinked" ] || [ "${args[0]}" = realize ] || fail "--unlinked is for realize"
-[ "${args[0]}" = init ] || open_host
+if [ "${args[0]}" = init ]; then host="$(host_above)"; else open_host; fi
 open_prover
 for place in "${given_libraries[@]}"; do
   [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }

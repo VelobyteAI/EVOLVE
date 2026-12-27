@@ -24,4 +24,22 @@ grep -A 1 '^By committing' "$OUT/started.said"
 (cd "$OUT/started" && rm library/SHARE && evolve/evolve init library contract/plan | tail -n 1; rm .github/workflows/graphide.yml; evolve/evolve init library contract/plan > /dev/null; ls library/SHARE .github/workflows/graphide.yml 2>&1; evolve/evolve graphide | sed -E 's/[0-9a-f]{40}/COMMIT/') || true
 (cd "$OUT/started" && evolve/evolve init library contract/none 2>&1; rm evolve.host; evolve/evolve init library contract/none 2>&1; ls evolve.host 2>&1) | grep -E '^evolve:|^ls:' | sed "s|$OUT|OUT|g"
 (cd "$OUT/started" && rm -f evolve.host library/SHARE .github/workflows/graphide.yml && evolve/evolve init library --prover lean > /dev/null 2>&1; cat evolve.host; ls library/SHARE .github/workflows/graphide.yml 2>&1) || true
+(
+  cd "$OUT/started"
+  rm -f evolve.host library/SHARE .github/workflows/graphide.yml
+  evolve/evolve init library contract/plan > /dev/null
+  rm library/SHARE
+  mkdir -p more/contract more/library
+  cp contract/plan more/contract/plan
+  evolve/evolve init library/ contract/plan more/contract/plan | grep '^(added'
+  evolve/evolve init library more/contract/plan | grep '^(added' || true
+  evolve/evolve init more/library more/contract/plan 2>&1 || true
+  evolve/evolve init library --prover lean 2>&1 || true
+  cp contract/plan "more/contract/a plan"
+  evolve/evolve init library "more/contract/a plan" 2>&1 | tail -n 1
+  cat evolve.host
+  ls library/SHARE evolve.host.next 2>&1 || true
+  printf 'library library\ncontract contract/plan\n' > more/evolve.host
+  EVOLVE_HOST="$PWD/more" evolve/evolve host library 2>&1
+) | sed "s|$OUT|OUT|g"
 rm -rf "$OUT/started" "$OUT/seed" "$OUT/started.git" "$OUT/started.steps" "$OUT/started.said"
