@@ -49,6 +49,34 @@ export EVOLVE_HOST="$trial"
   sed -i 's/fold x = x/fold x = id x/' library/word_facts/Lib.lean
   "${within[@]}" "$(realpath "$evolve")" admit word_facts 2>&1 | tail -n 1
   "${within[@]}" "$(realpath "$evolve")" admit meddles 2>&1 | grep -vE 'warning|^$' | tail -n 3
+  mkdir -p "$trial/bin" "$trial/site" "$trial/config/evolve/keys/shared.invalid"
+  git -C "$trial" remote add origin https://github.com/someone/theirs.git
+  printf 'mine 2999-01-01T00:00:00Z\n' > "$trial/config/evolve/keys/shared.invalid/someone_theirs"
+  source="$(cd "$trial/library/words" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+  jq -n --rawfile declared "$trial/library/words/package.evolve" --rawfile text "$trial/library/words/Lib.lean" \
+    '{files: {"package.evolve": $declared, "Lib.lean": $text}}' > "$trial/site/$source"
+  jq -n --arg source "$source" '{packages: [{name: "words", $source, uses: [], prover: "lean"}, {name: "elsewhere", source: ("0" * 64), uses: []}]}' > "$trial/site/list"
+  cat > "$trial/bin/curl" << 'EOF'
+#!/usr/bin/env bash
+if [ "${*: -2}" = "-K -" ]; then
+  into="$(sed -n 's/^output = "\(.*\)"$/\1/p')"
+  cp "$SITE/$WORDS" "$into"
+else
+  cat "$SITE/list"
+  printf '\n200'
+fi
+EOF
+  chmod +x "$trial/bin/curl"
+  (
+    export PATH="$trial/bin:$PATH" SITE="$trial/site" WORDS="$source" EVOLVE_SHARED=https://shared.invalid XDG_CONFIG_HOME="$trial/config"
+    "$evolve" fetch "$trial/other" | sed "s/$source/SOURCE/"
+    mv "$trial/library/words" "$trial/words_aside"
+    mv "$trial/library" "$trial/library_aside"
+    "$evolve" fetch "$trial/other" words 2>&1 | sed "s/$source/SOURCE/"
+    mv "$trial/library_aside" "$trial/library"
+    mv "$trial/words_aside" "$trial/library/words"
+    ls "$trial/other/words"
+  )
   "$evolve" realize -p "$here/problem" made "$trial/made" 2>&1 || true
 } > "$trial/reply" || true
 for case in "$here"/forged/*/; do
