@@ -75,7 +75,31 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
 pub fn facts_with(hyps: &[Term], derived: &[(Term, Term)], knows: &[Know], depth: u64) -> Vec<(Term, Term)> {
     let mut facts = derived.to_vec();
     facts.append(&mut facts_of(hyps, knows, depth));
+    let mut mirrored = Vec::new();
+    for fact in &facts {
+        if let Some(other) = mirror(fact) {
+            if !facts.iter().any(|one| same_term(&one.0, &other.0)) {
+                mirrored.push(other);
+            }
+        }
+    }
+    facts.append(&mut mirrored);
     facts
+}
+
+fn equation(left: &Term, right: &Term) -> Term {
+    let half = Term::App(Box::new(Term::Op(SAME)), Box::new(left.clone()));
+    Term::App(Box::new(half), Box::new(right.clone()))
+}
+
+fn mirror(fact: &(Term, Term)) -> Option<(Term, Term)> {
+    let (left, right) = sides(&fact.0)?;
+    let holed = equation(&Term::Var(hole_name()), &left);
+    let mut proof = Term::App(Box::new(Term::Op(crate::TURNED)), Box::new(holed));
+    for part in [Term::Num(0), fact.1.clone(), Term::Op(crate::REFLEXIVE)] {
+        proof = Term::App(Box::new(proof), Box::new(part));
+    }
+    Some((equation(&right, &left), proof))
 }
 
 pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
