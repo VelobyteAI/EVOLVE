@@ -96,6 +96,8 @@ a function with the old contract. Rattle proves it, and it stays in the library.
 - With no conditions, the old entry stops being a choice of its own. `offers` lists
   it apart, as `(restructured SITE WAY (by NAME)...)`. It keeps its name, its
   identity and every program that uses it, and it can still be taken as a step.
+  `parts` and `candidates DEPTH` leave it out, since its replacement stands there. A statement about numbers alone stays, such as
+  `(Limit 64)`: it is where a search starts, and a range proposes no number.
 - With conditions, the old entry stays, since it still says more.
 - Conditional recasts add up. A recast can end in cases, which map every setting of
   the old entry to the replacement that serves it:
@@ -270,6 +272,7 @@ program, an agent or a person can hold it open.
 | Question | Answer |
 | --- | --- |
 | `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
+| `everywhere SITE` | The statements that fit any term of the sort at this site. `offers SITE` only counts them. |
 | `changes` | The offers that the last step lost and gained. |
 | `enable SITE RULE INDEX WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
@@ -516,18 +519,20 @@ again after about 30 days:
 ### Ask what others found for your problem
 
 ```sh
-./evolve find -p PROBLEM
+./evolve find -p PROBLEM [-l LOG]
 ```
 
-This asks the website which shared packages speak of the same things as your problem. Each comes back as
+This asks the website which shared packages speak of the same things as your problem and as what it still lacks: a statement or an
+implementation often fits but for one condition that nothing here proves, and then a package about that condition is what you want. Each comes back as
 `(found NAME@SOURCE)`, those that speak of the most of them first. Whether one fits is for your machine to say:
 `fetch` it, and ask for `offers` or `candidates`.
 
 This command says something about what you work on. It sends two things, and prints what they are before it does:
 
-- **Which shared things your problem names**, 64 at most, each as its identity, which is a
+- **Which shared things your problem names, and which stand in the conditions that nothing here proves** for what fits it. With a
+  `LOG` also what that selection has brought into the program. 64 at most, those of the conditions first, each as its identity, which is a
   hash. The website knows which shared declaration each one is, so it learns what your problem is
-  about. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
+  about, and something about how far you are with it. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
   That includes a package of your own once you have shared it.
 - **Which project asks**, by the [key of your machine](#connect-a-machine).
 

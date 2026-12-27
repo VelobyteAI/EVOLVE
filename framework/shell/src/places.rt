@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::candidates::asked;
-use crate::chained::{labelled, unknown, Known, Names, REACH};
+use crate::chained::{labelled, unknown, Known, Names, Retired, REACH};
 use crate::desk::Desk;
 use crate::print::{put, put_every, put_number, put_term};
 use crate::syntax::contains;
@@ -31,6 +31,7 @@ struct Map {
     library: Library,
     setting: Setting,
     names: Names,
+    retired: Retired,
     left: u64,
     places: Vec<Place>,
     deeper: bool,
@@ -79,6 +80,9 @@ impl Map {
     fn ways(&mut self, goal: &Goal, known: &Known) -> Vec<(Known, Vec<Goal>)> {
         let mut found = Vec::new();
         for fact in &self.setting.facts {
+            if self.retired.fact(fact) {
+                continue;
+            }
             let mut grown = known.clone();
             if unify(&mut grown, &goal.0, &fact.0) {
                 found.push((grown, Vec::new()));
@@ -86,7 +90,7 @@ impl Map {
         }
         let knows = self.setting.knows.clone();
         for know in knows.iter() {
-            if know.binders.is_empty() && know.premises.is_empty() {
+            if know.binders.is_empty() && know.premises.is_empty() || self.retired.rule(&know.name) {
                 continue;
             }
             for conclusion in &know.conclusions {
@@ -305,6 +309,7 @@ pub fn show_places(desk: &Desk, depth: u64, fixed: &[(Vec<u8>, Term)]) -> Vec<u8
         library: desk.library.clone(),
         setting: setting_of(&desk.library, state, desk.depth),
         names: Names { renamed: 0, sorts: Vec::new() },
+        retired: Retired::of(desk, &None),
         left: GOALS.saturating_mul(1 + desk.budget / 64),
         places: Vec::new(),
         deeper: false,

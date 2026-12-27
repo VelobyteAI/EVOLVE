@@ -176,6 +176,8 @@ The reply to any question about a log that cannot be replayed is
 | `(ask state)` | `(state (inputs ...) (params ...) (wires ...) (yield ...) (moves N))` |
 | `(ask sites)` | `(sites (site SITE TERM)...)` |
 | `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
+| `(ask missing)` | `(missing NAME...)`: the names in the premises that nothing here proves, of what fits the program and of the program itself. A `refused` log names its own |
+| `(ask everywhere SITE)` | `(everywhere SITE WAY...)`: the statements that fit any term of the sort at this site |
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
 | `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
 | `(ask lacking ATOM)` | `(lacking (gap ATOM (fails TEST...)? (holds ATOM...)?)...)`: what stands between the library and this fact, by the way with the fewest gaps. Under `fails` are the comparisons that a statement asks for and that are false, under `holds` the same atom with the numbers for which it is known, 16 at most and then `(more N)`. `(every ((NAME SORT)...) (given ATOM...) CLAIM)` stands under a fact about a function: the search never proves one by itself, so show the claim with `(state ATOM (NAMES) STEP...)`. `(lacking nothing)`: it is proved. `(lacking depth)`: it follows, but deeper than the request allows, so state its parts first. `(lacking waiting)`: it speaks of a parameter nobody has chosen. `(stopped goals)`: the descent ended before it had tried everything |
@@ -248,7 +250,8 @@ contradictory, `empty` that the conditions already contradict each other, and
 with binders could give further values.
 
 An equation with a bare name on one side fits every site from that side, and a
-statement about bare names alone speaks of every term. `offers` lists those once, under `(everywhere WAY...)`, and `enable` answers for one of
+statement about bare names alone speaks of every term. `offers` lists those once, under `(everywhere WAY...)`. Asked about one site it only counts those whose sort
+fits there, as `(everywhere N (ask everywhere SITE))`, since their number grows with the library and not with the program. That question lists them, and `enable` answers for one of
 them at a site. `class` follows equations through at most `forms` forms.
 `(exhausted yes)` says that there are no others, and `(exhausted no)` that there
 may be.
