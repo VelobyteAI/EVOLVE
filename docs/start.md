@@ -123,7 +123,7 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
   see [Admission](admission.md#use-it-in-another-repository). As long as it is off, the jobs wait and never start.
 - **Allow workflows from other owners**, under Settings, Actions, General, if someone restricted them. A new repository allows them.
   `gh api repos/{owner}/{repo}/actions/permissions` says `"allowed_actions": "all"` if there is nothing to do.
-- **Be let in**, so that your packages are listed and `find` answers. For now evocompiler.com does that by hand, for each account.
+- **Be let in**, so that your packages are listed. For now evocompiler.com does that by hand, for each account.
   [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues) with the name of your repository. Until then what your project sends
   arrives there and stays private, and everything else works.
 
@@ -140,14 +140,14 @@ evolve/evolve find -p contract/plan
 evolve/evolve fetch library NAME
 ```
 
-The site answers `find` for projects of accounts that were let in, and for those that share a package and were
-measured. Others can use `fetch`, which works for everyone.
+The library is open to projects that share, so this works from the first time that Graphide passed your default branch, also before you
+contributed a package. The first of these commands [connects your machine](guide.md#connect-a-machine), which takes a minute. It does
+that through a workflow of your repository, with your `gh`, and again about once a month.
 
 `find` asks which shared packages speak of the same things as your problem. It prints
-[what it sends](guide.md#ask-what-others-found-for-your-problem) and asks through a workflow of your
-repository, so `gh` starts a run there and reads the answer from it. In a public repository everyone can read that run.
+[what it sends](guide.md#ask-what-others-found-for-your-problem).
 
-`fetch` without a name lists everything that is shared and says nothing about you. With a name it takes that package and all it
+`fetch` without a name lists everything that is shared. With a name it takes that package and all it
 uses, proves them on your machine, and only then adds them to your library. So you do not have to trust us, whoever
 wrote it or whoever checked it. It needs `bubblewrap`. On Ubuntu that needs [one setting](guide.md#give-ubuntus-bwrap-a-sandbox) by
 whoever administers the machine.

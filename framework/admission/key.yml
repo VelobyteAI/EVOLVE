@@ -1,0 +1,39 @@
+# Connects a machine of yours to the library at evocompiler.com, run by VelobyteAI, so that `evolve fetch` and `evolve find`
+# can ask it. It runs only when they start it from your machine, about once in 30 days. By itself it never sends anything.
+# What a run sends:
+#   the hash of a key that your machine made. The key itself stays there. In a public repository everyone can read the hash.
+#   a token from GitHub that names this repository, its owner, the branch, the commit, the workflow and who started it.
+# Delete this file to connect no more machines. It needs nothing but a runner of GitHub, since nothing is proved here.
+name: evolve-key
+run-name: evolve-key ${{ inputs.ticket }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: The hash of the key.
+        type: string
+        required: true
+      ticket:
+        description: A number by which whoever started this run finds it again.
+        type: string
+        default: ''
+
+permissions: {}
+
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Connect
+        env:
+          KEY: ${{ inputs.key }}
+        run: PLACE/evolve connect "$KEY"

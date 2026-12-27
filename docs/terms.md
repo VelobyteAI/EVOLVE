@@ -19,8 +19,8 @@ Delete either file, best before the first commit. `init` does not write it again
 
 | Without | What happens |
 | --- | --- |
-| `SHARE` beside your packages | Runs are checked and signed as before. No run that passes sends source, a log or the verifier's replies. |
-| `.github/workflows/graphide.yml` | Nothing is sent to VelobyteAI at all. Pull requests are still proved and merged in your own repository. |
+| `SHARE` beside your packages | Runs are checked and signed as before. No run that passes sends source, a log or the verifier's replies. Your project can no longer search the library or take from it. |
+| `.github/workflows/graphide.yml` | Nothing is sent to VelobyteAI at all. Pull requests are still proved and merged in your own repository. The library stays closed to it. |
 
 `evolve graphide` writes the workflow again if you change your mind, and `printf 'Apache-2.0\n' > DIR/SHARE` the file.
 
@@ -36,4 +36,9 @@ Delete either file, best before the first commit. `init` does not write it again
 | A run that passes, with a file `MEASURE` beside the packages that names a problem and a log | The program made from them is run on four inputs. Sent are those inputs, what the program counted and how long it took on each, digests of the problem, the log and the outputs, the names and digests of the packages in it, and whether its output was proved. If that fails, the reason in place of the numbers. |
 
 `init` writes neither `TRIES` nor `MEASURE`. Anyone who knows the repository and a commit can ask whether that commit passed.
-`evolve find` sends something of its own when you run it, and [says what](guide.md#ask-what-others-found-for-your-problem).
+
+## What it gives you
+
+Projects that share can search the library and take from it with `evolve find` and `evolve fetch`. A project without `SHARE` cannot. Both
+commands send something when you run them: [a key that says which project asks](guide.md#connect-a-machine), and for `find`
+[what your problem is about](guide.md#ask-what-others-found-for-your-problem).

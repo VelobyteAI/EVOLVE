@@ -3,23 +3,34 @@ rm -rf "$shared" "$OUT/bin" "$OUT/mine"
 mkdir -p "$shared" "$OUT/bin" "$OUT/mine/plans/specs" "$OUT/mine/secret/specs"
 cat > "$OUT/bin/curl" << 'EOF'
 #!/usr/bin/env bash
+read -r line
+bearer="${line#header = \"Authorization: Bearer }"
+bearer="${bearer%\"}"
+sent=""
+for ((at = 1; at < $#; at++)); do [ "${!at}" != --data-raw ] || { at=$((at + 1)); sent="${!at}"; }; done
+known() { [ "$(printf '%s' "$bearer" | sha256sum | cut -d' ' -f1)" = "$(cat "$SHARED/key" 2> /dev/null)" ]; }
 case "${*: -1:1}" in
-  https://shared.invalid/packages) cat "$SHARED/list" ;;
-  "https://token.invalid/?a=b&audience=https://shared.invalid/find")
-    grep -qx 'header = "Authorization: Bearer asker"' || exit 22
+  "https://token.invalid/?a=b&audience=https://shared.invalid/keys")
+    [ "$bearer" = asker ] || exit 22
     printf '{"value": "signed"}\n'
     ;;
+  https://shared.invalid/keys)
+    [ "$bearer" = signed ] || exit 22
+    [ ! -e "$SHARED/closed" ] || { printf '{"error":"not_connected"}\n403'; exit; }
+    jq -r 'select(.schema == "evolve.key.1") | .key' <<< "$sent" > "$SHARED/key"
+    printf '{"schema":"evolve.key.1","expires":"2999-01-01T00:00:00.000Z"}\n200'
+    ;;
+  https://shared.invalid/packages) if known; then cat "$SHARED/list"; printf '200'; else printf '{"error":"key_required"}\n401'; fi ;;
   https://shared.invalid/find)
-    grep -qx 'header = "Authorization: Bearer signed"' || exit 22
-    while [ "$1" != --data-raw ]; do shift; done
-    printf '%s\n' "$2" > "$SHARED/asked"
+    known || { printf '{"error":"key_required"}\n401'; exit; }
+    printf '%s\n' "$sent" > "$SHARED/asked"
     cat "$SHARED/answer"
     ;;
   *) exit 6 ;;
 esac
 EOF
 chmod +x "$OUT/bin/curl"
-export PATH="$OUT/bin:$PATH" SHARED="$shared" EVOLVE_SHARED=https://shared.invalid EVOLVE_LIBRARY="$OUT/mine"
+export PATH="$OUT/bin:$PATH" SHARED="$shared" EVOLVE_SHARED=https://shared.invalid EVOLVE_LIBRARY="$OUT/mine" XDG_CONFIG_HOME="$OUT/config"
 unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN GITHUB_REPOSITORY
 printf '(package plans\n  (use)\n  (mean Limit () (fn Nat Prop)))\n' > "$OUT/mine/plans/package.evolve"
 printf 'abbrev pub Limit : ℕ → Type 0\n' > "$OUT/mine/plans/specs/Lib.antt"
@@ -31,24 +42,13 @@ other="$(printf other | sha256sum | cut -d' ' -f1)"
 printf '{"packages": [{"name": "plans", "source": "%s"}]}\n' "$source" > "$shared/list"
 printf '(problem\n  (inputs (view Nat))\n  (assume (plans.Limit view) (secret.Private view))\n  (yield view Nat))\n' > "$OUT/asked.problem"
 printf '(problem\n  (inputs (view Nat))\n  (assume (secret.Private view))\n  (yield view Nat))\n' > "$OUT/private.problem"
+hidden() { sed -E "s/[0-9a-f]{64}/IDENTITY/g; s|$OUT|OUT|g"; }
 ask() {
-  "$EVOLVE" find -p "$1" 2>&1 | sed -E "s/[0-9a-f]{64}/IDENTITY/g; s|$OUT|OUT|g"
+  "$EVOLVE" find -p "$1" 2>&1 | hidden
   printf 'status %s\n' "${PIPESTATUS[0]}"
 }
+answer() { printf '%s\n%s' "$1" "$2" > "$shared/answer"; }
 ask "$OUT/asked.problem"
-[ ! -e "$shared/asked" ] && printf 'nothing arrived\n'
-export ACTIONS_ID_TOKEN_REQUEST_URL="https://token.invalid/?a=b" ACTIONS_ID_TOKEN_REQUEST_TOKEN=asker
-printf '{"schema": "evolve.find.1", "packages": [{"name": "plans", "source": "%s", "uses": []}, {"name": "faster", "source": "%s", "uses": []}, {"name": "../out", "source": "%s", "uses": []}]}\n200' "$source" "$other" "$other" > "$shared/answer"
-ask "$OUT/asked.problem"
-[ "$(jq -r '.uses[]' "$shared/asked")" = "$(printf '%s plans.Limit\n' "$source" | sha256sum | cut -d' ' -f1)" ] && printf 'only the shared one arrived\n'
-rm "$shared/asked"
-ask "$OUT/private.problem"
-[ ! -e "$shared/asked" ] && printf 'nothing arrived\n'
-printf '{"error": "contributors_only"}\n403' > "$shared/answer"
-ask "$OUT/asked.problem"
-printf '<html>\n200' > "$shared/answer"
-ask "$OUT/asked.problem"
-unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 git init -q "$OUT/host"
 git -C "$OUT/host" remote add origin git@github.com:someone/theirs.git
 printf 'library parts\n' > "$OUT/host/evolve.host"
@@ -56,39 +56,55 @@ cat > "$OUT/bin/gh" << 'EOF'
 #!/usr/bin/env bash
 case "$*" in
   "api repos/someone/theirs --jq .visibility") cat "$SHARED/seen" ;;
-  "api repos/someone/theirs/actions/workflows/evolve-find.yml --jq .state") cat "$SHARED/state" ;;
-  "workflow run evolve-find.yml -R someone/theirs -f identities="*) printf '%s\n' "$@" | sed -n 's/^identities=//p; s/^ticket=//p' > "$SHARED/started" ;;
+  "api repos/someone/theirs/actions/workflows/evolve-key.yml --jq .state") cat "$SHARED/state" ;;
+  "workflow run evolve-key.yml -R someone/theirs -f key="*)
+    printf '%s\n' "$@" | sed -n 's/^ticket=//p' > "$SHARED/started"
+    ACTIONS_ID_TOKEN_REQUEST_URL="https://token.invalid/?a=b" ACTIONS_ID_TOKEN_REQUEST_TOKEN=asker \
+      "$EVOLVE" connect "$(printf '%s\n' "$@" | sed -n 's/^key=//p')" 2>&1 | sed 's/^/connect\tConnect\t2026-01-01T00:00:00.0000000Z /' > "$SHARED/log"
+    ;;
   "run list -R someone/theirs"*)
-    printf '[{"databaseId": 6, "displayTitle": "evolve-find other", "status": "completed"}, {"databaseId": 7, "displayTitle": "evolve-find %s", "status": "completed"}]\n' \
-      "$(tail -n 1 "$SHARED/started")" | jq -r "${*: -1:1}"
+    printf '[{"databaseId": 6, "displayTitle": "evolve-key other", "status": "completed"}, {"databaseId": 7, "displayTitle": "evolve-key %s", "status": "completed"}]\n' \
+      "$(cat "$SHARED/started")" | jq -r "${*: -1:1}"
     ;;
   "run view 7 -R someone/theirs --log") cat "$SHARED/log" ;;
-  "run view 7 -R someone/theirs --json conclusion --jq .conclusion") cat "$SHARED/conclusion" ;;
   *) exit 1 ;;
 esac
 EOF
 chmod +x "$OUT/bin/gh"
-export EVOLVE_HOST="$OUT/host" EVOLVE_FIND_PACE=0
+export EVOLVE EVOLVE_HOST="$OUT/host" EVOLVE_KEY_PACE=0
 ask "$OUT/asked.problem"
 printf 'public\n' > "$shared/seen"
 ask "$OUT/asked.problem"
 [ ! -e "$shared/started" ] && printf 'nothing was started\n'
 printf 'active\n' > "$shared/state"
-printf 'success\n' > "$shared/conclusion"
-stamp=2026-01-01T00:00:00.0000000Z
-{
-  printf 'find\tAsk\t%s (found faster@%s)\n' "$stamp" "$other"
-  printf 'find\tAsk\t%s (found plans@%s)\n' "$stamp" "$source"
-  printf 'find\tAsk\t%s (found ../out@%s)\n' "$stamp" "$other"
-} > "$shared/log"
+touch "$shared/closed"
 ask "$OUT/asked.problem"
-[ "$(head -n 1 "$shared/started")" = "$(printf '%s plans.Limit\n' "$source" | sha256sum | cut -d' ' -f1)" ] && printf 'only the shared one was asked about\n'
-sed -i 1d "$shared/log"
+rm "$shared/closed"
+answer "$(printf '{"schema": "evolve.find.1", "packages": [{"name": "plans", "source": "%s", "uses": []}, {"name": "faster", "source": "%s", "uses": []}, {"name": "../out", "source": "%s", "uses": []}]}' "$source" "$other" "$other")" 200
 ask "$OUT/asked.problem"
-: > "$shared/log"
+[ "$(jq -r '.uses[]' "$shared/asked")" = "$(printf '%s plans.Limit\n' "$source" | sha256sum | cut -d' ' -f1)" ] && printf 'only the shared one arrived\n'
+kept="$OUT/config/evolve/keys/shared.invalid/someone_theirs"
+stat -c '%a' "$kept"
+cut -d' ' -f1 "$kept" | sed -E 's/[0-9a-f]{64}/SECRET/'
+grep -qF "$(cut -d' ' -f1 "$kept")" "$shared/log" "$shared/key" || printf 'the key itself stayed here\n'
+rm "$shared/asked"
+ask "$OUT/private.problem"
+[ ! -e "$shared/asked" ] && printf 'nothing arrived\n'
+printf 'other\n' > "$shared/key"
 ask "$OUT/asked.problem"
-printf 'failure\n' > "$shared/conclusion"
-printf 'find\tAsk\t%s evolve: no answer today\n' "$stamp" > "$shared/log"
+sed -i 's/ .*/ 2020-01-01T00:00:00Z/' "$kept"
+answer "$(printf '{"schema": "evolve.find.1", "packages": [{"name": "plans", "source": "%s", "uses": []}]}' "$source")" 200
 ask "$OUT/asked.problem"
-"$EVOLVE" find "$other" plans 2>&1 | sed "s|$OUT|OUT|g"
-rm -rf "$shared" "$OUT/bin" "$OUT/mine" "$OUT/host" "$OUT/asked.problem" "$OUT/private.problem"
+answer '{"schema": "evolve.find.1", "packages": []}' 200
+ask "$OUT/asked.problem"
+answer '{"error": "not_connected"}' 403
+ask "$OUT/asked.problem"
+answer '<html>' 200
+ask "$OUT/asked.problem"
+rm "$kept"
+export ACTIONS_ID_TOKEN_REQUEST_URL="https://token.invalid/?a=b" ACTIONS_ID_TOKEN_REQUEST_TOKEN=asker
+rm "$shared/started"
+ask "$OUT/private.problem"
+[ ! -e "$shared/started" ] && printf 'a job connects by itself\n'
+"$EVOLVE" connect plans 2>&1
+rm -rf "$shared" "$OUT/bin" "$OUT/mine" "$OUT/host" "$OUT/config" "$OUT/asked.problem" "$OUT/private.problem"

@@ -174,7 +174,7 @@ evolve/evolve init library/programs contract/reply contract/plan
 `init` takes the directory of your packages and the problems that are your contract.
 It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
 calls the workflow of this repository at the commit of the submodule, `evolve-start.yml`, which starts it, and
-`evolve-find.yml`, which runs only for [`evolve find`](guide.md#ask-what-others-found-for-your-problem). When a project starts it also writes `SHARE` beside
+`evolve-key.yml`, which runs only to [connect a machine of yours](guide.md#connect-a-machine) to the library. When a project starts it also writes `SHARE` beside
 your packages and `graphide.yml`, with which [Graphide](https://graphide.com) checks and signs every pull request and every push to the default
 branch and the packages are shared publicly. [The terms](terms.md) say what is sent, to whom, and how to keep it private. Neither
 file comes back if you delete it. It then prints

@@ -51,7 +51,7 @@ usage:
   evolve live SLOT                                run the live program of a slot on standard input
   evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
   evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
-  evolve find IDENTITY...                         the same about shared declarations by identity, from a job in GitHub Actions
+  evolve connect HASH                             let the key with this hash take from the library, from a job of this project in GitHub Actions
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
   evolve graphide                                 have Graphide check and sign every change of a repository that init did not connect
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
@@ -467,8 +467,13 @@ init() {
   printf '(wrote .github/workflows/evolve.yml (engine %s))\n' "$commit"
   cp "$root/framework/admission/start.yml" "$above/.github/workflows/evolve-start.yml"
   printf '(wrote .github/workflows/evolve-start.yml)\n'
-  sed "s|PLACE|$place|" "$root/framework/admission/find.yml" > "$above/.github/workflows/evolve-find.yml"
-  printf '(wrote .github/workflows/evolve-find.yml)\n'
+  sed "s|PLACE|$place|" "$root/framework/admission/key.yml" > "$above/.github/workflows/evolve-key.yml"
+  printf '(wrote .github/workflows/evolve-key.yml)\n'
+  file="$above/.github/workflows/evolve-find.yml"
+  if [ -e "$file" ] && grep -qxF 'name: evolve-find' "$file"; then
+    rm "$file"
+    printf '(removed .github/workflows/evolve-find.yml, which find needs no longer)\n'
+  fi
   file="$above/.github/workflows/graphide.yml"
   if [ -e "$file" ]; then
     pin_workflow graphide "$commit" "$file"
@@ -1156,20 +1161,21 @@ sdk_place() {
 }
 
 fetch() {
-  local place list wanted name source found scratch sdk other known
+  local place project shared_secret="" shared_listed="" wanted name source found scratch sdk other known
   place="$(realpath -m "$1")"
   local -a queue=("${@:2}") names=() views=() seen=()
   local -A taken=() sources=() needs=()
-  list="$(shared_list)" || exit 1
+  project="$(shared_project)" || exit 1
+  shared_open "$project"
   if [ "${#queue[@]}" -eq 0 ]; then
-    [ -z "$list" ] || cut -d' ' -f1,2 <<< "$list" | tr ' ' @
+    [ -z "$shared_listed" ] || cut -d' ' -f1,2 <<< "$shared_listed" | tr ' ' @
     return 0
   fi
   while read -r name source other; do
     [ -n "$name" ] && [ -z "${needs[$name@$source]+set}" ] || continue
     sources[$name]+="$source"$'\n'
     needs[$name@$source]="$other"
-  done <<< "$list"
+  done <<< "$shared_listed"
   [ -z "$unproved" ] || [ ! -e "$place" ] || fail "$place already exists, and what is not proved goes to a place of its own"
   [ -n "$unproved" ] || build_engine
   known=" $(package_names | tr '\n' ' ')"
@@ -1252,47 +1258,24 @@ public_source() {
   (cd "$1" && find . -regextype posix-extended -type f -regex "\./$package_file" -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
 }
 
-ask_shared() {
-  local asked identity
-  [ "$#" -le 64 ] || fail "find asks about 64 declarations at most"
-  for identity in "$@"; do [[ "$identity" =~ ^[0-9a-f]{64}$ ]] || fail "not an identity: $identity"; done
-  shared_asks || { printf '(nothing is sent: only a job in GitHub Actions with the permission id-token: write can ask)\n'; exit 3; }
-  asked="$(printf '%s\n' "$@" | jq -Rnc '{schema: "evolve.find.1", uses: [inputs]}')"
-  printf '(sends %s with a token from GitHub that names %s, the commit, the workflow and who started it)\n' "$asked" "${GITHUB_REPOSITORY:-the repository}"
-  found="$(shared_answers "$asked")" || exit 1
-}
-
-ask_from_home() {
-  local project="" why="" seen
-  if [ -z "$host" ]; then
-    why="only a repository that carries EVOLVE and ran evolve init can ask"
-  elif ! command -v gh > /dev/null; then
-    why="asking from here needs gh, the command of GitHub, signed in"
-  else
-    project="$(project_of "$host" || true)"
-    if [ -z "$project" ]; then
-      why="the origin of $host is not a repository on GitHub"
-    elif ! seen="$(gh api "repos/$project" --jq .visibility 2> /dev/null)"; then
-      why="gh cannot see $project, so sign in with: gh auth login"
-    elif [ "$(gh api "repos/$project/actions/workflows/evolve-find.yml" --jq .state 2> /dev/null)" != active ]; then
-      why="$project has no active workflow evolve-find on its default branch. Run evolve init and commit what it writes"
-    fi
-  fi
-  [ -z "$why" ] || { printf '(nothing is sent: %s)\n' "$why"; exit 3; }
-  printf '(sends these identities through a run of evolve-find in %s, with a token from GitHub that names it, the commit, the workflow and who started it)\n' "$project"
-  [ "$seen" != public ] || printf '(%s is public, so everyone can read that run and what it asks about)\n' "$project"
-  found="$(shared_through "$project" "$@")" || exit 1
+shared_project() {
+  local project
+  [ -n "$host" ] || fail "only a project that carries EVOLVE and ran evolve init can take from the library. See docs/start.md"
+  project="$(project_of "$host" || true)"
+  [ -n "$project" ] || fail "the origin of $host is not a repository on GitHub"
+  printf '%s\n' "$project"
 }
 
 find_shared() {
-  local list word name source identity found more="" had=0 new=0
+  local project asked word name source identity found more="" had=0 new=0 shared_secret="" shared_listed=""
   local -a uses=()
-  list="$(shared_list)" || exit 1
+  project="$(shared_project)" || exit 1
+  shared_open "$project"
   while IFS= read -r word; do
     name="${word%%.*}"
     [ -f "$(package_dir "$name")/package.evolve" ] && declared "$name" | grep -qxF "${word#*.}" || continue
     source="$(public_source "$(package_dir "$name")")"
-    grep -q "^$name $source\( \|$\)" <<< "$list" || { printf '(not asked about %s, which is not shared)\n' "$word"; continue; }
+    grep -q "^$name $source\( \|$\)" <<< "$shared_listed" || { printf '(not asked about %s, which is not shared)\n' "$word"; continue; }
     [ "${#uses[@]}" -lt 64 ] || { more=1; continue; }
     identity="$(printf '%s %s\n' "$source" "$word" | sha256sum | cut -d' ' -f1)"
     uses+=("$identity")
@@ -1300,11 +1283,9 @@ find_shared() {
   done < <(grep -oE '\b[a-z][a-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*' "$problem_file" | LC_ALL=C sort -u)
   [ -z "$more" ] || printf '(asks about the first 64 alone)\n'
   [ "${#uses[@]}" -gt 0 ] || { printf '(nothing to ask, so nothing is sent)\n'; return 0; }
-  if shared_asks; then
-    ask_shared "${uses[@]}"
-  else
-    ask_from_home "${uses[@]}"
-  fi
+  asked="$(printf '%s\n' "${uses[@]}" | jq -Rnc '{schema: "evolve.find.1", uses: [inputs]}')"
+  printf '(sends %s as %s)\n' "$asked" "$project"
+  found="$(shared_answers "$asked")" || exit 1
   while IFS= read -r word; do
     [ -n "$word" ] || continue
     name="${word%%@*}"
@@ -2060,14 +2041,13 @@ case "${args[0]}" in
     fetch "${args[@]:1}"
     ;;
   find)
-    if [ "${#args[@]}" -gt 1 ]; then
-      found=""
-      ask_shared "${args[@]:1}"
-      [ -z "$found" ] || sed 's/.*/(found &)/' <<< "$found"
-    else
-      [ -f "$problem_file" ] || fail "find needs -p PROBLEM, or identities"
-      find_shared
-    fi
+    [ "${#args[@]}" -eq 1 ] && [ -f "$problem_file" ] || fail "find needs -p PROBLEM and nothing else"
+    find_shared
+    ;;
+  connect)
+    [ "${#args[@]}" -eq 2 ] || fail "connect needs the hash of a key"
+    until="$(shared_register "${args[1]}")" || exit 1
+    printf '(connected until %s)\n' "$until"
     ;;
   init)
     [ "${#args[@]}" -ge 2 ] || fail "init needs LIBRARY and the problems that are the contract"
