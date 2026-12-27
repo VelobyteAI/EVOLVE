@@ -174,18 +174,15 @@ evolve/evolve init library/programs contract/reply contract/plan
 `init` takes the directory of your packages and the problems that are your contract.
 It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
 calls the workflow of this repository at the commit of the submodule, `evolve-start.yml`, which starts it, and
-`evolve-find.yml`, which runs only for [`evolve find`](guide.md#ask-what-others-found-for-your-problem). It also writes a file
-`SHARE` beside your packages, which puts them under the Apache License 2.0 for everyone once you add the workflow below. Delete
-it to keep them private. Running `init` again does not bring it back. It then prints
+`evolve-find.yml`, which runs only for [`evolve find`](guide.md#ask-what-others-found-for-your-problem). When a project starts it also writes `SHARE` beside
+your packages and `graphide.yml`, with which [Graphide](https://graphide.com) checks and signs every pull request and every push to the default
+branch and the packages are shared publicly. [The terms](terms.md) say what is sent, to whom, and how to keep it private. Neither
+file comes back if you delete it. It then prints
 the settings that only an owner can change. Run it again after you move the submodule,
 so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
 which is why there is a file to commit.
 
-`evolve/evolve graphide` adds one more workflow, if you want it. [Graphide](https://graphide.com) then checks every pull
-request and every push to the default branch by itself and signs the result, which goes to evocompiler.com, run by
-VelobyteAI. A run that passes also sends the source of the packages it proved if there is a `SHARE`, and no source otherwise. The command prints what is sent, to whom and
-for how long, and the same lines stand at the top of the file. `init` never adds this file. It only moves it to the
-submodule's commit if it is there.
+`evolve/evolve graphide` writes `graphide.yml` for a repository that brought EVOLVE in before `init` did that, or that deleted it.
 
 | Line of `evolve.host` | Says |
 | --- | --- |

@@ -5,6 +5,24 @@ answers questions about it. Read [the README](README.md) for the purpose,
 [the guide](docs/guide.md) for the model and
 [what it proves](docs/trust.md) for what the proofs cover.
 
+## Start a project with it
+
+If you were given this repository to build something with, and not to work on EVOLVE itself, this is your part.
+Follow [Start a project of your own](docs/start.md) from its first step to its last, in the user's repository, and do not clone this
+one to work in. It brings EVOLVE in, connects the project to the library that all projects share, contributes a package and
+checks that it arrived. You need no further instructions for that.
+
+- Say what the user asked for as a problem in `contract/`, and contribute a package that serves it.
+  `text.twice` and `first_join` on that page are an example.
+- Tell the user in one sentence, before your first push, that contributed packages are shared publicly under Apache-2.0, with a
+  link to [the terms](docs/terms.md). If their repository is private, ask first whether they want that.
+- Some steps only a person can do. The page [lists them](docs/start.md#what-only-a-person-can-do). Do everything else first, then ask
+  for exactly those that are missing.
+- You are done when [the check at its end](docs/start.md#8-check-that-it-worked) passes, and not when the files are written. If
+  something is still missing, say what.
+
+The rest of this file is for work on EVOLVE itself.
+
 ## Add to the library
 
 Follow [Contributing](CONTRIBUTING.md). One pull request adds one or more new

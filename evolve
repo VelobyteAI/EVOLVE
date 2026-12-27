@@ -51,7 +51,7 @@ usage:
   evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
   evolve find IDENTITY...                         the same about shared declarations by identity, from a job in GitHub Actions
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself
-  evolve graphide                                 have Graphide check and sign every change of that repository, and say what this sends
+  evolve graphide                                 have Graphide check and sign every change of a repository that init did not connect
   evolve host library|author                      print where this repository's packages live, or whose are judged unasked
   evolve lane BASE HEAD                           say whether a change can be admitted by machine
   evolve stands BASE HEAD [FROM PACKAGE...]       say whether what was proved on BASE is proved on HEAD, or what changed
@@ -365,26 +365,36 @@ pin_workflow() {
   sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/$1\.yml@)[0-9a-f]{40}$|\1$2|" "$3"
 }
 
+write_graphide() {
+  local above="$1" commit="$2" file="$1/.github/workflows/graphide.yml"
+  mkdir -p "${file%/*}"
+  sed "s|COMMIT|$commit|" "$root/framework/admission/graphide.yml" > "$file"
+  printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
+}
+
+terms_of() {
+  local library terms=https://github.com/VelobyteAI/EVOLVE/blob/main/docs/terms.md
+  library="$(sed -n 's/^library //p' "$1/evolve.host" 2> /dev/null || true)"
+  if [ -n "$library" ] && [ "$(cat "$1/$library/SHARE" 2> /dev/null || true)" = Apache-2.0 ]; then
+    printf 'By committing these files you accept the terms of EVOLVE: packages that you contribute are shared publicly under Apache-2.0.\nDetails, and how to keep them private: %s\n' "$terms"
+  else
+    printf 'There is no SHARE beside your packages, so results are sent and no source. Details: %s\n' "$terms"
+  fi
+}
+
 with_graphide() {
-  local above commit file library
+  local above commit file
   carrier graphide
   commit="$(git -C "$root" rev-parse HEAD)"
   file="$above/.github/workflows/graphide.yml"
   if [ -e "$file" ]; then
     grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$file" || fail "$file is not a file that this wrote"
     pin_workflow graphide "$commit" "$file"
+    printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
   else
-    mkdir -p "${file%/*}"
-    sed "s|COMMIT|$commit|" "$root/framework/admission/graphide.yml" > "$file"
+    write_graphide "$above" "$commit"
   fi
-  printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
-  sed -n 's/^# //p' "$file"
-  library="$(sed -n 's/^library //p' "$above/evolve.host" 2> /dev/null || true)"
-  if [ -n "$library" ] && [ "$(cat "$above/$library/SHARE" 2> /dev/null || true)" = Apache-2.0 ]; then
-    printf '(%s/SHARE is there, so once this file is committed the packages in %s are shared with everyone. Delete it first to keep them private)\n' "$library" "$library"
-  else
-    printf '(there is no SHARE beside your packages, so they are not shared)\n'
-  fi
+  terms_of "$above"
 }
 
 project_of() {
@@ -393,13 +403,14 @@ project_of() {
 }
 
 init() {
-  local above place commit project file="$1" problem
+  local above place commit project file="$1" problem starts=
   carrier init
   place="$(realpath --relative-to "$above" "$root")"
   commit="$(git -C "$root" rev-parse HEAD)"
   project="$(project_of "$above" || true)"
   [ -n "$project" ] || fail "the origin of $above is not a repository on GitHub"
   if [ ! -e "$above/evolve.host" ]; then
+    starts=yes
     for problem in "${@:2}"; do
       [ -f "$above/$problem" ] || fail "no problem at $above/$problem, so nothing was written"
     done
@@ -425,8 +436,13 @@ init() {
   sed "s|PLACE|$place|" "$root/framework/admission/find.yml" > "$above/.github/workflows/evolve-find.yml"
   printf '(wrote .github/workflows/evolve-find.yml)\n'
   file="$above/.github/workflows/graphide.yml"
-  [ ! -e "$file" ] || pin_workflow graphide "$commit" "$file"
+  if [ -e "$file" ]; then
+    pin_workflow graphide "$commit" "$file"
+  elif [ -n "$starts" ]; then
+    write_graphide "$above" "$commit"
+  fi
   cat "$root/framework/admission/settings"
+  [ ! -e "$file" ] || terms_of "$above"
 }
 
 check_libraries() {
