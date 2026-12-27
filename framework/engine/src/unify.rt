@@ -1,10 +1,10 @@
 #![dialect(Rust)]
 
 use crate::course::setting_of;
-use crate::solve::judge;
+use crate::solve::{first, judge};
 use crate::sorts::clashes;
 use crate::terms::{lookup, replace, same_name, same_term};
-use crate::{Binder, Know, Library, Need, State, Term, Verdict};
+use crate::{Binder, Know, Library, Need, Setting, State, Term, Verdict};
 
 pub struct Way {
     pub rule: Vec<u8>,
@@ -157,7 +157,7 @@ pub fn concludes(
 pub fn laws_of(knows: &[Know]) -> Vec<(Vec<u8>, (usize, usize))> {
     let mut found = Vec::new();
     for (place, rule) in knows.iter().enumerate() {
-        if rule.premises.len() > 0 || rule.binders.len() == 0 {
+        if rule.binders.len() == 0 {
             continue;
         }
         for (index, conclusion) in rule.conclusions.iter().enumerate() {
@@ -179,6 +179,7 @@ pub fn head_name(term: &Term) -> Option<Vec<u8>> {
 
 pub fn given_by(
     library: &Library,
+    setting: &Setting,
     state: &State,
     open: &[Binder],
     law: &(usize, usize),
@@ -186,7 +187,15 @@ pub fn given_by(
 ) -> Vec<(Vec<u8>, Term)> {
     let mut gives = Vec::new();
     let rule = &library.knows[law.0];
-    if let Some(known) = concludes(library, state, open, rule, &rule.conclusions[law.1], &hidden(goal)) {
+    if let Some(mut known) = concludes(library, state, open, rule, &rule.conclusions[law.1], &hidden(goal)) {
+        let mut conditions = Vec::new();
+        for premise in &rule.premises {
+            conditions.push(resolve(&known, premise, REACH));
+        }
+        match first(0, &setting.knows, &setting.facts, &conditions, Vec::new(), Vec::new()) {
+            Some(solution) => known.extend_from_slice(&solution.0),
+            None => return gives,
+        }
         for binder in open {
             let value = resolve(&known, &Term::Hole(marked(&binder.name)), REACH);
             if crate::terms::is_ground(&value) {

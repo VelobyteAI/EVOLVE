@@ -31,6 +31,7 @@ pub struct Frame {
 }
 
 const SHELVES: u64 = 8;
+const CONDITIONAL: u64 = 16;
 
 struct Shelf {
     own: Vec<Term>,
@@ -407,6 +408,7 @@ impl Memo {
         open: &[Binder],
         premises: &[Term],
         bindings: &[(Vec<u8>, Term)],
+        alone: bool,
     ) -> Option<Vec<(Vec<u8>, Term)>> {
         for premise in premises {
             let goal = fill(bindings, premise);
@@ -414,8 +416,15 @@ impl Memo {
                 continue;
             }
             let Some(name) = head_name(&goal) else { continue };
+            let mut left = CONDITIONAL;
             for law in &self.laws(library, &name) {
-                let mut gives = given_by(library, state, open, law, &goal);
+                if library.knows[law.0].premises.len() > 0 {
+                    if !alone || left == 0 {
+                        continue;
+                    }
+                    left -= 1;
+                }
+                let mut gives = given_by(library, setting, state, open, law, &goal);
                 if gives.len() == 0 {
                     continue;
                 }
