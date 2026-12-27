@@ -78,6 +78,7 @@ done < <(cases)
 
 if [ -n "$adopt" ]; then
   "$tree/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
+  EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" "$tree/evolve" build > /dev/null
   while IFS= read -r file; do
     answer "" "$file" > "$out/reply" 2>&1
     EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" answer "" "$file" > "$out/adopted" 2>&1
