@@ -1,0 +1,24 @@
+from Rattle.lines.specs use curve, slope
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from native.Nat use add_assoc, add_comm, add-mul, add-zero, div-add-mod, mul_assoc, mul-add
+from std.Path use ◌≡◌, ap, sym, ◌∙◌
+
+pub shift : (k b x c r : ℕ) → b ≡ k * c + r → slope k b x ≡ k * (x + c) + r
+shift k b x c r parts =
+    ap (k * x +◌) parts
+    ∙ sym (add_assoc (k * x) (k * c) r)
+    ∙ ap (◌+ r) (sym (mul-add k x c))
+
+pub divide : (k b x : ℕ) → slope k b x ≡ k * (x + b / k) + b % k
+divide k b x = shift k b x (b / k) (b % k) (sym (div-add-mod b k))
+
+pub exact : (k b x : ℕ) → b % k ≡ 0 → slope k b x ≡ k * (x + b / k)
+exact k b x multiple =
+    divide k b x ∙ ap (k * (x + b / k) +◌) multiple ∙ add-zero (k * (x + b / k))
+
+pub curve_as_slope : (b c x : ℕ) → curve b c x ≡ slope (2 + c * x) b x
+curve_as_slope b c x =
+    add_assoc (2 * x) b (c * (x * x))
+    ∙ ap (2 * x +◌) (add_comm b (c * (x * x)))
+    ∙ sym (add_assoc (2 * x) (c * (x * x)) b)
+    ∙ ap (◌+ b) (ap (2 * x +◌) (sym (mul_assoc c x x)) ∙ sym (add-mul 2 (c * x) x))
