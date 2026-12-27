@@ -45,6 +45,23 @@ fn put_ways(out: &mut Vec<u8>, ways: &[Way], margin: &[u8]) {
     }
 }
 
+pub fn put_ranges(out: &mut Vec<u8>, desk: &Desk, atoms: &[Term], rules: &[Vec<u8>]) {
+    for atom in atoms {
+        let mut ways = Vec::new();
+        for way in sufficient(&desk.library, &desk.now().state, atom, desk.depth) {
+            if evolve::terms::has_name(rules, &way.rule) {
+                ways.push(way);
+            }
+        }
+        if ways.len() > 0 {
+            put(out, b"\n  (ranges ");
+            put_term(out, atom, b"");
+            put_ways(out, &ways, b"\n    ");
+            out.push(b')');
+        }
+    }
+}
+
 fn put_turns(out: &mut Vec<u8>, desk: &Desk, atom: &Term, all: bool, margin: &[u8]) {
     let setting = desk.setting();
     let goal = replace(&setting.flat, atom);
