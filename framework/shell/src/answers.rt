@@ -454,6 +454,7 @@ fn offer_text(
     setting: &Setting,
     state: &State,
     offer: &Offer,
+    alone: bool,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, b"(offer ");
@@ -510,7 +511,7 @@ fn offer_text(
             put(&mut out, b"\n    (finds");
             put_bindings(&mut out, &solution);
             out.push(b')');
-            let others = memo.others(library, setting, &offer.found, &premises, &settled);
+            let others = if alone { memo.others(library, setting, &offer.found, &premises, &settled) } else { More::None };
             if let More::Some | More::Unknown = others {
                 put(&mut out, if let More::Some = others { b"\n    (ways more (ask ways ".as_slice() } else { b"\n    (ways unknown (ask ways ".as_slice() });
                 put_site(&mut out, &offer.site, state);
@@ -543,7 +544,7 @@ fn texts(desk: &mut Desk, place: usize, scope: &Option<Site>) -> Vec<Vec<u8>> {
     let mut found = Vec::new();
     let (told, counted) = apart_from_numbers(&desk.library, &frame.state, offers_in(&desk.library, &frame, scope), scope);
     for offer in &told {
-        found.push(offer_text(&mut desk.memo, &desk.library, &setting, &frame.state, offer));
+        found.push(offer_text(&mut desk.memo, &desk.library, &setting, &frame.state, offer, scope.is_some()));
     }
     for (site, count) in &counted {
         let mut out = Vec::new();
@@ -844,7 +845,7 @@ fn show_audit(desk: &mut Desk) -> Vec<u8> {
     let mut memo = blank();
     let mut fresh = Vec::new();
     for offer in &offers_in(&desk.library, &frame, &None) {
-        fresh.push(offer_text(&mut memo, &desk.library, &setting, &frame.state, offer));
+        fresh.push(offer_text(&mut memo, &desk.library, &setting, &frame.state, offer, false));
     }
     let mut out = Vec::new();
     if kept == fresh {
