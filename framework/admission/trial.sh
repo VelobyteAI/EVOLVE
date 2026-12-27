@@ -140,6 +140,7 @@ EOF
     chmod +x contract/cost
     printf 'run contract/plan contract/plan.log contract/cost 30\nrun contract/plan contract/advised.log contract/cost advisory\n' >> evolve.host
   fi
+  [ "$(EVOLVE_HOST="" tools/evolve/evolve host library)" = library ] && [ "$(tools/evolve/evolve host library)" = packages ] || { printf 'DIFFERS  a host that is left out is found again\n'; failed=1; }
   grep -q "lane.yml@$(git -C "$trial/seed" rev-parse HEAD)" .github/workflows/evolve.yml || { printf 'DIFFERS  init does not pin the workflow\n'; failed=1; }
   grep -qxF '        run: tools/evolve/evolve connect "$KEY"' .github/workflows/evolve-key.yml || { printf 'DIFFERS  init does not write what connects a machine\n'; failed=1; }
   cmp -s tools/evolve/framework/admission/start.yml .github/workflows/evolve-start.yml || { printf 'DIFFERS  init does not write what starts a decision\n'; failed=1; }
