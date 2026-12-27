@@ -12,7 +12,7 @@ lean_ready=""
 lake_path=""
 lake_word=""
 lean_base=""
-declare -A lean_stamps=()
+declare -gA lean_stamps=()
 lake_place="$([ -z "$host" ] || host_says lake)"
 [ -z "$lake_place" ] || lake_place="$host/$lake_place"
 
@@ -180,19 +180,34 @@ lean_stamp() {
 }
 
 in_order() {
-  local name
+  local name used
+  local -A seen=()
+  ordered=()
   for name in "$@"; do
     closure_of "$name"
-    printf '%s\n' "${closure[@]}"
-  done | awk '!seen[$0]++'
+    [ "${closure[-1]}" = "$name" ] || fail "what $name rests on is not known"
+    for used in "${closure[@]}"; do
+      [ -z "${seen[$used]:-}" ] || continue
+      seen[$used]=1
+      ordered+=("$used")
+    done
+  done
+}
+
+lean_attest() {
+  local stamp="${lean_stamps[$1]:-}"
+  [ -n "$stamp" ] && [ "$(cat "$home/stamps/$1" 2> /dev/null || true)" = "$stamp" ] \
+    && [ "$(cat "$work/$toolchain_out/$1/$1.theorem" 2> /dev/null || true)" = "(verified $1)" ] \
+    || fail "no proof of $1 is at hand, so nothing is claimed about it"
 }
 
 lean_packages() {
   local name out
-  local -a all=() below=()
+  local -a ordered=() all=() below=()
   [ -z "$lake_place" ] || open_lean
   learn_closures "$@"
-  mapfile -t all < <(in_order "$@")
+  in_order "$@"
+  all=("${ordered[@]}")
   learn_closures "${all[@]}"
   rm -rf "$home/lean" "$home/lean_judged"
   mkdir -p "$home/lean" "$home/lean_judged" "$home/stamps"
@@ -232,7 +247,10 @@ settle_packages() {
       printf '%s\n' "${lean_stamps[$name]}" > "$home/stamps/$name"
     done
   fi
-  for name in "$@"; do proved[$name]=1; done
+  for name in "$@"; do
+    lean_attest "$name"
+    proved[$name]=1
+  done
 }
 
 prove_ahead() {
@@ -241,20 +259,21 @@ prove_ahead() {
 
 verify_package() {
   [ -n "${proved[$1]:-}" ] || settle_packages "$1"
+  lean_attest "$1"
 }
 
 declare_package() {
   local name="$1" dir
-  local -a uses=() all=() fresh=()
+  local -a uses=() ordered=() fresh=()
   dir="$(package_dir "$name")"
   [ -f "$dir/Lib.lean" ] || fail "the package $name has no Lib.lean"
   open_lean
   mapfile -t uses < <(sed -nE 's/^(public )?import Evolve\.([a-z][a-z0-9_]*)$/\2/p' "$dir/Lib.lean")
   [ "${#uses[@]}" -eq 0 ] || settle_packages "${uses[@]}"
   lean_packages "${uses[@]}"
-  mapfile -t all < <(in_order "${uses[@]}")
-  compile_lean "$name" "${all[@]}"
-  printf '%s %s\n' "$name" "- ${all[*]}" | sed 's/ $//' >> "$home/lean_judged/plan"
+  in_order "${uses[@]}"
+  compile_lean "$name" "${ordered[@]}"
+  printf '%s %s\n' "$name" "- ${ordered[*]}" | sed 's/ $//' >> "$home/lean_judged/plan"
   judge_lean > "$home/lean_said" || fail "Lean refused package $name"
   cp "$home/lean_said" "$dir/package.evolve"
   printf '(wrote %s)\n' "$dir/package.evolve"
