@@ -488,6 +488,50 @@ fn texts(desk: &mut Desk, place: usize, scope: &Option<Site>) -> Vec<Vec<u8>> {
     found
 }
 
+fn put_symbols(term: &Term, names: &mut Vec<Vec<u8>>) {
+    match term {
+        Term::Sym(name) => {
+            if !contains(names, name) {
+                names.push(name.clone());
+            }
+        }
+        Term::App(f, a) => {
+            put_symbols(f, names);
+            put_symbols(a, names);
+        }
+        _ => {}
+    }
+}
+
+fn show_missing(desk: &mut Desk) -> Vec<u8> {
+    let frame = desk.frames[desk.frames.len() - 1].clone();
+    let setting = setting_of(&desk.library, &frame.state, desk.depth);
+    let mut needs = review(&desk.library, &frame.state, desk.depth);
+    for offer in &offers_in(&desk.library, &frame, &None) {
+        let (_, premises) = terms_of_match(&desk.library, &offer.found);
+        let settled = inlined(&setting, &offer.found.bindings);
+        let mut atoms = Vec::new();
+        for premise in &premises {
+            atoms.push(fill(&settled, premise));
+        }
+        needs.append(&mut desk.memo.weigh(&setting, &atoms));
+    }
+    let mut names = Vec::new();
+    for need in &needs {
+        if let Verdict::Unknown | Verdict::Unfinished = need.verdict {
+            put_symbols(&need.atom, &mut names);
+        }
+    }
+    let mut out = Vec::new();
+    put(&mut out, b"(missing");
+    for name in &names {
+        out.push(b' ');
+        put(&mut out, name);
+    }
+    put(&mut out, b")\n");
+    out
+}
+
 fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, b"(offers");
@@ -1259,6 +1303,9 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     if kind == b"offers" {
         let scope = if ask.len() > 1 { Some(site_of(&ask[1], &desk.now().state)?) } else { None };
         return Ok(show_offers(desk, &scope));
+    }
+    if kind == b"missing" {
+        return Ok(show_missing(desk));
     }
     if kind == b"everywhere" && ask.len() == 2 {
         let site = site_of(&ask[1], &desk.now().state)?;

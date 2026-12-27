@@ -49,7 +49,7 @@ usage:
   evolve rollback SLOT                            return a slot to the program that was live before
   evolve live SLOT                                run the live program of a slot on standard input
   evolve fetch DIR [NAME[@SOURCE]...]             add shared packages to the library at DIR once they are proved here, or list them
-  evolve find -p PROBLEM                          ask where shared packages are found for those that speak of the same things
+  evolve find -p PROBLEM [-l LOG]                 ask where shared packages are found for those that speak of the same things
   evolve connect HASH                             let the key with this hash take from the library, from a job of this project in GitHub Actions
   evolve init LIBRARY [PROBLEM...]                let the repository that carries this one admit packages by itself, or add goals to it
   evolve graphide                                 have Graphide check and sign every change of a repository that init did not connect
@@ -1095,12 +1095,21 @@ shared_project() {
   printf '%s\n' "$project"
 }
 
+shared_words() {
+  grep -oE '\b[a-z][a-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*' || true
+}
+
 find_shared() {
-  local project asked word name source identity found more="" had=0 new=0 shared_secret="" shared_listed=""
+  local missing project asked word name source identity found more="" had=0 new=0 shared_secret="" shared_listed=""
   local -a uses=()
+  local -A asked_for=()
   project="$(shared_project)" || exit 1
+  build_engine
+  missing="$(ask_engine missing)" || exit 1
   shared_open "$project"
   while IFS= read -r word; do
+    [ -z "${asked_for[$word]:-}" ] || continue
+    asked_for[$word]=1
     name="${word%%.*}"
     [ -f "$(package_dir "$name")/package.evolve" ] && declared "$name" | grep -qxF "${word#*.}" || continue
     source="$(public_source "$(package_dir "$name")")"
@@ -1109,7 +1118,7 @@ find_shared() {
     identity="$(printf '%s %s\n' "$source" "$word" | sha256sum | cut -d' ' -f1)"
     uses+=("$identity")
     printf '(asks about %s as %s)\n' "$word" "$identity"
-  done < <(grep -oE '\b[a-z][a-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*' "$problem_file" | LC_ALL=C sort -u)
+  done < <(shared_words <<< "$missing"; shared_words < "$problem_file" | LC_ALL=C sort -u)
   [ -z "$more" ] || printf '(asks about the first 64 alone)\n'
   [ "${#uses[@]}" -gt 0 ] || { printf '(nothing to ask, so nothing is sent)\n'; return 0; }
   asked="$(printf '%s\n' "${uses[@]}" | jq -Rnc '{schema: "evolve.find.1", uses: [inputs]}')"
@@ -1881,7 +1890,7 @@ case "${args[0]}" in
     fetch "${args[@]:1}"
     ;;
   find)
-    [ "${#args[@]}" -eq 1 ] && [ -f "$problem_file" ] || fail "find needs -p PROBLEM and nothing else"
+    [ "${#args[@]}" -eq 1 ] && [ -f "$problem_file" ] || fail "find needs -p PROBLEM and may take -l LOG"
     find_shared
     ;;
   connect)

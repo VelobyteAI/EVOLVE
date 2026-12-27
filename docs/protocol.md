@@ -176,6 +176,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask state)` | `(state (inputs ...) (params ...) (wires ...) (yield ...) (moves N))` |
 | `(ask sites)` | `(sites (site SITE TERM)...)` |
 | `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
+| `(ask missing)` | `(missing NAME...)`: the names in the premises that nothing here proves, of what fits the program and of the program itself. A `refused` log names its own |
 | `(ask everywhere SITE)` | `(everywhere SITE WAY...)`: the statements that fit any term of the sort at this site |
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
 | `(ask enable SITE RULE INDEX forth\|back\|impl (BINDER TERM)...)` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |

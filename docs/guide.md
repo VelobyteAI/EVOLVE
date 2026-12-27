@@ -517,18 +517,20 @@ again after about 30 days:
 ### Ask what others found for your problem
 
 ```sh
-./evolve find -p PROBLEM
+./evolve find -p PROBLEM [-l LOG]
 ```
 
-This asks the website which shared packages speak of the same things as your problem. Each comes back as
+This asks the website which shared packages speak of the same things as your problem and as what it still lacks: a statement or an
+implementation often fits but for one condition that nothing here proves, and then a package about that condition is what you want. Each comes back as
 `(found NAME@SOURCE)`, those that speak of the most of them first. Whether one fits is for your machine to say:
 `fetch` it, and ask for `offers` or `candidates`.
 
 This command says something about what you work on. It sends two things, and prints what they are before it does:
 
-- **Which shared things your problem names**, 64 at most, each as its identity, which is a
+- **Which shared things your problem names, and which stand in the conditions that nothing here proves** for what fits it, or for the
+  selection in `LOG`. 64 at most, those of the conditions first, each as its identity, which is a
   hash. The website knows which shared declaration each one is, so it learns what your problem is
-  about. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
+  about, and something about how far you are with it. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
   That includes a package of your own once you have shared it.
 - **Which project asks**, by the [key of your machine](#connect-a-machine).
 
