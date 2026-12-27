@@ -37,7 +37,7 @@ having been run.
 | Prove and merge contributions by machine in this repository | Works, also for pull requests from outside |
 | Ask the library what fits a contract, and build what you select | Works, also for parts with memory that are joined into a whole, and for a part that is opened afresh for each of many values |
 | Bring EVOLVE into your own repository with one command | Works. [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM) takes in its packages this way |
-| Packages proved by Lean instead of Rattle | [Works](docs/lean.md) for definitions and theorems in a repository of your own. Programs that run, Mathlib and the shared library on the website are still to come |
+| Packages proved by Lean instead of Rattle | [Works](docs/lean.md) for definitions and theorems in a repository of your own. with the Lean version and the dependencies of your Lake project. Programs that run and the shared library on the website are still to come |
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | Works. The packages of EVOLVE and of EVOLVE-LLM have come this way |
 | A second independent check that contributed code is not hostile | Planned |
 | Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. It is [open to projects that share](docs/start.md#7-search-what-others-shared). The library holds the packages of EVOLVE and of [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM), about 650, all checked by Graphide and by nobody else. Whose packages are listed is still [decided by hand](docs/start.md#6-see-it-in-the-library) |

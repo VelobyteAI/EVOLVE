@@ -141,6 +141,7 @@ decide() {
     sandbox "$gate/evolve" kept "$scratch/proofs"
     rm "$scratch/proofs"
   fi
+  sandbox "$gate/evolve" build > /dev/null || stop "EVOLVE itself could not be built here, so nothing was judged and this says nothing about the pull request"
   if ! reply="$(sandbox "$gate/evolve" lint 2>&1)"; then
     settle refused "$reply"
     return 0

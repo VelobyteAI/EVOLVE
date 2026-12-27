@@ -4,7 +4,7 @@ A project can have its packages proved by [Lean](https://lean-lang.org) instead 
 fits a term, says what is missing, puts facts together and merges what is proved. Only who proves is different.
 
 **What there is today:** definitions and theorems. A program that runs is still realized from packages of Rattle alone, and so are
-[recasts](guide.md#what-the-library-holds). Mathlib is not there. A project has one prover, and packages of one prover cannot use those of
+[recasts](guide.md#what-the-library-holds). A project has one prover, and packages of one prover cannot use those of
 another: a fact that is proved in Lean says nothing to Rattle.
 
 The shared library on evocompiler.com does not take Lean packages yet, so `init` does not connect such a project to it. Pull requests are proved
@@ -52,9 +52,49 @@ evolve/evolve admit word_facts
 inductive predicate and theorem that has a name of its own and a statement that the library can speak about. It says which ones it
 left out. Run it again after a change. `admit` refuses an entry whose statement is not the one that Lean finds.
 
-A statement can speak about `Nat`, `List Nat`, `Prop`, functions, your own types and definitions, and with `=`, `<`, `≤`, `¬`, `+`, `-`, `*`,
+A statement can speak about `Nat`, `List Nat`, `Prop`, functions, your own types and definitions, your [short names](#give-imported-things-a-short-name) for imported things, and with `=`, `<`, `≤`, `¬`, `+`, `-`, `*`,
 `/` and `%`. A conclusion can be a conjunction. What stands outside of that, such as `∃`, a `fun` or a generic list, needs a definition
 that gives it a name.
+
+## Use the Lean and the Mathlib that your project has
+
+If your repository is a Lake project, or has one in a directory, name it in `evolve.host`:
+
+```
+lake .
+```
+
+Then `lean-toolchain` says which Lean is used and `lake-manifest.json` which dependencies, in place of the version above. Both count into what
+a proof rests on, so a change of either has everything proved again. A package can import what the manifest pins, such as Mathlib. Of the
+project's own modules it can import only [those that you name](#build-on-the-modules-that-you-have). Build the project first, or let `evolve toolchain DEST` fetch that Lean
+and build what the packages import. EVOLVE's tests use Lean 4.37.1, and 4.35.0 was tried by hand. What is imported is trusted
+as it was built. Compiling a file loads its imports each time, as Lean always does. Judging loads them once for all packages of one `admit`.
+
+### Build on the modules that you have
+
+Your lemmas do not have to become packages first. Name the modules that packages may build on, one to a line:
+
+```
+base MyLib.Stable
+```
+
+Packages can then import these modules and what they import inside your project, and nothing else of it. Before the first package,
+Lean's kernel checks that whole base again, once, on top of its dependencies as they were built. The content of its compiled modules counts into
+what every package here rests on. So if one of them changes, the base and all packages are checked again, while the rest of your project can
+change freely. Keep the base to what is settled. Packages that rest on a base are for this project alone.
+
+### Give imported things a short name
+
+ The library only knows what a package declares, so this goes for your base as well. An `abbrev` without parameters is such a name:
+
+```lean
+abbrev Square := Fin 64
+abbrev Squares := Finset Square
+abbrev size := @Finset.card Square
+```
+
+`declare` then writes `Square` wherever a statement says `Fin 64`, and `(size s)` where it says `s.card`. A package that others import can hold
+the names for all of them. For a theorem that it leaves out, `declare` says which things have no name yet.
 
 ## Ask
 
@@ -68,20 +108,21 @@ With a problem that yields `(words.fold (words.fold x))` this offers `word_facts
 
 ## What is checked
 
-`admit` compiles the file and then asks Lean's kernel three things about the result, by a program of EVOLVE that reads nothing but the
-compiled file and `package.evolve`:
+`admit` compiles the file, has the result written out as plain text, and then asks Lean's kernel three things, by a program of EVOLVE that
+reads nothing but that text, the texts of the packages below and `package.evolve`:
 
-1. Every definition and proof is checked again from the beginning, on top of the packages that it uses.
+1. Every definition and proof is checked again from the beginning, on top of what it imports.
 2. Each entry has exactly the statement that `package.evolve` gives it. The statement is built from that file and not from the
    package's own notation.
 3. No entry rests on an axiom other than the three above.
 
-**A Lean file can run programs while it is compiled.** So that happens in a sandbox without a network, which needs `bubblewrap` and on
+**A Lean file can run programs while it is compiled.** So that happens in a sandbox without a network, which can write one directory and
+is gone before anything is judged. The checker gets fresh copies, and its own sandbox can write nothing. This needs `bubblewrap` and on
 Ubuntu [one setting](guide.md#give-ubuntus-bwrap-a-sandbox). Where there is none, nothing is compiled, unless you set `EVOLVE_TRUST_LEAN=1`
-because you trust every Lean file in the library.
+because you trust every Lean file in the library. Admission never takes that setting over.
 
-What this leaves to trust: Lean's kernel, the reader of compiled files, which is not made for hostile ones, and that a definition
-means what you think.
+What this leaves to trust: Lean's kernel, the short program that reads the text, what the project imports as it was built, and that a definition
+means what you think. No compiled file of a package is read when it is judged.
 
 ## Look at a Lean project that you have
 
