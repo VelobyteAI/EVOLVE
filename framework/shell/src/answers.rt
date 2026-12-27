@@ -496,8 +496,17 @@ fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
         put(&mut out, text);
     }
     put_restructured(&mut out, desk, scope);
-    let bare = everywhere(desk, false);
-    if bare.len() > 0 {
+    let mut bare = everywhere(desk, false);
+    if let Some(site) = scope {
+        bare = suiting(desk, site, bare);
+        if bare.len() > 0 {
+            put(&mut out, b"\n  (everywhere ");
+            put_number(&mut out, bare.len() as u64);
+            put(&mut out, b" (ask everywhere ");
+            put_site(&mut out, site, &desk.now().state);
+            put(&mut out, b"))");
+        }
+    } else if bare.len() > 0 {
         put(&mut out, b"\n  (everywhere");
         for found in &bare {
             out.push(b' ');
@@ -563,7 +572,11 @@ fn put_restructured(out: &mut Vec<u8>, desk: &Desk, scope: &Option<Site>) {
             wire += 1;
         }
     }
-    for found in &everywhere(desk, true) {
+    let mut bare = everywhere(desk, true);
+    if let Some(site) = scope {
+        bare = suiting(desk, site, bare);
+    }
+    for found in &bare {
         put(out, b"\n  (restructured everywhere ");
         put_way(out, &desk.library, found);
         put_names(out, &recasts, &found.rule);
@@ -604,6 +617,56 @@ pub fn everywhere(desk: &Desk, retired: bool) -> Vec<Match> {
         }
     }
     found
+}
+
+fn suits(library: &Library, state: &State, subject: &Term, found: &Match) -> bool {
+    let (binders, _) = terms_of_match(library, found);
+    let mut names = Vec::new();
+    for binding in &found.bindings {
+        names.push(binding.0.clone());
+    }
+    if names.len() == 0 {
+        if let Some(rule) = rule_of(library, &found.rule) {
+            for argument in evolve::roles::arguments(&rule.conclusions[found.conclusion as usize]) {
+                if let Term::Hole(name) = argument {
+                    names.push(name.clone());
+                }
+            }
+        }
+    }
+    for name in &names {
+        let mut bound = Vec::new();
+        bound.push((name.clone(), subject.clone()));
+        if misplaced(library, state, &binders, &bound).is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn suiting(desk: &Desk, site: &Site, found: Vec<Match>) -> Vec<Match> {
+    let state = &desk.now().state;
+    let mut kept = Vec::new();
+    if let Some(subject) = crate::backward::subject_at(state, site) {
+        for one in found {
+            if suits(&desk.library, state, &subject, &one) {
+                kept.push(one);
+            }
+        }
+    }
+    kept
+}
+
+fn show_everywhere(desk: &Desk, site: &Site) -> Vec<u8> {
+    let mut out = Vec::new();
+    put(&mut out, b"(everywhere ");
+    put_site(&mut out, site, &desk.now().state);
+    for found in &suiting(desk, site, everywhere(desk, false)) {
+        put(&mut out, b"\n  ");
+        put_way(&mut out, &desk.library, found);
+    }
+    put(&mut out, b")\n");
+    out
 }
 
 fn show_changes(desk: &mut Desk) -> Vec<u8> {
@@ -1196,6 +1259,10 @@ pub fn answer(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
     if kind == b"offers" {
         let scope = if ask.len() > 1 { Some(site_of(&ask[1], &desk.now().state)?) } else { None };
         return Ok(show_offers(desk, &scope));
+    }
+    if kind == b"everywhere" && ask.len() == 2 {
+        let site = site_of(&ask[1], &desk.now().state)?;
+        return Ok(show_everywhere(desk, &site));
     }
     if kind == b"changes" {
         return Ok(show_changes(desk));

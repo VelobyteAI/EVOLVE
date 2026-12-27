@@ -270,6 +270,7 @@ program, an agent or a person can hold it open.
 | Question | Answer |
 | --- | --- |
 | `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
+| `everywhere SITE` | The statements that fit any term of the sort at this site. `offers SITE` only counts them. |
 | `changes` | The offers that the last step lost and gained. |
 | `enable SITE RULE INDEX WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
