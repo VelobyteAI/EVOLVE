@@ -1100,12 +1100,12 @@ shared_words() {
 }
 
 find_shared() {
-  local missing project asked word name source identity found more="" had=0 new=0 shared_secret="" shared_listed=""
+  local missing project asked word name source identity found more="" cut="" had=0 new=0 shared_secret="" shared_listed=""
   local -a uses=()
   local -A asked_for=()
   project="$(shared_project)" || exit 1
   build_engine
-  missing="$(ask_engine missing)" || exit 1
+  missing="$(ask_engine missing; ask_engine state)" || exit 1
   shared_open "$project"
   while IFS= read -r word; do
     [ -z "${asked_for[$word]:-}" ] || continue
@@ -1126,6 +1126,7 @@ find_shared() {
   found="$(shared_answers "$asked")" || exit 1
   while IFS= read -r word; do
     [ -n "$word" ] || continue
+    [ "$word" != + ] || { cut=1; continue; }
     name="${word%%@*}"
     ! { [ -f "$(package_dir "$name")/package.evolve" ] && [ "$(public_source "$(package_dir "$name")")" = "${word#*@}" ]; } || { had=$((had + 1)); continue; }
     new=$((new + 1))
@@ -1138,6 +1139,7 @@ find_shared() {
   elif [ "$had" -gt 0 ]; then
     printf '(%s more found, which you have)\n' "$had"
   fi
+  [ -z "$cut" ] || printf '(there are more than the website lists here; ask about a narrower problem or with a log)\n'
 }
 
 declared() {

@@ -529,8 +529,8 @@ implementation often fits but for one condition that nothing here proves, and th
 
 This command says something about what you work on. It sends two things, and prints what they are before it does:
 
-- **Which shared things your problem names, and which stand in the conditions that nothing here proves** for what fits it, or for the
-  selection in `LOG`. 64 at most, those of the conditions first, each as its identity, which is a
+- **Which shared things your problem names, and which stand in the conditions that nothing here proves** for what fits it. With a
+  `LOG` also what that selection has brought into the program. 64 at most, those of the conditions first, each as its identity, which is a
   hash. The website knows which shared declaration each one is, so it learns what your problem is
   about, and something about how far you are with it. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
   That includes a package of your own once you have shared it.

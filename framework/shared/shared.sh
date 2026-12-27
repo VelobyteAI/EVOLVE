@@ -99,8 +99,8 @@ shared_answers() {
   local reply
   reply="$(shared_call "$shared_secret" find -H 'Content-Type: application/json' --data-raw "$1")" \
     || { [ "$?" -ne 41 ] || fail "$shared_place/find does not accept the key"; exit 1; }
-  jq -r 'select(.schema == "evolve.find.1") | .packages[]
-    | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)"' \
+  jq -r 'select(.schema == "evolve.find.1") | (if .complete == false then "+" else empty end), (.packages[]
+    | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)")' \
     <<< "$reply" 2> /dev/null || fail "$shared_place/find does not answer with packages"
 }
 
