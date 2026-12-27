@@ -174,7 +174,9 @@ evolve/evolve init library/programs contract/reply contract/plan
 `init` takes the directory of your packages and the problems that are your contract.
 It writes `evolve.host`, which names them, and `.github/workflows/evolve.yml`, which
 calls the workflow of this repository at the commit of the submodule, `evolve-start.yml`, which starts it, and
-`evolve-find.yml`, which runs only for [`evolve find`](guide.md#ask-what-others-found-for-your-problem). It then prints
+`evolve-find.yml`, which runs only for [`evolve find`](guide.md#ask-what-others-found-for-your-problem). It also writes a file
+`SHARE` beside your packages, which puts them under the Apache License 2.0 for everyone once you add the workflow below. Delete
+it to keep them private. Running `init` again does not bring it back. It then prints
 the settings that only an owner can change. Run it again after you move the submodule,
 so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
 which is why there is a file to commit.

@@ -34,8 +34,14 @@ evolve/evolve init library contract/plan
 evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 ```
 
-`init` writes `evolve.host`, which names your library and your contract, and three workflows. Nothing in it sends
-anything about your repository to us. The toolchain is Rattle, which does the proving. You fetch it once for all your projects.
+`init` writes `evolve.host`, which names your library and your contract, three workflows, and `library/SHARE`.
+Nothing in it sends anything about your repository to us.
+
+**Projects share by default.** `library/SHARE` makes every package in `library` public under the Apache License 2.0,
+those that you add later as well, and those in a pull request that is never merged. It takes effect only after
+[step 6](#6-share-it-if-you-want-to). To keep your packages private, delete the file now. `init` does not write it again.
+
+The toolchain is Rattle, which does the proving. You fetch it once for all your projects.
 
 ## 3. Add a first package
 
@@ -85,12 +91,12 @@ printf ' A b ' | evolve/evolve run out plan
 
 ## 5. Let the machine merge
 
-Put the contract, `evolve.host`, the submodule and the workflows on your default branch, and the package
+Put the contract, `evolve.host`, `library/SHARE`, the submodule and the workflows on your default branch, and the package
 into a pull request:
 
 ```
 printf '/out\n' >> .gitignore
-git add .gitignore .gitmodules evolve evolve.host contract .github
+git add .gitignore .gitmodules evolve evolve.host contract .github library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 git switch -c first-join
 git add library && git commit -m "Add first_join" && git push -u origin first-join
@@ -110,18 +116,17 @@ To stop one, turn it back into a draft.
 
 ## 6. Share it, if you want to
 
-So far nothing has gone to anyone but GitHub and the runner. Two more steps put your packages into the library that all
+So far nothing has gone to anyone but GitHub and the runner. One more step puts your packages into the library that all
 projects can take from:
 
 ```
 evolve/evolve graphide
-printf 'Apache-2.0\n' > library/SHARE
 ```
 
-**Read what the first command prints before you commit its file.** It says what each run sends, to whom, and for how
-long it is kept. The second puts every package in `library` under the Apache License 2.0 for everyone, those that
-you add later as well. So share a library when it holds something that others can use, and not for `first_join`.
-Commit both files to your default branch.
+**Read what it prints before you commit its file.** It says what each run sends, to whom, and for how
+long it is kept. It also says whether `library/SHARE` is there. With it, your packages are shared. Without it they are not, and the check still runs.
+Share a library when it holds something that others can use, and not for `first_join`.
+Commit the file to your default branch.
 
 **From then on, a pull request shares its packages as soon as Graphide passes it, also if you never merge it.** They appear in
 [the library](https://evocompiler.com/network/library) about a minute after that run.
