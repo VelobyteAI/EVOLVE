@@ -23,6 +23,8 @@ case "${*: -1:1}" in
   https://shared.invalid/packages) if known; then cat "$SHARED/list"; printf '200'; else printf '{"error":"key_required"}\n401'; fi ;;
   https://shared.invalid/find)
     known || { printf '{"error":"key_required"}\n401'; exit; }
+    jq -e '(keys == ["schema", "uses"]) and (.uses | length >= 1 and length <= 64) and all(.uses[]; test("\\A[0-9a-f]{64}\\z"))' <<< "$sent" > /dev/null \
+      || { printf '{"error":"bad_request"}\n400'; exit; }
     printf '%s\n' "$sent" > "$SHARED/asked"
     cat "$SHARED/answer"
     ;;
@@ -87,6 +89,9 @@ printf '(problem\n  (inputs (view Nat))\n  (params (n Nat))\n  (yield n Nat))\n'
 printf '(log (bind n plans.cap))\n' > "$OUT/open.log"
 ask "$OUT/open.problem"
 ask "$OUT/open.problem" -l "$OUT/open.log"
+printf '(log (pick (yield) finder_in_place.find_in_place))\n' > "$OUT/found.config"
+EVOLVE_CONFIG="$OUT/found.config" EVOLVE_HOME="$OUT/found_home" EVOLVE_ENGINES="" ask "$OUT/open.problem" -l "$OUT/open.log"
+rm -rf "$OUT/found.config" "$OUT/found_home" "$OUT/open.problem" "$OUT/open.log"
 kept="$OUT/config/evolve/keys/shared.invalid/someone_theirs"
 stat -c '%a' "$kept"
 cut -d' ' -f1 "$kept" | sed -E 's/[0-9a-f]{64}/SECRET/'
