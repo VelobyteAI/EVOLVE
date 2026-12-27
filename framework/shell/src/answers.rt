@@ -14,11 +14,11 @@ use crate::print::{
 use crate::recasts::{put_instead, put_recast};
 use crate::syntax::{atom_of, body_of, contains, fault, open_scope, site_of, step_of, term_of, word, Sexp};
 use board::Board;
-use evolve::course::{apart, body_at, domain, holder, impl_of, is_test, review, rule_of, setting_of, sides, Domain};
+use evolve::course::{apart, body_at, domain, holder, impl_of, is_test, review, rule_of, same_site, setting_of, sides, Domain};
 use evolve::lower::{lower, package_of, Line, Lowered};
 use evolve::sites::{part, walk};
 use evolve::sorts::misplaced;
-use evolve::terms::{fill, lookup, mentions, replace};
+use evolve::terms::{fill, lookup, mentions, replace, same_term};
 use evolve::{Binder, Library, Match, Need, Refusal, Role, Setting, Site, State, Term, Verdict};
 use std::collections::BTreeMap;
 
@@ -362,7 +362,30 @@ pub fn offers_in(library: &Library, frame: &Frame, scope: &Option<Site>) -> Vec<
         let (binders, _) = terms_of_match(library, &offer.found);
         misplaced(library, &frame.state, &binders, &offer.found.bindings).is_none()
     });
-    found
+    let mut kept: Vec<Offer> = Vec::new();
+    for offer in found {
+        let mut again = false;
+        if !is_rewrite(library, &offer.found) {
+            let mut place = kept.len();
+            while place > 0 && !again && same_site(&kept[place - 1].site, &offer.site) {
+                place -= 1;
+                again = one_fact(&kept[place].found, &offer.found);
+            }
+        }
+        if !again {
+            kept.push(offer);
+        }
+    }
+    kept
+}
+
+fn one_fact(one: &Match, other: &Match) -> bool {
+    one.kind == 0
+        && other.kind == 0
+        && one.conclusion == other.conclusion
+        && one.rule == other.rule
+        && one.bindings.len() == other.bindings.len()
+        && one.bindings.iter().zip(other.bindings.iter()).all(|(some, more)| some.0 == more.0 && same_term(&some.1, &more.1))
 }
 
 pub fn is_rewrite(library: &Library, found: &Match) -> bool {

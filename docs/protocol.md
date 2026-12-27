@@ -222,6 +222,9 @@ An offer names what applies and where.
   (status ready|blocked|unproved|waiting))
 ```
 
+A fact that fits a place in several of its arguments with the same values is one
+offer, with the first such ARGUMENT.
+
 `unfinished` means that the search for a premise stopped at its limit of 1,024
 goals, so it is not known whether a derivation exists within the depth. The status
 is then `unproved`. The limit counts goals and not time, so a reply is the same on
