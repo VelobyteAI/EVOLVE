@@ -37,6 +37,18 @@ export EVOLVE_HOST="$trial"
   git -C "$trial" commit -q -m more
   "$evolve" lane HEAD^ HEAD
   "$evolve" admit --eligible word_facts evens
+  sdk="$(cd "${EVOLVE_SDK_DIR:-$HOME/.local/share/evolve/toolchain}" && pwd -P)" scratch="$trial/scratch" prover_settings=(EVOLVE_LEAN_DIR)
+  export EVOLVE_LEAN_DIR="${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}"
+  mkdir -p "$scratch/tmp"
+  "$evolve" keep "$scratch/proofs" > /dev/null
+  source "$here/../../../admission/sandbox.sh"
+  cp -R "$here/wrong/meddles" "$trial/library/"
+  cd "$trial"
+  within=(sandbox --ro-bind "$(cd "$here/../../../.." && pwd -P)" "$(cd "$here/../../../.." && pwd -P)")
+  "${within[@]}" "$(realpath "$evolve")" kept "$scratch/proofs" > /dev/null
+  sed -i 's/fold x = x/fold x = id x/' library/word_facts/Lib.lean
+  "${within[@]}" "$(realpath "$evolve")" admit word_facts 2>&1 | tail -n 1
+  "${within[@]}" "$(realpath "$evolve")" admit meddles 2>&1 | grep -vE 'warning|^$' | tail -n 3
   "$evolve" realize -p "$here/problem" made "$trial/made" 2>&1 || true
 } > "$trial/reply" || true
 made="$trial/project/.lake/build/lib"
