@@ -130,20 +130,27 @@ caller_dir() {
   printf '%s\n' "$dir"
 }
 
-package_names() {
+placed_packages() {
   local LC_ALL=C place name file
   local -a files=()
-  for name in "${prover_packages[@]}"; do
-    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
-  done
   for place in "${libraries[@]}"; do
     files=("$place"/*/package.evolve)
     [ -e "${files[0]}" ] || continue
     while IFS= read -r file; do
       name="${file%/package.evolve}" name="${name##*/}"
-      [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+      [[ " ${without:-} " == *" $name "* ]] || printf '%s %s\n' "$name" "$place"
     done < <(proved_here "${files[@]}")
   done
+}
+
+package_names() {
+  local name
+  local -A seen=()
+  while read -r name _; do
+    [ -z "${seen[$name]:-}" ] || continue
+    seen[$name]=1
+    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+  done < <([ "${#prover_packages[@]}" -eq 0 ] || printf '%s\n' "${prover_packages[@]}"; placed_packages)
 }
 
 host_says() {
@@ -616,12 +623,16 @@ init() {
 }
 
 check_libraries() {
-  local twice
-  twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
-  [ -z "$twice" ] || fail "the package $twice is in more than one library"
-  while IFS= read -r twice; do
-    [ "$twice" = evolve ] || ! reserved "$twice" || fail "the package name $twice is reserved"
-  done < <(package_names)
+  local name place
+  local -A first=()
+  while read -r name place; do
+    ! reserved "$name" && [[ " ${prover_packages[*]} " != *" $name "* ]] || fail "the package name $name is reserved"
+    if [ -z "${first[$name]:-}" ]; then
+      first[$name]="$place"
+    elif [ "$(sources_digest "${first[$name]}/$name")" != "$(sources_digest "$place/$name")" ]; then
+      fail "the package $name is in ${first[$name]} and in $place, and the two differ. Rename one, or make them the same"
+    fi
+  done < <(placed_packages)
 }
 
 open_toolchain() {
@@ -1273,13 +1284,14 @@ form_of() {
 
 as_long_as() {
   local place count name counts=""
-  local -A lines=()
+  local -A lines=() from=()
   for place in "${libraries[@]}"; do
     counts+="$(cd "$place" && find . -regextype posix-extended -type f -regex '\./[^/]+/(package\.evolve|(src|specs|proofs|lemmas)/.*)' -print0 \
-      | xargs -0 -r wc -l | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p')"$'\n' || return 1
+      | xargs -0 -r wc -l | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p' | sed "s|\$| $place|")"$'\n' || return 1
   done
-  while read -r count name; do
-    [ -z "$name" ] || lines[$name]=$((${lines[$name]:-0} + count))
+  while read -r count name place; do
+    [ -n "$name" ] && [ "${from[$name]:=$place}" = "$place" ] || continue
+    lines[$name]=$((${lines[$name]:-0} + count))
   done <<< "$counts"
   [ -n "${lines[$1]:-}" ] || return 1
   for name in "${!lines[@]}"; do
