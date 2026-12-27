@@ -81,6 +81,15 @@ jobs:
           SOURCE: ${{ inputs.toolchain_repository }}
           ENGINE: ${{ inputs.engine }}
         run: '"$ENGINE/evolve" toolchain "$RUNNER_TEMP/toolchain" "$SOURCE"'
+      - name: Fetch what the prover of this project needs
+        env:
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          read -r -a settings <<< "$("$ENGINE/evolve" host settings)"
+          for setting in "${settings[@]}"; do
+            "$ENGINE/evolve" toolchain "$RUNNER_TEMP/$setting"
+            printf '%s=%s\n' "$setting" "$RUNNER_TEMP/$setting" >> "$GITHUB_ENV"
+          done
       - name: Verify the packages that the pull request adds
         id: decide
         env:
