@@ -459,9 +459,8 @@ directory of its library and send the change as a pull request like any other.
   library and your toolchain, in a sandbox without a network. Only then is it added, all of it or nothing.
 - **Nothing is replaced.** If you have another package of that name, the command stops. If
   several are shared under one name, it lists them and you choose with `NAME@SOURCE`.
-- **Fetching says nothing about you.** The request holds the name of the list or of a source, and
-  that it comes from `evolve`. `EVOLVE_SHARED` names another place to ask. `evolve find` says more, and
-  [only when you run it](#ask-what-others-found-for-your-problem).
+- **Fetching says which project takes what.** The request holds the name of the list or of a source, and the key of your
+  machine, by which the website [knows your project](#connect-a-machine). `EVOLVE_SHARED` names another place to ask.
 
 Where no sandbox can be had, `fetch` adds nothing, and `evolve fetch NEW_DIR NAME --unproved`
 puts the sources, with all that they use and you do not have, in a directory of their own for you to read. Nothing is run and nothing
@@ -488,6 +487,22 @@ gets no more rights than before, and the restriction stays on for everything els
 `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` and delete that file. If the machine has a profile for
 `bwrap` of its own already, ask whoever made it instead.
 
+### Connect a machine
+
+The library is open to projects that share: those whose default branch passed Graphide with a `SHARE` beside the packages, and those
+of accounts that were let in. A package need not be there yet. `fetch` and `find` connect your machine when they first need it, and
+again after about 30 days:
+
+- The machine makes a key and keeps it in `~/.config/evolve/keys`, where only you can read it. It goes to the website
+  with every `fetch` and `find`, and nowhere else.
+- To show which project it belongs to, the command starts the workflow `evolve-key.yml` in your repository with your own `gh`. `evolve
+  init` writes that file and you commit it. The run sends the website the hash of the key and a token from GitHub, which names the
+  repository, its owner, the branch, the commit, the workflow and the account that started it. In a public repository everyone can
+  read that run, and in it the hash.
+- A job of your repository with `permissions: id-token: write` connects by itself.
+- A key works until it expires, also for somebody who lost access to the repository meanwhile. If your project stops sharing, all its keys
+  stop with the next run of Graphide on the default branch.
+
 ### Ask what others found for your problem
 
 ```sh
@@ -498,25 +513,15 @@ This asks the website which shared packages speak of the same things as your pro
 `(found NAME@SOURCE)`, those that speak of the most of them first. Whether one fits is for your machine to say:
 `fetch` it, and ask for `offers` or `candidates`.
 
-Unlike the rest of EVOLVE, this command says something about you. It sends two things, and prints what they
-are before it does:
+This command says something about what you work on. It sends two things, and prints what they are before it does:
 
 - **Which shared things your problem names**, 64 at most, each as its identity, which is a
   hash. The website knows which shared declaration each one is, so it learns what your problem is
   about. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
   That includes a package of your own once you have shared it.
-- **Which repository asks.** Projects of accounts that were let in get an answer, and those that share a package and were measured. GitHub signs a
-  token for the job that shows which project it is. Every such token also names the owner, the branch, the
-  commit, the workflow and the account that started it.
+- **Which project asks**, by the [key of your machine](#connect-a-machine).
 
 It never sends the problem or its shape, a selection, any code, or the name or the identity of anything that is
 not shared. What is left out for that reason is printed as `(not asked about ...)`.
 
-GitHub gives such a token only to a job, so from your machine the command starts one: the workflow
-`evolve-find.yml` in your repository, which `evolve init` writes and you commit. It uses your own `gh`, waits for the run and
-reads the answer from its log. Your sign-in to GitHub stays between you and GitHub. **In a public repository everyone can read
-that run**, so everyone can see which shared declarations you asked about. Delete the file and nothing can be asked.
-
-Without that workflow, a repository or `gh`, the command prints what it would ask about, says what is missing, sends
-nothing and ends with status 3. In a job with `permissions: id-token: write` it asks directly. The public list is read
-either way, as by `fetch`.
+It goes from your machine to the website directly, so nobody else can read it.

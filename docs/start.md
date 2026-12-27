@@ -3,7 +3,8 @@
 From an empty repository on GitHub to a library that machines add to and that others can take from. Every command of the first four steps is run by EVOLVE's own tests, as it stands here.
 
 You need Linux on x86-64 with `bash`, `git`, `jq`, `curl`, `tar` and `zstd`, and [`gh`](https://cli.github.com),
-signed in with `gh auth login`. Start in a clone of your repository.
+signed in with `gh auth login`, and `gh auth setup-git` so that `git` uses the same sign-in. Start in a clone of your
+repository, as from `gh repo clone OWNER/NAME`.
 
 ## 1. Say what you need
 
@@ -37,7 +38,13 @@ evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 project takes part in the library that all projects can take from: **packages that you contribute are shared publicly under Apache-2.0**.
 [The terms](terms.md) say what is sent and how to keep it private. Nothing is sent before you push.
 
-The toolchain is Rattle, which does the proving. You fetch it once for all your projects.
+- **In a public repository**, go on with that. If you do this for somebody, tell them so in one sentence.
+- **In a private repository**, ask whoever it belongs to, unless they said already: "May the packages of this project be public in the
+  shared library? Everything else in it stays private." If they say no, delete `library/SHARE`. Everything here
+  works without it, but the shared library stays closed to the project.
+
+The toolchain is Rattle, which does the proving. You fetch it once for all your projects. It takes 3.2 GB.
+To keep it in another place, name that in the command and in `EVOLVE_SDK_DIR`.
 
 ## 3. Add a first package
 
@@ -92,7 +99,8 @@ Put everything that `init` wrote on your default branch, with the contract and t
 
 ```
 printf '/out\n' >> .gitignore
-git add .gitignore .gitmodules evolve evolve.host contract .github library/SHARE
+git add .gitignore .gitmodules evolve evolve.host contract/plan .github
+[ ! -e library/SHARE ] || git add library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 git switch -c first-join
 git add library && git commit -m "Add first_join" && git push -u origin first-join
@@ -101,6 +109,8 @@ gh pr create --fill
 
 The pull request is proved, and merged if it only adds packages that hold. A comment says what was decided and why.
 To stop one, turn it back into a draft.
+
+`contract/plan.log` rests on the package, so commit it to the default branch after the merge.
 
 ### What only a person can do
 
@@ -113,7 +123,7 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
   see [Admission](admission.md#use-it-in-another-repository). As long as it is off, the jobs wait and never start.
 - **Allow workflows from other owners**, under Settings, Actions, General, if someone restricted them. A new repository allows them.
   `gh api repos/{owner}/{repo}/actions/permissions` says `"allowed_actions": "all"` if there is nothing to do.
-- **Be let in**, so that your packages are listed and `find` answers. For now evocompiler.com does that by hand, for each account.
+- **Be let in**, so that your packages are listed. For now evocompiler.com does that by hand, for each account.
   [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues) with the name of your repository. Until then what your project sends
   arrives there and stays private, and everything else works.
 
@@ -130,14 +140,14 @@ evolve/evolve find -p contract/plan
 evolve/evolve fetch library NAME
 ```
 
-The site answers `find` for projects of accounts that were let in, and for those that share a package and were
-measured. Others can use `fetch`, which works for everyone.
+The library is open to projects that share, so this works from the first time that Graphide passed your default branch, also before you
+contributed a package. The first of these commands [connects your machine](guide.md#connect-a-machine), which takes a minute. It does
+that through a workflow of your repository, with your `gh`, and again about once a month.
 
 `find` asks which shared packages speak of the same things as your problem. It prints
-[what it sends](guide.md#ask-what-others-found-for-your-problem) and asks through a workflow of your
-repository, so `gh` starts a run there and reads the answer from it. In a public repository everyone can read that run.
+[what it sends](guide.md#ask-what-others-found-for-your-problem).
 
-`fetch` without a name lists everything that is shared and says nothing about you. With a name it takes that package and all it
+`fetch` without a name lists everything that is shared. With a name it takes that package and all it
 uses, proves them on your machine, and only then adds them to your library. So you do not have to trust us, whoever
 wrote it or whoever checked it. It needs `bubblewrap`. On Ubuntu that needs [one setting](guide.md#give-ubuntus-bwrap-a-sandbox) by
 whoever administers the machine.
@@ -155,6 +165,7 @@ evolve/evolve fetch library | grep first_join
 | --- | --- |
 | `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
 | `completed success` | `gh run view ID --log-failed` names the step that refused. |
-| A line with your package | The run is not through, there was no `library/SHARE`, or your account is not let in yet. |
+| A line with your package, if there is a `library/SHARE` | The run is not through, or your account is not let in yet. |
 
-All three together mean that others can now find and take what you contributed.
+All three together mean that others can now find and take what you contributed. A project without `library/SHARE` is
+done with the first two.

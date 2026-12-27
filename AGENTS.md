@@ -14,8 +14,8 @@ checks that it arrived. You need no further instructions for that.
 
 - Say what the user asked for as a problem in `contract/`, and contribute a package that serves it.
   `text.twice` and `first_join` on that page are an example.
-- Tell the user in one sentence, before your first push, that contributed packages are shared publicly under Apache-2.0, with a
-  link to [the terms](docs/terms.md). If their repository is private, ask first whether they want that.
+- Contributed packages are shared publicly under Apache-2.0. [The page](docs/start.md#2-bring-evolve-in) says when to tell the user so,
+  and when to ask first.
 - Some steps only a person can do. The page [lists them](docs/start.md#what-only-a-person-can-do). Do everything else first, then ask
   for exactly those that are missing.
 - You are done when [the check at its end](docs/start.md#8-check-that-it-worked) passes, and not when the files are written. If

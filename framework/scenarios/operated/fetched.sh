@@ -5,6 +5,7 @@ mkdir -p "$shared/packages" "$OUT/bin"
 cat > "$OUT/bin/curl" << 'EOF'
 #!/usr/bin/env bash
 if [ "${*: -2}" = "-K -" ]; then
+  read -r line && [ "$line" = 'header = "Authorization: Bearer evolve_mine"' ] || exit 22
   while read -r word _ address && read -r _ _ into; do
     address="${address#\"https://shared.invalid/}"
     into="${into#\"}"
@@ -12,10 +13,15 @@ if [ "${*: -2}" = "-K -" ]; then
   done
   exit 0
 fi
-[ "${*: -1:1}" = https://shared.invalid/packages ] && cat "$SHARED/packages/index"
+[ "${*: -1:1}" = https://shared.invalid/packages ] && grep -qx 'header = "Authorization: Bearer evolve_mine"' && cat "$SHARED/packages/index" && printf '\n200'
 EOF
 chmod +x "$OUT/bin/curl"
-export PATH="$OUT/bin:$PATH" SHARED="$shared" EVOLVE_SHARED=https://shared.invalid
+export PATH="$OUT/bin:$PATH" SHARED="$shared" EVOLVE_SHARED=https://shared.invalid EVOLVE_HOST="$OUT/host" XDG_CONFIG_HOME="$OUT/config"
+git init -q "$OUT/host"
+git -C "$OUT/host" remote add origin https://github.com/someone/theirs.git
+printf 'library parts\n' > "$OUT/host/evolve.host"
+mkdir -p "$OUT/config/evolve/keys/shared.invalid"
+printf 'evolve_mine 2999-01-01T00:00:00Z\n' > "$OUT/config/evolve/keys/shared.invalid/someone_theirs"
 share() {
   local dir="$1" name="$2" source
   source="$(cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
@@ -57,4 +63,4 @@ mv "$shared/changed" "$shared/packages/$wrong"
 "$EVOLVE" fetch "$OUT/mine" "roomy@$wrong" 2>&1 | hidden
 "$EVOLVE" fetch "$OUT/mine" nobody 2>&1 | hidden
 ls "$OUT/mine"
-rm -rf "$shared" "$OUT/bin" "$OUT/mine" "$OUT/roomy"
+rm -rf "$shared" "$OUT/bin" "$OUT/mine" "$OUT/roomy" "$OUT/host" "$OUT/config"

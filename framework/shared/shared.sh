@@ -6,68 +6,113 @@ shared_curl() {
   curl -fsS --compressed --proto =https --max-time 120 --max-filesize 67108864 -A evolve "$@"
 }
 
-shared_get() {
-  shared_curl "$shared_place/$1" || fail "no answer from $shared_place/$1"
-}
-
-shared_list() {
-  local reply
-  reply="$(shared_get packages)" || exit 1
-  jq -r '.packages[] | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z")))
-    | [.name, .source, (.uses // [] | map(select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)") | join(" "))] | join(" ")' \
-    <<< "$reply" 2> /dev/null || fail "$shared_place does not list packages"
-}
-
 shared_asks() {
   [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]
 }
 
-shared_answers() {
-  local asked="$1" ticket reply status
-  ticket="$(curl -fsS --proto =https --max-time 60 -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$shared_place/find" \
-    <<< "header = \"Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN\"" | jq -er .value)" || fail "GitHub gave no token that says which repository asks"
-  reply="$(curl -sS --proto =https --max-time 120 --max-filesize 1048576 -A evolve -K - -H 'Content-Type: application/json' \
-    --data-raw "$asked" -w '\n%{http_code}' "$shared_place/find" <<< "header = \"Authorization: Bearer $ticket\"")" || fail "no answer from $shared_place/find"
+shared_call() {
+  local bearer="$1" path="$2" reply status
+  shift 2
+  reply="$(curl -sS --compressed --proto =https --max-time 120 --max-filesize 67108864 -A evolve -K - "$@" \
+    -w '\n%{http_code}' "$shared_place/$path" <<< "header = \"Authorization: Bearer $bearer\"")" || fail "no answer from $shared_place/$path"
   status="${reply##*$'\n'}"
   case "$status" in
-    200) ;;
-    401) fail "$shared_place does not accept the token that GitHub gave" ;;
-    403) fail "$shared_place does not answer this project yet. It answers projects that share a package of their own" ;;
-    503) fail "$shared_place/find cannot answer now, so try again later" ;;
-    *) fail "$shared_place/find answers with status $status" ;;
+    200) printf '%s\n' "${reply%$'\n'*}" ;;
+    401) return 41 ;;
+    403) fail "$shared_place answers projects that share. Commit what evolve init wrote to the default branch, with SHARE, and wait until Graphide passed it once" ;;
+    503) fail "$shared_place/$path cannot answer now, so try again later" ;;
+    *) fail "$shared_place/$path answers with status $status" ;;
   esac
-  jq -r 'select(.schema == "evolve.find.1") | .packages[]
-    | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)"' \
-    <<< "${reply%$'\n'*}" 2> /dev/null || fail "$shared_place/find does not answer with packages"
+}
+
+shared_register() {
+  local ticket reply
+  [[ "$1" =~ ^[0-9a-f]{64}$ ]] || fail "not the hash of a key: $1"
+  shared_asks || fail "only a job in GitHub Actions with the permission id-token: write can connect a key"
+  ticket="$(curl -fsS --proto =https --max-time 60 -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$shared_place/keys" \
+    <<< "header = \"Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN\"" | jq -er .value)" || fail "GitHub gave no token that says which repository asks"
+  reply="$(shared_call "$ticket" keys -H 'Content-Type: application/json' --data-raw "{\"schema\":\"evolve.key.1\",\"key\":\"$1\"}")" \
+    || { [ "$?" -ne 41 ] || fail "$shared_place does not accept the token that GitHub gave"; exit 1; }
+  jq -er 'select(.schema == "evolve.key.1") | .expires | select(test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\\z"))' <<< "$reply" 2> /dev/null \
+    || fail "$shared_place/keys does not say how long the key is good for"
 }
 
 shared_through() {
-  local project="$1" ticket="" run="" status="" said
-  shift
+  local project="$1" key="$2" ticket="" run="" status="" said until
+  command -v gh > /dev/null || fail "connecting this machine needs gh, the command of GitHub, signed in"
+  gh api "repos/$project" --jq .visibility > /dev/null 2>&1 || fail "gh cannot see $project, so sign in with: gh auth login"
+  [ "$(gh api "repos/$project/actions/workflows/evolve-key.yml" --jq .state 2> /dev/null)" = active ] \
+    || fail "$project has no active workflow evolve-key on its default branch. Run evolve init and commit what it writes"
   ticket="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-  gh workflow run evolve-find.yml -R "$project" -f "identities=$*" -f "ticket=$ticket" > /dev/null || fail "evolve-find could not be started in $project"
+  gh workflow run evolve-key.yml -R "$project" -f "key=$key" -f "ticket=$ticket" > /dev/null || fail "evolve-key could not be started in $project"
   for _ in $(seq 90); do
-    sleep "${EVOLVE_FIND_PACE:-4}"
-    read -r run status < <(gh run list -R "$project" --workflow evolve-find.yml --limit 20 --json databaseId,displayTitle,status \
-      --jq ".[] | select(.displayTitle == \"evolve-find $ticket\") | \"\(.databaseId) \(.status)\"") || continue
+    sleep "${EVOLVE_KEY_PACE:-4}"
+    read -r run status < <(gh run list -R "$project" --workflow evolve-key.yml --limit 20 --json databaseId,displayTitle,status \
+      --jq ".[] | select(.displayTitle == \"evolve-key $ticket\") | \"\(.databaseId) \(.status)\"") || continue
     [ "$status" != completed ] || break
   done
-  [ -n "$run" ] || fail "the run of evolve-find in $project did not appear"
-  [ "$status" = completed ] || fail "run $run of evolve-find in $project has not ended yet"
+  [ -n "$run" ] || fail "the run of evolve-key in $project did not appear"
+  [ "$status" = completed ] || fail "run $run of evolve-key in $project has not ended yet"
   said="$(gh run view "$run" -R "$project" --log)" || fail "the log of run $run in $project cannot be read"
-  if [ "$(gh run view "$run" -R "$project" --json conclusion --jq .conclusion)" != success ]; then
+  until="$(sed -nE 's/^.*[0-9]Z \(connected until ([0-9TZ:.-]+)\)$/\1/p' <<< "$said" | tail -n 1)"
+  if [ -z "$until" ]; then
     said="$(sed -nE 's/^.*[0-9]Z evolve: ([[:print:]]*)$/\1/p' <<< "$said" | tail -n 1)"
-    fail "${said:-run $run of evolve-find in $project failed}"
+    fail "${said:-run $run of evolve-key in $project failed}"
   fi
-  sed -nE 's/^.*[0-9]Z \(found ([a-z][a-z0-9_]*@[0-9a-f]{64})\)$/\1/p' <<< "$said"
+  printf '%s\n' "$until"
+}
+
+shared_key() {
+  local project="$1" renew="$2" file secret="" until="" hash place="${shared_place#*://}"
+  file="${XDG_CONFIG_HOME:-$HOME/.config}/evolve/keys/${place//\//_}/${project/\//_}"
+  [ ! -f "$file" ] || read -r secret until < "$file" || true
+  if [ -z "$renew" ] && [ -n "$until" ] && [ "$(date -d "$until" +%s 2> /dev/null || echo 0)" -gt "$(($(date +%s) + 60))" ]; then
+    printf '%s\n' "$secret"
+    return 0
+  fi
+  secret="evolve_$(od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  hash="$(printf '%s' "$secret" | sha256sum | cut -d' ' -f1)"
+  printf '(connects this machine to %s as %s, with a key that it renews when it expires)\n' "$shared_place" "$project" >&2
+  if shared_asks; then
+    until="$(shared_register "$hash")" || exit 1
+  else
+    until="$(shared_through "$project" "$hash")" || exit 1
+  fi
+  (umask 077; mkdir -p "${file%/*}"; printf '%s %s\n' "$secret" "$until" > "$file.next"; mv -f "$file.next" "$file")
+  printf '%s\n' "$secret"
+}
+
+shared_open() {
+  local reply renew
+  for renew in "" yes; do
+    shared_secret="$(shared_key "$1" "$renew")" || exit 1
+    reply="$(shared_call "$shared_secret" packages)" && break
+    [ "$?" -eq 41 ] || exit 1
+    [ -z "$renew" ] || fail "$shared_place does not accept the key that it connected"
+  done
+  shared_listed="$(jq -r '.packages[] | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z")))
+    | [.name, .source, (.uses // [] | map(select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)") | join(" "))] | join(" ")' \
+    <<< "$reply" 2> /dev/null)" || fail "$shared_place does not list packages"
+}
+
+shared_answers() {
+  local reply
+  reply="$(shared_call "$shared_secret" find -H 'Content-Type: application/json' --data-raw "$1")" \
+    || { [ "$?" -ne 41 ] || fail "$shared_place/find does not accept the key"; exit 1; }
+  jq -r 'select(.schema == "evolve.find.1") | .packages[]
+    | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)"' \
+    <<< "$reply" 2> /dev/null || fail "$shared_place/find does not answer with packages"
 }
 
 shared_packages() {
   local into="$1" wanted
   shift
-  for wanted in "$@"; do
-    printf 'url = "%s"\noutput = "%s"\n' "$shared_place/packages/${wanted#*@}" "$into/${wanted%%@*}.reply"
-  done | shared_curl --retry 5 --parallel --parallel-max 4 --fail-early -K - || fail "not every package arrived from $shared_place"
+  {
+    printf 'header = "Authorization: Bearer %s"\n' "$shared_secret"
+    for wanted in "$@"; do
+      printf 'url = "%s"\noutput = "%s"\n' "$shared_place/packages/${wanted#*@}" "$into/${wanted%%@*}.reply"
+    done
+  } | shared_curl --retry 5 --parallel --parallel-max 4 --fail-early -K - || fail "not every package arrived from $shared_place"
   for wanted in "$@"; do unpack_shared "${wanted%%@*}" "${wanted#*@}" "$into/${wanted%%@*}"; done
 }
 
