@@ -10,11 +10,12 @@ use crate::syntax::{
     term_of, validate, word, Package, Recast, Sexp,
 };
 use board::{covers, grow, refresh, scan, size, visits, Board};
-use evolve::course::{apply, indexed, scene_of, setting_of, settle, start};
+use evolve::course::{apply, has_binder, indexed, rule_of, scene_of, setting_of, settle, start, taken};
 use evolve::solve::{first, judge};
-use evolve::terms::{has_name, is_ground, lookup, mentions, replace, same_name, same_term};
+use evolve::terms::{fill, has_name, is_ground, lookup, mentions, replace, same_name, same_term};
+use evolve::unify::{given_by, head_name, laws_of};
 use evolve::wires::flatten;
-use evolve::{Index, Library, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Term, Verdict};
+use evolve::{Binder, Index, Know, Library, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -36,9 +37,15 @@ struct Shelf {
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
 }
 
+struct Laws {
+    knows: Rc<Vec<Know>>,
+    by_head: BTreeMap<Vec<u8>, Vec<(usize, usize)>>,
+}
+
 pub struct Memo {
     now: Shelf,
     before: Vec<Shelf>,
+    laws: Option<Laws>,
     pub judged: u64,
 }
 
@@ -72,7 +79,7 @@ pub struct Desk {
 }
 
 pub fn blank() -> Memo {
-    Memo { now: empty(Vec::new()), before: Vec::new(), judged: 0 }
+    Memo { now: empty(Vec::new()), before: Vec::new(), laws: None, judged: 0 }
 }
 
 fn empty(own: Vec<Term>) -> Shelf {
@@ -336,6 +343,54 @@ impl Memo {
     }
 }
 
+impl Memo {
+    fn laws(&mut self, library: &Library, name: &Vec<u8>) -> Vec<(usize, usize)> {
+        if !self.laws.as_ref().is_some_and(|laws| Rc::ptr_eq(&laws.knows, &library.knows)) {
+            let mut by_head: BTreeMap<Vec<u8>, Vec<(usize, usize)>> = BTreeMap::new();
+            for (head, law) in laws_of(&library.knows) {
+                by_head.entry(head).or_default().push(law);
+            }
+            self.laws = Some(Laws { knows: library.knows.clone(), by_head });
+        }
+        match self.laws.as_ref().and_then(|laws| laws.by_head.get(name)) {
+            Some(found) => found.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn from_laws(
+        &mut self,
+        library: &Library,
+        setting: &Setting,
+        state: &State,
+        rule: &[u8],
+        open: &[Binder],
+        premises: &[Term],
+        bindings: &[(Vec<u8>, Term)],
+    ) -> Option<Vec<(Vec<u8>, Term)>> {
+        for premise in premises {
+            let goal = fill(bindings, premise);
+            if is_ground(&goal) || mentions(&goal, &setting.free) {
+                continue;
+            }
+            let Some(name) = head_name(&goal) else { continue };
+            for law in &self.laws(library, &name) {
+                let mut gives = given_by(library, state, open, law, &goal);
+                if gives.len() == 0 {
+                    continue;
+                }
+                let mut settled = bindings.to_vec();
+                settled.extend_from_slice(&gives);
+                if let Some(mut rest) = self.solution(setting, rule, premises, &settled) {
+                    gives.append(&mut rest);
+                    return Some(gives);
+                }
+            }
+        }
+        None
+    }
+}
+
 fn proved_or_refuted(verdict: &Verdict) -> bool {
     match verdict {
         Verdict::Proved(_) => true,
@@ -370,6 +425,25 @@ impl Desk {
 
     pub fn is_retired(&self, name: &[u8]) -> bool {
         crate::recasts::is_retired(&self.retired, name)
+    }
+
+    pub fn heirs(&self, name: &[u8]) -> Vec<Vec<u8>> {
+        let mut found: Vec<Vec<u8>> = vec![name.to_vec()];
+        let mut place = 0;
+        while place < found.len() {
+            for rest in &self.retired {
+                if rest.entry == found[place] {
+                    for next in &rest.by {
+                        if !has_name(&found, next) {
+                            found.push(next.clone());
+                        }
+                    }
+                }
+            }
+            place += 1;
+        }
+        found.retain(|one| !self.is_retired(one));
+        found
     }
 
     pub fn recasts(&self) -> Vec<Recast> {
@@ -469,7 +543,7 @@ impl Desk {
                     }
                 }
                 if let Some((position, refusal)) = &self.stopped {
-                    return refused(*position, refusal);
+                    return self.stopped_by(*position, refusal, self.rest.first());
                 }
                 let mut scanned = 0;
                 for frame in &self.frames {
@@ -519,6 +593,51 @@ impl Desk {
             }
             Err(refusal) => Some((0, refusal)),
         };
+    }
+
+    fn stopped_by(&self, position: u64, refusal: &Refusal, sexp: Option<&Sexp>) -> Vec<u8> {
+        let mut out = refused(position, refusal);
+        if let (Refusal::NameTaken(_), Some(sexp)) = (refusal, sexp) {
+            if let Some(step) = self.with_free_names(sexp) {
+                out.truncate(out.len() - 2);
+                put(&mut out, b" (as ");
+                put_step(&mut out, &self.library, &self.now().state, &step, self.depth);
+                put(&mut out, b"))\n");
+            }
+        }
+        out
+    }
+
+    fn with_free_names(&self, sexp: &Sexp) -> Option<Step> {
+        let state = &self.now().state;
+        let (site, name, index, forth, mut given) = match step_of(sexp, state).ok()? {
+            Step::Rewrite(site, name, index, forth, given) => (site, name, index, forth, given),
+            _ => return None,
+        };
+        let binders = rule_of(&self.library, &name)?.binders;
+        for _ in 0..binders.len() + 1 {
+            let step = Step::Rewrite(site.clone(), name.clone(), index, forth, given.clone());
+            let short = match apply(&self.library, state, &step, self.depth) {
+                Ok(_) => return Some(step),
+                Err(Refusal::NameTaken(short)) => short,
+                Err(_) => return None,
+            };
+            if !has_binder(&binders, &short) || lookup(&given, &short).is_some() {
+                return None;
+            }
+            let mut count = 2;
+            let free = loop {
+                let mut longer = short.clone();
+                longer.push(b'_');
+                put_number(&mut longer, count);
+                if !taken(state, &longer) && !has_binder(&binders, &longer) {
+                    break longer;
+                }
+                count += 1;
+            };
+            given.push((short, Term::Var(free)));
+        }
+        None
     }
 
     fn attempt(&self, from: &Frame, sexp: &Sexp, near: Option<&Frame>) -> Result<Result<Frame, Refusal>, Vec<u8>> {
@@ -656,7 +775,7 @@ impl Desk {
                             self.rest.push(copy(later));
                         }
                     } else {
-                        put(&mut out, &refused(position, &refusal));
+                        put(&mut out, &self.stopped_by(position, &refusal, Some(step)));
                     }
                     return Ok(out);
                 }
@@ -758,13 +877,13 @@ impl Desk {
         if kind.as_slice() == b"ask" {
             if let Some((position, refusal)) = &self.stopped {
                 if !crate::answers::is_of_library(&items[1..]) {
-                    return Ok(refused(*position, refusal));
+                    return Ok(self.stopped_by(*position, refusal, self.rest.first()));
                 }
             }
             return answer(self, &items[1..]);
         }
         if let Some((position, refusal)) = &self.stopped {
-            return Ok(refused(*position, refusal));
+            return Ok(self.stopped_by(*position, refusal, self.rest.first()));
         }
         if self.frames.len() == 0 {
             return Err(word(b"this needs a problem"));

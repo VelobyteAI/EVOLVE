@@ -26,6 +26,8 @@ another kind, so their order does not matter among themselves.
 `do` answers `(done N (scanned S of T))` for each step, where `N` counts the
 steps so far, `T` the sites of the program and `S` the ones that were matched
 again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
+If a rewrite would open a binder whose name is in use, as when the same statement is open at two places, the reason is `(name-taken NAME)`
+and `(as STEP)` follows it: the same step with free names, which can be taken as it is.
 `instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
 `(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
 is refused closes the program, and every later question gets that refusal.
@@ -201,7 +203,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask revoked)` | `(revoked NAME...)` |
 | `(ask check)` | `(check (params ...) (needs NEED...) (ensures NEED...)?)` |
 | `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (fails NEED...)? (shown N of M) (more RULE...)? (ranges ATOM (by ...)...)... (tied ATOM...)? ELIGIBLE)` |
-| `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library builds the program as it stands. `plan` tries the defaults alone, and `unknown` means that 256 choices did not settle it |
+| `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library realizes the program as it stands, with what the problem ensures. `plan` tries the defaults alone and leaves aside what is ensured, and `unknown` means that 256 choices did not settle it |
 | `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no) (output untold)?)`: `untold` says that nothing is proved about what the program writes. `(program no)` with a problem from bytes to bytes means that it has an assumption: a caller in Rattle proves it, and nobody does for what comes in on the command line |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
@@ -233,9 +235,11 @@ every machine.
 `binds` is what the site determines. `opens` lists the binders it leaves free.
 `not-known-to-end` appears on an implementation that a total program cannot use.
 `finds` appears when the engine found values for them that prove every premise.
-It looks for them among facts. A premise that another statement gives under conditions stays open in the offer, and `enable` shows that
-statement, with `(gives (BINDER TERM)...)` for the values that it settles. Put them behind the step, as in
-`(rewrite SITE RULE INDEX forth (BINDER TERM)...)`.
+It looks for them among facts, and a step without values takes the same ones.
+`(gives (BINDER TERM)...)` stands in its place when a statement with binders and without conditions gives the values. The offer is ready
+with them, and a step takes them only if you put them behind it, as in `(rewrite SITE RULE INDEX forth (BINDER TERM)...)`. A step
+without them opens the binders, so that a log means the same whatever the library has gained.
+A premise that a statement gives under conditions stays open in the offer. `enable` shows that statement, with the same `gives`.
 A `fact` is a statement one of whose conclusions speaks of the term at the site.
 It changes nothing and tells a searcher what is known there.
 
@@ -261,6 +265,8 @@ fits there, as `(everywhere N (ask everywhere SITE))`, since their number grows 
 them at a site. `class` follows equations through at most `forms` forms.
 Asked about one site, `offers` also counts the facts about each number below it, as `(about SITE N (ask offers SITE))`, since every package that
 names a number adds to them. A number that an open binder needs is in `finds` of the offer that opens it.
+`candidates DEPTH` and `parts` leave out a statement that a recast without conditions replaces, if one of those that replace it gives the
+same from the same premises and no deeper. Otherwise both are searched, so a more general statement never takes a choice away.
 `(exhausted yes)` says that there are no others, and `(exhausted no)` that there
 may be.
 

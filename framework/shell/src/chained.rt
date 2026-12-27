@@ -37,31 +37,86 @@ pub struct Wish {
 #[derive(Clone, Drop)]
 pub struct Retired {
     names: Vec<Vec<u8>>,
+    above: Vec<Vec<u8>>,
 }
 
 impl Retired {
-    pub fn of(desk: &Desk, package: &Option<Vec<u8>>) -> Retired {
+    pub fn of(desk: &Desk, package: &Option<Vec<u8>>, facts: &[(Term, Term)]) -> Retired {
         let mut names = Vec::new();
+        let mut above = Vec::new();
+        let mut by_name = BTreeMap::new();
+        for know in desk.library.knows.iter() {
+            by_name.insert(know.name.clone(), know);
+        }
         for know in desk.library.knows.iter() {
             let is_asked = package.as_ref().map_or(false, |wanted| &package_of(&know.name) == wanted);
-            if desk.is_retired(&know.name) && !is_asked {
+            if is_asked || !desk.is_retired(&know.name) {
+                continue;
+            }
+            let mut heirs = Vec::new();
+            for name in &desk.heirs(&know.name) {
+                if let Some(heir) = by_name.get(name) {
+                    heirs.push(*heir);
+                }
+            }
+            if heirs.iter().any(|heir| is_fact(heir) == is_fact(know) && covers(heir, know, facts)) {
                 names.push(know.name.clone());
+            } else if heirs.iter().any(|heir| covers(heir, know, facts)) {
+                above.push(know.name.clone());
             }
         }
-        Retired { names }
+        Retired { names, above }
     }
 
     pub fn rule(&self, name: &Vec<u8>) -> bool {
         contains(&self.names, name)
     }
 
-    pub fn fact(&self, fact: &(Term, Term)) -> bool {
+    pub fn fact(&self, fact: &(Term, Term), level: u64) -> bool {
         let is_old = match spine(&fact.1) {
-            Term::Sym(name) => contains(&self.names, &name),
+            Term::Sym(name) => contains(&self.names, &name) || level > 0 && contains(&self.above, &name),
             _ => false,
         };
         is_old && !evolve::roles::arguments(&fact.0).iter().all(|argument| matches_number(argument))
     }
+}
+
+fn is_fact(know: &Know) -> bool {
+    know.binders.is_empty() && know.premises.is_empty()
+}
+
+fn covers(heir: &Know, old: &Know, facts: &[(Term, Term)]) -> bool {
+    let mut fixed = Vec::new();
+    for binder in &old.binders {
+        fixed.push((binder.name.clone(), Term::Var(binder.name.clone())));
+    }
+    let mut given = Vec::new();
+    for premise in &old.premises {
+        given.push(fill(&fixed, premise));
+    }
+    old.conclusions.iter().all(|conclusion| {
+        let goal = fill(&fixed, conclusion);
+        heir.conclusions.iter().any(|offered| {
+            let mut known = Vec::new();
+            !is_hole(&spine(offered))
+                && unify(&mut known, offered, &goal)
+                && heir.premises.iter().all(|premise| at_hand(&resolve(&known, premise, REACH), &mut known, &given, facts))
+        })
+    })
+}
+
+fn at_hand(premise: &Term, known: &mut Known, given: &[Term], facts: &[(Term, Term)]) -> bool {
+    if evolve::numbers::decide(premise) == Some(true) {
+        return true;
+    }
+    for held in given.iter().chain(facts.iter().map(|fact| &fact.0)) {
+        let mut grown = known.clone();
+        if unify(&mut grown, premise, held) {
+            *known = grown;
+            return true;
+        }
+    }
+    false
 }
 
 fn matches_number(term: &Term) -> bool {
@@ -336,7 +391,7 @@ impl Search {
         }
         let facts = self.setting.facts.clone();
         for fact in &facts {
-            if self.retired.fact(fact) {
+            if self.retired.fact(fact, level) {
                 continue;
             }
             let mut grown = known.clone();
@@ -535,6 +590,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         setting.facts = first_those(setting.facts, |fact| aim.met_by(&fact.1));
         setting.knows = Rc::new(first_those((*setting.knows).clone(), |know| package_of(&know.name) == aim.package));
     }
+    let retired = Retired::of(desk, &wish.package, &setting.facts);
     let mut search = Search {
         library: desk.library.clone(),
         gaps: Vec::new(),
@@ -545,7 +601,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         asked: state.params.clone(),
         inputs: state.inputs.clone(),
         names: Names { renamed: 0, sorts: Vec::new() },
-        retired: Retired::of(desk, &wish.package),
+        retired,
         found: Vec::new(),
         shapes: Vec::new(),
         told: BTreeMap::new(),

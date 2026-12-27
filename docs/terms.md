@@ -6,7 +6,7 @@ the files that `init` writes you accept this:
 - **Packages that you contribute are public under the Apache License 2.0**, those that you add later as well. They are
   shared as soon as [Graphide](https://graphide.com) passes a pull request or a push that holds them, also if the pull request is never merged.
   Whoever took a package keeps it under that license, also if it is no longer listed.
-- **Graphide checks every pull request and every push to the default branch, and signs the result.** It gets the
+- **Graphide checks every pull request and every push to the default branch, and the default branch when somebody starts it by hand, and signs the result.** It gets the
   repository at that commit. What it keeps is said in [its own terms](https://graphide.com/docs/data).
 - **VelobyteAI, which runs evocompiler.com, gets the results** listed below. It keeps them, those of failed runs included, to run
   the library and to learn from. Only packages that are listed, and whether a commit passed, are shown to others.

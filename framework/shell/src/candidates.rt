@@ -1,11 +1,12 @@
 #![dialect(Rust)]
 
+use crate::answers::ensured;
 use crate::desk::{out_step, Desk};
 use crate::print::{put, put_need, put_number, put_refusal, put_sexp, put_term};
 use crate::syntax::{contains, head_is, list_of, step_of, word, Sexp};
 use evolve::course::{apply, result_name, review, setting_of};
 use evolve::roles::{is_hole, spine};
-use evolve::solve::{all, judge};
+use evolve::solve::all;
 use evolve::terms::{fill, replace};
 use evolve::unify::{holes, resolve, unify};
 use evolve::wires::flatten;
@@ -64,15 +65,14 @@ pub fn asked(state: &State) -> Vec<Term> {
 }
 
 pub fn meets(desk: &Desk, steps: &[Step]) -> bool {
-    let first = &desk.now().state;
-    let mut state = first.clone();
+    let mut state = desk.now().state.clone();
     for step in steps {
         state = match apply(&desk.library, &state, step, desk.depth) {
             Ok((next, _)) => next,
             Err(_) => return false,
         };
     }
-    lacks(desk, first, &state, steps).is_none()
+    lacks(desk, &state).is_none()
 }
 
 fn needed(need: &Need) -> Vec<u8> {
@@ -81,41 +81,31 @@ fn needed(need: &Need) -> Vec<u8> {
     out
 }
 
-fn lacks(desk: &Desk, first: &State, state: &State, steps: &[Step]) -> Option<Vec<u8>> {
-    let mut values = Vec::new();
-    for step in steps {
-        if let Step::Bind(name, value) = step {
-            values.push((name.clone(), value.clone()));
-        }
-    }
-    for need in &review(&desk.library, state, desk.depth) {
+fn lacks(desk: &Desk, state: &State) -> Option<Vec<u8>> {
+    let lowered = evolve::lower::lower(&desk.library, state, desk.depth);
+    let mut needs = review(&desk.library, state, desk.depth);
+    needs.append(&mut match &lowered {
+        Ok(found) => ensured(&desk.library, &found.state, desk.depth),
+        Err(_) => ensured(&desk.library, state, desk.depth),
+    });
+    for need in &needs {
         match need.verdict {
             Verdict::Proved(_) => {}
             _ => return Some(needed(need)),
         }
     }
-    if let Err(refusal) = evolve::lower::lower(&desk.library, state, desk.depth) {
+    if let Err(refusal) = lowered {
         let mut out = b"(unmet ".to_vec();
         put_refusal(&mut out, &refusal, Some(state));
         out.push(b')');
         return Some(out);
     }
-    let setting = setting_of(&desk.library, state, desk.depth);
-    for atom in &asked(first) {
-        let atom = replace(&values, atom);
-        match judge(desk.depth, &setting.knows, &setting.facts, &atom) {
-            Verdict::Proved(_) => {}
-            verdict => return Some(needed(&Need { atom, verdict })),
-        }
-    }
     None
 }
 
 fn falls(desk: &Desk, log: &[Sexp]) -> Option<Vec<u8>> {
-    let first = &desk.now().state;
-    let mut state = first.clone();
-    let mut steps = Vec::new();
-    for sexp in log {
+    let mut state = desk.now().state.clone();
+    for (place, sexp) in log.iter().enumerate() {
         let step = match step_of(sexp, &state) {
             Ok(found) => found,
             Err(why) => return Some(why),
@@ -124,16 +114,15 @@ fn falls(desk: &Desk, log: &[Sexp]) -> Option<Vec<u8>> {
             Ok((next, _)) => next,
             Err(refusal) => {
                 let mut out = b"(refused ".to_vec();
-                put_number(&mut out, steps.len() as u64 + 1);
+                put_number(&mut out, place as u64 + 1);
                 out.push(b' ');
                 put_refusal(&mut out, &refusal, Some(&state));
                 out.push(b')');
                 return Some(out);
             }
         };
-        steps.push(step);
     }
-    lacks(desk, first, &state, &steps)
+    lacks(desk, &state)
 }
 
 pub fn show_standing(desk: &Desk, logs: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
