@@ -20,7 +20,14 @@ pub fn known_by_value(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
 {
     match known(facts, atom) {
         Some(proof) => Some(proof),
-        None => known(facts, &worked(atom)),
+        None => {
+            let value = worked(atom);
+            if same_term(&value, atom) {
+                None
+            } else {
+                known(facts, &value)
+            }
+        }
     }
 }
 
@@ -107,6 +114,33 @@ fn carried(fuel: u64, facts: &[(Term, Term)], left: &Term, right: &Term) -> Opti
     }
 }
 
+fn is_equation(atom: &Term) -> bool
+    ensures { result ≡ twin.is_equation atom.now }
+{
+    match atom {
+        Term::App(half, _) => match &**half {
+            Term::App(op, _) => match &**op {
+                Term::Op(code) => *code == SAME,
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn equations_in(facts: &[(Term, Term)]) -> Vec<(Term, Term)>
+    ensures { result ≡ twin.equations_in facts.now }
+{
+    let mut found = Vec::new();
+    for fact in facts {
+        if is_equation(&fact.0) {
+            found.push((fact.0.clone(), fact.1.clone()));
+        }
+    }
+    found
+}
+
 fn equated(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     ensures { result ≡ twin.equated facts.now atom.now }
 {
@@ -115,7 +149,7 @@ fn equated(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
             Term::App(op, left) => match &**op {
                 Term::Op(code) => {
                     if *code == SAME {
-                        carried(16, facts, left, right)
+                        carried(16, &equations_in(facts), left, right)
                     } else {
                         None
                     }
