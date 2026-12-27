@@ -128,15 +128,17 @@ caller_dir() {
 
 package_names() {
   local LC_ALL=C place name file
-  for name in evolve untold; do
+  local -a files=()
+  for name in "${prover_packages[@]}"; do
     [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
   done
   for place in "${libraries[@]}"; do
-    for file in "$place"/*/package.evolve; do
-      [ -e "$file" ] || continue
+    files=("$place"/*/package.evolve)
+    [ -e "${files[0]}" ] || continue
+    while IFS= read -r file; do
       name="${file%/package.evolve}" name="${name##*/}"
       [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
-    done
+    done < <(proved_here "${files[@]}")
   done
 }
 
@@ -160,8 +162,8 @@ open_host() {
   [ -n "$host" ] || return 0
   [ -f "$host/evolve.host" ] || fail "$host has no evolve.host; see: evolve init"
   host="$(cd "$host" && pwd -P)"
-  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$|^run( [A-Za-z0-9_][A-Za-z0-9._/-]*){3}( [1-9][0-9]?)?( advisory)?$' "$host/evolve.host" >&2 \
-    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], run PROBLEM LOG COST [MARGIN] [advisory], author LOGIN"
+  ! grep -vnE '^library [A-Za-z0-9_][A-Za-z0-9._/-]*$|^contract [A-Za-z0-9_][A-Za-z0-9._/-]*( [1-9])?$|^author ([A-Za-z0-9-]+|\*)$|^prover [a-z]+$|^run( [A-Za-z0-9_][A-Za-z0-9._/-]*){3}( [1-9][0-9]?)?( advisory)?$' "$host/evolve.host" >&2 \
+    || fail "evolve.host has lines other than: library DIR, contract PROBLEM [DEPTH], run PROBLEM LOG COST [MARGIN] [advisory], author LOGIN, prover NAME"
   ! grep -F .. "$host/evolve.host" > /dev/null || fail "evolve.host names a path outside the repository"
   shelf="$(host_says library)"
   [ -n "$shelf" ] && [ "$(wc -l <<< "$shelf")" -eq 1 ] || fail "evolve.host needs one library"
@@ -727,7 +729,7 @@ text_of() {
     place_package "$name"
     files+=("$placed/package.evolve")
   done
-  cat "${files[@]}"
+  sed '/^  (in [a-z]*)$/d' "${files[@]}"
 }
 
 limits() {
@@ -812,7 +814,7 @@ screen_package() {
   [ -f "$dir/package.evolve" ] || fail "no package $name"
   reply="$(ask_about canon "$name")"
   ! refused "$reply" || fail "$name: $reply"
-  printf '%s\n' "$reply" | cmp -s - "$dir/package.evolve" \
+  printf '%s\n' "$reply" | cmp -s - <(sed '/^  (in [a-z]*)$/d' "$dir/package.evolve") \
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
   [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
 }
@@ -1496,6 +1498,7 @@ forms=64
 eligible=""
 unlinked=""
 unproved=""
+prover=""
 args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -1547,6 +1550,11 @@ case "${args[0]}" in
     flock -u 9
     { printf '%s' "${beginning%x}"; cat; } | "$engine"
     ;;
+  declare)
+    [ "${#args[@]}" -eq 2 ] || fail "declare needs a package"
+    build_engine
+    declare_package "${args[1]}"
+    ;;
   format)
     [ "${#args[@]}" -eq 2 ] || fail "format needs a package"
     build_engine
@@ -1588,7 +1596,7 @@ case "${args[0]}" in
       verify_package "$name"
     done
     if [ -n "$eligible" ] && [ -n "$host" ]; then
-      realize_samples
+      [ -z "$prover_builds" ] || realize_samples
     else
       printf '%s' "$replies"
     fi
@@ -1728,6 +1736,7 @@ case "${args[0]}" in
     with_graphide
     ;;
   host)
+    [ "${args[1]:-}" != settings ] || { printf '%s\n' "${prover_settings[*]}"; exit; }
     case "${args[1]:-}" in
       library) printf '%s\n' "$shelf" ;;
       author) if [ -n "$host" ]; then host_says author; else printf '*\n'; fi ;;
@@ -1748,8 +1757,8 @@ case "${args[0]}" in
     rests "${args[1]:-HEAD}"
     ;;
   toolchain)
-    [ "${#args[@]}" -eq 3 ] || fail "toolchain needs DEST REPOSITORY"
-    toolchain_fetch "${args[1]}" "${args[2]}"
+    [ "${#args[@]}" -ge 2 ] || fail "toolchain needs DEST, and for Rattle a REPOSITORY"
+    prover_fetch "${args[1]}" "${args[2]:-VelobyteAI/EVOLVE}"
     ;;
   *)
     usage >&2

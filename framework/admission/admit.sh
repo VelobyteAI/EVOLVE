@@ -110,6 +110,7 @@ decide() {
   scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/evolve-admission.XXXXXX")"
   trap 'rm -rf "$scratch" || true' EXIT
   mkdir -p "$scratch/tmp"
+  read -r -a prover_settings <<< "$("$gate/evolve" host settings)"
   sandbox true || stop "bubblewrap is missing or cannot start a namespace here, so nothing can be verified in isolation"
   base="$(tip)"
   [[ "$base" =~ ^[0-9a-f]{40}$ ]] || stop "no branch $branch"
