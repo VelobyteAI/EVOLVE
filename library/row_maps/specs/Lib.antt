@@ -1,0 +1,50 @@
+from Rattle.join_maps.specs use Preserves, parts
+from Rattle.line_chunks.specs use SameState, stays
+from Rattle.process.specs use Keeps, Turn, serve, settle
+use Rattle.rows.specs as seq
+from Rattle.rows.specs use Rows, each, rows, split
+from Rattle.text.specs use join, stamp
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub append : Rows → Rows → Rows
+append left right = left ++ right
+
+pub joined : Preserves Rows (List ℕ) seq.joined append join
+joined [] right = refl
+joined (row ∷ rest) right =
+    ap (λ out. row ++ (10 ∷ out)) (joined rest right)
+    ∙ sym (append_assoc row (10 ∷ seq.joined rest) (seq.joined right))
+
+pub mapped : (f : List ℕ → List ℕ) → Preserves Rows Rows (each f) append append
+mapped f [] right = refl
+mapped f (row ∷ rest) right = ap (f row ∷◌) (mapped f rest right)
+
+pub distribute : (f : List ℕ → List ℕ) → (left right : Rows) →
+    each f (append left right) ≡ append (each f left) (each f right)
+distribute f left right = parts Rows Rows (each f) append append left right (mapped f)
+
+boundary : (row x y : List ℕ) → split row (join (stamp x) y) ≡ append (split row x) (rows y)
+boundary row [] y = refl
+boundary row (b ∷ rest) y = grind (boundary [] rest y, boundary (row ++ [ b ]) rest y)
+
+pub cut : (x y : List ℕ) → rows (join (stamp x) y) ≡ append (rows x) (rows y)
+cut x y = boundary [] x y
+
+pub across : (step : List ℕ → List ℕ → Turn) → (s : List ℕ) → (left right : Rows) →
+    (serve step s (append left right) ≡ join (serve step s left) (serve step (settle step s left) right)) ×
+    (settle step s (append left right) ≡ settle step (settle step s left) right)
+across step s [] right = (refl, refl)
+across step s (event ∷ rest) right =
+    let next = step s event in
+    let (output, state) = across step next.state rest right in
+    (ap (λ tail. next.out ++ tail) output
+        ∙ sym (append_assoc next.out (serve step next.state rest) (serve step (settle step next.state rest) right)),
+     state)
+
+pub stable : (step : List ℕ → List ℕ → Turn) → (s : List ℕ) →
+    Keeps (SameState s) step → Preserves Rows (List ℕ) (serve step s) append join
+stable step s fixed left right =
+    (across step s left right).0
+    ∙ ap (λ state. join (serve step s left) (serve step state right)) (stays step s left fixed)
