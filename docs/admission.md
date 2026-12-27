@@ -72,6 +72,8 @@ again once that one has landed, or have a maintainer start `admit` with the numb
    only if `main` is still the one verified against and the head's tree is the tree
    that was verified. It then reports the checks `report` and `framework` on that
    head, merges it by squash, and checks that the merge has that parent and tree.
+   Then it deletes the branch of the pull request. The branch stays if it is in a fork, if it has moved since,
+   or if another open pull request starts from it or goes into it. If it stays for a reason that you can act on, the comment says so.
 
 To stop a pull request, turn it back into a draft or close it. The publisher looks at that once more
 right before it merges, also when the round began earlier. Nothing is merged then, and a draft that is marked ready

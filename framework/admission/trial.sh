@@ -43,7 +43,7 @@ pose() {
   export PATH="$trial/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=trial/trial
   export GITHUB_SERVER_URL=https://example.invalid RUNNER_TEMP="$trial" GH_TOKEN=trial
   export EVOLVE_ADMISSION_PAUSED="$1" TRIAL="$trial" TRIAL_TARGET="$2"
-  export TRIAL_PULL="$trial/pull" EVOLVE_ADMISSION_PACE=1 GITHUB_WORKFLOW_REF=trial/trial/.github/workflows/admit.yml@refs/heads/main
+  export TRIAL_BRANCH="${branch:-}" TRIAL_PULL="$trial/pull" EVOLVE_ADMISSION_PACE=1 GITHUB_WORKFLOW_REF=trial/trial/.github/workflows/admit.yml@refs/heads/main
 }
 
 withdraw() {
@@ -179,6 +179,21 @@ case "$*" in
   *"--jq .head.sha")
     cat "$TRIAL_PULL"
     ;;
+  *"--jq .merged")
+    printf 'true\n'
+    ;;
+  *".head.ref")
+    printf '%s %s\n' "$(cat "$TRIAL/source" 2> /dev/null || printf trial/trial)" "$TRIAL_BRANCH"
+    ;;
+  *"--jq length")
+    if [ -e "$TRIAL/stacked" ] && [[ "$*" == *" base=$TRIAL_BRANCH "* ]]; then printf '1\n'; else printf '0\n'; fi
+    ;;
+  *"--jq .node_id")
+    printf 'node\n'
+    ;;
+  *graphql*)
+    printf '%s\n' "$@" | sed -n -e 's/^name=//p' -e 's/^head=//p' | paste -sd ' ' >> "$TRIAL/cleared"
+    ;;
   *"/pulls?"*)
     cat "$TRIAL/waiting"
     ;;
@@ -202,6 +217,7 @@ case "$*" in
     git checkout -q --detach FETCH_HEAD
     git merge -q --no-edit "$(git ls-remote "$TRIAL/origin.git" refs/heads/main | cut -f1)" > /dev/null
     git push -q -f "$TRIAL/origin.git" HEAD:refs/pull/7/head
+    git push -q "$TRIAL/origin.git" "HEAD:refs/heads/$TRIAL_BRANCH"
     git rev-parse HEAD > "$TRIAL_PULL"
     ;;
   *"/merge "*)
@@ -684,10 +700,17 @@ expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
 expect added false 0 'admitted as' main "$moved"
+grep -qxF "refs/heads/added $(git -C "$trial/origin.git" rev-parse added)" "$trial/cleared" || { printf 'DIFFERS  the branch that was merged stays\n'; failed=1; }
 expect restructured false 0 'so they never ran'
+grep -qxF "refs/heads/restructured $(git -C "$trial/origin.git" rev-parse restructured)" "$trial/cleared" || { printf 'DIFFERS  the branch that was brought up to date and merged stays\n'; failed=1; }
 expect case_known false 0 'can be built without folder'
-expect split false 0 'admitted as'
+touch "$trial/stacked"
+expect split false 0 'The branch `split` stays, since another open pull request may need it'
+rm "$trial/stacked"
+printf 'fork/trial\n' > "$trial/source"
 expect case_opens false 0 'admitted as'
+rm "$trial/source"
+if grep -E 'refs/heads/(split|case_opens|main|elsewhere|idling|false) ' "$trial/cleared"; then printf 'DIFFERS  a branch is gone that should stay\n'; failed=1; fi
 git -C "$trial/origin.git" cat-file -e main:library/trial_adds/package.evolve || { printf 'DIFFERS  the admitted package is not on main\n'; failed=1; }
 [ "$(git -C "$trial/origin.git" rev-parse main~4)" = "$moved" ] || { printf 'DIFFERS  the admission does not sit on the base that moved under it\n'; failed=1; }
 rm -rf "$trial"

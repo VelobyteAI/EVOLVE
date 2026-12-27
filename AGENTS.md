@@ -30,6 +30,8 @@ without anybody asking for that:
   before you write code.
 - What is missing goes into the library that `evolve.host` names, as a package in a pull request. [Contributing](CONTRIBUTING.md)
   says how. It is proved and merged by the machine. Do not write that logic elsewhere.
+- When your pull request is merged, clean up what you made for it. The machine deletes the branch on GitHub. Delete the local branch and
+  its worktree yourself, after a look that nothing is left in them that is not merged. Leave those of others alone.
 - For something new to compute, write a contract and [add it to the same repository](docs/start.md#a-second-goal-in-the-same-repository).
 - What no contract can say, such as an interface or a deployment, is written as usual.
 - The first command may build EVOLVE for some minutes. Let it finish. It happens once for a version.
