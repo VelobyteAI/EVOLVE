@@ -121,9 +121,16 @@ def isOnSide (base : Environment) (name : Name) : ConstantInfo → Bool
   | .thmInfo _ => isMade name && isUnder name.getPrefix
   | _ => false
 where
+  isNumbered (start last : String) : Bool :=
+    match last.splitOn start with
+    | [_, rest] => (digits? rest).isSome
+    | _ => false
   isMade : Name → Bool
-    | .str _ last => ["eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct", "fun_cases", "fun_cases_unfolding"].contains last
-      || (last.startsWith "eq_" && (digits? (last.drop 3).toString).isSome) || (last.startsWith "hcongr_" && (digits? (last.drop 7).toString).isSome)
+    | .str above last => ["eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct", "fun_cases", "fun_cases_unfolding"].contains last
+      || isNumbered "eq_" last || isNumbered "hcongr_" last || isInMatch above
+    | _ => false
+  isInMatch : Name → Bool
+    | .str above last => (last.startsWith "match_" && isNumbered "match_" last) || isInMatch above
     | _ => false
   isUnder : Name → Bool
     | .anonymous => false
