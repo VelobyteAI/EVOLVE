@@ -71,11 +71,25 @@ carried (suc fuel) facts left right =
           ]
       ])
 
+abbrev pub is_equation : Term → Bool
+is_equation atom =
+    elim atom [
+      | App half right ↦ elim half [
+          | App op left ↦ elim op [ Op code ↦ eqb code 5 | other ↦ false ]
+          | other ↦ false
+        ]
+      | other ↦ false
+    ]
+
+abbrev pub equations_in : List (Term × Term) → List (Term × Term)
+equations_in [] = []
+equations_in (fact ∷ rest) = cond (is_equation fact.0) (fact ∷ equations_in rest) (equations_in rest)
+
 abbrev pub equated : List (Term × Term) → Term → Option Term
 equated facts atom =
     elim atom [
       | App half right ↦ elim half [
-          | App op left ↦ elim op [ Op code ↦ cond (eqb code 5) (carried 16 facts left right) None | other ↦ None ]
+          | App op left ↦ elim op [ Op code ↦ cond (eqb code 5) (carried 16 (equations_in facts) left right) None | other ↦ None ]
           | other ↦ None
         ]
       | other ↦ None
