@@ -9,13 +9,14 @@ use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
     term_of, validate, word, Package, Recast, Sexp,
 };
+use crate::ways::{more, More};
 use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, has_binder, indexed, rule_of, scene_of, setting_of, settle, start, taken};
 use evolve::solve::{first, judge};
 use evolve::terms::{fill, has_name, is_ground, lookup, mentions, replace, same_name, same_term};
 use evolve::unify::{given_by, head_name, laws_of};
 use evolve::wires::flatten;
-use evolve::{Binder, Index, Know, Library, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Step, Term, Verdict};
+use evolve::{Binder, Index, Know, Library, Match, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -35,6 +36,7 @@ struct Shelf {
     own: Vec<Term>,
     verdicts: BTreeMap<Vec<u8>, Verdict>,
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
+    others: BTreeMap<Vec<u8>, More>,
 }
 
 struct Laws {
@@ -84,7 +86,7 @@ pub fn blank() -> Memo {
 }
 
 fn empty(own: Vec<Term>) -> Shelf {
-    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new() }
+    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new() }
 }
 
 fn alike(some: &[Term], others: &[Term]) -> bool {
@@ -263,6 +265,7 @@ impl Memo {
     fn keep(&mut self, stays: fn(&Verdict) -> bool) {
         self.now.verdicts = those(&self.now.verdicts, stays);
         self.now.solutions = BTreeMap::new();
+        self.now.others = BTreeMap::new();
         self.before = Vec::new();
     }
 
@@ -318,13 +321,7 @@ impl Memo {
         bindings: &[(Vec<u8>, Term)],
     ) -> Option<Vec<(Vec<u8>, Term)>> {
         self.align(setting);
-        let mut key = rule.to_vec();
-        for entry in bindings {
-            key.push(b' ');
-            put(&mut key, &entry.0);
-            key.push(b' ');
-            put_term(&mut key, &entry.1, b"");
-        }
+        let key = asked_of(rule, bindings);
         if let Some(known) = self.now.solutions.get(&key) {
             return known.clone();
         }
@@ -345,7 +342,38 @@ impl Memo {
     }
 }
 
+fn asked_of(rule: &[u8], bindings: &[(Vec<u8>, Term)]) -> Vec<u8> {
+    let mut key = rule.to_vec();
+    for entry in bindings {
+        key.push(b' ');
+        put(&mut key, &entry.0);
+        key.push(b' ');
+        put_term(&mut key, &entry.1, b"");
+    }
+    key
+}
+
 impl Memo {
+    pub fn others(
+        &mut self,
+        library: &Library,
+        setting: &Setting,
+        found: &Match,
+        premises: &[Term],
+        settled: &Vec<(Vec<u8>, Term)>,
+    ) -> More {
+        self.align(setting);
+        let mut key = asked_of(&found.rule, settled);
+        put(&mut key, b" at ");
+        put_number(&mut key, found.conclusion);
+        if let Some(known) = self.now.others.get(&key) {
+            return *known;
+        }
+        let more = more(library, setting, found, premises, settled);
+        self.now.others.insert(key, more);
+        more
+    }
+
     fn laws(&mut self, library: &Library, name: &Vec<u8>) -> Vec<(usize, usize)> {
         if !self.laws.as_ref().is_some_and(|laws| Rc::ptr_eq(&laws.knows, &library.knows)) {
             let mut by_head: BTreeMap<Vec<u8>, Vec<(usize, usize)>> = BTreeMap::new();
