@@ -1381,6 +1381,9 @@ pub struct Domain {
     pub loose: Vec<Vec<u8>>,
     pub more: Vec<Vec<u8>>,
     pub asked: bool,
+    pub fixed: u64,
+    pub failed: Vec<Need>,
+    pub pending: Vec<Term>,
 }
 
 impl Domain {
@@ -1405,6 +1408,25 @@ pub fn others(library: &Library, state: &State, asked: &[Binder], atom: &Term, f
     }
 }
 
+fn give(params: &[Binder], one: &Term, other: &Term, values: &mut Vec<(Vec<u8>, Term)>) {
+    if let Term::Var(name) = one {
+        if has_binder(params, name) && !mentions(other, params) && lookup(values, name).is_none() {
+            values.push((name.clone(), other.clone()));
+        }
+    }
+}
+
+fn values_in(params: &[Binder], atoms: &[Term]) -> Vec<(Vec<u8>, Term)> {
+    let mut values: Vec<(Vec<u8>, Term)> = Vec::new();
+    for atom in atoms {
+        if let Some((left, right)) = sides(atom) {
+            give(params, &left, &right, &mut values);
+            give(params, &right, &left, &mut values);
+        }
+    }
+    values
+}
+
 pub fn domain(
     library: &Library,
     state: &State,
@@ -1412,22 +1434,43 @@ pub fn domain(
     depth: u64,
 ) -> Domain {
     let setting = setting_of(library, state, depth);
-    let mut holes = Vec::new();
+    let fixed = values_in(&state.params, extra);
+    let mut open: Vec<Binder> = Vec::new();
     for binder in &state.params {
+        if lookup(&fixed, &binder.name).is_none() {
+            open.push(binder.clone());
+        }
+    }
+    let mut holes = Vec::new();
+    for binder in &open {
         holes.push((binder.name.clone(), Term::Hole(binder.name.clone())));
     }
-    let mut pending: Vec<Term> = Vec::new();
+    let mut posed: Vec<Term> = Vec::new();
     for need in review(library, state, depth) {
         if let Verdict::Waiting = need.verdict {
-            pending.push(need.atom.clone());
+            posed.push(need.atom.clone());
         }
     }
     for atom in extra {
-        pending.push(replace(&setting.flat, atom));
+        posed.push(replace(&setting.flat, atom));
+    }
+    let mut pending: Vec<Term> = Vec::new();
+    let mut failed: Vec<Need> = Vec::new();
+    for atom in &posed {
+        let atom = replace(&fixed, atom);
+        if fixed.len() == 0 || mentions(&atom, &open) {
+            pending.push(atom);
+        } else {
+            let verdict = judge(depth, &setting.knows, &setting.facts, &atom);
+            if let Verdict::Proved(_) = &verdict {
+            } else {
+                failed.push(Need { atom, verdict });
+            }
+        }
     }
     let mut generated: Vec<Binder> = Vec::new();
     let mut loose: Vec<Vec<u8>> = Vec::new();
-    for binder in &state.params {
+    for binder in &open {
         let mut alone = Vec::new();
         alone.push(binder.clone());
         let mut found = false;
@@ -1443,7 +1486,7 @@ pub fn domain(
         }
     }
     let mut ungenerated: Vec<Binder> = Vec::new();
-    for binder in &state.params {
+    for binder in &open {
         if !has_binder(&generated, &binder.name) {
             ungenerated.push(binder.clone());
         }
@@ -1474,10 +1517,15 @@ pub fn domain(
             others(library, state, &state.params, atom, &mut more);
         }
     }
-    let choices = if goals.len() == 0 {
-        Vec::new()
-    } else {
-        all(depth, &setting.knows, &setting.facts, &goals, Vec::new())
-    };
-    Domain { choices, symbolic, loose, more, asked: goals.len() > 0 }
+    let mut choices = Vec::new();
+    if failed.len() == 0 && goals.len() > 0 {
+        for found in all(depth, &setting.knows, &setting.facts, &goals, Vec::new()) {
+            let mut choice = fixed.clone();
+            choice.extend_from_slice(&found);
+            choices.push(choice);
+        }
+    } else if failed.len() == 0 && fixed.len() > 0 && open.len() == 0 {
+        choices.push(fixed.clone());
+    }
+    Domain { choices, symbolic, loose, more, asked: goals.len() > 0, fixed: fixed.len() as u64, failed, pending }
 }

@@ -82,6 +82,7 @@ environment:
   EVOLVE_CONFIG    the configuration of the engine (default evolve.config beside this file)
   EVOLVE_HOST      the repository that carries this one and has an evolve.host (default: found through Git)
   EVOLVE_SHARED    where shared packages are found (default https://evocompiler.com/network)
+  EVOLVE_ENGINES   where finished engines are kept for your other checkouts (default ~/.cache/evolve/engines, nowhere if empty)
   EVOLVE_THREADS   how many threads to use (default all). From 8 on, packages that do not wait for each other are proved side by side
   EVOLVE_FINDER    a realized `chosen` to build the engine's discovery from, in a home of its own
 EOF
@@ -129,20 +130,27 @@ caller_dir() {
   printf '%s\n' "$dir"
 }
 
-package_names() {
+placed_packages() {
   local LC_ALL=C place name file
   local -a files=()
-  for name in "${prover_packages[@]}"; do
-    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
-  done
   for place in "${libraries[@]}"; do
     files=("$place"/*/package.evolve)
     [ -e "${files[0]}" ] || continue
     while IFS= read -r file; do
       name="${file%/package.evolve}" name="${name##*/}"
-      [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+      [[ " ${without:-} " == *" $name "* ]] || printf '%s %s\n' "$name" "$place"
     done < <(proved_here "${files[@]}")
   done
+}
+
+package_names() {
+  local name
+  local -A seen=()
+  while read -r name _; do
+    [ -z "${seen[$name]:-}" ] || continue
+    seen[$name]=1
+    [[ " ${without:-} " == *" $name "* ]] || printf '%s\n' "$name"
+  done < <([ "${#prover_packages[@]}" -eq 0 ] || printf '%s\n' "${prover_packages[@]}"; placed_packages)
 }
 
 host_says() {
@@ -212,6 +220,44 @@ logs_in() {
     opens="${line//[^(]/}" closes="${line//[^)]/}"
     printf '%s\n' "${line:0:${#line}-${#closes}+${#opens}}"
   done <<< "$1" | LC_ALL=C sort -u
+}
+
+conclusion_of() {
+  local line="${1#"${1%%[^ ]*}"}" at depth=0 from=0
+  for ((at = 0; at < ${#line}; at++)); do
+    case "${line:at:1}" in
+      "(") depth=$((depth + 1)); [ "$depth" -ne 2 ] || from="$at" ;;
+      ")") depth=$((depth - 1)); [ "$depth" -ne 0 ] || break ;;
+    esac
+  done
+  concluded="${line:from:at-from}"
+}
+
+advise_ranges() {
+  local name file word owner line concluded numbers rests ranges
+  local -A said=()
+  for name in "$@"; do
+    while IFS= read -r word; do
+      owner="$name"
+      [[ "$word" != *.* ]] || { owner="${word%.*}"; word="${word##*.}"; }
+      [ -z "${said[$owner.$word]:-}" ] || continue
+      said[$owner.$word]=1 numbers="" rests="" ranges=""
+      while IFS= read -r line; do
+        concluded=""
+        [[ "$line" != "  (know "* ]] || conclusion_of "$line"
+        if [[ "$concluded" =~ ^\(\(([a-z0-9_]+\.)?$word(( [0-9]+)+)\)\)$ ]]; then numbers+="${BASH_REMATCH[2]},"; continue; fi
+        [[ ! "$concluded" =~ \(([a-z0-9_]+\.)?$word(\ [0-9]+)*\ [a-z\(] ]] || { ranges=1; break; }
+        line="${line%"$concluded"*}"
+        [[ ! "$line" =~ \(([a-z0-9_]+\.)?$word(\ [0-9]+)*\ [a-z\(] ]] || rests=1
+      done < <(
+        grep -hE "^  \\((know|impl) .*\\($word " "$(package_dir "$owner")/package.evolve" || true
+        for file in "${libraries[@]}"; do grep -rhE --include=package.evolve "^  \\((know|impl) .*\\($owner\\.$word " "$file" || true; done
+      )
+      [ -n "$rests" ] && [ -z "$ranges" ] || continue
+      printf 'evolve: %s.%s is stated only for%s, so no selection can use another number. If it holds for more, state a range: %s\n' \
+        "$owner" "$word" "${numbers%,}" "https://github.com/VelobyteAI/EVOLVE/blob/main/docs/guide.md#state-a-range-of-numbers" >&2
+    done < <(sed -nE 's/^  \(know [a-z0-9_]+ \(\) \(\) \(\(([A-Za-z0-9_.]+)( [0-9]+)+\)\)\)+$/\1/p' "$(package_dir "$name")/package.evolve")
+  done
 }
 
 explain() {
@@ -421,10 +467,21 @@ pin_workflow() {
   sed -i -E "s|^(    uses: [A-Za-z0-9._/-]+/$1\.yml@)[0-9a-f]{40}$|\1$2|" "$3"
 }
 
+without_choices() {
+  sed -E -e '/^ *#/d' -e '/^ *$/d' -e "/^ *(- cron|runner|publisher|toolchain):/d" -e 's/@[0-9a-f]{40}$/@/'
+}
+
+is_our_graphide() {
+  grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$1"
+}
+
 write_graphide() {
-  local above="$1" commit="$2" file="$1/.github/workflows/graphide.yml"
+  local above="$1" commit="$2" file="$1/.github/workflows/graphide.yml" was=""
   mkdir -p "${file%/*}"
+  [ ! -f "$file" ] || was="$(without_choices < "$file")"
   sed "s|COMMIT|$commit|" "$root/framework/admission/graphide.yml" > "$file"
+  [ -z "$was" ] || [ "$was" = "$(without_choices < "$file")" ] \
+    || printf '(graphide.yml was of an older form or changed, so it is written anew; the old one is in Git)\n'
   printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
 }
 
@@ -444,12 +501,9 @@ with_graphide() {
   commit="$(git -C "$root" rev-parse HEAD)"
   file="$above/.github/workflows/graphide.yml"
   if [ -e "$file" ]; then
-    grep -qE '^    uses: VelobyteAI/EVOLVE/\.github/workflows/graphide\.yml@' "$file" || fail "$file is not a file that this wrote"
-    pin_workflow graphide "$commit" "$file"
-    printf '(wrote .github/workflows/graphide.yml (engine %s))\n' "$commit"
-  else
-    write_graphide "$above" "$commit"
+    is_our_graphide "$file" || fail "$file is not a file that this wrote"
   fi
+  write_graphide "$above" "$commit"
   terms_of "$above"
 }
 
@@ -487,6 +541,23 @@ add_contracts() {
   printf '(added contract %s)\n' "${new[@]}"
 }
 
+tell_agents() {
+  local above="$1" place="$2" name
+  local -a files=()
+  for name in AGENTS.md CLAUDE.md; do
+    [ -f "$above/$name" ] || continue
+    ! grep -qF "$place/AGENTS.md" "$above/$name" || return 0
+    files+=("$name")
+  done
+  [ "${#files[@]}" -gt 0 ] || files=(AGENTS.md)
+  for name in "${files[@]}"; do
+    [ ! -L "$above/$name" ] || continue
+    [ ! -s "$above/$name" ] || printf '\n' >> "$above/$name"
+    sed "s|PLACE|$place|g" "$root/framework/admission/agents" >> "$above/$name"
+    printf '(added to %s where agents read how to build with EVOLVE)\n' "$name"
+  done
+}
+
 init() {
   local above place commit project file="$1" problem own starts=
   carrier init
@@ -516,12 +587,17 @@ init() {
       printf '(wrote %s/SHARE)\n' "$1"
     fi
   fi
+  tell_agents "$above" "$place"
   file="$above/.github/workflows/evolve.yml"
+  mkdir -p "${file%/*}"
+  sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file.next"
   if [ -e "$file" ]; then
     pin_workflow lane "$commit" "$file"
+    [ "$(without_choices < "$file")" = "$(without_choices < "$file.next")" ] \
+      || printf '(evolve.yml is of an older form or changed, and only its pin was moved; delete it and run init again for the present form)\n'
+    rm "$file.next"
   else
-    mkdir -p "${file%/*}"
-    sed -e "s|PROJECT|$project|" -e "s|PLACE|$place|" -e "s|COMMIT|$commit|" "$root/framework/admission/host.yml" > "$file"
+    mv "$file.next" "$file"
   fi
   printf '(wrote .github/workflows/evolve.yml (engine %s))\n' "$commit"
   cp "$root/framework/admission/start.yml" "$above/.github/workflows/evolve-start.yml"
@@ -535,7 +611,7 @@ init() {
   fi
   file="$above/.github/workflows/graphide.yml"
   if [ -e "$file" ]; then
-    pin_workflow graphide "$commit" "$file"
+    if is_our_graphide "$file"; then write_graphide "$above" "$commit"; else printf '(left .github/workflows/graphide.yml alone, since init did not write it)\n'; fi
   elif [ -n "$starts" ]; then
     write_graphide "$above" "$commit"
   fi
@@ -547,12 +623,16 @@ init() {
 }
 
 check_libraries() {
-  local twice
-  twice="$(package_names | LC_ALL=C sort | uniq -d | head -n 1)"
-  [ -z "$twice" ] || fail "the package $twice is in more than one library"
-  while IFS= read -r twice; do
-    [ "$twice" = evolve ] || ! reserved "$twice" || fail "the package name $twice is reserved"
-  done < <(package_names)
+  local name place
+  local -A first=()
+  while read -r name place; do
+    ! reserved "$name" && [[ " ${prover_packages[*]} " != *" $name "* ]] || fail "the package name $name is reserved"
+    if [ -z "${first[$name]:-}" ]; then
+      first[$name]="$place"
+    elif [ "$(sources_digest "${first[$name]}/$name")" != "$(sources_digest "$place/$name")" ]; then
+      fail "the package $name is in ${first[$name]} and in $place, and the two differ. Rename one, or make them the same"
+    fi
+  done < <(placed_packages)
 }
 
 open_toolchain() {
@@ -582,6 +662,7 @@ crate() {
   if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
     || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
     open_toolchain
+    proves_anew=1
     rm -f "$home/stamps/$name"
     toolchain_crate "$kind" "$name" "$source" "$@"
     printf '%s\n' "$stamp" > "$home/stamps/$name"
@@ -732,18 +813,43 @@ configured() {
   [ "$(cat "$home/configured.key" 2> /dev/null || true)" != "$key" ] || return 0
   rm -rf "$home/configured" "$home/configured.key"
   branch_off "$home/plain"
-  EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
+  EVOLVE_ENGINES="" EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
     "$root/evolve" realize -p "$root/framework/race/problem" -l "$config" chosen "$home/configured" > /dev/null \
     || fail "$config does not select an engine that can be proved"
   rm -rf "$home/plain"
   printf '%s\n' "$key" > "$home/configured.key"
 }
 
+engine_kept_at() {
+  local place="${EVOLVE_ENGINES-${XDG_CACHE_HOME:-${HOME:-}/.cache}/evolve/engines}"
+  [[ "$place" == /* ]] && [ -w "${HOME:-/nowhere}" ] || return 0
+  printf '%s/%s.tar.zst\n' "$place" "$({
+    printf '%s\n' "$toolchain_release_sha"
+    cat "$config" 2> /dev/null || true
+    cd "$root/framework" && find engine chosen board shell filter main -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+  } | sha256sum | cut -d' ' -f1)"
+}
+
+keep_engine() {
+  local file="$1" old
+  mkdir -p "${file%/*}" && keep_proofs "$file.$$" > /dev/null && mv -f "$file.$$" "$file" || { rm -f "$file.$$" "$file.$$.part"; return 1; }
+  while IFS= read -r old; do rm -f "${file%/*}/$old"; done < <(ls -t "${file%/*}" | grep -E '^[0-9a-f]{64}\.tar\.zst$' | tail -n +4)
+}
+
 build_engine() {
   hold_home
   [ -z "${engine_ready:-}" ] || return 0
   mkdir -p "$work" "$home/bin" "$home/stamps"
-  local stamp
+  local stamp kept_at="" proves_anew=""
+  if [ ! -x "$engine" ] && [ -z "$(ls "$home/stamps")" ]; then
+    [ -n "${EVOLVE_FINDER:-}" ] || kept_at="$(engine_kept_at)"
+    if [ -n "$kept_at" ] && [ -f "$kept_at" ]; then
+      start_from "$kept_at" > /dev/null
+      touch "$kept_at"
+    else
+      printf 'evolve: builds its engine. That happens once for this version and takes some minutes\n' >&2
+    fi
+  fi
   local -a finder=()
   crate lib evolve "$root/framework/engine"
   if [ -n "${EVOLVE_FINDER:-}" ]; then
@@ -771,6 +877,7 @@ build_engine() {
     printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
   fi
   engine_ready=1
+  [ -z "$kept_at" ] || [ -z "$proves_anew" ] || (keep_engine "$kept_at") || printf 'evolve: the engine works, but could not be kept for other checkouts\n' >&2
 }
 
 text_of() {
@@ -1177,13 +1284,14 @@ form_of() {
 
 as_long_as() {
   local place count name counts=""
-  local -A lines=()
+  local -A lines=() from=()
   for place in "${libraries[@]}"; do
     counts+="$(cd "$place" && find . -regextype posix-extended -type f -regex '\./[^/]+/(package\.evolve|(src|specs|proofs|lemmas)/.*)' -print0 \
-      | xargs -0 -r wc -l | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p')"$'\n' || return 1
+      | xargs -0 -r wc -l | sed -nE 's#^ *([0-9]+) \./([^/]+)/.*#\1 \2#p' | sed "s|\$| $place|")"$'\n' || return 1
   done
-  while read -r count name; do
-    [ -z "$name" ] || lines[$name]=$((${lines[$name]:-0} + count))
+  while read -r count name place; do
+    [ -n "$name" ] && [ "${from[$name]:=$place}" = "$place" ] || continue
+    lines[$name]=$((${lines[$name]:-0} + count))
   done <<< "$counts"
   [ -n "${lines[$1]:-}" ] || return 1
   for name in "${!lines[@]}"; do
@@ -1655,6 +1763,7 @@ case "${args[0]}" in
     fi
     [ -z "$eligible" ] || [ -n "$host" ] || do_count "${args[@]:1}" || exit 3
     printf '(verified %s)\n' "${args[@]:1}"
+    advise_ranges "${args[@]:1}"
     ;;
   check)
     build_engine

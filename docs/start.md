@@ -38,6 +38,10 @@ evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 project takes part in the library that all projects can take from: **packages that you contribute are shared publicly under Apache-2.0**.
 [The terms](terms.md) say what is sent and how to keep it private. Nothing is sent before you push.
 
+**The project's own page for agents has to link to EVOLVE's**, or whoever comes later does not know how to build here. `init` adds that link to
+`AGENTS.md`, or to the `CLAUDE.md` that is there, and leaves the rest of the file alone. It is a link and no copy: how to contribute is
+written in EVOLVE, and your page says what is particular to your project. A project that was set up before gets it when you run `init` again.
+
 - **In a public repository**, go on with that. If you do this for somebody, tell them so in one sentence.
 - **In a private repository**, ask whoever it belongs to, unless they said already: "May the packages of this project be public in the
   shared library? Everything else in it stays private." If they say no, delete `library/SHARE`. Everything here
@@ -100,6 +104,7 @@ Put everything that `init` wrote on your default branch, with the contract and t
 ```
 printf '/out\n' >> .gitignore
 git add .gitignore .gitmodules evolve evolve.host contract/plan .github
+git add $(ls AGENTS.md CLAUDE.md 2> /dev/null)
 [ ! -e library/SHARE ] || git add library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 git switch -c first-join
@@ -179,6 +184,7 @@ since neither prover can use what the other proved.
 ## 8. Check that it worked
 
 ```
+git grep -l evolve/AGENTS.md origin/HEAD -- AGENTS.md CLAUDE.md
 gh pr view first-join --json state,mergedBy --jq '.state + " by " + .mergedBy.login'
 gh run list --workflow graphide --branch first-join --event pull_request --limit 1
 evolve/evolve fetch library | grep first_join
@@ -186,9 +192,10 @@ evolve/evolve fetch library | grep first_join
 
 | It says | If not |
 | --- | --- |
+| `AGENTS.md` or `CLAUDE.md` | The project's page for agents does not link to EVOLVE's. Run `init` again and commit the file. |
 | `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
 | `completed success` | `gh run view ID --log-failed` names the step that refused. |
 | A line with your package, if there is a `library/SHARE` | The run is not through, or your account is not let in yet. |
 
-All three together mean that others can now find and take what you contributed. A project without `library/SHARE` is
-done with the first two.
+All four together mean that others can now find and take what you contributed. A project without `library/SHARE` is
+done with the first three.

@@ -46,7 +46,11 @@ applied in either direction at any site that `L` or `R` fits.
 
 A binder that no site determines is a parameter. Whoever applies the statement
 chooses it later, alone or jointly with other parameters, within what the
-premises allow. A binder's name appears in generated Rattle and AnTT, so it cannot
+premises allow. A premise such as `(Limit n)` on a number can be met only by the numbers for which some
+statement gives it. **State it for the whole range in which it holds**, with a premise that compares, and not
+only at the numbers that you tried: `(know limit_any ((n Nat)) ((le n 65535)) ((Limit n)))`.
+[The guide](docs/guide.md#state-a-range-of-numbers) shows how. `admit` says so when a premise is met at single
+numbers alone. If it holds for no others, leave it. A binder's name appears in generated Rattle and AnTT, so it cannot
 be a keyword of either.
 
 The proof of a `know` has the type that the entry spells: each binder becomes

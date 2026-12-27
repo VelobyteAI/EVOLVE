@@ -37,6 +37,21 @@ grep -A 1 '^By committing' "$OUT/started.said"
   evolve/evolve init library --prover lean 2>&1 || true
   cp contract/plan "more/contract/a plan"
   evolve/evolve init library "more/contract/a plan" 2>&1 | tail -n 1
+  evolve/evolve graphide > /dev/null
+  sed -i '/^  pull_request:/d' .github/workflows/graphide.yml
+  sed -i -e 's/runner: graphide/runner: mine/' .github/workflows/evolve.yml
+  evolve/evolve init library | grep 'form' || true
+  grep -c 'pull_request:' .github/workflows/graphide.yml
+  sed -i 's/^    if: .*/    if: true/' .github/workflows/evolve.yml
+  evolve/evolve init library | grep 'form' || true
+  grep 'runner: ' .github/workflows/evolve.yml
+  grep -c 'evolve/AGENTS.md' AGENTS.md
+  rm AGENTS.md
+  printf 'Ours.\n' > CLAUDE.md
+  evolve/evolve init library | grep '^(added to'
+  evolve/evolve init library | grep '^(added to' || true
+  sed -n '1,3p' CLAUDE.md
+  ls AGENTS.md 2>&1 || true
   cat evolve.host
   ls library/SHARE evolve.host.next 2>&1 || true
   printf 'library library\ncontract contract/plan\n' > more/evolve.host

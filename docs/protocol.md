@@ -198,7 +198,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask entries)` | `(entries NAME...)`: every entry that the plan or its proof uses |
 | `(ask revoked)` | `(revoked NAME...)` |
 | `(ask check)` | `(check (params ...) (needs NEED...))` |
-| `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (shown N of M) ELIGIBLE)` |
+| `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (fails NEED...)? (shown N of M) (more RULE...)? (ranges ATOM (by ...)...)... (tied ATOM...)? ELIGIBLE)` |
 | `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library builds the program as it stands. `plan` tries the defaults alone, and `unknown` means that 256 choices did not settle it |
 | `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no) (output untold)?)`: `untold` says that nothing is proved about what the program writes |
@@ -256,6 +256,13 @@ may be.
 `(ask log)` writes the steps so far as a `log`, with the values that the engine
 chose spelled out, so that a later library cannot choose others. An `assume` or a
 `withdraw` speaks of the inputs, and belongs to the branch it was made on.
+
+An atom `(same PARAMETER VALUE)` gives the parameter that value. Once every parameter has one, `domain` decides the
+point: it is the one choice if all premises hold, and otherwise `fails` names those that do not and nothing is listed. The word is then
+`possible`, `excluded` or `unproved`. `ranges` stands beside `more`. For each premise that a statement with binders could give, it lists those
+statements and what each needs, as `sufficient` does. `tied` lists the comparisons that have to hold beside them, such as `(le lo hi)` between two
+parameters. A value for each `ranges` line by one of its statements, with all of `tied` and `symbolic`, is an allowed point, so a search can draw
+values itself.
 
 `domain` solves the premises that wait on parameters, jointly. `symbolic` lists
 conditions it could not use to enumerate, and `loose` lists parameters that no
