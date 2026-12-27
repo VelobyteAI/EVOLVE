@@ -111,6 +111,7 @@ git -C "$trial/lake_imported" init -q -b main
 git -C "$trial/lake_imported" add -A
 git -C "$trial/lake_imported" commit -q -m imported
 sed -i "s|PLACE|$trial/lake_imported|" "$trial/lake_project/lakefile.toml"
+git -C "$trial/lake_project" init -q -b main
 (cd "$trial/lake_project" && lake build) > "$trial/built" 2>&1 || { cat "$trial/built"; exit 1; }
 {
   export EVOLVE_HOST="$trial/lake_project"
