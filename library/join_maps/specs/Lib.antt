@@ -1,0 +1,44 @@
+from Rattle.functions.specs use compose
+use Rattle.sift.specs as sift
+from Rattle.text.specs use clean, fold, join, squeeze
+from Rattle.text_fold_join.specs use fold_joins
+from Rattle.text_fused.specs use fuse, squeeze_fold
+from Rattle.text_parts.specs use clean_splits
+from Rattle.text_squeeze_join.specs use squeeze_joins
+from RattleGenerated.Prelude use List, [], ℕ, ◌∷◌, ◌≡◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌
+
+abbrev pub Preserves : (A B : Type 0) → (A → B) → (A → A → A) → (B → B → B) → Type 0
+Preserves A B f before after = (x y : A) → f (before x y) ≡ after (f x) (f y)
+
+pub parts : (A B : Type 0) → (f : A → B) → (before : A → A → A) → (after : B → B → B) →
+    (x y : A) → Preserves A B f before after → f (before x y) ≡ after (f x) (f y)
+parts A B f before after x y law = law x y
+
+abbrev pub Joins : (List ℕ → List ℕ) → Type 0
+Joins f = Preserves (List ℕ) (List ℕ) f join join
+
+pub byte_map : (f : List ℕ → List ℕ) → Joins f → Preserves (List ℕ) (List ℕ) f join join
+byte_map f law = law
+
+pub split : (f : List ℕ → List ℕ) → (x y : List ℕ) → Joins f → f (join x y) ≡ join (f x) (f y)
+split f x y law = parts (List ℕ) (List ℕ) f join join x y (byte_map f law)
+
+pub composed : (f g : List ℕ → List ℕ) → Joins f → Joins g → Joins (compose f g)
+composed f g left right x y = ap f (right x y) ∙ left (g x) (g y)
+
+pub folded : Joins fold
+folded = fold_joins
+
+pub squeezed : Joins squeeze
+squeezed = squeeze_joins
+
+pub cleaned : Joins clean
+cleaned = subst Joins (sym (fun_ext clean_splits)) (composed fold squeeze folded squeezed)
+
+pub fused : Joins squeeze_fold
+fused = subst Joins (fun_ext fuse) (composed fold squeeze folded squeezed)
+
+pub blanks : Joins sift.blanks
+blanks [] y = refl
+blanks (b ∷ r) y = grind (blanks r y)
