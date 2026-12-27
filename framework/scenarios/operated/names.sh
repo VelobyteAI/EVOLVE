@@ -5,5 +5,5 @@ again='(do (rewrite (yield 1) partners.stands 0 forth))'
 said="$(printf '%s\n' "$first" "$again" | "$EVOLVE" -L "$here" session -p "$OUT/named" | grep '^(refused')"
 printf '%s\n' "$said"
 step="${said#*(as }"
-printf '%s\n' "$first" "(do ${step%))}" '(ask check)' | "$EVOLVE" -L "$here" session -p "$OUT/named" | grep -o '(params .*'
+printf '%s\n' "$first" "(do ${step%))})" '(ask check)' | "$EVOLVE" -L "$here" session -p "$OUT/named" | grep -o '(params .*'
 rm -f "$OUT/named"
