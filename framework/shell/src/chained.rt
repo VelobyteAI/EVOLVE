@@ -3,6 +3,7 @@
 use crate::answers::entries_in;
 use crate::candidates::{asked, meets, out_made};
 use crate::desk::Desk;
+use crate::recasts::{covers, is_fact};
 use crate::print::{put, put_gap, put_number, put_term};
 use crate::syntax::contains;
 use evolve::course::{apply, is_test, setting_of};
@@ -79,44 +80,6 @@ impl Retired {
         };
         is_old && !evolve::roles::arguments(&fact.0).iter().all(|argument| matches_number(argument))
     }
-}
-
-fn is_fact(know: &Know) -> bool {
-    know.binders.is_empty() && know.premises.is_empty()
-}
-
-fn covers(heir: &Know, old: &Know, facts: &[(Term, Term)]) -> bool {
-    let mut fixed = Vec::new();
-    for binder in &old.binders {
-        fixed.push((binder.name.clone(), Term::Var(binder.name.clone())));
-    }
-    let mut given = Vec::new();
-    for premise in &old.premises {
-        given.push(fill(&fixed, premise));
-    }
-    old.conclusions.iter().all(|conclusion| {
-        let goal = fill(&fixed, conclusion);
-        heir.conclusions.iter().any(|offered| {
-            let mut known = Vec::new();
-            !is_hole(&spine(offered))
-                && unify(&mut known, offered, &goal)
-                && heir.premises.iter().all(|premise| at_hand(&resolve(&known, premise, REACH), &mut known, &given, facts))
-        })
-    })
-}
-
-fn at_hand(premise: &Term, known: &mut Known, given: &[Term], facts: &[(Term, Term)]) -> bool {
-    if evolve::numbers::decide(premise) == Some(true) {
-        return true;
-    }
-    for held in given.iter().chain(facts.iter().map(|fact| &fact.0)) {
-        let mut grown = known.clone();
-        if unify(&mut grown, premise, held) {
-            *known = grown;
-            return true;
-        }
-    }
-    false
 }
 
 fn matches_number(term: &Term) -> bool {

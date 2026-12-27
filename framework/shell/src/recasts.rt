@@ -4,13 +4,14 @@ use crate::answers::{add_entry, entries_in, entries_of};
 use crate::packages::{filled, is_revoked};
 use crate::print::{put, put_number, put_refusal, put_step, put_term};
 use crate::syntax::{contains, head_is, open_scope, step_of, term_of, Decl, Package, Recast, Sexp};
-use evolve::course::{apply, body_at, impl_of, rule_of, setting_of, sides, with_value};
+use evolve::course::{apply, body_at, facts_of, impl_of, rule_of, setting_of, sides, with_value};
 use evolve::lower::{lower, Line, Lowered};
 use evolve::novelty::case_of;
 use evolve::solve::judge;
 use evolve::sorts::{clashes, well_sorted};
 use evolve::terms::{fill, lookup, replace, same_term};
-use evolve::unify::holes;
+use evolve::roles::{is_hole, spine};
+use evolve::unify::{holes, resolve, unify};
 use evolve::wires::{fit_in, flatten};
 use evolve::{Binder, Impl, Know, Library, Refusal, Rest, Site, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
@@ -167,6 +168,80 @@ pub fn furnished(
         }
     }
     library
+}
+
+pub fn is_fact(know: &Know) -> bool {
+    know.binders.is_empty() && know.premises.is_empty()
+}
+
+pub fn covers(heir: &Know, old: &Know, facts: &[(Term, Term)]) -> bool {
+    let mut fixed = Vec::new();
+    for binder in &old.binders {
+        fixed.push((binder.name.clone(), Term::Var(binder.name.clone())));
+    }
+    let mut given = Vec::new();
+    for premise in &old.premises {
+        given.push(fill(&fixed, premise));
+    }
+    old.conclusions.iter().all(|conclusion| {
+        let goal = fill(&fixed, conclusion);
+        heir.conclusions.iter().any(|offered| {
+            let mut known = Vec::new();
+            !is_hole(&spine(offered))
+                && unify(&mut known, offered, &goal)
+                && heir.premises.iter().all(|premise| at_hand(&resolve(&known, premise, crate::chained::REACH), &mut known, &given, facts))
+        })
+    })
+}
+
+fn at_hand(premise: &Term, known: &mut Vec<(Vec<u8>, Term)>, given: &[Term], facts: &[(Term, Term)]) -> bool {
+    if evolve::numbers::decide(premise) == Some(true) {
+        return true;
+    }
+    for held in given.iter().chain(facts.iter().map(|fact| &fact.0)) {
+        let mut grown = known.clone();
+        if unify(&mut grown, premise, held) {
+            *known = grown;
+            return true;
+        }
+    }
+    false
+}
+
+pub fn heirs(retired: &[Rest], name: &[u8]) -> Vec<Vec<u8>> {
+    let mut found: Vec<Vec<u8>> = vec![name.to_vec()];
+    let mut place = 0;
+    while place < found.len() {
+        for rest in retired {
+            if rest.entry == found[place] {
+                for next in &rest.by {
+                    if !contains(&found, next) {
+                        found.push(next.clone());
+                    }
+                }
+            }
+        }
+        place += 1;
+    }
+    found.retain(|one| !is_retired(retired, one));
+    found
+}
+
+pub fn hidden_by(library: &Library, retired: &[Rest], depth: u64) -> Vec<Rest> {
+    let facts = facts_of(&[], &library.knows, depth);
+    let mut hidden = Vec::new();
+    for rest in retired {
+        let stays = match rule_of(library, &rest.entry) {
+            Some(old) => !heirs(retired, &rest.entry)
+                .iter()
+                .any(|name| rule_of(library, name).map_or(false, |heir| covers(&heir, &old, &facts))),
+            None => false,
+        };
+        if !stays {
+            hidden.push(Rest { entry: rest.entry.clone(), by: rest.by.clone() });
+        }
+    }
+    hidden
 }
 
 pub fn retired_by(library: &Library, packages: &[Package]) -> Vec<Rest> {

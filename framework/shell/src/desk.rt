@@ -3,7 +3,7 @@
 use crate::answers::answer;
 use crate::callers::with_callers;
 use crate::packages::{allowed, bare, kind_of, library_with, roles_with};
-use crate::recasts::{furnished, is_shown, recasts_of, retired_by};
+use crate::recasts::{furnished, hidden_by, is_shown, recasts_of, retired_by};
 use crate::print::{put, put_number, put_refusal, put_sexp, put_site, put_step, put_term};
 use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
@@ -64,6 +64,7 @@ pub struct Desk {
     pub library: Library,
     pub revoked: Vec<Vec<u8>>,
     retired: Vec<Rest>,
+    hidden: Vec<Rest>,
     shown: BTreeMap<Vec<u8>, bool>,
     roles: Vec<Role>,
     pub index: Rc<Index>,
@@ -110,6 +111,7 @@ pub fn open() -> Desk {
         library: bare(),
         revoked: Vec::new(),
         retired: Vec::new(),
+        hidden: Vec::new(),
         shown: BTreeMap::new(),
         roles: Vec::new(),
         index: indexed(&[]),
@@ -427,23 +429,12 @@ impl Desk {
         crate::recasts::is_retired(&self.retired, name)
     }
 
+    pub fn is_hidden(&self, name: &[u8]) -> bool {
+        crate::recasts::is_retired(&self.hidden, name)
+    }
+
     pub fn heirs(&self, name: &[u8]) -> Vec<Vec<u8>> {
-        let mut found: Vec<Vec<u8>> = vec![name.to_vec()];
-        let mut place = 0;
-        while place < found.len() {
-            for rest in &self.retired {
-                if rest.entry == found[place] {
-                    for next in &rest.by {
-                        if !has_name(&found, next) {
-                            found.push(next.clone());
-                        }
-                    }
-                }
-            }
-            place += 1;
-        }
-        found.retain(|one| !self.is_retired(one));
-        found
+        crate::recasts::heirs(&self.retired, name)
     }
 
     pub fn recasts(&self) -> Vec<Recast> {
@@ -503,9 +494,10 @@ impl Desk {
         );
         self.library = furnished(allowed(&whole, &self.revoked), &self.packages, &self.revoked, self.depth, &mut self.shown);
         self.retired = retired_by(&self.library, &self.packages);
+        self.hidden = hidden_by(&self.library, &self.retired, self.depth);
         let mut roles = roles_with(&self.packages);
         roles.retain(|role| !crate::packages::is_revoked(&self.revoked, &role.rule));
-        self.roles = evolve::retire::offered(&self.retired, &roles);
+        self.roles = evolve::retire::offered(&self.hidden, &roles);
         self.index = indexed(&self.roles);
         self.memo = blank();
         let mut text = Vec::new();
