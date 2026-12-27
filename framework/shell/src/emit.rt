@@ -13,7 +13,7 @@ use evolve::solve::judge;
 use evolve::terms::replace;
 use evolve::wires::flatten;
 use evolve::novelty::case_of;
-use evolve::{Binder, Know, Library, Refusal, Setting, State, Term, Verdict};
+use evolve::{Binder, Know, Library, Need, Refusal, Setting, State, Term, Verdict};
 
 const CLAUSE: u8 = 0;
 const PROOF: u8 = 1;
@@ -2516,6 +2516,30 @@ fn held_goals(page: &mut Page, state: &State) {
     product(page, &turned, PROOF);
 }
 
+pub struct Vouched {
+    pub need: Need,
+    pub at_last: bool,
+}
+
+pub fn vouched(setting: &Setting, state: &State, atom: &Term) -> Vouched {
+    let at = |result: &Term| {
+        let mut held = Vec::new();
+        held.push((result_name(), result.clone()));
+        let atom = replace(&held, atom);
+        let verdict = if evolve::course::mentions(&atom, &state.params) {
+            Verdict::Waiting
+        } else {
+            judge(setting.depth, &setting.knows, &setting.facts, &atom)
+        };
+        Need { atom, verdict }
+    };
+    let last = at(&replace(&flatten(&state.wires), &state.out));
+    if let Verdict::Proved(_) = last.verdict {
+        return Vouched { need: last, at_last: true };
+    }
+    Vouched { need: at(&state.goal), at_last: false }
+}
+
 fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: &[u8], depth: u64) -> Result<(), Refusal> {
     let whole = cut_here(library, &page.home, lowered, name);
     page.library = whole.library.clone();
@@ -2611,21 +2635,21 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
             say(page, ", ");
         }
         first = false;
-        let mut at_last = Vec::new();
-        at_last.push((result_name(), last.clone()));
-        let direct = replace(&at_last, atom);
-        if let Verdict::Proved(found) = judge(depth, &setting.knows, &setting.facts, &direct) {
+        let given = vouched(&setting, state, atom);
+        let found = match &given.need.verdict {
+            Verdict::Proved(found) => found.clone(),
+            Verdict::Refuted => return Err(Refusal::Refuted(given.need.atom.clone())),
+            _ => return Err(Refusal::Unproved(given.need.atom.clone())),
+        };
+        if given.at_last {
             if !proof(page, &found, library, hyps) {
-                return Err(Refusal::Unproved(direct));
+                return Err(Refusal::Unproved(given.need.atom.clone()));
             }
         } else {
-            let mut at_goal = Vec::new();
-            at_goal.push((result_name(), state.goal.clone()));
-            let original = replace(&at_goal, atom);
-            let found = proved(&setting, &original)?;
+            let original = &given.need.atom;
             if state.moves.len() == 0 {
                 if !proof(page, &found, library, hyps) {
-                    return Err(Refusal::Unproved(original));
+                    return Err(Refusal::Unproved(original.clone()));
                 }
             } else {
                 let mut at_hole = Vec::new();
@@ -2636,7 +2660,7 @@ fn function_proofs(page: &mut Page, library: &Library, lowered: &Lowered, name: 
                 chain(page, library, &setting, state)?;
                 say(page, " ");
                 if !proof(page, &found, library, hyps) {
-                    return Err(Refusal::Unproved(original));
+                    return Err(Refusal::Unproved(original.clone()));
                 }
             }
         }

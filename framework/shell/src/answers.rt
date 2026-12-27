@@ -5,7 +5,7 @@ use crate::chained::{show_chained, Wish};
 use crate::backward::{class, enable, general, show_sufficient, show_turned};
 use crate::callers::with_callers;
 use crate::desk::{blank, error, out_step, Desk, Frame};
-use crate::emit::{is_filter, is_untold, program_proofs, program_source, realized_invariants, realized_proofs, realized_source};
+use crate::emit::{is_filter, is_untold, program_proofs, program_source, realized_invariants, realized_proofs, realized_source, vouched};
 use crate::packages::{about, ordered};
 use crate::places::show_places;
 use crate::print::{
@@ -105,17 +105,10 @@ fn show_sites(state: &State) -> Vec<u8> {
 
 pub fn ensured(library: &Library, state: &State, depth: u64) -> Vec<Need> {
     let setting = setting_of(library, state, depth);
-    let mut result = Vec::new();
-    result.push((evolve::course::result_name(), state.out.clone()));
     let mut needs = Vec::new();
     for atom in &state.ensure {
-        let atom = replace(&setting.flat, &replace(&result, atom));
-        let verdict = if evolve::course::mentions(&atom, &state.params) {
-            Verdict::Waiting
-        } else {
-            evolve::solve::judge(depth, &setting.knows, &setting.facts, &atom)
-        };
-        needs.push(Need { atom, verdict });
+        let need = vouched(&setting, state, atom).need;
+        needs.push(Need { atom: replace(&setting.flat, &need.atom), verdict: need.verdict });
     }
     needs
 }
@@ -138,7 +131,11 @@ fn show_check(library: &Library, state: &State, depth: u64) -> Vec<u8> {
     out.push(b')');
     if state.ensure.len() > 0 {
         put(&mut out, b"\n  (ensures");
-        for need in &ensured(library, state, depth) {
+        let last = match lower(library, state, depth) {
+            Ok(lowered) => lowered.state.clone(),
+            Err(_) => state.clone(),
+        };
+        for need in &ensured(library, &last, depth) {
             put(&mut out, b"\n    ");
             put_need(&mut out, need);
         }

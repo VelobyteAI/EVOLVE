@@ -82,15 +82,19 @@ fn needed(need: &Need) -> Vec<u8> {
 }
 
 fn lacks(desk: &Desk, state: &State) -> Option<Vec<u8>> {
+    let lowered = evolve::lower::lower(&desk.library, state, desk.depth);
     let mut needs = review(&desk.library, state, desk.depth);
-    needs.append(&mut ensured(&desk.library, state, desk.depth));
+    needs.append(&mut match &lowered {
+        Ok(found) => ensured(&desk.library, &found.state, desk.depth),
+        Err(_) => ensured(&desk.library, state, desk.depth),
+    });
     for need in &needs {
         match need.verdict {
             Verdict::Proved(_) => {}
             _ => return Some(needed(need)),
         }
     }
-    if let Err(refusal) = evolve::lower::lower(&desk.library, state, desk.depth) {
+    if let Err(refusal) = lowered {
         let mut out = b"(unmet ".to_vec();
         put_refusal(&mut out, &refusal, Some(state));
         out.push(b')');
