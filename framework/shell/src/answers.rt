@@ -14,11 +14,11 @@ use crate::print::{
 use crate::recasts::{put_instead, put_recast};
 use crate::syntax::{atom_of, body_of, contains, fault, open_scope, site_of, step_of, term_of, word, Sexp};
 use board::Board;
-use evolve::course::{apart, body_at, domain, holder, impl_of, is_test, review, rule_of, setting_of, sides, Domain};
+use evolve::course::{apart, body_at, domain, holder, impl_of, is_test, review, rule_of, same_site, setting_of, sides, Domain};
 use evolve::lower::{lower, package_of, Line, Lowered};
 use evolve::sites::{part, walk};
 use evolve::sorts::misplaced;
-use evolve::terms::{fill, lookup, mentions, replace};
+use evolve::terms::{fill, lookup, mentions, replace, same_term};
 use evolve::{Binder, Library, Match, Need, Refusal, Role, Setting, Site, State, Term, Verdict};
 use std::collections::BTreeMap;
 
@@ -362,7 +362,27 @@ pub fn offers_in(library: &Library, frame: &Frame, scope: &Option<Site>) -> Vec<
         let (binders, _) = terms_of_match(library, &offer.found);
         misplaced(library, &frame.state, &binders, &offer.found.bindings).is_none()
     });
-    found
+    let mut kept: Vec<Offer> = Vec::new();
+    let mut facts: BTreeMap<(Vec<u8>, u64), Vec<usize>> = BTreeMap::new();
+    for offer in found {
+        if kept.last().is_some_and(|one| !same_site(&one.site, &offer.site)) {
+            facts = BTreeMap::new();
+        }
+        if offer.found.kind == 0 && !is_rewrite(library, &offer.found) {
+            let places = facts.entry((offer.found.rule.clone(), offer.found.conclusion)).or_default();
+            if places.iter().any(|place| same_bindings(&kept[*place].found.bindings, &offer.found.bindings)) {
+                continue;
+            }
+            places.push(kept.len());
+        }
+        kept.push(offer);
+    }
+    kept
+}
+
+fn same_bindings(some: &[(Vec<u8>, Term)], others: &[(Vec<u8>, Term)]) -> bool {
+    some.len() == others.len()
+        && some.iter().zip(others.iter()).all(|(one, other)| one.0 == other.0 && same_term(&one.1, &other.1))
 }
 
 pub fn is_rewrite(library: &Library, found: &Match) -> bool {
@@ -500,10 +520,48 @@ fn texts(desk: &mut Desk, place: usize, scope: &Option<Site>) -> Vec<Vec<u8>> {
     let frame = desk.frames[place].clone();
     let setting = setting_of(&desk.library, &frame.state, desk.depth);
     let mut found = Vec::new();
-    for offer in &offers_in(&desk.library, &frame, scope) {
+    let (told, counted) = apart_from_numbers(&desk.library, &frame.state, offers_in(&desk.library, &frame, scope), scope);
+    for offer in &told {
         found.push(offer_text(&mut desk.memo, &desk.library, &setting, &frame.state, offer));
     }
+    for (site, count) in &counted {
+        let mut out = Vec::new();
+        put(&mut out, b"(about ");
+        put_site(&mut out, site, &frame.state);
+        out.push(b' ');
+        put_number(&mut out, *count);
+        put(&mut out, b" (ask offers ");
+        put_site(&mut out, site, &frame.state);
+        put(&mut out, b"))");
+        found.push(out);
+    }
     found
+}
+
+fn apart_from_numbers(
+    library: &Library,
+    state: &State,
+    offers: Vec<Offer>,
+    scope: &Option<Site>,
+) -> (Vec<Offer>, Vec<(Site, u64)>) {
+    let asked = match scope {
+        Some(site) => site,
+        None => return (offers, Vec::new()),
+    };
+    let mut told = Vec::new();
+    let mut counted: Vec<(Site, u64)> = Vec::new();
+    for offer in offers {
+        let below = offer.found.kind == 0 && !same_site(&offer.site, asked) && !is_rewrite(library, &offer.found);
+        if !below || !matches!(crate::backward::subject_at(state, &offer.site), Some(Term::Num(_))) {
+            told.push(offer);
+            continue;
+        }
+        match counted.last_mut() {
+            Some(last) if same_site(&last.0, &offer.site) => last.1 += 1,
+            _ => counted.push((offer.site.clone(), 1)),
+        }
+    }
+    (told, counted)
 }
 
 fn put_symbols(term: &Term, names: &mut Vec<Vec<u8>>) {

@@ -243,12 +243,41 @@ land() {
       git commit-tree "$made" -p "$onto" -p "$commit")" || return 1
     [ "$(standing)" = wanted ] || return 1
     if origin push -q origin "$merged:refs/heads/$branch"; then
-      report "admitted as $merged"
+      report "admitted as $merged" "$(settled "$(field head)")$(cleared "$commit")"
       return 0
     fi
     [ "$(tip)" != "$onto" ] || return 1
   done
   return 1
+}
+
+cleared() {
+  local head="$1" from="" name="" attempt here others id
+  for attempt in $(seq 1 12); do
+    [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .merged || true)" != true ] || break
+    [ "$attempt" -lt 12 ] || { printf '\nIts branch stays, since GitHub does not show the pull request as merged yet.\n'; return 0; }
+    sleep "$pace"
+  done
+  read -r from name < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq '(.head.repo.full_name // "-") + " " + .head.ref') || true
+  [ "$from" = "$GITHUB_REPOSITORY" ] && [ -n "$name" ] && [ "$name" != "$branch" ] && [ "$name" != "$home" ] || return 0
+  here="$(origin ls-remote origin "refs/heads/$name" | cut -f1)" || here=unknown
+  [ -n "$here" ] || return 0
+  if [ "$here" != "$head" ]; then
+    printf '\nThe branch `%s` stays, since it is no longer at the commit that was merged.\n' "$name"
+    return 0
+  fi
+  others="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$name" --jq length &&
+    gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="${GITHUB_REPOSITORY%%/*}:$name" --jq length)" || others=unknown
+  if [ "$others" != $'0\n0' ]; then
+    printf '\nThe branch `%s` stays, since another open pull request may need it.\n' "$name"
+    return 0
+  fi
+  if ! id="$(gh api "repos/$GITHUB_REPOSITORY" --jq .node_id)" || ! gh api graphql -f id="$id" -f name="refs/heads/$name" -f head="$head" -f query='
+    mutation($id: ID!, $name: GitRefname!, $head: GitObjectID!) {
+      updateRefs(input: {repositoryId: $id, refUpdates: [{name: $name, beforeOid: $head, afterOid: "0000000000000000000000000000000000000000"}]}) { clientMutationId }
+    }' > /dev/null; then
+    printf '\nThe branch `%s` stays, since GitHub did not delete it.\n' "$name"
+  fi
 }
 
 publish() {
@@ -331,7 +360,7 @@ GitHub may show runs of ${now:0:8} as failed. That commit brought $branch in, an
     report "MERGED A TREE THAT WAS NOT VERIFIED: merge $merged, verified base $base and tree $tree"
     return 1
   fi
-  report "admitted as $merged" "$(settled "$head")$caught_up"
+  report "admitted as $merged" "$(settled "$head")$caught_up$(cleared "$now")"
 }
 
 [ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"
