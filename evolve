@@ -82,6 +82,7 @@ environment:
   EVOLVE_CONFIG    the configuration of the engine (default evolve.config beside this file)
   EVOLVE_HOST      the repository that carries this one and has an evolve.host (default: found through Git)
   EVOLVE_SHARED    where shared packages are found (default https://evocompiler.com/network)
+  EVOLVE_ENGINES   where finished engines are kept for your other checkouts (default ~/.cache/evolve/engines, nowhere if empty)
   EVOLVE_THREADS   how many threads to use (default all). From 8 on, packages that do not wait for each other are proved side by side
   EVOLVE_FINDER    a realized `chosen` to build the engine's discovery from, in a home of its own
 EOF
@@ -487,6 +488,23 @@ add_contracts() {
   printf '(added contract %s)\n' "${new[@]}"
 }
 
+tell_agents() {
+  local above="$1" library="${2%/}" place="$3" name
+  local -a files=()
+  for name in AGENTS.md CLAUDE.md; do
+    [ -f "$above/$name" ] || continue
+    ! grep -qF "$place/AGENTS.md" "$above/$name" || return 0
+    files+=("$name")
+  done
+  [ "${#files[@]}" -gt 0 ] || files=(AGENTS.md)
+  for name in "${files[@]}"; do
+    [ ! -L "$above/$name" ] || continue
+    [ ! -s "$above/$name" ] || printf '\n' >> "$above/$name"
+    sed -e "s|PLACE|$place|g" -e "s|SHELF|$library|g" "$root/framework/admission/agents" >> "$above/$name"
+    printf '(added to %s how to build with EVOLVE here)\n' "$name"
+  done
+}
+
 init() {
   local above place commit project file="$1" problem own starts=
   carrier init
@@ -516,6 +534,7 @@ init() {
       printf '(wrote %s/SHARE)\n' "$1"
     fi
   fi
+  tell_agents "$above" "$1" "$place"
   file="$above/.github/workflows/evolve.yml"
   if [ -e "$file" ]; then
     pin_workflow lane "$commit" "$file"
@@ -582,6 +601,7 @@ crate() {
   if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
     || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
     open_toolchain
+    proves_anew=1
     rm -f "$home/stamps/$name"
     toolchain_crate "$kind" "$name" "$source" "$@"
     printf '%s\n' "$stamp" > "$home/stamps/$name"
@@ -732,18 +752,43 @@ configured() {
   [ "$(cat "$home/configured.key" 2> /dev/null || true)" != "$key" ] || return 0
   rm -rf "$home/configured" "$home/configured.key"
   branch_off "$home/plain"
-  EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
+  EVOLVE_ENGINES="" EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
     "$root/evolve" realize -p "$root/framework/race/problem" -l "$config" chosen "$home/configured" > /dev/null \
     || fail "$config does not select an engine that can be proved"
   rm -rf "$home/plain"
   printf '%s\n' "$key" > "$home/configured.key"
 }
 
+engine_kept_at() {
+  local place="${EVOLVE_ENGINES-${XDG_CACHE_HOME:-${HOME:-}/.cache}/evolve/engines}"
+  [[ "$place" == /* ]] && [ -w "${HOME:-/nowhere}" ] || return 0
+  printf '%s/%s.tar.zst\n' "$place" "$({
+    printf '%s\n' "$toolchain_release_sha"
+    cat "$config" 2> /dev/null || true
+    cd "$root/framework" && find engine chosen board shell filter main -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+  } | sha256sum | cut -d' ' -f1)"
+}
+
+keep_engine() {
+  local file="$1" old
+  mkdir -p "${file%/*}" && keep_proofs "$file.$$" > /dev/null && mv -f "$file.$$" "$file" || { rm -f "$file.$$" "$file.$$.part"; return 1; }
+  while IFS= read -r old; do rm -f "${file%/*}/$old"; done < <(ls -t "${file%/*}" | grep -E '^[0-9a-f]{64}\.tar\.zst$' | tail -n +4)
+}
+
 build_engine() {
   hold_home
   [ -z "${engine_ready:-}" ] || return 0
   mkdir -p "$work" "$home/bin" "$home/stamps"
-  local stamp
+  local stamp kept_at="" proves_anew=""
+  if [ ! -x "$engine" ] && [ -z "$(ls "$home/stamps")" ]; then
+    kept_at="$(engine_kept_at)"
+    if [ -n "$kept_at" ] && [ -f "$kept_at" ]; then
+      start_from "$kept_at" > /dev/null
+      touch "$kept_at"
+    else
+      printf 'evolve: builds its engine. That happens once for this version and takes some minutes\n' >&2
+    fi
+  fi
   local -a finder=()
   crate lib evolve "$root/framework/engine"
   if [ -n "${EVOLVE_FINDER:-}" ]; then
@@ -771,6 +816,7 @@ build_engine() {
     printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
   fi
   engine_ready=1
+  [ -z "$kept_at" ] || [ -z "$proves_anew" ] || (keep_engine "$kept_at") || printf 'evolve: the engine works, but could not be kept for other checkouts\n' >&2
 }
 
 text_of() {

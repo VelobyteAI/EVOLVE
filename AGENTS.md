@@ -21,6 +21,16 @@ checks that it arrived. You need no further instructions for that.
 - You are done when [the check at its end](docs/start.md#8-check-that-it-worked) passes, and not when the files are written. If
   something is still missing, say what.
 
+## Work in a project that has it
+
+If there is an `evolve.host` above this directory, the project is built with EVOLVE already, and new logic goes through it without
+anybody asking for that. `evolve init` wrote the short form of this into the project's own `AGENTS.md`.
+
+- Ask first: `evolve/evolve ask -p CONTRACT offers` lists what fits a contract of `evolve.host`. Select from that before you write code.
+- What is missing is a package in the library that `evolve.host` names, in a pull request. [Contributing](CONTRIBUTING.md) says how.
+- A new thing to compute is a [new contract in the same repository](docs/start.md#a-second-goal-in-the-same-repository).
+- What a contract cannot say is written as usual.
+
 The rest of this file is for work on EVOLVE itself.
 
 ## Add to the library

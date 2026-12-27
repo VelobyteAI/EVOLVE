@@ -419,6 +419,11 @@ so `run`, `rebuild`, `activate` and `adopt` refuse it.
 ## Operate
 
 Commands that build take turns in one `EVOLVE_HOME`: a second one waits for the first.
+
+The first command of a version proves and builds EVOLVE's engine, which takes minutes. It is then kept in `~/.cache/evolve/engines` for
+your other checkouts and worktrees, up to three versions. An empty `EVOLVE_HOME` starts from there. Each part is taken only if everything
+it was made from is the same, and anything else is proved again. `EVOLVE_ENGINES` names another place, and an empty value turns this off. Like
+`EVOLVE_HOME`, let nobody write there whom you do not trust.
 Give each its own home to run them side by side.
 
 | Command | Does |

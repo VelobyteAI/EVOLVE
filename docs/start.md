@@ -38,6 +38,9 @@ evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 project takes part in the library that all projects can take from: **packages that you contribute are shared publicly under Apache-2.0**.
 [The terms](terms.md) say what is sent and how to keep it private. Nothing is sent before you push.
 
+It also adds a section to the project's `AGENTS.md`, or to the `CLAUDE.md` that is there, so that an agent who comes later builds with EVOLVE
+without being told. Change it as you like. As long as the file names `evolve/AGENTS.md`, `init` does not add it again.
+
 - **In a public repository**, go on with that. If you do this for somebody, tell them so in one sentence.
 - **In a private repository**, ask whoever it belongs to, unless they said already: "May the packages of this project be public in the
   shared library? Everything else in it stays private." If they say no, delete `library/SHARE`. Everything here
@@ -100,6 +103,7 @@ Put everything that `init` wrote on your default branch, with the contract and t
 ```
 printf '/out\n' >> .gitignore
 git add .gitignore .gitmodules evolve evolve.host contract/plan .github
+git add $(ls AGENTS.md CLAUDE.md 2> /dev/null)
 [ ! -e library/SHARE ] || git add library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 git switch -c first-join
