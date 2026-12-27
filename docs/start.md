@@ -37,9 +37,9 @@ evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 `init` writes `evolve.host`, which names your library and your contract, three workflows, and `library/SHARE`.
 Nothing in it sends anything about your repository to us.
 
-**Projects share by default.** `library/SHARE` puts every package in `library` under the Apache License 2.0 for everyone,
-those that you add later as well. They reach others only after [step 6](#6-share-it-if-you-want-to). To keep them private,
-delete the file now. `init` does not write it again.
+**Projects share by default.** `library/SHARE` makes every package in `library` public under the Apache License 2.0,
+those that you add later as well, and those in a pull request that is never merged. It takes effect only after
+[step 6](#6-share-it-if-you-want-to). To keep your packages private, delete the file now. `init` does not write it again.
 
 The toolchain is Rattle, which does the proving. You fetch it once for all your projects.
 
