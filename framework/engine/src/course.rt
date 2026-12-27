@@ -10,7 +10,7 @@ use crate::unify::{concludes, hidden};
 use crate::wires::{fit_in, flatten};
 use crate::roles::{index_of, of_impl, of_know};
 use crate::{
-    Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Turn, Verdict, BY, GIVEN,
+    Plain, Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Turn, Verdict, BY, GIVEN,
     SAME,
 };
 
@@ -72,36 +72,87 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
     facts
 }
 
+pub fn plain_of(knows: &[Know], depth: u64) -> Plain {
+    let mut plain = parts_of_facts(facts_of(&[], knows, depth), depth);
+    plain.whole = Rc::new(joined(&[], &plain));
+    plain
+}
+
 pub fn facts_with(hyps: &[Term], derived: &[(Term, Term)], knows: &[Know], depth: u64) -> Vec<(Term, Term)> {
+    joined(derived, &parts_of_facts(facts_of(hyps, knows, depth), depth))
+}
+
+fn parts_of_facts(facts: Vec<(Term, Term)>, depth: u64) -> Plain {
+    let valued = values_of(&facts, &[&facts]);
+    let equations = equations_of(&facts);
+    let mirrored = mirrors_of(&equations, &[&equations, &valued]);
+    Plain { depth, facts, valued, equations, mirrored, whole: Rc::new(Vec::new()) }
+}
+
+fn joined(derived: &[(Term, Term)], plain: &Plain) -> Vec<(Term, Term)> {
+    let own_valued = values_of(derived, &[derived, &plain.facts]);
+    let valued = not_among(&plain.valued, &[derived]);
+    let own = equations_of(derived);
+    let mut added = own_valued.clone();
+    added.extend_from_slice(&valued);
+    added.append(&mut mirrors_of(&own, &[&own, &plain.equations, &own_valued, &valued]));
+    added.append(&mut not_among(&plain.mirrored, &[&own, &own_valued]));
+    for some in [equations_of(&own_valued), equations_of(&valued)] {
+        added.append(&mut mirrors_of(&some, &[&own, &plain.equations, &own_valued, &valued]));
+    }
     let mut facts = derived.to_vec();
-    facts.append(&mut facts_of(hyps, knows, depth));
-    let mut added = Vec::new();
-    let mut equations = Vec::new();
-    for fact in &facts {
-        if has_sum(&fact.0) {
-            let atom = crate::numbers::worked(&fact.0);
-            if !facts.iter().any(|one| same_term(&one.0, &atom)) {
-                added.push((atom, fact.1.clone()));
-            }
-        }
-        if sides(&fact.0).is_some() {
-            equations.push(fact.clone());
-        }
-    }
-    for fact in &added {
-        if sides(&fact.0).is_some() {
-            equations.push(fact.clone());
-        }
-    }
-    for fact in &equations {
-        if let Some(other) = mirror(fact) {
-            if !equations.iter().any(|one| same_term(&one.0, &other.0)) {
-                added.push(other);
-            }
-        }
-    }
+    facts.extend_from_slice(&plain.facts);
     facts.append(&mut added);
     facts
+}
+
+fn is_among(atom: &Term, held: &[&[(Term, Term)]]) -> bool {
+    held.iter().any(|some| some.iter().any(|one| same_term(&one.0, atom)))
+}
+
+fn not_among(facts: &[(Term, Term)], held: &[&[(Term, Term)]]) -> Vec<(Term, Term)> {
+    let mut found = Vec::new();
+    for fact in facts {
+        if !is_among(&fact.0, held) {
+            found.push(fact.clone());
+        }
+    }
+    found
+}
+
+fn values_of(facts: &[(Term, Term)], held: &[&[(Term, Term)]]) -> Vec<(Term, Term)> {
+    let mut found = Vec::new();
+    for fact in facts {
+        if has_sum(&fact.0) {
+            let atom = crate::numbers::worked(&fact.0);
+            if !is_among(&atom, held) {
+                found.push((atom, fact.1.clone()));
+            }
+        }
+    }
+    found
+}
+
+fn equations_of(facts: &[(Term, Term)]) -> Vec<(Term, Term)> {
+    let mut found = Vec::new();
+    for fact in facts {
+        if sides(&fact.0).is_some() {
+            found.push(fact.clone());
+        }
+    }
+    found
+}
+
+fn mirrors_of(equations: &[(Term, Term)], held: &[&[(Term, Term)]]) -> Vec<(Term, Term)> {
+    let mut found = Vec::new();
+    for fact in equations {
+        if let Some(other) = mirror(fact) {
+            if !is_among(&other.0, held) {
+                found.push(other);
+            }
+        }
+    }
+    found
 }
 
 fn has_sum(term: &Term) -> bool {
@@ -141,7 +192,16 @@ pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
     Setting {
         knows: library.knows.clone(),
         impls: library.impls.clone(),
-        facts: facts_with(&state.hyps, &state.derived, &library.knows, depth),
+        facts: match &library.plain {
+            Some(plain) if plain.depth == depth && state.hyps.len() == 0 => {
+                if state.derived.len() == 0 {
+                    plain.whole.clone()
+                } else {
+                    Rc::new(joined(&state.derived, plain))
+                }
+            }
+            _ => Rc::new(facts_with(&state.hyps, &state.derived, &library.knows, depth)),
+        },
         own,
         wires: state.wires.clone(),
         flat: flatten(&state.wires),

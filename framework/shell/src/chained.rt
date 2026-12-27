@@ -177,7 +177,7 @@ impl Aim {
                 aim.symbols.push(spine(&choice.pattern));
             }
         }
-        for fact in &setting.facts {
+        for fact in setting.facts.iter() {
             if aim.met_by(&fact.1) || speaks(&fact.0, &aim.symbols) {
                 aim.ways.push(spine(&fact.0));
             }
@@ -353,7 +353,7 @@ impl Search {
             return;
         }
         let facts = self.setting.facts.clone();
-        for fact in &facts {
+        for fact in facts.iter() {
             if self.retired.fact(fact, level) {
                 continue;
             }
@@ -550,7 +550,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
     let mut setting = setting_of(&desk.library, state, desk.depth);
     let aim = wish.package.as_ref().map(|name| Aim::at(name, &setting));
     if let Some(aim) = &aim {
-        setting.facts = first_those(setting.facts, |fact| aim.met_by(&fact.1));
+        setting.facts = Rc::new(first_those((*setting.facts).clone(), |fact| aim.met_by(&fact.1)));
         setting.knows = Rc::new(first_those((*setting.knows).clone(), |know| package_of(&know.name) == aim.package));
     }
     let retired = Retired::of(desk, &wish.package, &setting.facts);

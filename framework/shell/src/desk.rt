@@ -11,7 +11,7 @@ use crate::syntax::{
 };
 use crate::ways::{more, More};
 use board::{covers, grow, refresh, scan, size, visits, Board};
-use evolve::course::{apply, has_binder, indexed, rule_of, scene_of, setting_of, settle, start, taken};
+use evolve::course::{apply, has_binder, indexed, plain_of, rule_of, scene_of, setting_of, settle, start, taken};
 use evolve::solve::{first, judge};
 use evolve::terms::{fill, has_name, is_ground, lookup, mentions, replace, same_name, same_term};
 use evolve::unify::{given_by, head_name, laws_of};
@@ -496,6 +496,7 @@ impl Desk {
         let roles = roles_with(fresh);
         let extra = indexed(&roles);
         self.library = library_with(&self.library, fresh);
+        self.make_plain();
         self.roles.extend_from_slice(&roles);
         self.index = indexed(&self.roles);
         self.arrived = self.packages.len();
@@ -515,12 +516,17 @@ impl Desk {
         Ok(())
     }
 
+    fn make_plain(&mut self) {
+        self.library.plain = Some(Rc::new(plain_of(&self.library.knows, self.depth)));
+    }
+
     fn resettle(&mut self) -> Vec<u8> {
         let whole = library_with(
             &bare(),
             &self.packages,
         );
         self.library = furnished(allowed(&whole, &self.revoked), &self.packages, &self.revoked, self.depth, &mut self.shown);
+        self.make_plain();
         self.retired = retired_by(&self.library, &self.packages);
         self.hidden = hidden_by(&self.library, &self.retired, self.depth);
         let mut roles = roles_with(&self.packages);
@@ -815,6 +821,7 @@ impl Desk {
             if name.as_slice() == b"depth" {
                 self.depth = value;
                 self.memo.keep(never);
+                self.make_plain();
                 self.shown = BTreeMap::new();
             } else if name.as_slice() == b"budget" {
                 self.budget = value;
