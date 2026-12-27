@@ -28,7 +28,7 @@ share() {
   (cd "$dir" && find . -type f -printf '%P\n' | while IFS= read -r path; do jq -n --arg path "$path" --rawfile text "$path" '{($path): $text}'; done) \
     | jq -s --arg name "$name" --arg source "$source" '{name: $name, source: $source, files: add}' > "$shared/packages/$source"
   jq -n --arg name "$name" --arg source "$source" --argjson uses "${3:-[]}" '{name: $name, source: $source, uses: $uses}' >> "$shared/entries"
-  jq -s '{packages: .}' "$shared/entries" > "$shared/packages/index"
+  jq -s '{packages: (. + [{name: "leaning", source: ("0" * 64), prover: "lean"}])}' "$shared/entries" > "$shared/packages/index"
   last="$source"
 }
 roomy() {

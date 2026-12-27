@@ -32,6 +32,7 @@ Delete either file, best before the first commit. `init` does not write it again
 | A run that passes | Also whether each package is a gain, which packages it uses, and how many packages were left for a later run. |
 | A run that passes, with a `SHARE` that contains exactly `Apache-2.0` | Also the full source of the packages that it proved, the end of its log and the verifier's replies. The packages can then be listed for everyone, with their source. |
 | A run that fails | The step that refused, and no source. With `SHARE` also the verifier's replies for the packages that were proved before that. |
+| A run that reaches no verdict, for a reason that is not the project's | One fixed word for the reason, and the version of EVOLVE. Only how often each word came on a day is kept, without the project. The services that carry the request, Cloudflare and Supabase, log its time and the address of Graphide's machine for a while. |
 | A run that fails, with a file `TRIES` beside the packages that contains exactly `send` | Also the source of what was tried, the end of the log and the replies, with or without `SHARE`. |
 | A run that passes, with a file `MEASURE` beside the packages that names a problem and a log | The program made from them is run on four inputs. Sent are those inputs, what the program counted and how long it took on each, digests of the problem, the log and the outputs, the names and digests of the packages in it, and whether its output was proved. If that fails, the reason in place of the numbers. |
 

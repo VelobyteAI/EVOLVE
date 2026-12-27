@@ -90,7 +90,7 @@ shared_open() {
     [ "$?" -eq 41 ] || exit 1
     [ -z "$renew" ] || fail "$shared_place does not accept the key that it connected"
   done
-  shared_listed="$(jq -r '.packages[] | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z")))
+  shared_listed="$(jq -r --arg prover "$prover" '.packages[] | select((.prover // "rattle") == $prover) | select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z")))
     | [.name, .source, (.uses // [] | map(select((.name | test("\\A[a-z][a-z0-9_]*\\z")) and (.source | test("\\A[0-9a-f]{64}\\z"))) | "\(.name)@\(.source)") | join(" "))] | join(" ")' \
     <<< "$reply" 2> /dev/null)" || fail "$shared_place does not list packages"
 }

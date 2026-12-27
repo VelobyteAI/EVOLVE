@@ -909,17 +909,17 @@ fetch() {
     libraries+=("$(cd "$place" && pwd -P)")
   fi
   libraries+=("$scratch.library")
-  for other in "${libraries[@]:1}"; do
-    views+=("$other")
+  for other in "${libraries[@]}"; do
+    [ "$other" = "$root/library" ] || views+=("$other")
   done
   keep_proofs "$scratch/proofs" > /dev/null
   sdk="$(cd "$(sdk_place)" && pwd -P)"
   cd "$root"
   EVOLVE_HOST="" sandbox true || fail "$(sandbox_help)"
-  EVOLVE_HOST="" sandbox "$root/evolve" kept "$scratch/proofs" > /dev/null
+  EVOLVE_HOST="" sandbox "$root/evolve" --prover "$prover" kept "$scratch/proofs" > /dev/null
   for other in "${views[@]}"; do seen+=(--ro-bind "$other" "$other"); done
   seen+=(--setenv EVOLVE_LIBRARY "$(IFS=:; printf '%s' "${views[*]}")")
-  EVOLVE_HOST="" sandbox "${seen[@]}" "$root/evolve" admit "${names[@]}" > "$scratch/said" 2>&1 || {
+  EVOLVE_HOST="" sandbox "${seen[@]}" "$root/evolve" --prover "$prover" admit "${names[@]}" > "$scratch/said" 2>&1 || {
     tail -n 40 "$scratch/said" | tr -d '\000-\010\013-\037\177' >&2
     fail "not proved here, so nothing was added"
   }

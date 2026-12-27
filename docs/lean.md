@@ -19,7 +19,8 @@ evolve/evolve toolchain ~/.local/share/evolve/lean
 ```
 
 This writes `prover lean` into `evolve.host`. The first toolchain is Rattle: the library itself is a program that Rattle proved, and
-is built with it. The second is Lean 4.37.1, about 3.3 GB. `EVOLVE_LEAN_DIR` names another place for it. Everything else is as on
+is built with it. The second is Lean 4.37.1, about 3.3 GB. `EVOLVE_LEAN_DIR` names another place for it, and
+`EVOLVE_LEAN_ARCHIVE` another address or a file to take its archive from, which has to be the same archive. Everything else is as on
 [the start page](start.md).
 
 ## Write a package
