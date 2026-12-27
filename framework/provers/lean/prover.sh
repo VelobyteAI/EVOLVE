@@ -11,6 +11,7 @@ prover_packages=()
 lean_ready=""
 lake_path=""
 lake_word=""
+lean_base=""
 lake_place="$([ -z "$host" ] || host_says lake)"
 [ -z "$lake_place" ] || lake_place="$host/$lake_place"
 
@@ -50,6 +51,7 @@ prover_fetch() {
     cd "$lake_place"
     export PATH="$dest/bin:$PATH"
     ! grep -q '"name": *"mathlib"' lake-manifest.json || lake exe cache get
+    mapfile -t -O "${#modules[@]}" modules < <(host_says base)
     [ "${#modules[@]}" -eq 0 ] || lake build "${modules[@]/#/+}"
   ) >&2 || fail "what $lake_place depends on could not be built"
   lake_paths "$dest/bin/lake" > "$dest/evolve.paths"
@@ -84,11 +86,37 @@ open_lean() {
     [[ "$("$EVOLVE_LEAN_DIR/bin/lean" --version)" == *"version $(lean_wanted),"* ]] || fail "the Lean at $EVOLVE_LEAN_DIR is not the one that $lake_place/lean-toolchain names"
     lake_path="$(printf ':%s' "${paths[@]:3}")"
     lake_word=--lake
+    open_base
   else
     [ "$(cat "$EVOLVE_LEAN_DIR/evolve.pin" 2> /dev/null || true)" = "$lean_archive_sha" ] \
       || fail "no Lean $lean_version at $EVOLVE_LEAN_DIR; set EVOLVE_LEAN_DIR or run: evolve toolchain $EVOLVE_LEAN_DIR"
   fi
   lean_ready=1
+}
+
+open_base() {
+  local built one place
+  local -a modules=() closure=()
+  mapfile -t modules < <(host_says base)
+  [ "${#modules[@]}" -gt 0 ] || return 0
+  built="$(cd "$lake_place/.lake/build/lib/lean" 2> /dev/null && pwd -P)" || fail "$lake_place is not built, so its modules cannot be a base"
+  mapfile -t closure < <(LEAN_PATH="$built$lake_path" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Closure.lean" "$built" "${modules[@]}" | LC_ALL=C sort)
+  [ "${#closure[@]}" -gt 0 ] || fail "the base of this project cannot be read"
+  lean_base="$({ lean_identity; for one in "${closure[@]}"; do sha256sum "$built/${one//.//}".olean* | sed "s|$built/||"; done; } | sha256sum | cut -d' ' -f1)"
+  place="$home/lean_base/$lean_base"
+  if [ ! -f "$place/checked" ]; then
+    rm -rf "$home/lean_base"
+    mkdir -p "$place/below"
+    for one in "${closure[@]}"; do
+      mkdir -p "$(dirname "$place/below/${one//.//}")"
+      cp "$built/${one//.//}".olean* "$(dirname "$place/below/${one//.//}")/"
+    done
+    printf '(checks the base of this project once: %s modules)\n' "${#closure[@]}" >&2
+    confined "$place" "" "$place/below" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Report.lean" --recheck "${modules[@]}" > "$place/report" \
+      && [ "$(tail -n 1 "$place/report" | jq -r .rechecked_by_the_kernel)" = true ] || fail "Lean's kernel does not accept the base of this project: $(tail -n 1 "$place/report" | jq -c .refused)"
+    mv "$place/report" "$place/checked"
+  fi
+  lake_path=":$place/below$lake_path"
 }
 
 lean_identity() {
@@ -104,6 +132,7 @@ confined() {
   local -a also=()
   shift 3
   [ -z "$lake_place" ] || also=(--ro-bind "$lake_place" "$lake_place")
+  [ -z "$lean_base" ] || also+=(--ro-bind "$home/lean_base/$lean_base" "$home/lean_base/$lean_base")
   if bwrap --unshare-all --ro-bind / / true 2> /dev/null; then
     bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
       --symlink usr/lib64 /lib64 --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --dev /dev --proc /proc --tmpfs /tmp \
@@ -143,6 +172,7 @@ lean_stamp() {
   local used
   {
     lean_identity
+    printf '%s\n' "$lean_base"
     cat "$root"/framework/provers/lean/{Export,Judge}.lean | sha256sum
     (cd "$(package_dir "$1")" && sha256sum package.evolve Lib.lean)
     for used in "${@:2}"; do cat "$home/stamps/$used"; done
@@ -157,6 +187,7 @@ lean_package() {
   local -a below=("${closure[@]:0:${#closure[@]}-1}")
   for used in "${below[@]}"; do lean_package "$used"; done
   out="$work/$toolchain_out/$name"
+  [ -z "$lake_place" ] || open_lean
   stamp="$(lean_stamp "$name" "${below[@]}")" || fail "the package $name has no Lib.lean"
   if [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" != "$stamp" ] || [ ! -f "$out/$name.theorem" ]; then
     open_lean

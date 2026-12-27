@@ -52,7 +52,7 @@ evolve/evolve admit word_facts
 inductive predicate and theorem that has a name of its own and a statement that the library can speak about. It says which ones it
 left out. Run it again after a change. `admit` refuses an entry whose statement is not the one that Lean finds.
 
-A statement can speak about `Nat`, `List Nat`, `Prop`, functions, your own types and definitions, your [short names](#use-the-lean-and-the-mathlib-that-your-project-has) for imported things, and with `=`, `<`, `≤`, `¬`, `+`, `-`, `*`,
+A statement can speak about `Nat`, `List Nat`, `Prop`, functions, your own types and definitions, your [short names](#give-imported-things-a-short-name) for imported things, and with `=`, `<`, `≤`, `¬`, `+`, `-`, `*`,
 `/` and `%`. A conclusion can be a conjunction. What stands outside of that, such as `∃`, a `fun` or a generic list, needs a definition
 that gives it a name.
 
@@ -65,12 +65,27 @@ lake .
 ```
 
 Then `lean-toolchain` says which Lean is used and `lake-manifest.json` which dependencies, in place of the version above. Both count into what
-a proof rests on, so a change of either has everything proved again. A package can import what the manifest pins, such as Mathlib, but not
-the project's own modules: those become packages. Build the project first, or let `evolve toolchain DEST` fetch that Lean
+a proof rests on, so a change of either has everything proved again. A package can import what the manifest pins, such as Mathlib. Of the
+project's own modules it can import only [those that you name](#build-on-the-modules-that-you-have). Build the project first, or let `evolve toolchain DEST` fetch that Lean
 and build what the packages import. EVOLVE's tests use Lean 4.37.1, and 4.35.0 was tried by hand. What is imported is trusted
 as it was built. Each package loads its imports once more, so with Mathlib each takes a while.
 
-**Give imported things a short name.** The library only knows what a package declares. An `abbrev` without parameters is such a name:
+### Build on the modules that you have
+
+Your lemmas do not have to become packages first. Name the modules that packages may build on, one to a line:
+
+```
+base MyLib.Stable
+```
+
+Packages can then import these modules and what they import inside your project, and nothing else of it. Before the first package,
+Lean's kernel checks that whole base again, once, on top of its dependencies as they were built. The content of its compiled modules counts into
+what every package here rests on. So if one of them changes, the base and all packages are checked again, while the rest of your project can
+change freely. Keep the base to what is settled. Packages that rest on a base are for this project alone.
+
+### Give imported things a short name
+
+ The library only knows what a package declares, so this goes for your base as well. An `abbrev` without parameters is such a name:
 
 ```lean
 abbrev Square := Fin 64

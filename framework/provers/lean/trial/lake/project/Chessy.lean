@@ -1,1 +1,1 @@
-import Boards
+import Chessy.Rules
