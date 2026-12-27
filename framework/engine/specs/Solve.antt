@@ -1,5 +1,5 @@
 from Prim.Native.Nat use suc, zero
-from Rattle.evolve.specs.Numbers use denied, decide, reflexive
+from Rattle.evolve.specs.Numbers use denied, decide, reflexive, worked
 from Rattle.evolve.specs.Terms use fill, fit, is_ground, lookup, same_term
 from Rattle.evolve.types use
     App, Binder, GOALS, Know, Num, Op, Proved, Refuted, Sym, Term, Unfinished, Unknown, Verdict, Waiting
@@ -22,11 +22,15 @@ abbrev pub known : List (Term × Term) → Term → Option Term
 known [] atom = None
 known (fact ∷ rest) atom = cond (same_term fact.0 atom) (Some fact.1) (known rest atom)
 
+abbrev pub known_by_value : List (Term × Term) → Term → Option Term
+known_by_value facts atom =
+    elim (known facts atom) [ Some proof ↦ Some proof | None ↦ known facts (worked atom) ]
+
 abbrev pub settled : List (Term × Term) → Term → Option Term
 settled facts atom =
     elim (decide atom) [
-      | Some holds ↦ cond holds (Some (Op (cond (reflexive atom) 103 100))) (known facts atom)
-      | None ↦ known facts atom
+      | Some holds ↦ cond holds (Some (Op (cond (reflexive atom) 103 100))) (known_by_value facts atom)
+      | None ↦ known_by_value facts atom
     ]
 
 abbrev pub fits :

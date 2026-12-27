@@ -1,4 +1,4 @@
-use crate::numbers::{decide, denied, reflexive};
+use crate::numbers::{decide, denied, reflexive, worked};
 use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
 use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, GOALS, NOT, REFLEXIVE};
 
@@ -15,6 +15,15 @@ pub fn known(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     None
 }
 
+pub fn known_by_value(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.known_by_value facts.now atom.now }
+{
+    match known(facts, atom) {
+        Some(proof) => Some(proof),
+        None => known(facts, &worked(atom)),
+    }
+}
+
 pub fn settled(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     ensures { result ≡ twin.settled facts.now atom.now }
 {
@@ -27,10 +36,10 @@ pub fn settled(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
                     Some(Term::Op(COMPUTED))
                 }
             } else {
-                known(facts, atom)
+                known_by_value(facts, atom)
             }
         }
-        None => known(facts, atom),
+        None => known_by_value(facts, atom),
     }
 }
 
