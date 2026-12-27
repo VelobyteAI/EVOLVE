@@ -72,10 +72,36 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
     facts
 }
 
-pub fn plain_of(knows: &[Know], depth: u64) -> Plain {
+pub fn plain_of(knows: &[Know], impls: &[Impl], depth: u64) -> Plain {
     let mut plain = parts_of_facts(facts_of(&[], knows, depth), depth);
     plain.whole = Rc::new(joined(&[], &plain));
+    for (place, rule) in knows.iter().enumerate() {
+        plain.rules.push((rule.name.clone(), place));
+    }
+    for (place, choice) in impls.iter().enumerate() {
+        plain.choices.push((choice.name.clone(), place));
+    }
+    plain.rules.sort();
+    plain.choices.sort();
     plain
+}
+
+fn place_of(places: &[(Vec<u8>, usize)], name: &Vec<u8>) -> Option<usize> {
+    let mut low = 0;
+    let mut high = places.len();
+    while low < high {
+        let middle = (low + high) / 2;
+        if &places[middle].0 < name {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if low < places.len() && &places[low].0 == name {
+        Some(places[low].1)
+    } else {
+        None
+    }
 }
 
 pub fn facts_with(hyps: &[Term], derived: &[(Term, Term)], knows: &[Know], depth: u64) -> Vec<(Term, Term)> {
@@ -86,7 +112,7 @@ fn parts_of_facts(facts: Vec<(Term, Term)>, depth: u64) -> Plain {
     let valued = values_of(&facts, &[&facts]);
     let equations = equations_of(&facts);
     let mirrored = mirrors_of(&equations, &[&equations, &valued]);
-    Plain { depth, facts, valued, equations, mirrored, whole: Rc::new(Vec::new()) }
+    Plain { depth, facts, valued, equations, mirrored, whole: Rc::new(Vec::new()), rules: Vec::new(), choices: Vec::new() }
 }
 
 fn joined(derived: &[(Term, Term)], plain: &Plain) -> Vec<(Term, Term)> {
@@ -254,14 +280,24 @@ fn impl_named(impls: &[Impl], name: &Vec<u8>) -> Option<Impl> {
 }
 
 pub fn rule_of(library: &Library, name: &Vec<u8>) -> Option<Know> {
-    match rule_named(&library.knows, name) {
+    let place = library.plain.as_ref().and_then(|plain| place_of(&plain.rules, name));
+    let known = match place {
+        Some(place) if place < library.knows.len() && same_name(&library.knows[place].name, name) => Some(library.knows[place].clone()),
+        _ => rule_named(&library.knows, name),
+    };
+    match known {
         Some(found) => Some(found),
         None => rule_named(&library.said, name),
     }
 }
 
 pub fn impl_of(library: &Library, name: &Vec<u8>) -> Option<Impl> {
-    match impl_named(&library.impls, name) {
+    let place = library.plain.as_ref().and_then(|plain| place_of(&plain.choices, name));
+    let known = match place {
+        Some(place) if place < library.impls.len() && same_name(&library.impls[place].name, name) => Some(library.impls[place].clone()),
+        _ => impl_named(&library.impls, name),
+    };
+    match known {
         Some(found) => Some(found),
         None => impl_named(&library.ran, name),
     }

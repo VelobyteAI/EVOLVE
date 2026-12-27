@@ -1,9 +1,9 @@
 #![dialect(Rust)]
 
-use crate::answers::answer;
+use crate::answers::{answer, bare_statements, fits_in, roles_named};
 use crate::callers::with_callers;
 use crate::packages::{allowed, bare, kind_of, library_with, roles_with};
-use crate::recasts::{furnished, hidden_by, is_shown, recasts_of, retired_by};
+use crate::recasts::{furnished, hidden_by, recasts_of, retired_by};
 use crate::print::{put, put_number, put_refusal, put_sexp, put_site, put_step, put_term};
 use crate::syntax::{
     atom_of, copy, fault, field, head_is, list_of, number_of, open_scope, package_of, problem_of, read, step_of,
@@ -57,6 +57,14 @@ struct Mark {
     shut: Option<Refusal>,
 }
 
+pub struct Aside {
+    names: BTreeMap<Vec<u8>, bool>,
+    pub index: Rc<Index>,
+    recasts: Rc<Vec<Recast>>,
+    bare: Rc<Vec<Match>>,
+    hidden_bare: Rc<Vec<Match>>,
+}
+
 pub struct Desk {
     unread: Vec<u8>,
     seen: usize,
@@ -67,6 +75,7 @@ pub struct Desk {
     pub revoked: Vec<Vec<u8>>,
     retired: Vec<Rest>,
     hidden: Vec<Rest>,
+    aside: Aside,
     shown: BTreeMap<Vec<u8>, bool>,
     roles: Vec<Role>,
     pub index: Rc<Index>,
@@ -114,6 +123,7 @@ pub fn open() -> Desk {
         revoked: Vec::new(),
         retired: Vec::new(),
         hidden: Vec::new(),
+        aside: Aside { names: BTreeMap::new(), index: indexed(&[]), recasts: Rc::new(Vec::new()), bare: Rc::new(Vec::new()), hidden_bare: Rc::new(Vec::new()) },
         shown: BTreeMap::new(),
         roles: Vec::new(),
         index: indexed(&[]),
@@ -458,17 +468,54 @@ impl Desk {
     }
 
     pub fn is_hidden(&self, name: &[u8]) -> bool {
-        crate::recasts::is_retired(&self.hidden, name)
+        self.aside.names.contains_key(name)
     }
 
     pub fn heirs(&self, name: &[u8]) -> Vec<Vec<u8>> {
         crate::recasts::heirs(&self.retired, name)
     }
 
-    pub fn recasts(&self) -> Vec<Recast> {
-        let mut found = recasts_of(&self.packages);
-        found.retain(|recast| is_shown(&self.library, recast));
-        found
+    pub fn recasts(&self) -> Rc<Vec<Recast>> {
+        self.aside.recasts.clone()
+    }
+
+    pub fn everywhere(&self, hidden: bool) -> Vec<Match> {
+        if hidden {
+            (*self.aside.hidden_bare).clone()
+        } else {
+            (*self.aside.bare).clone()
+        }
+    }
+
+    pub fn hidden_fits(&self, subject: &Term) -> Vec<Match> {
+        fits_in(&self.library, &self.aside.index, &self.now().state, subject)
+    }
+
+    fn set_aside(&mut self) {
+        let mut names = BTreeMap::new();
+        let mut roles = Vec::new();
+        for rest in &self.hidden {
+            names.insert(rest.entry.clone(), true);
+            roles.append(&mut roles_named(&self.library, &rest.entry));
+        }
+        let mut shown = BTreeMap::new();
+        for known in self.library.said.iter() {
+            shown.insert(known.name.clone(), true);
+        }
+        for known in self.library.ran.iter() {
+            shown.insert(known.name.clone(), true);
+        }
+        let mut recasts = recasts_of(&self.packages);
+        recasts.retain(|recast| shown.contains_key(&recast.name));
+        let (hidden, plain): (Vec<Match>, Vec<Match>) =
+            bare_statements(&self.library).into_iter().partition(|found| names.contains_key(&found.rule));
+        self.aside = Aside {
+            names,
+            index: indexed(&roles),
+            recasts: Rc::new(recasts),
+            bare: Rc::new(plain),
+            hidden_bare: Rc::new(hidden),
+        };
     }
 
     fn adopt(&mut self) -> Result<(), Vec<u8>> {
@@ -497,6 +544,7 @@ impl Desk {
         let extra = indexed(&roles);
         self.library = library_with(&self.library, fresh);
         self.make_plain();
+        self.set_aside();
         self.roles.extend_from_slice(&roles);
         self.index = indexed(&self.roles);
         self.arrived = self.packages.len();
@@ -517,7 +565,7 @@ impl Desk {
     }
 
     fn make_plain(&mut self) {
-        self.library.plain = Some(Rc::new(plain_of(&self.library.knows, self.depth)));
+        self.library.plain = Some(Rc::new(plain_of(&self.library.knows, &self.library.impls, self.depth)));
     }
 
     fn resettle(&mut self) -> Vec<u8> {
@@ -529,6 +577,7 @@ impl Desk {
         self.make_plain();
         self.retired = retired_by(&self.library, &self.packages);
         self.hidden = hidden_by(&self.library, &self.retired, self.depth);
+        self.set_aside();
         let mut roles = roles_with(&self.packages);
         roles.retain(|role| !crate::packages::is_revoked(&self.revoked, &role.rule));
         self.roles = evolve::retire::offered(&self.hidden, &roles);

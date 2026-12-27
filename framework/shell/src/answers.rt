@@ -20,8 +20,9 @@ use evolve::lower::{lower, package_of, Line, Lowered};
 use evolve::sites::{part, walk};
 use evolve::sorts::misplaced;
 use evolve::terms::{fill, lookup, mentions, replace, same_term};
-use evolve::{Binder, Library, Match, Need, Refusal, Role, Setting, Site, State, Term, Verdict};
+use evolve::{Binder, Index, Library, Match, Need, Refusal, Role, Setting, Site, State, Term, Verdict};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub struct Offer {
     pub site: Site,
@@ -276,7 +277,7 @@ fn show_entries(desk: &Desk, lowered: &Lowered) -> Vec<u8> {
     let recasts = desk.recasts();
     let mut next = 0;
     while next < found.len() {
-        for recast in &recasts {
+        for recast in recasts.iter() {
             if recast.name == found[next] {
                 for name in &recast.by {
                     add_entry(&mut found, name);
@@ -638,7 +639,7 @@ fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
         put(&mut out, text);
     }
     put_restructured(&mut out, desk, scope);
-    let mut bare = everywhere(desk, false);
+    let mut bare = desk.everywhere(false);
     if let Some(site) = scope {
         bare = suiting(desk, site, bare);
         if bare.len() > 0 {
@@ -660,7 +661,7 @@ fn show_offers(desk: &mut Desk, scope: &Option<Site>) -> Vec<u8> {
     out
 }
 
-fn roles_named(library: &Library, name: &Vec<u8>) -> Vec<Role> {
+pub fn roles_named(library: &Library, name: &Vec<u8>) -> Vec<Role> {
     if let Some(rule) = rule_of(library, name) {
         return evolve::roles::of_know(&rule);
     }
@@ -671,11 +672,14 @@ fn roles_named(library: &Library, name: &Vec<u8>) -> Vec<Role> {
 }
 
 pub fn fits_at(desk: &Desk, state: &State, subject: &Term, name: &Vec<u8>) -> Vec<Match> {
-    let index = evolve::course::indexed(&roles_named(&desk.library, name));
-    let mut found = evolve::find_here(&evolve::course::scene_of(&index, state), subject);
+    fits_in(&desk.library, &evolve::course::indexed(&roles_named(&desk.library, name)), state, subject)
+}
+
+pub fn fits_in(library: &Library, index: &Rc<Index>, state: &State, subject: &Term) -> Vec<Match> {
+    let mut found = evolve::find_here(&evolve::course::scene_of(index, state), subject);
     found.retain(|one| {
-        let (binders, _) = terms_of_match(&desk.library, one);
-        misplaced(&desk.library, state, &binders, &one.bindings).is_none()
+        let (binders, _) = terms_of_match(library, one);
+        misplaced(library, state, &binders, &one.bindings).is_none()
     });
     found
 }
@@ -683,38 +687,37 @@ pub fn fits_at(desk: &Desk, state: &State, subject: &Term, name: &Vec<u8>) -> Ve
 fn put_restructured(out: &mut Vec<u8>, desk: &Desk, scope: &Option<Site>) {
     let state = &desk.now().state;
     let recasts = desk.recasts();
-    let mut seen: Vec<Vec<u8>> = Vec::new();
-    for recast in &recasts {
-        if !desk.is_hidden(&recast.entry) || contains(&seen, &recast.entry) {
-            continue;
-        }
-        seen.push(recast.entry.clone());
-        let mut wire: u64 = 0;
-        for held in crate::desk::holders(state) {
-            for path in walk(&held, &Vec::new()) {
-                let site = Site { wire, path };
-                if let Some(within) = scope {
-                    if within.wire != site.wire || !site.path.starts_with(&within.path) {
-                        continue;
-                    }
-                }
-                let subject = match part(&held, &site.path) {
-                    Some(term) => term,
-                    None => continue,
-                };
-                for found in &fits_at(desk, state, &subject, &recast.entry) {
-                    put(out, b"\n  (restructured ");
-                    put_site(out, &site, state);
-                    out.push(b' ');
-                    put_way(out, &desk.library, found);
-                    put_names(out, &recasts, &recast.entry);
-                    out.push(b')');
+    let mut fitting: BTreeMap<Vec<u8>, Vec<(Site, Match)>> = BTreeMap::new();
+    let mut wire: u64 = 0;
+    for held in crate::desk::holders(state) {
+        for path in walk(&held, &Vec::new()) {
+            let site = Site { wire, path };
+            if let Some(within) = scope {
+                if within.wire != site.wire || !site.path.starts_with(&within.path) {
+                    continue;
                 }
             }
-            wire += 1;
+            let subject = match part(&held, &site.path) {
+                Some(term) => term,
+                None => continue,
+            };
+            for found in desk.hidden_fits(&subject) {
+                fitting.entry(found.rule.clone()).or_default().push((site.clone(), found));
+            }
+        }
+        wire += 1;
+    }
+    for recast in recasts.iter() {
+        for (site, found) in &fitting.remove(&recast.entry).unwrap_or_default() {
+            put(out, b"\n  (restructured ");
+            put_site(out, site, state);
+            out.push(b' ');
+            put_way(out, &desk.library, found);
+            put_names(out, &recasts, &recast.entry);
+            out.push(b')');
         }
     }
-    let mut bare = everywhere(desk, true);
+    let mut bare = desk.everywhere(true);
     if let Some(site) = scope {
         bare = suiting(desk, site, bare);
     }
@@ -736,12 +739,9 @@ fn put_names(out: &mut Vec<u8>, recasts: &[crate::syntax::Recast], entry: &Vec<u
     }
 }
 
-pub fn everywhere(desk: &Desk, retired: bool) -> Vec<Match> {
+pub fn bare_statements(library: &Library) -> Vec<Match> {
     let mut found = Vec::new();
-    for rule in desk.library.knows.iter() {
-        if desk.is_hidden(&rule.name) != retired {
-            continue;
-        }
+    for rule in library.knows.iter() {
         let mut conclusion: u64 = 0;
         for atom in &rule.conclusions {
             if let Some((left, right)) = sides(atom) {
@@ -803,7 +803,7 @@ fn show_everywhere(desk: &Desk, site: &Site) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, b"(everywhere ");
     put_site(&mut out, site, &desk.now().state);
-    for found in &suiting(desk, site, everywhere(desk, false)) {
+    for found in &suiting(desk, site, desk.everywhere(false)) {
         put(&mut out, b"\n  ");
         put_way(&mut out, &desk.library, found);
     }
@@ -1128,7 +1128,7 @@ fn show_uses(desk: &Desk, name: &[u8]) -> Vec<u8> {
             out.push(b')');
         }
     }
-    for recast in &desk.recasts() {
+    for recast in desk.recasts().iter() {
         if recast.entry.as_slice() == name || contains(&recast.by, name) || recast.name.as_slice() == name {
             put(&mut out, b"\n  ");
             put_recast(&mut out, recast);
