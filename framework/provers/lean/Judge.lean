@@ -245,7 +245,7 @@ def tongueOf (home : String) (packages : List String) (infos : List ConstantInfo
 def unnamed (packages : List String) (type : Expr) : List Name :=
   let known := [``Nat, ``List, ``Eq, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Not, ``And, ``OfNat.ofNat, ``instOfNatNat, ``instLENat, ``instLTNat,
     ``instHAdd, ``instHSub, ``instHMul, ``instHDiv, ``Nat.instDiv, ``instHMod, ``Nat.instMod, ``instAddNat, ``instSubNat, ``instMulNat] ++ operators.map (·.1)
-  type.getUsedConstants.toList.filter fun name => !known.contains name && !packages.contains name.getRoot.toString
+  type.getUsedConstants.toList.filter fun name => !known.contains name && !(match name with | .str (.str .anonymous package) part => packages.contains package && isPlain part | _ => false)
 
 def declare (home : String) (used : List String) (tongue : Tongue) (infos : Array ConstantInfo) : MetaM Unit := do
   let mut lines := #[]

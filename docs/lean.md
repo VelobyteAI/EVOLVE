@@ -101,9 +101,10 @@ compiled file and `package.evolve`:
    package's own notation.
 3. No entry rests on an axiom other than the three above.
 
-**A Lean file can run programs while it is compiled.** So that happens in a sandbox without a network, which needs `bubblewrap` and on
+**A Lean file can run programs while it is compiled.** So that happens in a sandbox without a network, which can write one directory and
+is gone before anything is judged. The checker gets fresh copies, and its own sandbox can write nothing. This needs `bubblewrap` and on
 Ubuntu [one setting](guide.md#give-ubuntus-bwrap-a-sandbox). Where there is none, nothing is compiled, unless you set `EVOLVE_TRUST_LEAN=1`
-because you trust every Lean file in the library.
+because you trust every Lean file in the library. Admission never takes that setting over.
 
 What this leaves to trust: Lean's kernel, the reader of compiled files, which is not made for hostile ones, and that a definition
 means what you think.

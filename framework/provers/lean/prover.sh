@@ -100,18 +100,17 @@ lean_identity() {
 }
 
 confined() {
-  local into="$1"
+  local stage="$1" writes="$2" path="$3$lake_path"
   local -a also=()
-  shift
+  shift 3
   [ -z "$lake_place" ] || also=(--ro-bind "$lake_place" "$lake_place")
-  if [ -n "${EVOLVE_CONFINED:-}" ]; then
-    "$@"
-  elif bwrap --unshare-all --ro-bind / / true 2> /dev/null; then
+  if bwrap --unshare-all --ro-bind / / true 2> /dev/null; then
     bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
       --symlink usr/lib64 /lib64 --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --dev /dev --proc /proc --tmpfs /tmp \
-      --ro-bind "$EVOLVE_LEAN_DIR" "$EVOLVE_LEAN_DIR" --ro-bind "$root" "$root" "${also[@]}" --bind "$into" "$into" --chdir "$into" --setenv LEAN_PATH "$LEAN_PATH" "$@"
+      --ro-bind "$EVOLVE_LEAN_DIR" "$EVOLVE_LEAN_DIR" --ro-bind "$root/framework/provers/lean" "$root/framework/provers/lean" \
+      "${also[@]}" --ro-bind "$stage" "$stage" ${writes:+--bind "$writes" "$writes"} --chdir "$stage" --setenv LEAN_PATH "$path" "$@" < /dev/null
   elif [ -n "${EVOLVE_TRUST_LEAN:-}" ]; then
-    "$@"
+    (cd "$stage" && LEAN_PATH="$path" "$@" < /dev/null)
   else
     fail "a Lean file can run programs while it is checked, so it is checked in isolation, and that cannot be had here. Install bubblewrap, or see docs/lean.md. If you trust every Lean file here, set EVOLVE_TRUST_LEAN=1"
   fi
@@ -121,17 +120,20 @@ compile_lean() {
   local name="$1" stage="$2" used
   shift 2
   rm -rf "$stage"
-  mkdir -p "$stage/source/Evolve" "$stage/made/Evolve"
+  mkdir -p "$stage/source/Evolve" "$stage/below/Evolve" "$stage/written" "$stage/judged/Evolve"
   cp -L "$(package_dir "$name")/Lib.lean" "$stage/source/Evolve/$name.lean" 2> /dev/null || fail "the package $name has no Lib.lean"
-  for used in "$@"; do cp -L "$work/$toolchain_out/$used/$used.olean" "$stage/made/Evolve/$used.olean"; done
-  (cd "$stage" && LEAN_PATH="$stage/made$lake_path" confined "$stage" "$EVOLVE_LEAN_DIR/bin/lean" -R source -o "made/Evolve/$name.olean" "source/Evolve/$name.lean" >&2) \
+  for used in "$@"; do cp -L "$work/$toolchain_out/$used/$used.olean" "$stage/below/Evolve/$used.olean"; done
+  confined "$stage" "$stage/written" "$stage/below" "$EVOLVE_LEAN_DIR/bin/lean" -R source -o "written/$name.olean" "source/Evolve/$name.lean" >&2 \
     || fail "Lean refused package $name (status $?)"
+  [ -f "$stage/written/$name.olean" ] && [ ! -L "$stage/written/$name.olean" ] || fail "Lean refused package $name: it left no compiled file"
+  cp "$stage"/below/Evolve/* "$stage/judged/Evolve/" 2> /dev/null || true
+  cp "$stage/written/$name.olean" "$stage/judged/Evolve/$name.olean"
 }
 
 judge_lean() {
   local stage="$1"
   shift
-  (cd "$stage" && LEAN_PATH="$stage/made$lake_path" confined "$stage" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Judge.lean" $lake_word "$@")
+  confined "$stage" "" "$stage/judged" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Judge.lean" $lake_word "$@"
 }
 
 lean_stamp() {
@@ -160,7 +162,7 @@ lean_package() {
     cp "$(package_dir "$name")/package.evolve" "$stage/package.evolve"
     judge_lean "$stage" "$name" package.evolve "${below[@]}" > "$stage/said" || fail "Lean refused package $name (status $?)"
     mkdir -p "$out" "$home/stamps"
-    mv "$stage/made/Evolve/$name.olean" "$out/$name.olean"
+    mv "$stage/judged/Evolve/$name.olean" "$out/$name.olean"
     mv "$stage/said" "$out/$name.theorem"
     printf '%s\n' "$stamp" > "$home/stamps/$name"
     rm -rf "$stage"
