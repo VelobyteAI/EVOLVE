@@ -12,6 +12,10 @@ proved_here() {
   grep -lxF '  (in lean)' -- "$@" || true
 }
 
+proofs_of() {
+  printf '%s\n' "$1"
+}
+
 prover_fetch() {
   local dest="$1" scratch
   [ ! -e "$dest" ] || fail "$dest already exists"

@@ -9,6 +9,10 @@ proved_here() {
   grep -LE '^  \(in [a-z]+\)$' -- "$@" || true
 }
 
+proofs_of() {
+  printf '%s\n%s_bound\n' "$1" "$1"
+}
+
 bounded() {
   local package used
   for package in "$@"; do

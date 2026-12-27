@@ -567,7 +567,7 @@ proofs_under() {
   for name in "$@"; do
     closure_of "$name"
     for used in "${closure[@]}"; do
-      printf '%s\n%s_bound\n' "$used" "$used"
+      proofs_of "$used"
     done
   done
   printf '%s\n' evolve chosen board shell cli engine witness
@@ -585,7 +585,7 @@ keep_proofs() {
     for name in "$@"; do
       grep -qxF "$name" <<< "$here" || fail "$name is not proved in this home"
       if [ -f "$(package_dir "$name")/package.evolve" ]; then
-        grep -qxF "${name}_bound" <<< "$here" || fail "$name is not proved in this home"
+        ! proofs_of "$name" | grep -vxF -f <(printf '%s\n' "$here") > /dev/null || fail "$name is not proved in this home"
         packages+=("$name")
       else
         functions+=("$name" "${name}_program")
