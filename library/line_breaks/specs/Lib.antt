@@ -1,0 +1,26 @@
+from Rattle.linewise.specs use Linewise, fold_lines, squeeze_lines
+from Rattle.text.specs use clean, fold, join, squeeze, stamp
+from Rattle.text_facts.specs use Low, Tight
+from Rattle.text_parts.specs use clean_splits
+from RattleGenerated.Prelude use List, [], ℕ, ◌∷◌, ◌≡◌
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub across : (f : List ℕ → List ℕ) → (x y : List ℕ) → Linewise f →
+    f (join (stamp x) y) ≡ join (stamp (f x)) (f y)
+across f x y law = ap f (append_assoc x [ 10 ] y) ∙ law x y ∙ sym (append_assoc (f x) [ 10 ] (f y))
+
+pub fold_stamp : (x : List ℕ) → fold (stamp x) ≡ stamp (fold x)
+fold_stamp x = fold_lines x []
+
+pub squeeze_stamp : (x : List ℕ) → squeeze (stamp x) ≡ stamp (squeeze x)
+squeeze_stamp x = squeeze_lines x []
+
+pub stamp_low : (x : List ℕ) → Low x → Low (stamp x)
+stamp_low x low = fold_stamp x ∙ ap stamp low
+
+pub stamp_tight : (x : List ℕ) → Tight x → Tight (stamp x)
+stamp_tight x tight = squeeze_stamp x ∙ ap stamp tight
+
+pub clean_fixed : (x : List ℕ) → Low x → Tight x → clean x ≡ x
+clean_fixed x low tight = clean_splits x ∙ ap fold tight ∙ low
