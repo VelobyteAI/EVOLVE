@@ -131,12 +131,16 @@ unsafe def main (args : List String) : IO UInt32 := do
   let modules := env.header.moduleNames.filter mine.contains
   let mut refused := #[]
   if recheck then
-    for module in modules do
-      let (data, _) ← readModuleData (← findOLean module)
-      let below ← importModules data.imports {}
+    let mut outside : Std.HashSet Name := {}
+    for module in env.header.moduleNames, data in env.header.moduleData do
+      if mine.contains module then
+        for one in data.imports do unless mine.contains one.module do outside := outside.insert one.module
+    let mut checked := (← importModules (outside.toArray.map fun module => { module }) {}).toKernelEnv
+    for module in env.header.moduleNames, data in env.header.moduleData do
+      unless mine.contains module do continue
       let mut news := {}
       for name in data.constNames, info in data.constants do news := news.insert name info
-      try let _ ← below.toKernelEnv.replay news
+      try checked ← checked.replay news
       catch problem => refused := refused.push s!"{module}: {problem}"
   IO.println (Json.mkObj [("lean", toJson Lean.versionString), ("local_modules", names modules), ("declarations", toJson count),
     ("trusted_modules", toJson (env.header.moduleNames.size - modules.size)),
