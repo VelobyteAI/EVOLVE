@@ -29,7 +29,7 @@ lean_wanted() {
 }
 
 prover_fetch() {
-  local dest="$1" scratch version sum="$lean_archive_sha"
+  local dest="$1" scratch version sum="$lean_archive_sha" from="${EVOLVE_LEAN_ARCHIVE:-}"
   local -a modules=()
   [ ! -e "$dest" ] || fail "$dest already exists"
   version="$(lean_wanted)"
@@ -38,9 +38,13 @@ prover_fetch() {
     | jq -er --arg name "lean-$version-linux.tar.zst" '.assets[] | select(.name == $name) | .digest | ltrimstr("sha256:")')" || fail "there is no Lean $version to fetch"
   mkdir -p "$(dirname "$dest")"
   scratch="$(mktemp -d "$(dirname "$dest")/evolve-lean.XXXXXX")"
-  curl -fsSL --proto =https --retry 5 -o "$scratch/archive" \
-    "https://github.com/leanprover/lean4/releases/download/v$version/lean-$version-linux.tar.zst" || fail "Lean could not be fetched"
-  printf '%s  %s\n' "$sum" "$scratch/archive" | sha256sum -c --quiet || fail "what arrived is not Lean $version"
+  from="${from:-https://github.com/leanprover/lean4/releases/download/v$version/lean-$version-linux.tar.zst}"
+  if [ -f "$from" ]; then
+    ln -s "$(realpath "$from")" "$scratch/archive"
+  else
+    curl -fsSL --proto =https --retry 5 -o "$scratch/archive" "$from" || { rm -rf "$scratch"; fail "Lean could not be fetched from $from"; }
+  fi
+  printf '%s  %s\n' "$sum" "$scratch/archive" | sha256sum -c --quiet || { rm -rf "$scratch"; fail "what arrived is not Lean $version"; }
   mkdir "$scratch/lean"
   tar --zstd --no-same-owner --strip-components=1 -xf "$scratch/archive" -C "$scratch/lean"
   printf '%s\n' "$sum" > "$scratch/lean/evolve.pin"
