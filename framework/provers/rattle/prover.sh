@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 
+prover_builds=1
+prover_settings=()
+prover_packages=(evolve untold)
 package_file='(package\.evolve|src/[A-Za-z0-9_/]+\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
+
+proved_here() {
+  grep -LE '^  \(in [a-z]+\)$' -- "$@" || true
+}
 
 bounded() {
   local package used
@@ -337,4 +344,12 @@ rebuild() {
     bear_witness $deps "$name"
     printf '(proved again)\n'
   fi
+}
+
+prover_fetch() {
+  toolchain_fetch "$1" "$2"
+}
+
+declare_package() {
+  fail "what a package of Rattle declares is written by hand"
 }

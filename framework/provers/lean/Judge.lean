@@ -1,0 +1,240 @@
+import Lean
+import Lean.Replay
+open Lean Meta
+
+inductive Form where
+  | atom (word : String)
+  | list (parts : List Form)
+  deriving Inhabited, Repr
+
+def tokens (text : String) : List String :=
+  let step := fun (acc : List String × String) (c : Char) =>
+    let close := fun (done : List String) (word : String) => if word.isEmpty then done else word :: done
+    if c == '(' || c == ')' then (c.toString :: close acc.1 acc.2, "")
+    else if c.isWhitespace then (close acc.1 acc.2, "")
+    else (acc.1, acc.2.push c)
+  let (done, last) := text.foldl step ([], "")
+  (if last.isEmpty then done else last :: done).reverse
+
+def parse (words : List String) : Except String Form := do
+  let mut stack : List (List Form) := [[]]
+  for word in words do
+    if word == "(" then stack := [] :: stack
+    else if word == ")" then
+      match stack with
+      | inner :: outer :: rest => stack := (Form.list inner.reverse :: outer) :: rest
+      | _ => throw "a parenthesis is closed that was not opened"
+    else match stack with
+      | inner :: rest => stack := (Form.atom word :: inner) :: rest
+      | [] => throw "empty"
+  match stack with
+  | [[one]] => return one
+  | _ => throw "not one form"
+
+def nat := mkConst ``Nat
+
+def mkNatLT (a b : Expr) : Expr := mkApp4 (mkConst ``LT.lt [Level.zero]) nat (mkConst ``instLTNat) a b
+
+abbrev Scope := List (String × Expr)
+
+partial def asType (home : String) (scope : Scope) : Form → MetaM Expr
+  | .atom "Nat" => return nat
+  | .atom "Bytes" => mkAppM ``List #[nat]
+  | .atom "Prop" => return mkSort .zero
+  | .atom "Type" => return mkSort (.succ .zero)
+  | .list [.atom "fn", a, b] => do mkArrow (← asType home scope a) (← asType home scope b)
+  | other => asTerm home scope other
+where
+  asTerm (home : String) (scope : Scope) : Form → MetaM Expr
+    | .atom word => do
+      if let some value := scope.lookup word then return value
+      if let some number := word.toNat? then return mkNatLit number
+      match word with
+      | "Nat" | "Bytes" | "Prop" | "Type" => asType home scope (.atom word)
+      | "add" => return mkConst ``Nat.add | "mul" => return mkConst ``Nat.mul | "sub" => return mkConst ``Nat.sub
+      | "div" => return mkConst ``Nat.div | "mod" => return mkConst ``Nat.mod
+      | "le" => return mkConst ``Nat.le | "lt" => return mkConst ``Nat.lt | "not" => return mkConst ``Not
+      | _ =>
+        let name := match word.splitOn "." with
+          | [package, local_] => Name.mkSimple package |>.str local_
+          | _ => Name.mkSimple home |>.str word
+        unless (← getEnv).contains name do throwError "nothing is called {name}"
+        mkConstWithLevelParams name
+    | .list [.atom "same", a, b] => do mkEq (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "fn", a, b] => asType home scope (.list [.atom "fn", a, b])
+    | .list [.atom "add", a, b] => return mkNatAdd (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "mul", a, b] => return mkNatMul (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "sub", a, b] => return mkNatSub (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "div", a, b] => return mkNatDiv (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "mod", a, b] => return mkNatMod (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "le", a, b] => return mkNatLE (← asTerm home scope a) (← asTerm home scope b)
+    | .list [.atom "lt", a, b] => return mkNatLT (← asTerm home scope a) (← asTerm home scope b)
+    | .list (head :: rest) => do return mkAppN (← asTerm home scope head) (← rest.toArray.mapM (asTerm home scope))
+    | .list [] => throwError "an empty form"
+
+partial def under {α} (home : String) (binders : List Form) (scope : Scope) (seen : Array Expr)
+    (k : Scope → Array Expr → MetaM α) : MetaM α :=
+  match binders with
+  | [] => k scope seen
+  | .list [.atom name, sort] :: rest => do
+    withLocalDeclD (Name.mkSimple name) (← asType home scope sort) fun value =>
+      under home rest ((name, value) :: scope) (seen.push value) k
+  | _ => throwError "a binder is a name and a sort"
+
+def conjunction : List Expr → MetaM Expr
+  | [] => return mkConst ``True
+  | [one] => return one
+  | one :: rest => return mkAnd one (← conjunction rest)
+
+def statement (home : String) (binders premises conclusions : List Form) : MetaM Expr :=
+  under home binders [] #[] fun scope values => do
+    let ends ← conjunction (← conclusions.mapM (asType.asTerm home scope))
+    let whole ← premises.reverse.foldlM (fun below premise => do mkArrow (← asType.asTerm home scope premise) below) ends
+    mkForallFVars values whole
+
+def declared (home : String) : Form → MetaM (Option (String × Expr))
+  | .list [.atom "mean", .atom name, .list binders, sort] => do
+    let type ← under home binders [] #[] fun scope values => do mkForallFVars values (← asType home scope sort)
+    return some (name, type)
+  | .list [.atom "know", .atom name, .list binders, .list premises, .list conclusions] => do
+    return some (name, ← statement home binders premises conclusions)
+  | .list (.atom "use" :: _) => return none
+  | .list (.atom "in" :: _) => return none
+  | .list (.atom kind :: _) => throwError "Lean packages have no `{kind}` yet"
+  | _ => throwError "not a declaration"
+
+def isOnSide (base : Environment) (name : Name) : ConstantInfo → Bool
+  | .thmInfo _ => isUnder name.getPrefix
+  | _ => false
+where
+  isUnder : Name → Bool
+    | .anonymous => false
+    | place => base.contains place || isUnder place.getPrefix
+
+def allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+def judge (home : String) (form : Form) : MetaM Unit := do
+  let .list (.atom "package" :: .atom named :: parts) := form | throwError "not a package"
+  unless named == home do throwError "the package says that it is {named}"
+  for part in parts do
+    if let some (name, type) ← declared home part then
+      let full := Name.mkSimple home |>.str name
+      let some info := (← getEnv).find? full | throwError "{full} is declared and not there"
+      unless info.levelParams.isEmpty do throwError "{full} speaks of universes"
+      let isKnow := match part with | .list (.atom "know" :: _) => true | _ => false
+      let check := Declaration.thmDecl { name := full.str "asked", levelParams := [], type, value := mkConst full }
+      let ask := Declaration.defnDecl { name := full.str "asked", levelParams := [], type, value := mkConst full, hints := .opaque, safety := .safe }
+      match (← getEnv).addDeclCore 0 10000 (if isKnow then check else ask) none with
+      | .ok _ => pure ()
+      | .error _ => throwError "{full} is not what the package declares, which is {← ppExpr type}"
+      let axioms ← collectAxioms full
+      for one in axioms do unless allowed.contains one do throwError "{full} rests on the axiom {one}"
+  IO.println s!"(verified {home})"
+
+def isPlain (word : String) : Bool :=
+  !word.isEmpty && !word.front.isDigit && word.all fun c => c.isAlphanum && c.toNat < 128 || c == '_'
+
+def operators : List (Name × String) :=
+  [(``HAdd.hAdd, "add"), (``HSub.hSub, "sub"), (``HMul.hMul, "mul"), (``HDiv.hDiv, "div"), (``HMod.hMod, "mod")]
+
+partial def written (home : String) (names : List (FVarId × String)) (e : Expr) : OptionT MetaM String := do
+  let e := e.consumeMData
+  let both := fun (word : String) (a b : Expr) => return s!"({word} {← written home names a} {← written home names b})"
+  match e.getAppFnArgs with
+  | (``Nat, #[]) => return "Nat"
+  | (``List, #[.const ``Nat _]) => return "Bytes"
+  | (``Eq, #[_, a, b]) => both "same" a b
+  | (``LE.le, #[.const ``Nat _, _, a, b]) => both "le" a b
+  | (``LT.lt, #[.const ``Nat _, _, a, b]) => both "lt" a b
+  | (``GE.ge, #[.const ``Nat _, _, a, b]) => both "le" b a
+  | (``GT.gt, #[.const ``Nat _, _, a, b]) => both "lt" b a
+  | (``Not, #[a]) => return s!"(not {← written home names a})"
+  | (``OfNat.ofNat, #[.const ``Nat _, .lit (.natVal n), _]) => return toString n
+  | (operator, #[.const ``Nat _, .const ``Nat _, .const ``Nat _, _, a, b]) =>
+    match operators.lookup operator with
+    | some word => both word a b
+    | none => failure
+  | _ =>
+    match e with
+    | .lit (.natVal n) => return toString n
+    | .sort .zero => return "Prop"
+    | .sort (.succ .zero) => return "Type"
+    | .fvar id => OptionT.mk (pure (names.lookup id))
+    | .const (.str (.str .anonymous package) name) [] =>
+      guard (isPlain name)
+      return if package == home then name else s!"{package}.{name}"
+    | .forallE _ a b _ =>
+      guard !b.hasLooseBVars
+      return s!"(fn {← written home names a} {← written home names b})"
+    | .app .. =>
+      let parts ← (e.getAppFn :: e.getAppArgs.toList).mapM (written home names)
+      return s!"({" ".intercalate parts})"
+    | _ => failure
+
+partial def conclusionsOf (home : String) (names : List (FVarId × String)) (e : Expr) : OptionT MetaM (List String) := do
+  match e.consumeMData.getAppFnArgs with
+  | (``And, #[a, b]) => return (← written home names a) :: (← conclusionsOf home names b)
+  | _ => return [← written home names e]
+
+partial def lineOf (home name : String) (isKnow : Bool) (names : List (FVarId × String)) (binders premises : List String) (type : Expr) :
+    OptionT MetaM String := do
+  match type.consumeMData with
+  | .forallE wanted a b _ =>
+    if isKnow && (← isProp a) then
+      guard !b.hasLooseBVars
+      return ← lineOf home name isKnow names binders (premises ++ [← written home names a]) b
+    if isKnow || b.hasLooseBVars then
+      guard premises.isEmpty
+      let first := if isPlain wanted.eraseMacroScopes.toString then wanted.eraseMacroScopes.toString else "x"
+      let taken := names.map (·.2)
+      let mine := if taken.contains first then s!"{first}_{taken.length + 1}" else first
+      let sort ← written home names a
+      let id ← mkFreshFVarId
+      let inner : OptionT MetaM String := lineOf home name isKnow ((id, mine) :: names) (binders ++ [s!"({mine} {sort})"]) premises (b.instantiate1 (.fvar id))
+      return ← OptionT.mk (withLCtx ((← getLCtx).mkLocalDecl id wanted a) (← getLocalInstances) inner.run)
+    return s!"  (mean {name} ({" ".intercalate binders}) {← written home names type})"
+  | _ =>
+    if isKnow then return s!"  (know {name} ({" ".intercalate binders}) ({" ".intercalate premises}) ({" ".intercalate (← conclusionsOf home names type)}))"
+    return s!"  (mean {name} ({" ".intercalate binders}) {← written home names type})"
+
+def declare (home : String) (used : List String) (infos : Array ConstantInfo) : MetaM Unit := do
+  let mut lines := #[]
+  for info in infos do
+    let .str (.str .anonymous root) name := info.name | continue
+    unless root == home && isPlain name do continue
+    let isKnow := match info with | .thmInfo _ => true | _ => false
+    match info with
+    | .thmInfo _ | .defnInfo _ | .inductInfo _ | .opaqueInfo _ => pure ()
+    | _ => continue
+    let line ← if info.levelParams.isEmpty then (lineOf home name isKnow [] [] [] info.type).run else pure none
+    match line with
+    | some line => lines := lines.push (isKnow, name, line)
+    | none => IO.eprintln s!"(not declared {name}, whose statement cannot be written in a package)"
+  let ordered := (lines.filter (!·.1)) ++ (lines.filter (·.1))
+  IO.println s!"(package {home}\n  (in lean)\n  (use{String.join (used.map (" " ++ ·))})\n{"\n".intercalate (ordered.toList.map (·.2.2))})"
+
+unsafe def main (args : List String) : IO UInt32 := do
+  let home :: file :: rest := args | IO.eprintln "judge PACKAGE FILE [USED...]"; return 2
+  initSearchPath (← findSysroot) (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
+  let asks := file == "-"
+  let form ← if asks then pure (Form.list []) else match parse (tokens (← IO.FS.readFile file)) with | .ok f => pure f | .error e => IO.eprintln e; return 1
+  let modOf := fun (p : String) => (`Evolve).str p
+  let mine := modOf home
+  let (data, _) ← readModuleData (← findOLean mine)
+  let rest := if asks then data.imports.toList.filterMap fun one => match one.module with | .str `Evolve p => some p | _ => none else rest
+  let used := rest.map modOf
+  for one in data.imports do
+    unless one.module == `Init || used.contains one.module do
+      IO.eprintln s!"{home} imports {one.module}, which it does not declare to use"; return 1
+  let base ← importModules (#[{ module := `Init }] ++ (used.toArray.map fun m => { module := m })) {}
+  let mut news := {}
+  for name in data.constNames, info in data.constants do
+    let shown := (privateToUserName? name).getD name
+    unless shown.getRoot == Name.mkSimple home || isOnSide base shown info do IO.eprintln s!"{name} is declared outside of {home}"; return 1
+    news := news.insert name info
+  let env ← try pure (Environment.ofKernelEnv (← base.toKernelEnv.replay news)) catch e => IO.eprintln s!"the kernel refuses {home}: {e}"; return 1
+  try
+    let run := if asks then declare home rest (data.constants.filter fun info => !isPrivateName info.name) else judge home form
+    let _ ← run.toIO { fileName := file, fileMap := default } { env }
+    return 0
+  catch e => IO.eprintln s!"{e}"; return 1
