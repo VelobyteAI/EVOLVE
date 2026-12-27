@@ -19,4 +19,8 @@ rm -f "$OUT/some"
 EVOLVE_HOME="$first" "$EVOLVE" keep "$OUT/some" order | sed 's/[0-9][0-9]*/N/'
 tar --zstd -tf "$OUT/some" | grep -xE 'stamps/(cli|engine|shell|order|order_bound)'
 rm -f "$OUT/some"
+EVOLVE_HOME="$first" "$EVOLVE" realize -p "$here/problem" -l "$here/fused.log" alone "$OUT/alone" > /dev/null
+EVOLVE_HOME="$first" "$EVOLVE" keep "$OUT/some" alone
+tar --zstd -tf "$OUT/some" | grep -E '^(stamps/|linked|disclosed|configured)'
+rm -rf "$OUT/some" "$OUT/alone"
 rm -rf "$OUT/moved" "$OUT/moved_home"

@@ -41,6 +41,7 @@ usage:
   evolve case PACKAGE                             try the case that a package brings along
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
   evolve keep FILE [PACKAGE...]                   save this home's finished proofs, or those that the packages need
+  evolve keep FILE FUNCTION                       save the proof of a realized function alone, without what it rests on
   evolve kept FILE                                add finished proofs that you trust to this home
   evolve race OLD NEW [DRAW]                      measure two selections on the same random work, of the engine or of a host
   evolve lint                                     check the form of the sources in seconds
@@ -542,16 +543,22 @@ proofs_under() {
 
 keep_proofs() {
   local file="$1" name wanted="" here
-  local -a parts=()
+  local -a parts=() packages=() functions=()
   shift
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
   if [ "$#" -gt 0 ]; then
-    wanted="$(proofs_under "$@")"
     here="$(finished)"
     for name in "$@"; do
-      grep -qxF "$name" <<< "$here" && grep -qxF "${name}_bound" <<< "$here" || fail "$name is not proved in this home"
+      grep -qxF "$name" <<< "$here" || fail "$name is not proved in this home"
+      if [ -f "$(package_dir "$name")/package.evolve" ]; then
+        grep -qxF "${name}_bound" <<< "$here" || fail "$name is not proved in this home"
+        packages+=("$name")
+      else
+        functions+=("$name" "${name}_program")
+      fi
     done
+    wanted="$(printf '%s\n' "${functions[@]}"; [ "${#packages[@]}" -eq 0 ] || proofs_under "${packages[@]}")"
   fi
   while IFS= read -r name; do
     [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
@@ -559,9 +566,11 @@ keep_proofs() {
   done < <(finished)
   [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
-  [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
-  [ ! -d "$home/disclosed" ] || parts+=(disclosed)
-  [ ! -d "$home/linked" ] || parts+=(linked)
+  if [ "${#functions[@]}" -eq 0 ] || [ "${#packages[@]}" -gt 0 ]; then
+    [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
+    [ ! -d "$home/disclosed" ] || parts+=(disclosed)
+    [ ! -d "$home/linked" ] || parts+=(linked)
+  fi
   tar --zstd --exclude='*.cache' -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
   printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
