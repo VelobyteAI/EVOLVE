@@ -252,7 +252,7 @@ land() {
 }
 
 publish() {
-  local head base tree now merged attempt name
+  local head base tree now merged attempt name caught_up=""
   pull="$(field pull)" head="$(field head)" base="$(field base)" tree="$(field tree)" branch="$(field branch)"
   case "$(field verdict)" in
     review) report "left for review"; return 0 ;;
@@ -290,6 +290,8 @@ publish() {
       sleep "$pace"
     done
     [[ "$now" =~ ^[0-9a-f]{40}$ ]] || stop "malformed head"
+    caught_up="
+GitHub may show runs of ${now:0:8} as failed. That commit brought $branch in, and GitHub starts nothing for a commit that a job made, so they never ran. What was merged is what was verified here."
   fi
   if [ "$(tree_of "$now")" != "$tree" ]; then
     again
@@ -329,7 +331,7 @@ publish() {
     report "MERGED A TREE THAT WAS NOT VERIFIED: merge $merged, verified base $base and tree $tree"
     return 1
   fi
-  report "admitted as $merged"
+  report "admitted as $merged" "$(settled "$head")$caught_up"
 }
 
 [ "${GITHUB_ACTIONS:-}" = true ] || stop "this decides a pull request inside GitHub Actions and rewrites its checkout"

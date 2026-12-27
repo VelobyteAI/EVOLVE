@@ -684,7 +684,7 @@ expect added false 0 'no longer targets main' elsewhere
 [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }
 moved="$(git -C "$trial/origin.git" rev-parse repeated)"
 expect added false 0 'admitted as' main "$moved"
-expect restructured false 0 'admitted as'
+expect restructured false 0 'so they never ran'
 expect case_known false 0 'can be built without folder'
 expect split false 0 'admitted as'
 expect case_opens false 0 'admitted as'
