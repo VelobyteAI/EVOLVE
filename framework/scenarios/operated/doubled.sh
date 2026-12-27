@@ -9,5 +9,5 @@ printf '(problem\n  (inputs (input Bytes))\n  (yield (rows.rows input) rows.Rows
 cmp "$OUT/doubled/with" "$OUT/doubled/without" && grep -c '^  (offer ' "$OUT/doubled/with"
 "$EVOLVE" -L "$OUT/doubled/one" -L "$OUT/doubled/two" admit rows 2>&1 | tail -n 1
 printf '\n' >> "$OUT/doubled/two/rows/specs/Lib.antt"
-"$EVOLVE" -L "$OUT/doubled/one" -L "$OUT/doubled/two" ask -p "$OUT/doubled/problem" 'offers (yield)' 2>&1 | sed -e "s|$OUT|OUT|g" -e "s|$root|EVOLVE|g"
+"$EVOLVE" -L "$OUT/doubled/one" -L "$OUT/doubled/two" ask -p "$OUT/doubled/problem" 'offers (yield)' 2>&1 | sed -e "s|$OUT|OUT|g"
 rm -rf "$OUT/doubled"
