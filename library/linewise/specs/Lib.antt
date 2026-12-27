@@ -1,0 +1,61 @@
+from Rattle.functions.specs use compose
+from Rattle.rows.specs use Rows, each, joined, rows, split
+from Rattle.text.specs use clean, fold, squeeze, stamp
+from Rattle.text_fold_join.specs use fold_joins
+from Rattle.text_fused.specs use fuse, squeeze_fold
+from Rattle.text_parts.specs use clean_splits
+from Rattle.text_squeeze_join.specs use squeeze_joins
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub Linewise : (List ℕ → List ℕ) → Type 0
+Linewise f = (x y : List ℕ) → f (x ++ (10 ∷ y)) ≡ f x ++ (10 ∷ f y)
+
+pub fold_lines : Linewise fold
+fold_lines x y = fold_joins x (10 ∷ y)
+
+pub squeeze_lines : Linewise squeeze
+squeeze_lines x y = squeeze_joins x (10 ∷ y)
+
+pub composed : (f g : List ℕ → List ℕ) → Linewise f → Linewise g → Linewise (compose f g)
+composed f g left right x y = ap f (right x y) ∙ left (g x) (g y)
+
+same_pass : (f : List ℕ → List ℕ) → ((x : List ℕ) → f x ≡ fold (squeeze x)) → Linewise f
+same_pass f eq x y =
+    eq (x ++ (10 ∷ y)) ∙ composed fold squeeze fold_lines squeeze_lines x y
+    ∙ ap (λ a. a ++ (10 ∷ fold (squeeze y))) (sym (eq x))
+    ∙ ap (λ b. f x ++ (10 ∷ b)) (sym (eq y))
+
+pub clean_lines : Linewise clean
+clean_lines = same_pass clean clean_splits
+
+pub fused_lines : Linewise squeeze_fold
+fused_lines = same_pass squeeze_fold (λ x. sym (fuse x))
+
+from_row : (f : List ℕ → List ℕ) → (row x : List ℕ) → Linewise f →
+    joined (each f (split row x)) ≡ stamp (f (row ++ x))
+from_row f row [] law = ap (λ t. stamp (f t)) (sym (append-nil row))
+from_row f row (b ∷ r) law = by (eqb b 10) refl (λ xs. from_row f xs r law)
+  where
+    by : (cut : Bool) → eqb b 10 ≡ cut →
+        ((xs : List ℕ) → joined (each f (split xs r)) ≡ stamp (f (xs ++ r))) →
+        joined (each f (cond cut (row ∷ split [] r) (split (row ++ [ b ]) r))) ≡ stamp (f (row ++ (b ∷ r)))
+    by false _ next = next (row ++ [ b ]) ∙ ap (λ t. stamp (f t)) (append_assoc row [ b ] r)
+    by true is next =
+        let newline : b ≡ 10 = grind only is in
+        ap (λ out. f row ++ (10 ∷ out)) (next [])
+        ∙ sym (append_assoc (f row) (10 ∷ f r) [ 10 ])
+        ∙ ap stamp (sym (law row r))
+        ∙ ap (λ c. stamp (f (row ++ (c ∷ r)))) (sym newline)
+
+pub whole : (f : List ℕ → List ℕ) → (x : List ℕ) → Linewise f →
+    joined (each f (rows x)) ≡ stamp (f x)
+whole f x law = from_row f [] x law
+
+each_same : (rs : Rows) → each (λ x. x) rs ≡ rs
+each_same [] = refl
+each_same (row ∷ rest) = ap (row ∷◌) (each_same rest)
+
+pub rejoin : (x : List ℕ) → joined (rows x) ≡ stamp x
+rejoin x = ap joined (sym (each_same (rows x))) ∙ whole (λ t. t) x (λ _ _. refl)
