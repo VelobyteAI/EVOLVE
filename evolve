@@ -215,6 +215,44 @@ logs_in() {
   done <<< "$1" | LC_ALL=C sort -u
 }
 
+conclusion_of() {
+  local line="${1#"${1%%[^ ]*}"}" at depth=0 from=0
+  for ((at = 0; at < ${#line}; at++)); do
+    case "${line:at:1}" in
+      "(") depth=$((depth + 1)); [ "$depth" -ne 2 ] || from="$at" ;;
+      ")") depth=$((depth - 1)); [ "$depth" -ne 0 ] || break ;;
+    esac
+  done
+  concluded="${line:from:at-from}"
+}
+
+advise_ranges() {
+  local name file word owner line concluded numbers rests ranges
+  local -A said=()
+  for name in "$@"; do
+    while IFS= read -r word; do
+      owner="$name"
+      [[ "$word" != *.* ]] || { owner="${word%.*}"; word="${word##*.}"; }
+      [ -z "${said[$owner.$word]:-}" ] || continue
+      said[$owner.$word]=1 numbers="" rests="" ranges=""
+      while IFS= read -r line; do
+        concluded=""
+        [[ "$line" != "  (know "* ]] || conclusion_of "$line"
+        if [[ "$concluded" =~ ^\(\(([a-z0-9_]+\.)?$word(( [0-9]+)+)\)\)$ ]]; then numbers+="${BASH_REMATCH[2]},"; continue; fi
+        [[ ! "$concluded" =~ \(([a-z0-9_]+\.)?$word(\ [0-9]+)*\ [a-z\(] ]] || { ranges=1; break; }
+        line="${line%"$concluded"*}"
+        [[ ! "$line" =~ \(([a-z0-9_]+\.)?$word(\ [0-9]+)*\ [a-z\(] ]] || rests=1
+      done < <(
+        grep -hE "^  \\((know|impl) .*\\($word " "$(package_dir "$owner")/package.evolve" || true
+        for file in "${libraries[@]}"; do grep -rhE --include=package.evolve "^  \\((know|impl) .*\\($owner\\.$word " "$file" || true; done
+      )
+      [ -n "$rests" ] && [ -z "$ranges" ] || continue
+      printf 'evolve: %s.%s is stated only for%s, so no selection can use another number. If it holds for more, state a range: %s\n' \
+        "$owner" "$word" "${numbers%,}" "https://github.com/VelobyteAI/EVOLVE/blob/main/docs/guide.md#state-a-range-of-numbers" >&2
+    done < <(sed -nE 's/^  \(know [a-z0-9_]+ \(\) \(\) \(\(([A-Za-z0-9_.]+)( [0-9]+)+\)\)\)+$/\1/p' "$(package_dir "$name")/package.evolve")
+  done
+}
+
 explain() {
   local reply="$1" atom steps said="" log_file="$log_file"
   [[ "$reply" == "(refused "*" (unproved "*"))" ]] || return 0
@@ -1713,6 +1751,7 @@ case "${args[0]}" in
     fi
     [ -z "$eligible" ] || [ -n "$host" ] || do_count "${args[@]:1}" || exit 3
     printf '(verified %s)\n' "${args[@]:1}"
+    advise_ranges "${args[@]:1}"
     ;;
   check)
     build_engine

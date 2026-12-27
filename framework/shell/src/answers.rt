@@ -19,7 +19,7 @@ use evolve::lower::{lower, package_of, Line, Lowered};
 use evolve::sites::{part, walk};
 use evolve::sorts::misplaced;
 use evolve::terms::{fill, lookup, mentions, replace};
-use evolve::{Binder, Library, Match, Refusal, Role, Setting, Site, State, Term, Verdict};
+use evolve::{Binder, Library, Match, Need, Refusal, Role, Setting, Site, State, Term, Verdict};
 use std::collections::BTreeMap;
 
 pub struct Offer {
@@ -685,7 +685,7 @@ fn show_history(desk: &Desk) -> Vec<u8> {
 
 fn show_domain(desk: &Desk, extra: &[Term]) -> Vec<u8> {
     let state = &desk.now().state;
-    let Domain { choices: solutions, symbolic, loose, more, asked: _ } =
+    let Domain { choices: solutions, symbolic, loose, more, asked: _, fixed: _, failed, pending } =
         domain(&desk.library, state, extra, desk.depth);
     let mut out = Vec::new();
     put(&mut out, b"(domain");
@@ -697,6 +697,14 @@ fn show_domain(desk: &Desk, extra: &[Term]) -> Vec<u8> {
             out.push(b')');
             shown += 1;
         }
+    }
+    if failed.len() > 0 {
+        put(&mut out, b"\n  (fails");
+        for need in &failed {
+            out.push(b' ');
+            put_need(&mut out, need);
+        }
+        out.push(b')');
     }
     put(&mut out, b"\n  (symbolic");
     for atom in &symbolic {
@@ -720,6 +728,21 @@ fn show_domain(desk: &Desk, extra: &[Term]) -> Vec<u8> {
             put(&mut out, name);
         }
         out.push(b')');
+        crate::backward::put_ranges(&mut out, desk, &pending, &more);
+        let mut tied = Vec::new();
+        for atom in &pending {
+            if is_test(atom) && !evolve::terms::has_term(&symbolic, atom) {
+                tied.push(atom.clone());
+            }
+        }
+        if tied.len() > 0 {
+            put(&mut out, b"\n  (tied");
+            for atom in &tied {
+                out.push(b' ');
+                put_term(&mut out, atom, b"");
+            }
+            out.push(b')');
+        }
     }
     if symbolic.len() > 0 && extra.len() == 0 && held(desk, &[]) == b"empty" {
         put(&mut out, b"\n  (empty)");
@@ -792,6 +815,15 @@ fn settled_by(term: &Term, params: &[Binder]) -> bool {
     }
 }
 
+fn refuted_in(needs: &[Need]) -> bool {
+    for need in needs {
+        if let Verdict::Refuted = need.verdict {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn put_eligible(out: &mut Vec<u8>, desk: &Desk, extra: &[Term]) {
     let state = &desk.now().state;
     let some = domain(&desk.library, state, extra, desk.depth);
@@ -803,6 +835,21 @@ pub fn put_eligible(out: &mut Vec<u8>, desk: &Desk, extra: &[Term]) {
         tests = tests && is_test(atom) && settled_by(atom, &state.params);
     }
     put(out, b"(eligible ");
+    if open || every.more.len() > 0 {
+        let decided: &[u8] = if some.failed.len() > 0 {
+            if refuted_in(&some.failed) { b"excluded" } else { b"unproved" }
+        } else if some.fixed > 0 && some.fixed == state.params.len() as u64 {
+            b"possible"
+        } else {
+            b""
+        };
+        if decided.len() > 0 {
+            put(out, b"symbolic ");
+            put(out, decided);
+            out.push(b')');
+            return;
+        }
+    }
     if open {
         put(out, b"symbolic ");
         put(out, held(desk, extra));
