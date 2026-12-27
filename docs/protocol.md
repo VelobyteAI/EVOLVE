@@ -26,6 +26,8 @@ another kind, so their order does not matter among themselves.
 `do` answers `(done N (scanned S of T))` for each step, where `N` counts the
 steps so far, `T` the sites of the program and `S` the ones that were matched
 again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
+If a rewrite would open a binder whose name is in use, as when the same statement is open at two places, the reason is `(name-taken NAME)`
+and `(as STEP)` follows it: the same step with free names, which can be taken as it is.
 `instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
 `(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
 is refused closes the program, and every later question gets that refusal.

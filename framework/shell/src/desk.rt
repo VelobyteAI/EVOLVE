@@ -10,11 +10,11 @@ use crate::syntax::{
     term_of, validate, word, Package, Recast, Sexp,
 };
 use board::{covers, grow, refresh, scan, size, visits, Board};
-use evolve::course::{apply, indexed, scene_of, setting_of, settle, start};
+use evolve::course::{apply, has_binder, indexed, rule_of, scene_of, setting_of, settle, start, taken};
 use evolve::solve::{first, judge};
 use evolve::terms::{has_name, is_ground, lookup, mentions, replace, same_name, same_term};
 use evolve::wires::flatten;
-use evolve::{Index, Library, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Term, Verdict};
+use evolve::{Index, Library, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -469,7 +469,7 @@ impl Desk {
                     }
                 }
                 if let Some((position, refusal)) = &self.stopped {
-                    return refused(*position, refusal);
+                    return self.stopped_by(*position, refusal, self.rest.first());
                 }
                 let mut scanned = 0;
                 for frame in &self.frames {
@@ -519,6 +519,51 @@ impl Desk {
             }
             Err(refusal) => Some((0, refusal)),
         };
+    }
+
+    fn stopped_by(&self, position: u64, refusal: &Refusal, sexp: Option<&Sexp>) -> Vec<u8> {
+        let mut out = refused(position, refusal);
+        if let (Refusal::NameTaken(_), Some(sexp)) = (refusal, sexp) {
+            if let Some(step) = self.with_free_names(sexp) {
+                out.truncate(out.len() - 2);
+                put(&mut out, b" (as ");
+                put_step(&mut out, &self.library, &self.now().state, &step, self.depth);
+                put(&mut out, b"))\n");
+            }
+        }
+        out
+    }
+
+    fn with_free_names(&self, sexp: &Sexp) -> Option<Step> {
+        let state = &self.now().state;
+        let (site, name, index, forth, mut given) = match step_of(sexp, state).ok()? {
+            Step::Rewrite(site, name, index, forth, given) => (site, name, index, forth, given),
+            _ => return None,
+        };
+        let binders = rule_of(&self.library, &name)?.binders;
+        for _ in 0..binders.len() + 1 {
+            let step = Step::Rewrite(site.clone(), name.clone(), index, forth, given.clone());
+            let short = match apply(&self.library, state, &step, self.depth) {
+                Ok(_) => return Some(step),
+                Err(Refusal::NameTaken(short)) => short,
+                Err(_) => return None,
+            };
+            if !has_binder(&binders, &short) || lookup(&given, &short).is_some() {
+                return None;
+            }
+            let mut count = 2;
+            let free = loop {
+                let mut longer = short.clone();
+                longer.push(b'_');
+                put_number(&mut longer, count);
+                if !taken(state, &longer) && !has_binder(&binders, &longer) {
+                    break longer;
+                }
+                count += 1;
+            };
+            given.push((short, Term::Var(free)));
+        }
+        None
     }
 
     fn attempt(&self, from: &Frame, sexp: &Sexp, near: Option<&Frame>) -> Result<Result<Frame, Refusal>, Vec<u8>> {
@@ -656,7 +701,7 @@ impl Desk {
                             self.rest.push(copy(later));
                         }
                     } else {
-                        put(&mut out, &refused(position, &refusal));
+                        put(&mut out, &self.stopped_by(position, &refusal, Some(step)));
                     }
                     return Ok(out);
                 }
@@ -758,13 +803,13 @@ impl Desk {
         if kind.as_slice() == b"ask" {
             if let Some((position, refusal)) = &self.stopped {
                 if !crate::answers::is_of_library(&items[1..]) {
-                    return Ok(refused(*position, refusal));
+                    return Ok(self.stopped_by(*position, refusal, self.rest.first()));
                 }
             }
             return answer(self, &items[1..]);
         }
         if let Some((position, refusal)) = &self.stopped {
-            return Ok(refused(*position, refusal));
+            return Ok(self.stopped_by(*position, refusal, self.rest.first()));
         }
         if self.frames.len() == 0 {
             return Err(word(b"this needs a problem"));
