@@ -4,7 +4,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 evolve="$here/../../../../evolve"
 trial="$(mktemp -d "${TMPDIR:-/tmp}/evolve-lean-trial.XXXXXX")"
-trap 'rm -rf "$trial"' EXIT
+trap '[ -n "${done:-}" ] || { printf "the trial stopped after:\n"; tail -n 60 "$trial/reply" 2> /dev/null; }; rm -rf "$trial"' EXIT
 cp -R "$here/library" "$trial/library"
 printf 'library library\nprover lean\n' > "$trial/evolve.host"
 export EVOLVE_HOST="$trial"
@@ -104,6 +104,7 @@ sed -i "s|PLACE|$trial/lake_imported|" "$trial/lake_project/lakefile.toml"
   (cd "$EVOLVE_HOST" && lake build) > /dev/null 2>&1
   "$evolve" admit moves 2>&1 | grep -E '^\((checks|verified)'
 } >> "$trial/reply" || true
+done=1
 if [ "${1:-}" = --record ]; then
   cp "$trial/reply" "$here/reply"
 elif diff "$here/reply" "$trial/reply"; then
