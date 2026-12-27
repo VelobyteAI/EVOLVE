@@ -20,6 +20,7 @@ grep -o 'rewrite first_join.twice_joins 0 forth' "$OUT/started.said" | head -n 1
 tail -n 1 "$OUT/started.said"
 printf '\n'
 cat "$OUT/started/evolve.host" "$OUT/started/library/SHARE"
-(cd "$OUT/started" && evolve/evolve graphide | tail -n 1; rm library/SHARE; evolve/evolve init library contract/plan > /dev/null; ls library/SHARE 2>&1; evolve/evolve graphide | tail -n 1) || true
+grep -A 1 '^By committing' "$OUT/started.said"
+(cd "$OUT/started" && rm library/SHARE && evolve/evolve init library contract/plan | tail -n 1; rm .github/workflows/graphide.yml; evolve/evolve init library contract/plan > /dev/null; ls library/SHARE .github/workflows/graphide.yml 2>&1; evolve/evolve graphide | sed -E 's/[0-9a-f]{40}/COMMIT/') || true
 (cd "$OUT/started" && evolve/evolve init library contract/none 2>&1; rm evolve.host; evolve/evolve init library contract/none 2>&1; ls evolve.host 2>&1) | grep -E '^evolve:|^ls:' | sed "s|$OUT|OUT|g"
 rm -rf "$OUT/started" "$OUT/seed" "$OUT/started.git" "$OUT/started.steps" "$OUT/started.said"

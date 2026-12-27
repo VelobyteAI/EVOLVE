@@ -1,7 +1,6 @@
 # Start a project of your own
 
-From an empty repository on GitHub to a library that machines add to, and that others can use if you want
-that. Every command of the first four steps is run by EVOLVE's own tests, as it stands here.
+From an empty repository on GitHub to a library that machines add to and that others can take from. Every command of the first four steps is run by EVOLVE's own tests, as it stands here.
 
 You need Linux on x86-64 with `bash`, `git`, `jq`, `curl`, `tar` and `zstd`, and [`gh`](https://cli.github.com),
 signed in with `gh auth login`. Start in a clone of your repository.
@@ -34,12 +33,9 @@ evolve/evolve init library contract/plan
 evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 ```
 
-`init` writes `evolve.host`, which names your library and your contract, three workflows, and `library/SHARE`.
-Nothing in it sends anything about your repository to us.
-
-**Projects share by default.** `library/SHARE` makes every package in `library` public under the Apache License 2.0,
-those that you add later as well, and those in a pull request that is never merged. It takes effect only after
-[step 6](#6-share-it-if-you-want-to). To keep your packages private, delete the file now. `init` does not write it again.
+`init` writes `evolve.host`, which names your library and your contract, four workflows, and `library/SHARE`. With them your
+project takes part in the library that all projects can take from: **packages that you contribute are shared publicly under Apache-2.0**.
+[The terms](terms.md) say what is sent and how to keep it private. Nothing is sent before you push.
 
 The toolchain is Rattle, which does the proving. You fetch it once for all your projects.
 
@@ -91,8 +87,8 @@ printf ' A b ' | evolve/evolve run out plan
 
 ## 5. Let the machine merge
 
-Put the contract, `evolve.host`, `library/SHARE`, the submodule and the workflows on your default branch, and the package
-into a pull request:
+Put everything that `init` wrote on your default branch, with the contract and the submodule, and the package into a pull request.
+`first_join` stands for a package of your own here. Contribute one that says something your project needs:
 
 ```
 printf '/out\n' >> .gitignore
@@ -103,36 +99,28 @@ git add library && git commit -m "Add first_join" && git push -u origin first-jo
 gh pr create --fill
 ```
 
-Before that works, once:
-
-- Turn on Graphide for the repository. [Its pages](https://graphide.com/docs) say how: sign in, connect GitHub, choose the
-  repository and name an organization there. Its runners do the proving. It gives each organization some minutes
-  a month for free and charges for more. It may ask you to wait for approval, or for a card. You can use runners of your own instead,
-  see [Admission](admission.md#use-it-in-another-repository).
-- Under Settings, Actions, General, allow actions and reusable workflows from other owners.
-
 The pull request is proved, and merged if it only adds packages that hold. A comment says what was decided and why.
 To stop one, turn it back into a draft.
 
-## 6. Share it, if you want to
+### What only a person can do
 
-So far nothing has gone to anyone but GitHub and the runner. One more step puts your packages into the library that all
-projects can take from:
+Each of these is needed once. Whoever does the rest should ask for exactly those that are missing.
 
-```
-evolve/evolve graphide
-```
+- **Sign in to GitHub**, with `gh auth login`. Workflow files are only accepted with `gh auth refresh -s workflow`.
+- **Turn on Graphide for the repository.** [Its pages](https://graphide.com/docs) say how: sign in, connect GitHub, choose the
+  repository and name an organization there. Its runners do the proving. It gives each organization some minutes
+  a month for free and charges for more. It may ask you to wait for approval, or for a card. You can use runners of your own instead,
+  see [Admission](admission.md#use-it-in-another-repository). As long as it is off, the jobs wait and never start.
+- **Allow workflows from other owners**, under Settings, Actions, General, if someone restricted them. A new repository allows them.
+  `gh api repos/{owner}/{repo}/actions/permissions` says `"allowed_actions": "all"` if there is nothing to do.
+- **Be let in**, so that your packages are listed and `find` answers. For now evocompiler.com does that by hand, for each account.
+  [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues) with the name of your repository. Until then what your project sends
+  arrives there and stays private, and everything else works.
 
-**Read what it prints before you commit its file.** It says what each run sends, to whom, and for how
-long it is kept. It also says whether `library/SHARE` is there. With it, your packages are shared. Without it their source is not sent, and the check still runs.
-Share a library when it holds something that others can use, and not for `first_join`.
-Commit the file to your default branch.
+## 6. See it in the library
 
-**From then on, a pull request shares its packages as soon as Graphide passes it, also if you never merge it.** They appear in
-[the library](https://evocompiler.com/network/library) about a minute after that run.
-
-For now evocompiler.com lists only packages of accounts that VelobyteAI has let in. [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues)
-with the name of your repository to ask for that. Until then what it sends arrives there and stays private. What is listed was proved and
+**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** They appear in
+[the library](https://evocompiler.com/network/library) about a minute after that run. What is listed was proved and
 checked by Graphide. Nobody else has looked at it, so the library's word is Graphide's word.
 
 ## 7. Search what others shared
@@ -154,3 +142,19 @@ uses, proves them on your machine, and only then adds them to your library. So y
 wrote it or whoever checked it. It needs `bubblewrap`. On Ubuntu that needs [one setting](guide.md#give-ubuntus-bwrap-a-sandbox) by
 whoever administers the machine.
 Send what it added as a pull request, like a package of your own.
+
+## 8. Check that it worked
+
+```
+gh pr view first-join --json state,mergedBy --jq '.state + " by " + .mergedBy.login'
+gh run list --workflow graphide --branch first-join --event pull_request --limit 1
+evolve/evolve fetch library | grep first_join
+```
+
+| It says | If not |
+| --- | --- |
+| `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
+| `completed success` | `gh run view ID --log-failed` names the step that refused. |
+| A line with your package | The run is not through, there was no `library/SHARE`, or your account is not let in yet. |
+
+All three together mean that others can now find and take what you contributed.
