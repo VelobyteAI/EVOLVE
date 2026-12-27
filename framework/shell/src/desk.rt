@@ -427,6 +427,25 @@ impl Desk {
         crate::recasts::is_retired(&self.retired, name)
     }
 
+    pub fn heirs(&self, name: &[u8]) -> Vec<Vec<u8>> {
+        let mut found: Vec<Vec<u8>> = vec![name.to_vec()];
+        let mut place = 0;
+        while place < found.len() {
+            for rest in &self.retired {
+                if rest.entry == found[place] {
+                    for next in &rest.by {
+                        if !has_name(&found, next) {
+                            found.push(next.clone());
+                        }
+                    }
+                }
+            }
+            place += 1;
+        }
+        found.retain(|one| !self.is_retired(one));
+        found
+    }
+
     pub fn recasts(&self) -> Vec<Recast> {
         let mut found = recasts_of(&self.packages);
         found.retain(|recast| is_shown(&self.library, recast));
