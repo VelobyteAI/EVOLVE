@@ -34,6 +34,43 @@ pub struct Wish {
     pub package: Option<Vec<u8>>,
 }
 
+#[derive(Clone, Drop)]
+pub struct Retired {
+    names: Vec<Vec<u8>>,
+}
+
+impl Retired {
+    pub fn of(desk: &Desk, package: &Option<Vec<u8>>) -> Retired {
+        let mut names = Vec::new();
+        for know in desk.library.knows.iter() {
+            let is_asked = package.as_ref().map_or(false, |wanted| &package_of(&know.name) == wanted);
+            if desk.is_retired(&know.name) && !is_asked {
+                names.push(know.name.clone());
+            }
+        }
+        Retired { names }
+    }
+
+    pub fn rule(&self, name: &Vec<u8>) -> bool {
+        contains(&self.names, name)
+    }
+
+    pub fn fact(&self, fact: &(Term, Term)) -> bool {
+        let is_old = match spine(&fact.1) {
+            Term::Sym(name) => contains(&self.names, &name),
+            _ => false,
+        };
+        is_old && !evolve::roles::arguments(&fact.0).iter().all(|argument| matches_number(argument))
+    }
+}
+
+fn matches_number(term: &Term) -> bool {
+    match term {
+        Term::Num(_) => true,
+        _ => false,
+    }
+}
+
 pub struct Names {
     pub renamed: u64,
     pub sorts: Known,
@@ -43,6 +80,7 @@ struct Search {
     library: Library,
     gaps: Vec<Term>,
     names: Names,
+    retired: Retired,
     aim: Option<Aim>,
     setting: Setting,
     goals: u64,
@@ -298,6 +336,9 @@ impl Search {
         }
         let facts = self.setting.facts.clone();
         for fact in &facts {
+            if self.retired.fact(fact) {
+                continue;
+            }
             let mut grown = known.clone();
             if unify(&mut grown, &goal, &fact.0) {
                 let met = met || self.aim.as_ref().map_or(false, |aim| aim.met_by(&fact.1));
@@ -306,7 +347,7 @@ impl Search {
         }
         let knows = self.setting.knows.clone();
         for know in knows.iter() {
-            if know.binders.is_empty() && know.premises.is_empty() {
+            if know.binders.is_empty() && know.premises.is_empty() || self.retired.rule(&know.name) {
                 continue;
             }
             let met = met || self.aim.as_ref().map_or(false, |aim| package_of(&know.name) == aim.package);
@@ -504,6 +545,7 @@ pub fn show_chained(desk: &Desk, wish: &Wish) -> Vec<u8> {
         asked: state.params.clone(),
         inputs: state.inputs.clone(),
         names: Names { renamed: 0, sorts: Vec::new() },
+        retired: Retired::of(desk, &wish.package),
         found: Vec::new(),
         shapes: Vec::new(),
         told: BTreeMap::new(),

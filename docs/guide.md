@@ -96,6 +96,8 @@ a function with the old contract. Rattle proves it, and it stays in the library.
 - With no conditions, the old entry stops being a choice of its own. `offers` lists
   it apart, as `(restructured SITE WAY (by NAME)...)`. It keeps its name, its
   identity and every program that uses it, and it can still be taken as a step.
+  `parts` and `candidates DEPTH` leave it out, since its replacement stands there. A statement about numbers alone stays, such as
+  `(Limit 64)`: it is where a search starts, and a range proposes no number.
 - With conditions, the old entry stays, since it still says more.
 - Conditional recasts add up. A recast can end in cases, which map every setting of
   the old entry to the replacement that serves it:
