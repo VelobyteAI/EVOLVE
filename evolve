@@ -261,7 +261,7 @@ advise_ranges() {
 }
 
 explain() {
-  local reply="$1" atom steps said="" log_file="$log_file"
+  local reply="$1" atom steps said="" across log_file="$log_file"
   [[ "$reply" == "(refused "*" (unproved "*"))" ]] || return 0
   atom="${reply#*(unproved }"
   atom="${atom%))}"
@@ -269,7 +269,13 @@ explain() {
   steps="${steps#*(log}"
   steps="${steps%)*}"
   log_file=""
-  said="$({ opening; printf '(do %s)\n(ask lacking %s)\n' "$steps" "$atom"; } | timeout -k 5 60 "$engine" | sed -n '/^(lacking/,$p')" || true
+  said="$({ opening; printf '(do %s)\n(ask lacking %s)\n(ask turned %s)\n' "$steps" "$atom" "$atom"; } | timeout -k 5 60 "$engine" | sed -n '/^(lacking/,$p')" || true
+  across="$(sed -n 's/^  \((derive .*\) (needs (proved .*/\1)/p' <<< "$said")"
+  said="$(sed '/^(turned/,$d' <<< "$said")"
+  if [ -n "$across" ] && [ "$said" != "(lacking depth)" ]; then
+    printf 'evolve: this follows from what is proved, across an equation. Put one of these steps before it:\n%s\n' "$across" >&2
+    return 0
+  fi
   case "$said" in
     "(lacking depth)")
       printf 'evolve: nothing is missing here. This needs more than %s statements that rest on each other. State an inner one before it, as (state ATOM), or ask with a greater --depth\n' "$depth"

@@ -62,6 +62,22 @@ pub fn read(term: &Term) -> Reading
     }
 }
 
+pub fn worked(term: &Term) -> Term
+    ensures { result ≡ twin.worked term.now }
+{
+    match term {
+        Term::Hole(x) => Term::Hole(x.clone()),
+        Term::Var(x) => Term::Var(x.clone()),
+        Term::Num(n) => Term::Num(*n),
+        Term::Sym(x) => Term::Sym(x.clone()),
+        Term::Op(code) => Term::Op(*code),
+        Term::App(f, a) => match step(read(f), read(a)) {
+            Reading::Whole(n) => Term::Num(n),
+            _ => Term::App(Box::new(worked(f)), Box::new(worked(a))),
+        },
+    }
+}
+
 pub fn reflexive(atom: &Term) -> bool
     ensures { result ≡ twin.reflexive atom.now }
 {
