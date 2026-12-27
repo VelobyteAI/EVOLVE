@@ -1,0 +1,98 @@
+# Prove packages with Lean
+
+A project can have its packages proved by [Lean](https://lean-lang.org) instead of Rattle. The library stays the same: it lists what
+fits a term, says what is missing, puts facts together and merges what is proved. Only who proves is different.
+
+**What there is today:** definitions and theorems. A program that runs is still realized from packages of Rattle alone, and so are
+[recasts](guide.md#what-the-library-holds). Mathlib is not there. A project has one prover, and packages of one prover cannot use those of
+another: a fact that is proved in Lean says nothing to Rattle.
+
+The shared library on evocompiler.com does not take Lean packages yet, so `init` does not connect such a project to it. Pull requests are proved
+and merged in your own repository.
+
+## Start
+
+```
+evolve/evolve init library --prover lean
+evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
+evolve/evolve toolchain ~/.local/share/evolve/lean
+```
+
+This writes `prover lean` into `evolve.host`. The first toolchain is Rattle: the library itself is a program that Rattle proved, and
+is built with it. The second is Lean 4.37.1, about 3.3 GB. `EVOLVE_LEAN_DIR` names another place for it. Everything else is as on
+[the start page](start.md).
+
+## Write a package
+
+A package is one directory with one file of plain Lean:
+
+```lean
+import Evolve.words
+namespace word_facts
+
+def Low (x : List Nat) : Prop := words.fold x = x
+
+theorem low_fold (x : List Nat) (h : Low x) : words.fold x = x := h
+
+end word_facts
+```
+
+- The file is `library/word_facts/Lib.lean`, and every name in it starts with the name of the package.
+- It imports the packages that it uses, as `Evolve.NAME`, and nothing else.
+- It uses no `sorry` and no axioms but `propext`, `Classical.choice` and `Quot.sound`.
+
+Then have the package declared and proved:
+
+```
+evolve/evolve declare word_facts
+evolve/evolve admit word_facts
+```
+
+**You do not list your theorems by hand.** `declare` reads the compiled file and writes `package.evolve`, with every definition, type,
+inductive predicate and theorem that has a name of its own and a statement that the library can speak about. It says which ones it
+left out. Run it again after a change. `admit` refuses an entry whose statement is not the one that Lean finds.
+
+A statement can speak about `Nat`, `List Nat`, `Prop`, functions, your own types and definitions, and with `=`, `<`, `≤`, `¬`, `+`, `-`, `*`,
+`/` and `%`. A conclusion can be a conjunction. What stands outside of that, such as `∃`, a `fun` or a generic list, needs a definition
+that gives it a name.
+
+## Ask
+
+A theorem that ends in an equation is a rewrite, and any other is a fact that premises can rest on:
+
+```
+evolve/evolve ask -p PROBLEM offers
+```
+
+With a problem that yields `(words.fold (words.fold x))` this offers `word_facts.low_fold`, since `fold_low` proves what it needs.
+
+## What is checked
+
+`admit` compiles the file and then asks Lean's kernel three things about the result, by a program of EVOLVE that reads nothing but the
+compiled file and `package.evolve`:
+
+1. Every definition and proof is checked again from the beginning, on top of the packages that it uses.
+2. Each entry has exactly the statement that `package.evolve` gives it. The statement is built from that file and not from the
+   package's own notation.
+3. No entry rests on an axiom other than the three above.
+
+**A Lean file can run programs while it is compiled.** So that happens in a sandbox without a network, which needs `bubblewrap` and on
+Ubuntu [one setting](guide.md#give-ubuntus-bwrap-a-sandbox). Where there is none, nothing is compiled, unless you set `EVOLVE_TRUST_LEAN=1`
+because you trust every Lean file in the library.
+
+What this leaves to trust: Lean's kernel, the reader of compiled files, which is not made for hostile ones, and that a definition
+means what you think.
+
+## Look at a Lean project that you have
+
+This needs no package and no library. In a Lake project that is built already:
+
+```
+lake env lean --run evolve/framework/provers/lean/Report.lean MyProject.Module
+```
+
+It prints one line of JSON for each declaration that somebody wrote in the project's own modules: its module and line, name, kind and statement,
+what it uses in the project (`uses`) and beyond it (`uses_outside`), and every axiom that it rests on at any depth, `sorryAx` among them. The last
+line says how many modules it trusted as they were built, such as those of Mathlib. With `--recheck` Lean's kernel checks the
+project's own modules again on top of those. It writes nothing, and says nothing to anybody. Like every import of your project, it runs
+what the modules initialize.

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+evolve="$here/../../../../evolve"
+trial="$(mktemp -d "${TMPDIR:-/tmp}/evolve-lean-trial.XXXXXX")"
+trap 'rm -rf "$trial"' EXIT
+cp -R "$here/library" "$trial/library"
+printf 'library library\nprover lean\n' > "$trial/evolve.host"
+export EVOLVE_HOST="$trial"
+{
+  for name in words word_facts evens; do
+    "$evolve" declare "$name" 2>&1 | sed "s|$trial|TRIAL|"
+    sed 's/^/  /' "$trial/library/$name/package.evolve"
+  done
+  "$evolve" admit words word_facts evens | tail -n 3
+  "$evolve" ask -p "$here/problem" offers
+  "$evolve" ask -p "$here/problem" enable '(yield)' word_facts.low_fold 0 forth
+  "$evolve" keep "$trial/kept" evens | sed 's/[0-9][0-9]*/N/'
+  sed -i 's/Even (2 \* n)/Even (4 * n)/' "$trial/library/evens/Lib.lean"
+  "$evolve" admit evens 2>&1 | grep -E '^evolve:|error' | sed 's/^.*error: //'
+  for name in admits assumes claims strays borrows evaluates; do
+    cp -R "$here/wrong/$name" "$trial/library/"
+    "$evolve" admit "$name" 2>&1 | grep -vE 'warning|^$' | tail -n 2 || true
+    rm -r "$trial/library/$name"
+  done
+  cp "$here/library/evens/Lib.lean" "$trial/library/evens/Lib.lean"
+  git -C "$trial" init -q -b main
+  git -C "$trial" config user.name trial
+  git -C "$trial" config user.email trial@example.invalid
+  mkdir "$trial/contract"
+  cp "$here/problem" "$trial/contract/plan"
+  printf 'contract contract/plan\n' >> "$trial/evolve.host"
+  git -C "$trial" add evolve.host contract library/words
+  git -C "$trial" commit -q -m base
+  git -C "$trial" add library/word_facts library/evens
+  git -C "$trial" commit -q -m more
+  "$evolve" lane HEAD^ HEAD
+  "$evolve" admit --eligible word_facts evens
+  "$evolve" realize -p "$here/problem" made "$trial/made" 2>&1 || true
+} > "$trial/reply" || true
+made="$trial/project/.lake/build/lib"
+mkdir -p "$made/Evolve"
+for name in words evens; do cp "$("$evolve" artifacts "$name")/$name.olean" "$made/Evolve/$name.olean"; done
+(cd "$trial/project" && LEAN_PATH="$made" "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Report.lean" --recheck Evolve.evens) \
+  | jq -r 'def said: if length == 0 then "nothing" else join(" ") end; if .name then "\(.line) \(.kind) \(.name) uses \(.uses | said), rests on \(.axioms | said)" else "\(.local_modules | join(" ")), checked again \(.rechecked_by_the_kernel)" end' >> "$trial/reply"
+if [ "${1:-}" = --record ]; then
+  cp "$trial/reply" "$here/reply"
+elif diff "$here/reply" "$trial/reply"; then
+  printf 'same     lean\n'
+else
+  exit 1
+fi
+[ -n "${EVOLVE_TRUST_LEAN:-}" ] || [ ! -e /tmp/evolve-lean-was-here ] || { printf 'DIFFERS  a package reached outside its sandbox\n'; exit 1; }
