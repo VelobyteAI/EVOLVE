@@ -108,9 +108,9 @@ confined() {
     bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
       --symlink usr/lib64 /lib64 --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache --dev /dev --proc /proc --tmpfs /tmp \
       --ro-bind "$EVOLVE_LEAN_DIR" "$EVOLVE_LEAN_DIR" --ro-bind "$root/framework/provers/lean" "$root/framework/provers/lean" \
-      "${also[@]}" --ro-bind "$stage" "$stage" ${writes:+--bind "$writes" "$writes"} --chdir "$stage" --setenv LEAN_PATH "$path" "$@" < /dev/null
+      "${also[@]}" --ro-bind "$stage" "$stage" ${writes:+--bind "$writes" "$writes"} --chdir "$stage" --setenv LEAN_PATH "$path" --setenv LEAN_ABORT_ON_PANIC 1 "$@" < /dev/null
   elif [ -n "${EVOLVE_TRUST_LEAN:-}" ]; then
-    (cd "$stage" && LEAN_PATH="$path" "$@" < /dev/null)
+    (cd "$stage" && LEAN_PATH="$path" LEAN_ABORT_ON_PANIC=1 "$@" < /dev/null)
   else
     fail "a Lean file can run programs while it is checked, so it is checked in isolation, and that cannot be had here. Install bubblewrap, or see docs/lean.md. If you trust every Lean file here, set EVOLVE_TRUST_LEAN=1"
   fi

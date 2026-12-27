@@ -39,6 +39,15 @@ def natMod (a b : Expr) : Expr := mkApp6 (mkConst ``HMod.hMod [Level.zero, Level
 
 def mkNatLT (a b : Expr) : Expr := mkApp4 (mkConst ``LT.lt [Level.zero]) nat (mkConst ``instLTNat) a b
 
+def digits? (word : String) : Option Nat :=
+  if !word.isEmpty && word.all (fun c => '0' ≤ c && c ≤ '9') then word.toNat? else none
+
+def isPlain (word : String) : Bool :=
+  !word.isEmpty && !word.front.isDigit && word.all fun c => c.isAlphanum && c.toNat < 128 || c == '_'
+
+def ownWords : List String :=
+  ["Nat", "Bytes", "Prop", "Type", "fn", "same", "le", "lt", "add", "mul", "sub", "div", "mod", "not", "Held", "Ghost"]
+
 abbrev Scope := List (String × Expr)
 
 partial def asType (home : String) (scope : Scope) : Form → MetaM Expr
@@ -52,7 +61,7 @@ where
   asTerm (home : String) (scope : Scope) : Form → MetaM Expr
     | .atom word => do
       if let some value := scope.lookup word then return value
-      if let some number := word.toNat? then return mkNatLit number
+      if let some number := digits? word then return mkNatLit number
       match word with
       | "Nat" | "Bytes" | "Prop" | "Type" => asType home scope (.atom word)
       | "add" => return mkConst ``Nat.add | "mul" => return mkConst ``Nat.mul | "sub" => return mkConst ``Nat.sub
@@ -81,6 +90,7 @@ partial def under {α} (home : String) (binders : List Form) (scope : Scope) (se
   match binders with
   | [] => k scope seen
   | .list [.atom name, sort] :: rest => do
+    unless isPlain name && !ownWords.contains name do throwError "{name} cannot name a value"
     withLocalDeclD (Name.mkSimple name) (← asType home scope sort) fun value =>
       under home rest ((name, value) :: scope) (seen.push value) k
   | _ => throwError "a binder is a name and a sort"
@@ -108,9 +118,13 @@ def declared (home : String) : Form → MetaM (Option (String × Expr))
   | _ => throwError "not a declaration"
 
 def isOnSide (base : Environment) (name : Name) : ConstantInfo → Bool
-  | .thmInfo _ => isUnder name.getPrefix
+  | .thmInfo _ => isMade name && isUnder name.getPrefix
   | _ => false
 where
+  isMade : Name → Bool
+    | .str _ last => ["eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct", "fun_cases", "fun_cases_unfolding"].contains last
+      || (last.startsWith "eq_" && (digits? (last.drop 3).toString).isSome) || (last.startsWith "hcongr_" && (digits? (last.drop 7).toString).isSome)
+    | _ => false
   isUnder : Name → Bool
     | .anonymous => false
     | .str above part => base.contains (.str above part) || isUnder above
@@ -135,9 +149,6 @@ def judge (home : String) (form : Form) : MetaM Unit := do
       let axioms ← collectAxioms full
       for one in axioms do unless allowed.contains one do throwError "{full} rests on the axiom {one}"
   IO.println s!"(verified {home})"
-
-def isPlain (word : String) : Bool :=
-  !word.isEmpty && !word.front.isDigit && word.all fun c => c.isAlphanum && c.toNat < 128 || c == '_'
 
 structure Tongue where
   home : String
@@ -221,7 +232,7 @@ partial def lineOf (tongue : Tongue) (name : String) (isKnow : Bool) (names : Li
       return ← lineOf tongue name isKnow names binders (premises ++ [← written tongue names a]) b
     if isKnow || b.hasLooseBVars then
       guard premises.isEmpty
-      let first := if isPlain wanted.eraseMacroScopes.toString then wanted.eraseMacroScopes.toString else "x"
+      let first := if isPlain wanted.eraseMacroScopes.toString && !ownWords.contains wanted.eraseMacroScopes.toString then wanted.eraseMacroScopes.toString else "x"
       let taken := names.map (·.2)
       let mine := if taken.contains first then s!"{first}_{taken.length + 1}" else first
       let sort ← written tongue names a
@@ -289,7 +300,7 @@ def unhex (word : String) : Except String String := do
   | none => throw "not UTF-8"
 
 def number (word : String) : Except String Nat :=
-  match word.toNat? with
+  match digits? word with
   | some n => .ok n
   | none => .error s!"not a number: {word}"
 
