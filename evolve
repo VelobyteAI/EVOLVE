@@ -306,6 +306,10 @@ standing() {
   logs_in "$reply"
 }
 
+falls() {
+  selections standing "standing ${1//$'\n'/ }" "" 2>&1 | sed -n -e '$s/)$//' -e 's/^  (falls [0-9]* \(.*\))$/\1/p' | head -n 3
+}
+
 only_first() {
   LC_ALL=C comm -23 <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed '/^$/d'
 }
@@ -369,6 +373,7 @@ credit_case() {
   if [ "$status" -eq 124 ]; then
     limits[$name]+=" time"
   elif [ "$status" -ne 0 ] || [ -z "$found" ]; then
+    [ -n "$found" ] || found="$(falls "$(cat "$host/$shelf/$name/case/log")" || true)"
     printf '(the case of %s does not hold%s)\n' "$name" "${found:+: $found}"
   else
     for other in "$@"; do credit "$other" "$problem" "$found" || out_of_time $? "$other"; done

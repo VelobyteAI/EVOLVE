@@ -532,7 +532,7 @@ if [ "$part" = hosted ]; then
   withdraw late 'is a draft, so nothing is merged'
   withdraw closed 'is closed, so nothing is merged'
   grep -q '(realize served_1' "$trial/shown.log" || { printf 'DIFFERS  the case of a package is not realized\n'; failed=1; }
-  expect misshown true 0 '(the case of likewise does not hold)'
+  expect misshown true 0 '(the case of likewise does not hold: (refused 1 (no-such-impl likewise.nothing)))'
   printf 'stranger\n' > "$trial/author"
   expect served false 0 'nothing was run'
   [ "$(git -C "$trial/origin.git" rev-parse main)" = "$before" ] || { printf 'DIFFERS  main moved without an admission\n'; failed=1; }

@@ -1,6 +1,6 @@
 use crate::numbers::{decide, denied, reflexive, worked};
 use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
-use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, GOALS, NOT, REFLEXIVE};
+use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, GOALS, NOT, REFLEXIVE, SAME, TURNED};
 
 ghost { use Rattle.evolve.specs.Solve as twin };
 
@@ -31,6 +31,137 @@ pub fn known_by_value(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     }
 }
 
+fn equation(left: &Term, right: &Term) -> Term
+    ensures { result ≡ twin.equation left.now right.now }
+{
+    Term::App(Box::new(Term::App(Box::new(Term::Op(SAME)), Box::new(left.clone()))), Box::new(right.clone()))
+}
+
+fn turned_by(holed: Term, proof: Term, rest: Term) -> Term
+    ensures { result ≡ twin.turned_by holed proof rest }
+{
+    let named = Term::App(Box::new(Term::Op(TURNED)), Box::new(holed));
+    let way = Term::App(Box::new(named), Box::new(Term::Num(1)));
+    Term::App(Box::new(Term::App(Box::new(way), Box::new(proof))), Box::new(rest))
+}
+
+fn hole() -> Term
+    ensures { result ≡ twin.hole }
+{
+    let mut name = Vec::new();
+    name.push(35u8);
+    Term::Var(name)
+}
+
+fn passed(facts: &[(Term, Term)], left: &Term, right: &Term) -> Option<(Term, Term, Term)>
+    ensures { result ≡ twin.passed facts.now left.now right.now }
+{
+    match known(facts, &equation(left, right)) {
+        Some(proof) => Some((hole(), right.clone(), proof)),
+        None => match (left, right) {
+            (Term::App(f, a), Term::App(g, b)) => {
+                if same_term(f, g) {
+                    match passed(facts, a, b) {
+                        None => None,
+                        Some(way) => {
+                            let (holed, next, proof) = way;
+                            let before: &Term = f;
+                            Some((
+                                Term::App(Box::new(before.clone()), Box::new(holed)),
+                                Term::App(Box::new(before.clone()), Box::new(next)),
+                                proof,
+                            ))
+                        }
+                    }
+                } else {
+                    match passed(facts, f, g) {
+                        None => None,
+                        Some(way) => {
+                            let (holed, next, proof) = way;
+                            let after: &Term = a;
+                            Some((
+                                Term::App(Box::new(holed), Box::new(after.clone())),
+                                Term::App(Box::new(next), Box::new(after.clone())),
+                                proof,
+                            ))
+                        }
+                    }
+                }
+            }
+            _ => None,
+        },
+    }
+}
+
+fn carried(fuel: u64, facts: &[(Term, Term)], left: &Term, right: &Term) -> Option<Term>
+    ensures { result ≡ twin.carried fuel facts.now left.now right.now }
+{
+    if same_term(left, right) {
+        return Some(Term::Op(REFLEXIVE));
+    }
+    if fuel == 0 {
+        return None;
+    }
+    match passed(facts, left, right) {
+        None => None,
+        Some(way) => {
+            let (holed, next, proof) = way;
+            match carried(fuel - 1, facts, &next, right) {
+                None => None,
+                Some(rest) => Some(turned_by(equation(&holed, right), proof, rest)),
+            }
+        }
+    }
+}
+
+fn is_equation(atom: &Term) -> bool
+    ensures { result ≡ twin.is_equation atom.now }
+{
+    match atom {
+        Term::App(half, _) => match &**half {
+            Term::App(op, _) => match &**op {
+                Term::Op(code) => *code == SAME,
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn equations_in(facts: &[(Term, Term)]) -> Vec<(Term, Term)>
+    ensures { result ≡ twin.equations_in facts.now }
+{
+    let mut found = Vec::new();
+    for fact in facts {
+        if is_equation(&fact.0) {
+            found.push((fact.0.clone(), fact.1.clone()));
+        }
+    }
+    found
+}
+
+fn equated(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
+    ensures { result ≡ twin.equated facts.now atom.now }
+{
+    match atom {
+        Term::App(half, right) => match &**half {
+            Term::App(op, left) => match &**op {
+                Term::Op(code) => {
+                    if *code == SAME {
+                        carried(16, &equations_in(facts), left, right)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn settled(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
     ensures { result ≡ twin.settled facts.now atom.now }
 {
@@ -46,7 +177,10 @@ pub fn settled(facts: &[(Term, Term)], atom: &Term) -> Option<Term>
                 known_by_value(facts, atom)
             }
         }
-        None => known_by_value(facts, atom),
+        None => match known_by_value(facts, atom) {
+            Some(proof) => Some(proof),
+            None => equated(facts, atom),
+        },
     }
 }
 

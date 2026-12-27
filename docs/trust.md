@@ -95,6 +95,10 @@ against drift, and not against someone who can rewrite the record.
 - **That the session keeps its books right.** Replaying, sharing, slices, backward
   questions and the memory of verdicts are Rattle without a specification. A
   fault there can show a wrong offer, and Rattle still refuses to build from it.
+  Up to library-20261227.10 an offer could stay open in a session although a step had
+  just proved what it lacked. Nothing false was built by it, but a search lost a choice.
+  The scenario `operated/audited` asks again after each step of every session in the
+  repository and compares the kept answers with fresh ones. That is a test and no law.
 - **That a revoked entry is out of reach.** `revoke` binds the commands of one
   home. Someone with the executable can start it without them.
 - **That a premise has no proof.** `unproved` means that no derivation was

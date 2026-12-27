@@ -10,6 +10,7 @@ pub struct Way {
     pub rule: Vec<u8>,
     pub conclusion: u64,
     pub sets: Vec<(Vec<u8>, Term)>,
+    pub gives: Vec<(Vec<u8>, Term)>,
     pub opens: Vec<Vec<u8>>,
     pub needs: Vec<Need>,
 }
@@ -157,6 +158,8 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
     let setting = setting_of(library, state, depth);
     let unknown = unknowns(state);
     let goal = replace(&unknown, &hidden(&replace(&setting.flat, atom)));
+    let mut own = Vec::new();
+    holes(&goal, &mut own);
     let mut ways = Vec::new();
     for rule in library.knows.as_ref() {
         let mut index: u64 = 0;
@@ -167,6 +170,15 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
                     let value = resolve(&known, &entry.1, REACH);
                     if !same_term(&value, &entry.1) {
                         sets.push((entry.0.clone(), shown(&value)));
+                    }
+                }
+                let mut gives = Vec::new();
+                for name in &own {
+                    if name.len() > 0 && name[0] == 63u8 && lookup(&unknown, &name[1..].to_vec()).is_none() {
+                        let value = resolve(&known, &Term::Hole(name.clone()), REACH);
+                        if !same_term(&value, &Term::Hole(name.clone())) {
+                            gives.push((name[1..].to_vec(), shown(&value)));
+                        }
                     }
                 }
                 let mut opens = Vec::new();
@@ -192,7 +204,7 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
                     };
                     needs.push(Need { atom: shown(&instance), verdict });
                 }
-                ways.push(Way { rule: rule.name.clone(), conclusion: index, sets, opens: left_open, needs });
+                ways.push(Way { rule: rule.name.clone(), conclusion: index, sets, gives, opens: left_open, needs });
             }
             index += 1;
         }

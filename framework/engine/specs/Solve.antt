@@ -2,7 +2,7 @@ from Prim.Native.Nat use suc, zero
 from Rattle.evolve.specs.Numbers use denied, decide, reflexive, worked
 from Rattle.evolve.specs.Terms use fill, fit, is_ground, lookup, same_term
 from Rattle.evolve.types use
-    App, Binder, GOALS, Know, Num, Op, Proved, Refuted, Sym, Term, Unfinished, Unknown, Verdict, Waiting
+    App, Binder, GOALS, Hole, Know, Num, Op, Proved, Refuted, Sym, Term, Unfinished, Unknown, Var, Verdict, Waiting
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌^◌,
     ◌∷◌
@@ -29,11 +29,77 @@ known_by_value facts atom =
       | None ↦ cond (same_term (worked atom) atom) None (known facts (worked atom))
     ]
 
+abbrev pub equation : Term → Term → Term
+equation left right = App (App (Op 5) left) right
+
+abbrev pub turned_by : Term → Term → Term → Term
+turned_by holed proof rest = App (App (App (App (Op 104) holed) (Num 1)) proof) rest
+
+abbrev pub hole : Term
+hole = Var [ 35 ]
+
+abbrev pub crossed :
+    List (Term × Term) → Term → Term → Option (Term × Term × Term) → Option (Term × Term × Term)
+crossed facts left right inner =
+    elim (known facts (equation left right)) [ Some proof ↦ Some (hole, right, proof) | None ↦ inner ]
+
+abbrev pub passed : List (Term × Term) → Term → Term → Option (Term × Term × Term)
+passed facts (Hole x) t = crossed facts (Hole x) t None
+passed facts (Var x) t = crossed facts (Var x) t None
+passed facts (Num n) t = crossed facts (Num n) t None
+passed facts (Sym x) t = crossed facts (Sym x) t None
+passed facts (Op code) t = crossed facts (Op code) t None
+passed facts (App f a) t =
+    crossed facts (App f a) t
+      (elim t [
+        | App g b ↦
+            cond (same_term f g)
+              (elim (passed facts a b) [ None ↦ None | Some way ↦ Some (App f way.0, App f way.1, way.2) ])
+              (elim (passed facts f g) [ None ↦ None | Some way ↦ Some (App way.0 a, App way.1 a, way.2) ])
+        | other ↦ None
+      ])
+
+abbrev pub carried : ℕ → List (Term × Term) → Term → Term → Option Term
+carried zero facts left right = cond (same_term left right) (Some (Op 103)) None
+carried (suc fuel) facts left right =
+    cond (same_term left right) (Some (Op 103))
+      (elim (passed facts left right) [
+        | None ↦ None
+        | Some way ↦ elim (carried fuel facts way.1 right) [
+            | None ↦ None
+            | Some rest ↦ Some (turned_by (equation way.0 right) way.2 rest)
+          ]
+      ])
+
+abbrev pub is_equation : Term → Bool
+is_equation atom =
+    elim atom [
+      | App half right ↦ elim half [
+          | App op left ↦ elim op [ Op code ↦ eqb code 5 | other ↦ false ]
+          | other ↦ false
+        ]
+      | other ↦ false
+    ]
+
+abbrev pub equations_in : List (Term × Term) → List (Term × Term)
+equations_in [] = []
+equations_in (fact ∷ rest) = cond (is_equation fact.0) (fact ∷ equations_in rest) (equations_in rest)
+
+abbrev pub equated : List (Term × Term) → Term → Option Term
+equated facts atom =
+    elim atom [
+      | App half right ↦ elim half [
+          | App op left ↦ elim op [ Op code ↦ cond (eqb code 5) (carried 16 (equations_in facts) left right) None | other ↦ None ]
+          | other ↦ None
+        ]
+      | other ↦ None
+    ]
+
 abbrev pub settled : List (Term × Term) → Term → Option Term
 settled facts atom =
     elim (decide atom) [
       | Some holds ↦ cond holds (Some (Op (cond (reflexive atom) 103 100))) (known_by_value facts atom)
-      | None ↦ known_by_value facts atom
+      | None ↦ elim (known_by_value facts atom) [ Some proof ↦ Some proof | None ↦ equated facts atom ]
     ]
 
 abbrev pub fits :
