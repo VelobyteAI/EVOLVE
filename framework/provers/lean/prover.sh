@@ -107,7 +107,7 @@ open_base() {
   built="$(cd "$lake_place/.lake/build/lib/lean" 2> /dev/null && pwd -P)" || fail "$lake_place is not built, so its modules cannot be a base"
   mapfile -t closure < <(LEAN_PATH="$built$lake_path" "$EVOLVE_LEAN_DIR/bin/lean" --run "$root/framework/provers/lean/Closure.lean" "$built" "${modules[@]}" | LC_ALL=C sort)
   [ "${#closure[@]}" -gt 0 ] || fail "the base of this project cannot be read"
-  lean_base="$({ lean_identity; for one in "${closure[@]}"; do sha256sum "$built/${one//.//}".olean* | sed "s|$built/||"; done; } | sha256sum | cut -d' ' -f1)"
+  lean_base="$({ lean_identity; cat "$root"/framework/provers/lean/{Closure,Report}.lean | sha256sum; for one in "${closure[@]}"; do sha256sum "$built/${one//.//}".olean* | sed "s|$built/||"; done; } | sha256sum | cut -d' ' -f1)"
   place="$home/lean_base/$lean_base"
   if [ ! -f "$place/checked" ]; then
     rm -rf "$home/lean_base"
