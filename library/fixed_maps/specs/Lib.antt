@@ -1,0 +1,47 @@
+from Rattle.functions.specs use compose
+from Rattle.join_maps.specs use Joins, split
+from Rattle.line_breaks.specs use fold_stamp, squeeze_stamp
+from Rattle.text.specs use fold, join, squeeze, stamp
+from Rattle.text_facts.specs use Low, Tight, clean_gives
+from Rattle.text_fused.specs use fuse, squeeze_fold
+from Rattle.text_parts.specs use clean_splits
+from Rattle.text_swap.specs use squeeze_fold_commute
+from RattleGenerated.Prelude use List, ℕ, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub FixedBy : (List ℕ → Type 0) → (List ℕ → List ℕ) → Type 0
+FixedBy p f = (x : List ℕ) → (p x → f x ≡ x) × (f x ≡ x → p x)
+
+abbrev pub Commute : (List ℕ → List ℕ) → (List ℕ → List ℕ) → Type 0
+Commute f g = (x : List ℕ) → f (g x) ≡ g (f x)
+
+pub low : FixedBy Low fold
+low _ = (λ eq. eq, λ eq. eq)
+
+pub tight : FixedBy Tight squeeze
+tight _ = (λ eq. eq, λ eq. eq)
+
+pub swapped : Commute squeeze fold × Commute fold squeeze
+swapped = (squeeze_fold_commute, λ x. sym (squeeze_fold_commute x))
+
+pub stamped : Commute fold stamp × Commute squeeze stamp
+stamped = (fold_stamp, squeeze_stamp)
+
+pub joined : (p : List ℕ → Type 0) → (f : List ℕ → List ℕ) → (x y : List ℕ) →
+    FixedBy p f → Joins f → p x → p y → p (join x y)
+joined p f x y fixed parts left right =
+    (fixed (join x y)).1 (split f x y parts
+        ∙ ap (λ a. join a (f y)) ((fixed x).0 left)
+        ∙ ap (join x) ((fixed y).0 right))
+
+pub kept : (p : List ℕ → Type 0) → (f g : List ℕ → List ℕ) → (x : List ℕ) →
+    FixedBy p f → Commute f g → p x → p (g x)
+kept p f g x fixed swap before = (fixed (g x)).1 (swap x ∙ ap g ((fixed x).0 before))
+
+pub both : (f g h : List ℕ → List ℕ) → Commute f g → Commute f h → Commute f (compose g h)
+both f g h left right x = left (h x) ∙ ap g (right x)
+
+pub fused : (x : List ℕ) → Low (squeeze_fold x) × Tight (squeeze_fold x)
+fused x =
+    let (t, l) = clean_gives x in
+    subst (λ y. Low y × Tight y) (clean_splits x ∙ fuse x) (l, t)
