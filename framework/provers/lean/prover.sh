@@ -56,7 +56,7 @@ compile_lean() {
   cp -L "$(package_dir "$name")/Lib.lean" "$stage/source/Evolve/$name.lean" 2> /dev/null || fail "the package $name has no Lib.lean"
   for used in "$@"; do cp -L "$work/$toolchain_out/$used/$used.olean" "$stage/made/Evolve/$used.olean"; done
   (cd "$stage" && LEAN_PATH="$stage/made" confined "$stage" "$EVOLVE_LEAN_DIR/bin/lean" -R source -o "made/Evolve/$name.olean" "source/Evolve/$name.lean" >&2) \
-    || fail "Lean refused package $name"
+    || fail "Lean refused package $name (status $?)"
 }
 
 judge_lean() {
@@ -89,7 +89,7 @@ lean_package() {
     rm -rf "$out" "$home/stamps/$name"
     compile_lean "$name" "$stage" "${below[@]}"
     cp "$(package_dir "$name")/package.evolve" "$stage/package.evolve"
-    judge_lean "$stage" "$name" package.evolve "${below[@]}" > "$stage/said" || fail "Lean refused package $name"
+    judge_lean "$stage" "$name" package.evolve "${below[@]}" > "$stage/said" || fail "Lean refused package $name (status $?)"
     mkdir -p "$out" "$home/stamps"
     mv "$stage/made/Evolve/$name.olean" "$out/$name.olean"
     mv "$stage/said" "$out/$name.theorem"
