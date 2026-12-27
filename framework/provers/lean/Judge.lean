@@ -159,6 +159,7 @@ def judge (home : String) (form : Form) : MetaM Unit := do
 
 structure Tongue where
   home : String
+  packages : List String
   values : Std.HashMap Name Expr
   short : List (Expr × String)
 
@@ -215,7 +216,7 @@ where
     | .sort (.succ .zero) => return "Type"
     | .fvar id => OptionT.mk (pure (names.lookup id))
     | .const (.str (.str .anonymous package) name) [] =>
-      guard (isPlain name)
+      guard (isPlain name && tongue.packages.contains package)
       return if package == tongue.home then name else s!"{package}.{name}"
     | .forallE _ a b _ =>
       guard !b.hasLooseBVars
@@ -258,7 +259,7 @@ def tongueOf (home : String) (packages : List String) (infos : List ConstantInfo
       if packages.contains package && isPlain name then some ((Name.mkSimple package).str name, value, if package == home then name else s!"{package}.{name}") else none
     | _ => none
   let values := Std.HashMap.ofList (found.map fun (name, value, _) => (name, value))
-  { home, values, short := found.map fun (_, value, name) => (flat values value, name) }
+  { home, packages, values, short := found.map fun (_, value, name) => (flat values value, name) }
 
 def unnamed (packages : List String) (type : Expr) : List Name :=
   let known := [``Nat, ``List, ``Eq, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Not, ``And, ``OfNat.ofNat, ``instOfNatNat, ``instLENat, ``instLTNat,
