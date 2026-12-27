@@ -520,10 +520,48 @@ fn texts(desk: &mut Desk, place: usize, scope: &Option<Site>) -> Vec<Vec<u8>> {
     let frame = desk.frames[place].clone();
     let setting = setting_of(&desk.library, &frame.state, desk.depth);
     let mut found = Vec::new();
-    for offer in &offers_in(&desk.library, &frame, scope) {
+    let (told, counted) = apart_from_numbers(&desk.library, &frame.state, offers_in(&desk.library, &frame, scope), scope);
+    for offer in &told {
         found.push(offer_text(&mut desk.memo, &desk.library, &setting, &frame.state, offer));
     }
+    for (site, count) in &counted {
+        let mut out = Vec::new();
+        put(&mut out, b"(about ");
+        put_site(&mut out, site, &frame.state);
+        out.push(b' ');
+        put_number(&mut out, *count);
+        put(&mut out, b" (ask offers ");
+        put_site(&mut out, site, &frame.state);
+        put(&mut out, b"))");
+        found.push(out);
+    }
     found
+}
+
+fn apart_from_numbers(
+    library: &Library,
+    state: &State,
+    offers: Vec<Offer>,
+    scope: &Option<Site>,
+) -> (Vec<Offer>, Vec<(Site, u64)>) {
+    let asked = match scope {
+        Some(site) => site,
+        None => return (offers, Vec::new()),
+    };
+    let mut told = Vec::new();
+    let mut counted: Vec<(Site, u64)> = Vec::new();
+    for offer in offers {
+        let below = offer.found.kind == 0 && !same_site(&offer.site, asked) && !is_rewrite(library, &offer.found);
+        if !below || !matches!(crate::backward::subject_at(state, &offer.site), Some(Term::Num(_))) {
+            told.push(offer);
+            continue;
+        }
+        match counted.last_mut() {
+            Some(last) if same_site(&last.0, &offer.site) => last.1 += 1,
+            _ => counted.push((offer.site.clone(), 1)),
+        }
+    }
+    (told, counted)
 }
 
 fn put_symbols(term: &Term, names: &mut Vec<Vec<u8>>) {

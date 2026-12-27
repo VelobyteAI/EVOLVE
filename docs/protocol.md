@@ -259,6 +259,8 @@ An equation with a bare name on one side fits every site from that side, and a
 statement about bare names alone speaks of every term. `offers` lists those once, under `(everywhere WAY...)`. Asked about one site it only counts those whose sort
 fits there, as `(everywhere N (ask everywhere SITE))`, since their number grows with the library and not with the program. That question lists them, and `enable` answers for one of
 them at a site. `class` follows equations through at most `forms` forms.
+Asked about one site, `offers` also counts the facts about each number below it, as `(about SITE N (ask offers SITE))`, since every package that
+names a number adds to them. A number that an open binder needs is in `finds` of the offer that opens it.
 `(exhausted yes)` says that there are no others, and `(exhausted no)` that there
 may be.
 
