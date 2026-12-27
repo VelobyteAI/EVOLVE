@@ -24,8 +24,26 @@ export EVOLVE_HOST="$trial"
     "$evolve" admit "$name" 2>&1 | grep -vE 'warning|^$' | tail -n 2 || true
     rm -r "$trial/library/$name"
   done
+  cp "$here/library/evens/Lib.lean" "$trial/library/evens/Lib.lean"
+  git -C "$trial" init -q -b main
+  git -C "$trial" config user.name trial
+  git -C "$trial" config user.email trial@example.invalid
+  mkdir "$trial/contract"
+  cp "$here/problem" "$trial/contract/plan"
+  printf 'contract contract/plan\n' >> "$trial/evolve.host"
+  git -C "$trial" add evolve.host contract library/words
+  git -C "$trial" commit -q -m base
+  git -C "$trial" add library/word_facts library/evens
+  git -C "$trial" commit -q -m more
+  "$evolve" lane HEAD^ HEAD
+  "$evolve" admit --eligible word_facts evens
   "$evolve" realize -p "$here/problem" made "$trial/made" 2>&1 || true
 } > "$trial/reply" || true
+made="$trial/project/.lake/build/lib"
+mkdir -p "$made/Evolve"
+for name in words evens; do cp "$("$evolve" artifacts "$name")/$name.olean" "$made/Evolve/$name.olean"; done
+(cd "$trial/project" && LEAN_PATH="$made" "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}/bin/lean" --run "$here/../Report.lean" --recheck Evolve.evens) \
+  | jq -r 'if .name then "\(.line) \(.kind) \(.name) uses \(.uses | join(" ")), rests on \(.axioms | join(" "))" else "\(.local_modules | join(" ")), checked again \(.rechecked_by_the_kernel)" end' >> "$trial/reply"
 if [ "${1:-}" = --record ]; then
   cp "$trial/reply" "$here/reply"
 elif diff "$here/reply" "$trial/reply"; then
