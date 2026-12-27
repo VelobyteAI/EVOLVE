@@ -188,7 +188,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask within SITE (NAME...) QUESTION...)` | The reply to the question about the body of the function at a site |
 | `(ask parts DEPTH (PARAMETER TERM)...)` | `(parts (depth N) (stopped ...)... (place N ATOM... (values TERM...)? (fit (NAME TERM)... (from NAME... N)... (needs ATOM)... (any NAME SORT)...)...)...)`: each open place once, by the statement that has to hold there. `values` are finished choices for its one open name. A `fit` leaves names open: `from` says at which place each is chosen, `needs` what a test still asks of it, and `any` that nothing is asked. `(every ((NAME SORT)...) (given ATOM...) CLAIM)` says what a statement about a function asks for: a problem of its own, whose answer a `name` step takes. Statements that share an open name are solved together, and what is shown fits all of them. Whether a whole can be built is for `candidates` or `plan` to say |
 | `(ask resting PACKAGE DEPTH (PARAMETER TERM)...)` | As `(ask candidates DEPTH (PARAMETER TERM)...)`, but only complete logs that a statement or an implementation of this package takes part in. Paths that cannot lead to the package are not followed, so the number of other selections does not matter much |
-| `(ask standing (log STEP...)...)` | `(standing (log STEP...)...)`: those of the given logs that hold here, meet all of the problem and can be built |
+| `(ask standing (log STEP...)...)` | `(standing (log STEP...)... (falls N REASON)...)`: those of the given logs that hold here, meet all of the problem and can be built, and for the others the first reason, by their number |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
 | `(ask general)` | `(general (step K restructured (by RECAST STEP... ...)...)... (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
 | `(ask apart STEP...)` | `(apart (compete I J)...)` |
@@ -199,7 +199,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask cites)` | `(cites PACKAGE...)`: what the selection rests on |
 | `(ask entries)` | `(entries NAME...)`: every entry that the plan or its proof uses |
 | `(ask revoked)` | `(revoked NAME...)` |
-| `(ask check)` | `(check (params ...) (needs NEED...))` |
+| `(ask check)` | `(check (params ...) (needs NEED...) (ensures NEED...)?)` |
 | `(ask domain ATOM...)` | `(domain (choice (PARAMETER VALUE)...)... (symbolic ATOM...) (loose PARAMETER...) (fails NEED...)? (shown N of M) (more RULE...)? (ranges ATOM (by ...)...)... (tied ATOM...)? ELIGIBLE)` |
 | `(ask buildable)` | `(buildable yes\|no\|unknown)`: whether any choice of the implementations in the library builds the program as it stands. `plan` tries the defaults alone, and `unknown` means that 256 choices did not settle it |
 | `(ask plan)` | `(plan (let NAME (IMPL ARGUMENT...))... (let NAME (function ARGUMENT... (let ...)... (result NAME)))... (result NAME) (idle SITE)... (unfolded N))` |

@@ -118,7 +118,25 @@ fn show_check(library: &Library, state: &State, depth: u64) -> Vec<u8> {
         put(&mut out, b"\n    ");
         put_need(&mut out, need);
     }
-    put(&mut out, b"))\n");
+    out.push(b')');
+    if state.ensure.len() > 0 {
+        put(&mut out, b"\n  (ensures");
+        let setting = setting_of(library, state, depth);
+        let mut result = Vec::new();
+        result.push((evolve::course::result_name(), state.out.clone()));
+        for atom in &state.ensure {
+            let atom = replace(&setting.flat, &replace(&result, atom));
+            let verdict = if evolve::course::mentions(&atom, &state.params) {
+                Verdict::Waiting
+            } else {
+                evolve::solve::judge(depth, &setting.knows, &setting.facts, &atom)
+            };
+            put(&mut out, b"\n    ");
+            put_need(&mut out, &evolve::Need { atom, verdict });
+        }
+        out.push(b')');
+    }
+    put(&mut out, b")\n");
     out
 }
 
