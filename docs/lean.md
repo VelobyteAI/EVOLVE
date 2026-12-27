@@ -7,8 +7,13 @@ fits a term, says what is missing, puts facts together and merges what is proved
 [recasts](guide.md#what-the-library-holds). A project has one prover, and packages of one prover cannot use those of
 another: a fact that is proved in Lean says nothing to Rattle.
 
-The shared library on evocompiler.com does not take Lean packages yet, so `init` does not connect such a project to it. Pull requests are proved
-and merged in your own repository.
+A new Lean project takes part in the shared library on evocompiler.com, as one of Rattle does: **`init` writes the files that share your
+packages publicly under Apache-2.0**, and [the terms](terms.md) say what is sent and how to keep the project private. `fetch` and `find` offer
+a Lean project only packages that Lean proved. The shared library takes packages of projects without a `lake` or `base` line in
+`evolve.host`, since others do not have what those rest on, and refuses the rest with that reason. If you add such a line, delete
+`.github/workflows/graphide.yml` and `SHARE`: they would only send your repository to a check that it cannot pass. Pull requests are still
+proved and merged in your own repository. A project that began before Lean packages were shared stays as it is until you run
+`evolve graphide` and add `SHARE` yourself.
 
 ## Start
 
