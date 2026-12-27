@@ -1,0 +1,56 @@
+from Rattle.process.specs use Keeps, Turn, kept_through, serve, settle, turn
+from Rattle.rows.specs use Rows, each, joined, rows, split
+from Rattle.text.specs use join, stamp
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub SameState : List ℕ → List ℕ → Type 0
+SameState s t = t ≡ s
+
+cut : (row x y : List ℕ) → split row (join (stamp x) y) ≡ split row x ++ rows y
+cut row [] y = refl
+cut row (b ∷ rest) y = by (eqb b 10) (λ current. cut current rest y)
+  where
+    by : (newline : Bool) →
+        ((current : List ℕ) → split current (join (stamp rest) y) ≡ split current rest ++ rows y) →
+        cond newline (row ∷ split [] (join (stamp rest) y)) (split (row ++ [ b ]) (join (stamp rest) y))
+        ≡ cond newline (row ∷ split [] rest) (split (row ++ [ b ]) rest) ++ rows y
+    by true next = ap (row ∷◌) (next [])
+    by false next = next (row ++ [ b ])
+
+mapped : (f : List ℕ → List ℕ) → (left right : Rows) →
+    joined (each f (left ++ right)) ≡ join (joined (each f left)) (joined (each f right))
+mapped f [] right = refl
+mapped f (row ∷ rest) right =
+    ap (λ out. f row ++ (10 ∷ out)) (mapped f rest right)
+    ∙ sym (append_assoc (f row) (10 ∷ joined (each f rest)) (joined (each f right)))
+
+pub together : (f : List ℕ → List ℕ) → (x y : List ℕ) →
+    joined (each f (rows (join (stamp x) y))) ≡ join (joined (each f (rows x))) (joined (each f (rows y)))
+together f x y = ap (λ rs. joined (each f rs)) (cut [] x y) ∙ mapped f (rows x) (rows y)
+
+run : (step : List ℕ → List ℕ → Turn) → (s : List ℕ) → (left right : Rows) →
+    (serve step s (left ++ right) ≡ join (serve step s left) (serve step (settle step s left) right)) ×
+    (settle step s (left ++ right) ≡ settle step (settle step s left) right)
+run step s [] right = (refl, refl)
+run step s (event ∷ rest) right =
+    let next = step s event in
+    let (output, state) = run step next.state rest right in
+    (ap (λ tail. next.out ++ tail) output
+        ∙ sym (append_assoc next.out (serve step next.state rest) (serve step (settle step next.state rest) right)),
+     state)
+
+pub carry : (step : List ℕ → List ℕ → Turn) → (s x y : List ℕ) →
+    (serve step s (rows (join (stamp x) y)) ≡ join (serve step s (rows x)) (serve step (settle step s (rows x)) (rows y))) ×
+    (settle step s (rows (join (stamp x) y)) ≡ settle step (settle step s (rows x)) (rows y))
+carry step s x y =
+    let (output, state) = run step s (rows x) (rows y) in
+    (ap (serve step s) (cut [] x y) ∙ output, ap (settle step s) (cut [] x y) ∙ state)
+
+pub turn_keeps : (holds : List ℕ → Type 0) → Keeps holds turn
+turn_keeps holds s event now = now
+
+pub stays : (step : List ℕ → List ℕ → Turn) → (s : List ℕ) → (events : Rows) →
+    Keeps (SameState s) step → settle step s events ≡ s
+stays step s events fixed = kept_through (SameState s) step s events fixed refl
