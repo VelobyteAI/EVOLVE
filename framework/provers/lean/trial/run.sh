@@ -66,7 +66,7 @@ sed -i "s|PLACE|$trial/lake_imported|" "$trial/lake_project/lakefile.toml"
   "$evolve" admit squares moves 2>&1 | tail -n 2
   sed -i 's/^import Boards$/import Chessy/' "$EVOLVE_HOST/library/moves/Lib.lean"
   "$evolve" admit moves 2>&1 | tail -n 1
-} >> "$trial/reply"
+} >> "$trial/reply" || true
 if [ "${1:-}" = --record ]; then
   cp "$trial/reply" "$here/reply"
 elif diff "$here/reply" "$trial/reply"; then
