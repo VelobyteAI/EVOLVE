@@ -24,7 +24,10 @@ known (fact ∷ rest) atom = cond (same_term fact.0 atom) (Some fact.1) (known r
 
 abbrev pub known_by_value : List (Term × Term) → Term → Option Term
 known_by_value facts atom =
-    elim (known facts atom) [ Some proof ↦ Some proof | None ↦ known facts (worked atom) ]
+    elim (known facts atom) [
+      | Some proof ↦ Some proof
+      | None ↦ cond (same_term (worked atom) atom) None (known facts (worked atom))
+    ]
 
 abbrev pub equation : Term → Term → Term
 equation left right = App (App (Op 5) left) right
@@ -68,11 +71,25 @@ carried (suc fuel) facts left right =
           ]
       ])
 
+abbrev pub is_equation : Term → Bool
+is_equation atom =
+    elim atom [
+      | App half right ↦ elim half [
+          | App op left ↦ elim op [ Op code ↦ eqb code 5 | other ↦ false ]
+          | other ↦ false
+        ]
+      | other ↦ false
+    ]
+
+abbrev pub equations_in : List (Term × Term) → List (Term × Term)
+equations_in [] = []
+equations_in (fact ∷ rest) = cond (is_equation fact.0) (fact ∷ equations_in rest) (equations_in rest)
+
 abbrev pub equated : List (Term × Term) → Term → Option Term
 equated facts atom =
     elim atom [
       | App half right ↦ elim half [
-          | App op left ↦ elim op [ Op code ↦ cond (eqb code 5) (carried 16 facts left right) None | other ↦ None ]
+          | App op left ↦ elim op [ Op code ↦ cond (eqb code 5) (carried 16 (equations_in facts) left right) None | other ↦ None ]
           | other ↦ None
         ]
       | other ↦ None
