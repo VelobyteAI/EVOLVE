@@ -40,8 +40,8 @@ grep -A 1 '^By committing' "$OUT/started.said"
   grep -c 'evolve/AGENTS.md' AGENTS.md
   rm AGENTS.md
   printf 'Ours.\n' > CLAUDE.md
-  evolve/evolve init library | grep 'how to build'
-  evolve/evolve init library | grep 'how to build' || true
+  evolve/evolve init library | grep '^(added to'
+  evolve/evolve init library | grep '^(added to' || true
   sed -n '1,3p' CLAUDE.md
   ls AGENTS.md 2>&1 || true
   cat evolve.host
