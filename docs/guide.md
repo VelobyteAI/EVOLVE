@@ -504,7 +504,7 @@ are before it does:
   hash. The website knows which shared declaration each one is, so it learns what your problem is
   about. A declaration is shared if its package is on the public list with the source that you have, `.md` files aside.
   That includes a package of your own once you have shared it.
-- **Which repository asks.** Only projects that share a package of their own get an answer. GitHub signs a
+- **Which repository asks.** Projects of accounts that were let in get an answer, and those that share a package and were measured. GitHub signs a
   token for the job that shows which project it is. Every such token also names the owner, the branch, the
   commit, the workflow and the account that started it.
 
