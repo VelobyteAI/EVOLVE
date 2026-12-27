@@ -235,9 +235,11 @@ every machine.
 `binds` is what the site determines. `opens` lists the binders it leaves free.
 `not-known-to-end` appears on an implementation that a total program cannot use.
 `finds` appears when the engine found values for them that prove every premise.
-It looks for them among facts. A premise that another statement gives under conditions stays open in the offer, and `enable` shows that
-statement, with `(gives (BINDER TERM)...)` for the values that it settles. Put them behind the step, as in
-`(rewrite SITE RULE INDEX forth (BINDER TERM)...)`.
+It looks for them among facts, and a step without values takes the same ones.
+`(gives (BINDER TERM)...)` stands in its place when a statement with binders and without conditions gives the values. The offer is ready
+with them, and a step takes them only if you put them behind it, as in `(rewrite SITE RULE INDEX forth (BINDER TERM)...)`. A step
+without them opens the binders, so that a log means the same whatever the library has gained.
+A premise that a statement gives under conditions stays open in the offer. `enable` shows that statement, with the same `gives`.
 A `fact` is a statement one of whose conclusions speaks of the term at the site.
 It changes nothing and tells a searcher what is known there.
 

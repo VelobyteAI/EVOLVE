@@ -506,7 +506,13 @@ fn offer_text(
             put(&mut out, b")\n    (status ready))");
         }
         None => {
-            if unproved {
+            let mut open = binders.clone();
+            open.retain(|binder| lookup(&settled, &binder.name).is_none());
+            if let Some(gives) = memo.from_laws(library, setting, state, &offer.found.rule, &open, &premises, &settled) {
+                put(&mut out, b"\n    (gives");
+                put_bindings(&mut out, &gives);
+                put(&mut out, b")\n    (status ready))");
+            } else if unproved {
                 put(&mut out, b"\n    (status unproved))");
             } else {
                 put(&mut out, b"\n    (status waiting))");

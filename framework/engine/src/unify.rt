@@ -154,6 +154,49 @@ pub fn concludes(
     Some(known)
 }
 
+pub fn laws_of(knows: &[Know]) -> Vec<(Vec<u8>, (usize, usize))> {
+    let mut found = Vec::new();
+    for (place, rule) in knows.iter().enumerate() {
+        if rule.premises.len() > 0 || rule.binders.len() == 0 {
+            continue;
+        }
+        for (index, conclusion) in rule.conclusions.iter().enumerate() {
+            if let Some(name) = head_name(conclusion) {
+                found.push((name, (place, index)));
+            }
+        }
+    }
+    found
+}
+
+pub fn head_name(term: &Term) -> Option<Vec<u8>> {
+    match term {
+        Term::App(f, _) => head_name(f),
+        Term::Sym(name) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+pub fn given_by(
+    library: &Library,
+    state: &State,
+    open: &[Binder],
+    law: &(usize, usize),
+    goal: &Term,
+) -> Vec<(Vec<u8>, Term)> {
+    let mut gives = Vec::new();
+    let rule = &library.knows[law.0];
+    if let Some(known) = concludes(library, state, open, rule, &rule.conclusions[law.1], &hidden(goal)) {
+        for binder in open {
+            let value = resolve(&known, &Term::Hole(marked(&binder.name)), REACH);
+            if crate::terms::is_ground(&value) {
+                gives.push((binder.name.clone(), value));
+            }
+        }
+    }
+    gives
+}
+
 pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> Vec<Way> {
     let setting = setting_of(library, state, depth);
     let unknown = unknowns(state);
