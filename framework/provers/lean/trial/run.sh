@@ -55,7 +55,9 @@ export EVOLVE_HOST="$trial"
   source="$(cd "$trial/library/words" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
   jq -n --rawfile declared "$trial/library/words/package.evolve" --rawfile text "$trial/library/words/Lib.lean" \
     '{files: {"package.evolve": $declared, "Lib.lean": $text}}' > "$trial/site/$source"
-  jq -n --arg source "$source" '{packages: [{name: "words", $source, uses: [], prover: "lean"}, {name: "elsewhere", source: ("0" * 64), uses: []}]}' > "$trial/site/list"
+  jq -n --arg source "$source" --arg prover lean --rawfile declared "$trial/library/words/package.evolve" \
+    '($declared | capture("^\\(package (?<name>[a-z0-9_]+)").name) as $name
+      | {packages: [{$name, $source, uses: [], $prover}, {$name, source: ("0" * 64), uses: []}]}' > "$trial/site/list"
   cat > "$trial/bin/curl" << 'EOF'
 #!/usr/bin/env bash
 if [ "${*: -2}" = "-K -" ]; then
