@@ -124,7 +124,7 @@ evolve/evolve graphide
 ```
 
 **Read what it prints before you commit its file.** It says what each run sends, to whom, and for how
-long it is kept. It also says whether `library/SHARE` is there. With it, your packages are shared. Without it they are not, and the check still runs.
+long it is kept. It also says whether `library/SHARE` is there. With it, your packages are shared. Without it their source is not sent, and the check still runs.
 Share a library when it holds something that others can use, and not for `first_join`.
 Commit the file to your default branch.
 
@@ -132,7 +132,7 @@ Commit the file to your default branch.
 [the library](https://evocompiler.com/network/library) about a minute after that run.
 
 For now evocompiler.com lists only packages of accounts that VelobyteAI has let in. [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues)
-with the name of your repository to ask for that. Until then its results arrive there and stay private. What is listed was proved and
+with the name of your repository to ask for that. Until then what it sends arrives there and stays private. What is listed was proved and
 checked by Graphide. Nobody else has looked at it, so the library's word is Graphide's word.
 
 ## 7. Search what others shared
