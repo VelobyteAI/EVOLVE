@@ -9,7 +9,6 @@ config="${EVOLVE_CONFIG:-$root/evolve.config}"
 declare -A built=() packaged=() proved=() closures=()
 declare -a closure=()
 
-package_file='(package\.evolve|src/[A-Za-z0-9_/]+\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
 
 source "$root/framework/toolchain/rattle.sh"
 source "$root/framework/admission/sandbox.sh"
@@ -143,6 +142,13 @@ package_names() {
 
 host_says() {
   sed -n "s/^$1 //p" "$host/evolve.host"
+}
+
+open_prover() {
+  prover="$([ -z "$host" ] || host_says prover)"
+  prover="${prover:-rattle}"
+  [ -f "$root/framework/provers/$prover/prover.sh" ] || fail "no prover is called $prover here"
+  source "$root/framework/provers/$prover/prover.sh"
 }
 
 open_host() {
@@ -797,71 +803,6 @@ closure_of() {
   read -r -a closure <<< "${closures[$1]}"
 }
 
-bounded() {
-  local package used
-  for package in "$@"; do
-    closure_of "$package"
-    for used in "${closure[@]}"; do
-      [[ "$used" != evolve && ! "$used" =~ ^call[1-9][0-9]*$ ]] || return 1
-    done
-  done
-}
-
-bound_effects() {
-  local dir="$1"
-  shift
-  bounded "$@" || return 0
-  install -D -m 0644 "$root/framework/bounds/Allows.antt" "$dir/specs/Allows.antt"
-  if [ ! -f "$dir/specs/Lib.antt" ]; then
-    printf 'pub mod Allows\n' > "$dir/specs/Lib.antt"
-  elif [[ "$(head -n 1 "$dir/specs/Lib.antt")" == mod\ * ]]; then
-    sed -i '1a pub mod Allows' "$dir/specs/Lib.antt"
-  else
-    sed -i '1i pub mod Allows\n' "$dir/specs/Lib.antt"
-  fi
-}
-
-stage_package() {
-  local name="$1" dir staged part
-  dir="$(package_dir "$name")"
-  if [ -f "$dir/src/lib.rt" ] && { [ -f "$dir/specs/Allows.antt" ] || ! bounded "$name"; }; then
-    printf '%s\n' "$dir"
-    return 0
-  fi
-  staged="$home/staged/$name"
-  rm -rf "$staged"
-  mkdir -p "$staged"
-  for part in src specs proofs lemmas; do
-    [ ! -d "$dir/$part" ] || cp -RL "$dir/$part" "$staged/$part"
-  done
-  if [ ! -f "$staged/src/lib.rt" ]; then
-    mkdir -p "$staged/src"
-    printf '#![targets("x86_64-linux")]\n' > "$staged/src/lib.rt"
-  fi
-  [ -f "$staged/specs/Allows.antt" ] || bound_effects "$staged" "$name"
-  printf '%s\n' "$staged"
-}
-
-attest() {
-  local name="$1" source="$2"
-  shift
-  [ -s "$work/$toolchain_out/$name/$name.theorem" ] \
-    && [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" = "$(stamp_of "$@")" ] \
-    || fail "no proof of the crate $name from $source is at hand, so nothing is claimed about it"
-}
-
-package_crate() {
-  local name="$1" used
-  [ -z "${packaged[$name]:-}" ] || return 0
-  closure_of "$name"
-  local -a below=("${closure[@]:0:${#closure[@]}-1}")
-  for used in "${below[@]}"; do
-    package_crate "$used"
-  done
-  crate lib "$name" "$(stage_package "$name")" "${below[@]}"
-  packaged[$name]=1
-}
-
 screen_package() {
   local name="$1" dir reply
   [[ ! "$name" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || return 0
@@ -874,278 +815,6 @@ screen_package() {
   printf '%s\n' "$reply" | cmp -s - "$dir/package.evolve" \
     || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
   [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
-}
-
-modules_declared() {
-  local file module
-  while IFS= read -r file; do
-    module="$(basename "$file" .rt)"
-    grep -rqsE --include='*.rt' "^(pub )?mod $module;" "$2" || fail "$1: src/$file is not a module of the package"
-  done < <(cd "$2" && find -L . -type f ! -path ./lib.rt -printf '%P\n')
-}
-
-bound_below() {
-  local used
-  closure_of "$1"
-  below=("${closure[@]}")
-  if grep -q '^  (recast ' "$(package_dir "$1")/package.evolve"; then
-    for used in "${closure[@]:0:${#closure[@]}-1}"; do
-      below+=("${used}_bound")
-    done
-  fi
-}
-
-lay_out() {
-  local name used
-  learn_closures "$@"
-  for name in "$@"; do
-    closure_of "$name"
-    for used in "${closure[@]}"; do
-      [ -z "${needs[$used]+known}" ] || continue
-      jobs+=("$used" "${used}_bound")
-      needs[$used]=""
-    done
-  done
-  learn_closures "${!needs[@]}"
-  for name in "${!needs[@]}"; do
-    package_dir "$name" > /dev/null
-    closure_of "$name"
-    needs[$name]="${closure[*]:0:${#closure[@]}-1}"
-    bound_below "$name"
-    needs[${name}_bound]="${below[*]}"
-  done
-}
-
-do_ahead() {
-  local job="$1" used
-  for used in ${needs[$job]}; do
-    if [[ "$used" = *_bound ]]; then proved[${used%_bound}]=1; else packaged[$used]=1; fi
-  done
-  if [[ "$job" = *_bound ]]; then prove_package "${job%_bound}"; else screen_package "$job"; package_crate "$job"; fi
-}
-
-prove_ahead() {
-  local lanes job used ready pid failed="" running=0
-  local -a jobs=() below=()
-  local -A needs=() begun=() ended=() doing=()
-  open_toolchain
-  lanes=$((toolchain_threads / 4 < 4 ? toolchain_threads / 4 : 4))
-  [ "$lanes" -gt 1 ] || return 0
-  lay_out "$@"
-  while :; do
-    for job in "${jobs[@]}"; do
-      [ -z "$failed" ] && [ "$running" -lt "$lanes" ] || break
-      [ -z "${begun[$job]:-}" ] || continue
-      ready=1
-      for used in ${needs[$job]}; do [ -n "${ended[$used]:-}" ] || { ready=""; break; }; done
-      [ -n "$ready" ] || continue
-      (toolchain_threads=$((toolchain_threads / 2)); do_ahead "$job") > /dev/null 2>&1 &
-      doing[$!]="$job" begun[$job]=1 running=$((running + 1))
-    done
-    [ "$running" -gt 0 ] || break
-    if wait -n -p pid; then
-      job="${doing[$pid]}"
-      ended[$job]=1
-      if [[ "$job" = *_bound ]]; then proved[${job%_bound}]=1; else packaged[$job]=1; fi
-    else
-      failed=1
-    fi
-    running=$((running - 1))
-  done
-}
-
-prove_package() {
-  local name="$1" bound part
-  [ -z "${proved[$name]:-}" ] || return 0
-  screen_package "$name"
-  package_crate "$name"
-  local -a below=()
-  bound_below "$name"
-  local -a crates=("${below[@]}")
-  for part in "${crates[@]}"; do
-    [[ "$part" != *_bound ]] || prove_package "${part%_bound}"
-  done
-  bound="$home/bound/${name}_bound"
-  rm -rf "$bound"
-  mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
-  ask_about bound "$name" source > "$bound/src/lib.rt"
-  ask_about bound "$name" specs > "$bound/specs/Lib.antt"
-  ask_about bound "$name" proofs > "$bound/proofs/Lib.antt"
-  ask_about bound "$name" invariants > "$bound/proofs/Invariants.antt"
-  [ -s "$bound/proofs/Invariants.antt" ] || rm "$bound/proofs/Invariants.antt"
-  for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
-    ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
-  done
-  bound_effects "$bound" "$name"
-  written_crate lib "${name}_bound" "$bound" "${crates[@]}"
-  proved[$name]=1
-}
-
-bear_witness() {
-  crate lib cli "$root/framework/filter"
-  crate bin witness "$root/framework/witness" cli
-  open_toolchain
-  toolchain_link witness "$@" cli witness > /dev/null
-}
-
-verify_package() {
-  local name="$1" stamp
-  prove_package "$name"
-  local -a below=()
-  bound_below "$name"
-  local -a crates=("${below[@]}")
-  crate lib cli "$root/framework/filter"
-  crate bin witness "$root/framework/witness" cli
-  stamp="$(stamp_of "$root/framework/witness" "${crates[@]}" "${name}_bound" cli witness)"
-  if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$stamp" ]; then
-    open_toolchain
-    toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
-    mkdir -p "$home/linked"
-    printf '%s\n' "$stamp" > "$home/linked/$name"
-  fi
-  attest "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
-  attest "${name}_bound" "$home/bound/${name}_bound" "${crates[@]}"
-}
-
-keep() {
-  local out="$1" kind="$2" name="$3" source="$4"
-  shift 4
-  if [ ! -e "$out/crates/$name" ]; then
-    cp -RL "$source" "$out/crates/$name"
-    printf '%s\n' "$kind $name $*" >> "$out/order"
-  fi
-}
-
-disclose() {
-  local proofs="$1" message="$2" line goal="" module="" told=""
-  while IFS= read -r line; do
-    if [[ "$line" =~ ^error:\ \`([A-Za-z0-9_-]+)-goal\`\ is\ for\ whatever\ some\ types\ hide ]]; then
-      goal="${BASH_REMATCH[1]}"
-    elif [ -n "$goal" ] && [[ "$line" =~ ^\ +(from\ [A-Za-z0-9_.-]+\ use\ .*-Hidden)$ ]]; then
-      module="${BASH_REMATCH[1]}"
-      grep -qxF -- "$module" "$proofs" || sed -i "/^mod proofs /a $module" "$proofs"
-    elif [ -n "$goal" ] && [[ "$line" =~ ^\ +\.\.\ [^⦃]*(⦃.*⦄)\ →\ \.\.$ ]]; then
-      grep -q -- "^pub $goal {.*} : needs\." "$proofs" || return 1
-      sed -i "s|^\(pub $goal {.*} : \)needs\.|\1${BASH_REMATCH[1]} → needs.|" "$proofs"
-      goal=""
-      told=1
-    fi
-  done < "$message"
-  [ -n "$told" ]
-}
-
-written_crate() {
-  local proofs="$3/proofs/Lib.antt" status round message="$home/messages/$2" known
-  mkdir -p "$home/messages"
-  known="$home/disclosed/$(sha256sum < "$proofs" | cut -d' ' -f1)"
-  [ ! -f "$known" ] || cp "$known" "$proofs"
-  for round in 1 2 3 4; do
-    set +e
-    (set -e; crate "$@") > "$message" 2>&1
-    status=$?
-    set -e
-    [ "$status" -ne 0 ] || break
-    disclose "$proofs" "$message" || { cat "$message" >&2; exit 1; }
-    mkdir -p "$home/disclosed"
-    cp "$proofs" "$known"
-  done
-  crate "$@"
-}
-
-realize() {
-  local name="$1" out="$2" reply package linked
-  [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a realized function needs a lowercase name"
-  [ "$name" != evolve ] && { [ "$name" = chosen ] || ! reserved "$name"; } || fail "the name $name is reserved"
-  [ ! -e "$out" ] || fail "$out already exists"
-  reply="$(ask_engine realize "$name")"
-  if refused "$reply"; then
-    printf '%s\n' "$reply"
-    explain "$reply"
-    exit 1
-  fi
-  local -a packages=() deps=() below=()
-  mapfile -t packages < <(printf '%s\n' "$reply" | words_of packages)
-  for package in "${packages[@]}"; do
-    closure_of "$package"
-    [[ " ${closure[*]} " != *" $name "* ]] || fail "$name is the name of a package that this rests on"
-  done
-  mkdir -p "$out/crates"
-  : > "$out/order"
-  prove_ahead "${packages[@]}"
-  for package in "${packages[@]}"; do
-    prove_package "$package"
-    closure_of "$package"
-    keep "$out" lib "$package" "$(stage_package "$package")" "${closure[@]:0:${#closure[@]}-1}"
-    bound_below "$package"
-    keep "$out" lib "${package}_bound" "$home/bound/${package}_bound" "${below[@]}"
-    deps+=("$package" "${package}_bound")
-  done
-  mkdir -p "$out/crates/$name/src" "$out/crates/$name/proofs"
-  ask_engine emit "$name" source > "$out/crates/$name/src/lib.rt"
-  ask_engine emit "$name" proofs > "$out/crates/$name/proofs/Lib.antt"
-  ask_engine emit "$name" invariants > "$out/crates/$name/proofs/Invariants.antt"
-  [ -s "$out/crates/$name/proofs/Invariants.antt" ] || rm "$out/crates/$name/proofs/Invariants.antt"
-  bound_effects "$out/crates/$name" "${packages[@]}"
-  written_crate lib "$name" "$out/crates/$name" "${deps[@]}"
-  printf '%s\n' "lib $name ${deps[*]}" >> "$out/order"
-  if printf '%s\n' "$reply" | grep -q '(program yes)'; then
-    mkdir -p "$out/crates/${name}_program/src" "$out/crates/${name}_program/proofs"
-    ask_engine emit "$name" program_source > "$out/crates/${name}_program/src/main.rt"
-    ask_engine emit "$name" program_proofs > "$out/crates/${name}_program/proofs/Lib.antt"
-    crate lib cli "$root/framework/filter"
-    keep "$out" lib cli "$root/framework/filter"
-    crate bin "${name}_program" "$out/crates/${name}_program" "${deps[@]}" "$name" cli
-    printf '%s\n' "bin ${name}_program ${deps[*]} $name cli" >> "$out/order"
-  fi
-  if [ -z "$unlinked" ] && printf '%s\n' "$reply" | grep -q '(program yes)'; then
-    open_toolchain
-    linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
-    install -m 0755 "$linked" "$out/$name.run"
-  elif [ -z "$unlinked" ]; then
-    bear_witness "${deps[@]}" "$name"
-  fi
-  while read -r -a below; do
-    attest "${below[1]}" "$out/crates/${below[1]}" "${below[@]:2}"
-  done < "$out/order"
-  cp "$problem_file" "$out/problem"
-  [ -z "$log_file" ] || cp "$log_file" "$out/log"
-  package_names | text_of > "$out/library"
-  ask_engine plan > "$out/plan"
-  ask_engine entries | tr -d '()' | tr ' ' '\n' | sed '1d;/^$/d' > "$out/entries"
-  [ -n "$unlinked" ] || (cd "$out" && find . -type f ! -name record -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$out/record"
-  printf '%s\n' "$reply"
-  [ -z "$unlinked" ] || printf '(not linked, so it has no record: whoever links it has to have Rattle judge the whole)\n'
-}
-
-rebuild() {
-  hold_home
-  local out dest="$2" kind name deps last="" linked
-  out="$(cd "$1" && pwd -P)"
-  [ ! -e "$dest" ] || fail "$dest already exists"
-  (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
-  permitted "$out/entries"
-  mkdir -p "$work" "$home/stamps" "$dest"
-  open_toolchain
-  while read -r kind name deps; do
-    [[ "$kind $name $deps" =~ ^(lib|bin)\ [a-z0-9_\ ]+$ ]] || fail "$out/order is malformed"
-    crate "$kind" "$name" "$out/crates/$name" $deps
-    attest "$name" "$out/crates/$name" $deps
-    [ "$kind" != bin ] || last="$name $deps"
-  done < "$out/order"
-  if [ -n "$last" ]; then
-    read -r name deps <<< "$last"
-    linked="$(toolchain_link "$name" $deps "$name")"
-    install -m 0755 "$linked" "$dest/${name%_program}.run"
-    if cmp -s "$dest/${name%_program}.run" "$out/${name%_program}.run"; then
-      printf '(rebuilt %s same)\n' "${name%_program}"
-    else
-      printf '(rebuilt %s differs)\n' "${name%_program}"
-    fi
-  else
-    read -r kind name deps < <(tail -n 1 "$out/order")
-    bear_witness $deps "$name"
-    printf '(proved again)\n'
-  fi
 }
 
 sources_digest() {
@@ -1846,6 +1515,7 @@ done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
 [ -z "$unlinked" ] || [ "${args[0]}" = realize ] || fail "--unlinked is for realize"
 [ "${args[0]}" = init ] || open_host
+open_prover
 for place in "${given_libraries[@]}"; do
   [ -z "$place" ] || { [ -d "$place" ] || fail "no library at $place"; libraries+=("$(cd "$place" && pwd -P)"); }
 done
