@@ -295,7 +295,8 @@ prove it. `unfinished` means that the search stopped at its limit of 1,024 goals
 it had tried everything within that depth. Goals are tried from the shallowest
 derivation to the deepest. `waiting` means that it depends on a parameter nobody has chosen.
 
-When a selection that you wrote is refused as unproved, copy the fact from the refusal and ask `lacking`. The answer
+When a selection that you wrote is refused as unproved, `ask` and `realize` say on standard error what is missing under that fact,
+or that only the depth is. In a session, copy the fact from the refusal and ask `lacking`. The answer
 `(gap (Limit 5) (holds (Limit 2) (Limit 4)))` says that the parts fit and that only the number is unknown. A `gap`
 with nothing under it holds with no other number either, so look for another part there. A `gap` with `(every ...)`
 under it is a fact about a function, which no search here proves by itself: give it with `(state ATOM (NAMES) STEP...)`.

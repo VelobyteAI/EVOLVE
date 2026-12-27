@@ -25,6 +25,7 @@ usage() {
 usage:
   evolve build                                    verify and build the engine, and print its path
   evolve ask [-p PROBLEM] [-l LOG] WORD [ARG...]  ask the engine one question
+  evolve ask [-p PROBLEM] [-l LOG] -              the same, with the question on standard input
   evolve session [-p PROBLEM] [-l LOG]            keep a program open and take forms from standard input
   evolve format PACKAGE                           print a package entry in its canonical form
   evolve admit PACKAGE...                         verify packages and say what each adds
@@ -40,6 +41,7 @@ usage:
   evolve case PACKAGE                             try the case that a package brings along
   evolve revoke NAME, evolve restore NAME         forbid a package or an entry here, or allow it again
   evolve keep FILE [PACKAGE...]                   save this home's finished proofs, or those that the packages need
+  evolve keep FILE FUNCTION                       save the proof of a realized function alone, without what it rests on
   evolve kept FILE                                add finished proofs that you trust to this home
   evolve race OLD NEW [DRAW]                      measure two selections on the same random work, of the engine or of a host
   evolve lint                                     check the form of the sources in seconds
@@ -176,6 +178,26 @@ logs_in() {
     opens="${line//[^(]/}" closes="${line//[^)]/}"
     printf '%s\n' "${line:0:${#line}-${#closes}+${#opens}}"
   done <<< "$1" | LC_ALL=C sort -u
+}
+
+explain() {
+  local reply="$1" atom steps said="" log_file="$log_file"
+  [[ "$reply" == "(refused "*" (unproved "*"))" ]] || return 0
+  atom="${reply#*(unproved }"
+  atom="${atom%))}"
+  steps="$([ -z "$log_file" ] || cat "$log_file")"
+  steps="${steps#*(log}"
+  steps="${steps%)*}"
+  log_file=""
+  said="$({ opening; printf '(do %s)\n(ask lacking %s)\n' "$steps" "$atom"; } | timeout -k 5 60 "$engine" | sed -n '/^(lacking/,$p')" || true
+  case "$said" in
+    "(lacking depth)")
+      printf 'evolve: nothing is missing here. This needs more than %s statements that rest on each other. State an inner one before it, as (state ATOM), or ask with a greater --depth\n' "$depth"
+      ;;
+    *"(gap "*)
+      printf 'evolve: this is what nothing gives, by the way that lacks least:\n%s\n' "$said"
+      ;;
+  esac >&2
 }
 
 selections() {
@@ -521,16 +543,22 @@ proofs_under() {
 
 keep_proofs() {
   local file="$1" name wanted="" here
-  local -a parts=()
+  local -a parts=() packages=() functions=()
   shift
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
   if [ "$#" -gt 0 ]; then
-    wanted="$(proofs_under "$@")"
     here="$(finished)"
     for name in "$@"; do
-      grep -qxF "$name" <<< "$here" && grep -qxF "${name}_bound" <<< "$here" || fail "$name is not proved in this home"
+      grep -qxF "$name" <<< "$here" || fail "$name is not proved in this home"
+      if [ -f "$(package_dir "$name")/package.evolve" ]; then
+        grep -qxF "${name}_bound" <<< "$here" || fail "$name is not proved in this home"
+        packages+=("$name")
+      else
+        functions+=("$name" "${name}_program")
+      fi
     done
+    wanted="$(printf '%s\n' "${functions[@]}"; [ "${#packages[@]}" -eq 0 ] || proofs_under "${packages[@]}")"
   fi
   while IFS= read -r name; do
     [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
@@ -538,9 +566,11 @@ keep_proofs() {
   done < <(finished)
   [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
-  [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
-  [ ! -d "$home/disclosed" ] || parts+=(disclosed)
-  [ ! -d "$home/linked" ] || parts+=(linked)
+  if [ "${#functions[@]}" -eq 0 ] || [ "${#packages[@]}" -gt 0 ]; then
+    [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
+    [ ! -d "$home/disclosed" ] || parts+=(disclosed)
+    [ ! -d "$home/linked" ] || parts+=(linked)
+  fi
   tar --zstd --exclude='*.cache' -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
   printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
@@ -1010,6 +1040,7 @@ realize() {
   reply="$(ask_engine realize "$name")"
   if refused "$reply"; then
     printf '%s\n' "$reply"
+    explain "$reply"
     exit 1
   fi
   local -a packages=() deps=() below=()
@@ -1812,6 +1843,7 @@ while [ "$#" -gt 0 ]; do
     --eligible) eligible=1; shift ;;
     --unlinked) unlinked=1; shift ;;
     --unproved) unproved=1; shift ;;
+    -h | --help) args=(help); break ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -1837,9 +1869,10 @@ case "${args[0]}" in
   ask)
     [ "${#args[@]}" -ge 2 ] || fail "ask needs a question"
     build_engine
+    [ "${args[*]:1}" != - ] || args=(ask "$(cat)")
     reply="$(ask_engine "${args[@]:1}")"
     printf '%s\n' "$reply"
-    ! refused "$reply" || exit 1
+    ! refused "$reply" || { explain "$reply"; exit 1; }
     ;;
   session)
     [ "${#args[@]}" -eq 1 ] || fail "session takes its forms from standard input"
