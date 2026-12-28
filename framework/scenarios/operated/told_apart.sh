@@ -22,7 +22,8 @@ printf '\n' >> "$at/proved/words/proofs/Lib.antt"
 cp -r "$at/now" "$at/changed"
 sed -i 's/^twist x = x$/twist x = x ++ x/' "$at/changed/words/specs/Extra.antt"
 ask() { "$EVOLVE" -L "$at/$1" statements "$2" 2>&1; }
-ask now first | tee "$at/said"
+ask now first > "$at/said"
+sed -E 's/^[0-9a-f]{64} /IDENTITY /' "$at/said"
 wanted="$(sed -n 2p "$at/said" | cut -d' ' -f1)"
 compared() {
   local got
