@@ -5,6 +5,8 @@ fill() {
   {
     printf '(package many\n  (use)\n  (mean Step () (fn Nat Prop))'
     seq "$1" | sed 's/.*/\n  (know step_& () () ((Step &)))/' | grep .
+    printf '\n  (know any ((n Nat)) () ((Step n)))\n  (mean half () (fn Nat Nat))'
+    seq $(($1 / 10)) | sed 's/.*/\n  (know half_& () () ((same (half &) (add & 1))))\n  (recast again_& step_& () (any))/' | grep .
     printf ')\n'
   } > "$OUT/grows/$2/many/package.evolve"
 }
@@ -28,4 +30,17 @@ if [ "$large" -lt $((8 * small + 500)) ]; then
 else
   printf 'the cost of a step grows faster than the library: %s ms against %s ms\n' "$large" "$small"
 fi
+term='(text.fold d)'
+for _ in $(seq 5); do term="(text.join $term $term)"; done
+printf '(problem\n  (inputs (d Bytes))\n  (yield %s Bytes))\n' "$term" > "$OUT/grows/problem"
+yes '(ask offers)' | head -n 40 > "$OUT/grows/asked"
+printf '(ask offers)\n' > "$OUT/grows/once"
+small=$(($(spent small "$OUT/grows/asked") - $(spent small "$OUT/grows/once")))
+large=$(($(spent large "$OUT/grows/asked") - $(spent large "$OUT/grows/once")))
+if [ "$large" -lt $((2 * small + 300)) ]; then
+  printf 'a question costs hardly more on four times the library\n'
+else
+  printf 'a question gets slower with the library: %s ms against %s ms\n' "$large" "$small"
+fi
 rm -rf "$OUT/grows"
+printf "numbers %s %s\n" "$small" "$large"
