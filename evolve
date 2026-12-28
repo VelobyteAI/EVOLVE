@@ -7,7 +7,8 @@ work="$home/work"
 prepared="$home/prepared.$$.$EPOCHREALTIME"
 engine="$home/bin/engine"
 config="${EVOLVE_CONFIG:-$root/evolve.config}"
-declare -A built=() packaged=() proved=() closures=() judged=() says=() holds_files=()
+declare -A built=() packaged=() proved=() closures=() judged=() says=() holds_files=() passed=()
+around=""
 declare -a closure=()
 earlier=2
 exec 8>&2
@@ -765,6 +766,60 @@ why_anew() {
   fi
 }
 
+packed_at() {
+  local said_line
+  stamp_line "$1" ""
+  packed="$home/packed/at/$1/${said_line:-none}"
+  [ -f "$packed" ]
+}
+
+has_out() {
+  local packed
+  [ -f "$work/$toolchain_out/$1/$1.theorem" ] || packed_at "$1"
+}
+
+unpack() {
+  local name at packed place
+  local -A from=()
+  for name in "$@"; do
+    [ ! -f "$work/$toolchain_out/$name/$name.theorem" ] && packed_at "$name" || continue
+    IFS= read -r at < "$packed"
+    from[$at]+=" packs/$name.tar.zst"
+  done
+  [ "${#from[@]}" -gt 0 ] || return 0
+  (
+    flock 5
+    mkdir -p "$work/$toolchain_out"
+    for at in "${!from[@]}"; do
+      place="$home/packed/open.$BASHPID"
+      rm -rf "$place"
+      mkdir -p "$place"
+      tar -xf "$home/packed/archives/$at" -C "$place" ${from[$at]}
+      printf '%s\n' "$place"/packs/*.tar.zst | xargs -P "$(nproc)" -I '{}' tar --zstd -xf '{}' -C "$place"
+      for name in ${from[$at]}; do
+        name="${name#packs/}"
+        name="${name%.tar.zst}"
+        [ ! -f "$work/$toolchain_out/$name/$name.theorem" ] || continue
+        rm -rf "${work:?}/$toolchain_out/$name"
+        mv -T "$place/$name" "$work/$toolchain_out/$name"
+      done
+      rm -rf "$place"
+    done
+  ) 5> "$home/packed/lock" || true
+  for at in "${!from[@]}"; do
+    for name in ${from[$at]}; do
+      name="${name#packs/}"
+      name="${name%.tar.zst}"
+      [ -f "$work/$toolchain_out/$name/$name.theorem" ] || fail "the kept proof of $name could not be unpacked"
+    done
+  done
+}
+
+link_crates() {
+  unpack "${@:2}"
+  toolchain_link "$@"
+}
+
 set_aside() {
   local name="$1" old place="$home/earlier/$1"
   [ -f "$home/stamps/$name" ] && [ -f "$work/$toolchain_out/$name/$name.theorem" ] || return 0
@@ -778,6 +833,11 @@ set_aside() {
 
 bring_back() {
   local name="$1" place="$home/earlier/$1/$2"
+  if [ -f "$home/packed/at/$name/$2" ]; then
+    rm -rf "${work:?}/$toolchain_out/$name"
+    cp "$home/packed/at/$name/$2.stamp" "$home/stamps/$name"
+    return 0
+  fi
   [ -f "$place/stamp" ] && [ -f "$place/out/$name.theorem" ] || return 1
   rm -rf "${work:?}/$toolchain_out/$name"
   mkdir -p "$work/$toolchain_out"
@@ -793,9 +853,10 @@ crate() {
   toolchain_place "$work" "$name" "$source"
   grounds="$(grounds_of "$source" "$@")"
   stamp="$(digest <<< "$grounds")"
-  if [ "$(stamp_at "$name")" != "$stamp" ] || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
+  if [ "$(stamp_at "$name")" != "$stamp" ] || ! has_out "$name"; then
     before="$(older_stamp_of "$source" "$@")"
-    if [ -f "$work/$toolchain_out/$name/$name.theorem" ] && [ "$(older_stamp "$name")" = "$before" ]; then
+    if has_out "$name" && [ "$(older_stamp "$name")" = "$before" ]; then
+      unpack "$name"
       write_stamp "$name" "$grounds" "$before"
     else
       why="$(why_anew "$name" "$grounds")"
@@ -805,6 +866,7 @@ crate() {
         open_toolchain
         proves_anew=1
         rm -f "$home/stamps/$name"
+        unpack "$@"
         toolchain_crate "$kind" "$name" "$source" "$@"
         write_stamp "$name" "$grounds"
       fi
@@ -816,7 +878,7 @@ crate() {
 finished() {
   local name
   while IFS= read -r name; do
-    [ ! -f "$work/$toolchain_out/$name/$name.theorem" ] || printf '%s\n' "$name"
+    ! has_out "$name" || printf '%s\n' "$name"
   done < <(ls "$home/stamps" 2> /dev/null)
 }
 
@@ -825,9 +887,14 @@ branch_off() {
   rm -rf "$1"
   mkdir -p "$1/stamps" "$1/work/$toolchain_out"
   while IFS= read -r name; do
-    ln -s "$(cd "$work/$toolchain_out/$name" && pwd -P)" "$1/work/$toolchain_out/$name"
+    [ ! -d "$work/$toolchain_out/$name" ] || ln -s "$(cd "$work/$toolchain_out/$name" && pwd -P)" "$1/work/$toolchain_out/$name"
     cp "$home/stamps/$name" "$1/stamps/$name"
   done < <(finished)
+  if [ -d "$home/packed/at" ]; then
+    mkdir -p "$1/packed"
+    cp -a "$home/packed/at" "$1/packed/"
+    ln -s "$(cd "$home/packed/archives" && pwd -P)" "$1/packed/archives"
+  fi
   [ ! -d "$home/disclosed" ] || cp -a "$home/disclosed" "$1/"
   [ ! -f "$home/configured.key" ] || cp -a "$home/configured" "$home/configured.key" "$1/"
 }
@@ -873,9 +940,56 @@ mind_what_is_kept() {
   fail "${#without[@]} packages that nobody named have no proof in this home: ${without[*]:0:5} ... They were proved before, so take the proofs over instead of making them again: evolve kept FILE. To prove them all on purpose, add --from-nothing"
 }
 
+is_packed() {
+  [ "$(head -c 13 "$1" | tr -d '\0')" = small.tar.zst ]
+}
+
+read_kept() {
+  local file="$1" place="$2"
+  shift 2
+  if is_packed "$file"; then
+    tar -xOf "$file" small.tar.zst | tar --zstd -xf - -C "$place" "$@"
+  else
+    tar --zstd -xf "$file" -C "$place" "$@"
+  fi
+}
+
+pack() {
+  local place="$1" name at packed
+  local -a loose=()
+  local -A from=()
+  shift
+  mkdir -p "$place/packs"
+  for name in "$@"; do
+    if packed_at "$name"; then
+      IFS= read -r at < "$packed"
+      from[$at]+=" packs/$name.tar.zst"
+    else
+      loose+=("$name")
+    fi
+  done
+  for at in "${!from[@]}"; do tar -xf "$home/packed/archives/$at" -C "$place" ${from[$at]}; done
+  [ "${#loose[@]}" -eq 0 ] || printf '%s\n' "${loose[@]}" \
+    | xargs -P "$(nproc)" -I '{}' tar --zstd --exclude='*.cache' -cf "$place/packs/{}.tar.zst" -C "$work/$toolchain_out" '{}'
+}
+
+forget_archives() {
+  local old name packed at
+  local -a wanted=()
+  while IFS= read -r old; do
+    wanted=()
+    while IFS= read -r name; do
+      ! packed_at "$name" || { IFS= read -r at < "$packed"; [ "$at" != "$old" ] || wanted+=("$name"); }
+    done < <(ls "$home/stamps")
+    [ "${#wanted[@]}" -eq 0 ] || unpack "${wanted[@]}"
+    while IFS= read -r name; do rm -f "$name" "$name.stamp"; done < <(grep -rlxF "$old" "$home/packed/at" || true)
+    rm -f "$home/packed/archives/$old"
+  done < <(ls "$home/packed/archives" | sort -r | tail -n +3)
+}
+
 keep_proofs() {
   local file="$1" name wanted="" here known=""
-  local -a parts=() packages=() functions=()
+  local -a parts=() packages=() functions=() names=()
   shift
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
@@ -883,7 +997,7 @@ keep_proofs() {
     known="$home/known"
     rm -rf "$known"
     mkdir -p "$known"
-    tar --zstd -xf "$beyond" -C "$known" stamps || fail "$beyond holds no kept proofs"
+    read_kept "$beyond" "$known" stamps || fail "$beyond holds no kept proofs"
   fi
   if [ "$#" -gt 0 ]; then
     here="$(finished)"
@@ -901,7 +1015,8 @@ keep_proofs() {
   while IFS= read -r name; do
     [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
     [ -z "$known" ] || ! is_in "$name" "$known" || continue
-    parts+=("stamps/$name" "work/$toolchain_out/$name")
+    names+=("$name")
+    parts+=("stamps/$name")
     [ ! -f "$home/bound/$name.key" ] || parts+=("bound/$name" "bound/$name.key")
   done < <(finished)
   [ -z "$known" ] || rm -rf "$known"
@@ -916,27 +1031,44 @@ keep_proofs() {
     [ ! -d "$home/linked" ] || parts+=(linked)
     [ ! -d "$home/settled" ] || parts+=(settled)
   fi
-  tar --zstd --exclude='*.cache' -cf "$file.part" -C "$home" kept "${parts[@]}"
+  rm -rf "$file.parts"
+  mkdir -p "$file.parts"
+  pack "$file.parts" "${names[@]}"
+  tar --zstd -cf "$file.parts/small.tar.zst" -C "$home" kept "${parts[@]}"
+  tar --remove-files -cf "$file.part" -C "$file.parts" small.tar.zst packs
+  rm -rf "$file.parts"
   mv "$file.part" "$file"
   printf '(kept %s)\n' "$(grep -c '^stamps/' < <(printf '%s\n' "${parts[@]}"))"
 }
 
 start_from() {
-  local file="$1" fresh name stamp added=0
+  local file="$1" fresh name stamp added=0 at=""
   [ -f "$file" ] || fail "no file $file"
   hold_home
   fresh="$home/fresh"
   rm -rf "$fresh"
   mkdir -p "$fresh" "$work/$toolchain_out"
-  tar --zstd -xf "$file" -C "$fresh"
+  read_kept "$file" "$fresh"
   if [ "$(cat "$fresh/kept")" != "$toolchain_release_sha" ]; then
     rm -rf "$fresh"
     printf '(kept 0 (another toolchain))\n'
     return 0
   fi
   mkdir -p "$home/stamps" "$home/disclosed" "$home/linked" "$home/settled"
+  if is_packed "$file"; then
+    at="$EPOCHREALTIME.tar"
+    mkdir -p "$home/packed/archives"
+    ln "$file" "$home/packed/archives/$at" 2> /dev/null || cp "$file" "$home/packed/archives/$at"
+  fi
   for name in $(ls "$fresh/stamps"); do
+    if [ -n "$at" ]; then
+      IFS= read -r stamp < "$fresh/stamps/$name"
+      mkdir -p "$home/packed/at/$name"
+      printf '%s\n' "$at" > "$home/packed/at/$name/$stamp"
+      cp "$fresh/stamps/$name" "$home/packed/at/$name/$stamp.stamp"
+    fi
     if [ -f "$home/stamps/$name" ]; then
+      [ -z "$at" ] || continue
       stamp="$(head -n 1 "$fresh/stamps/$name")"
       if [ "$(stamp_at "$name")" != "$stamp" ] && [ ! -e "$home/earlier/$name/$stamp" ]; then
         mkdir -p "$home/earlier/$name/$stamp"
@@ -946,7 +1078,7 @@ start_from() {
       continue
     fi
     rm -rf "${work:?}/$toolchain_out/$name"
-    mv "$fresh/work/$toolchain_out/$name" "$work/$toolchain_out/$name"
+    [ -n "$at" ] || mv "$fresh/work/$toolchain_out/$name" "$work/$toolchain_out/$name"
     mv "$fresh/stamps/$name" "$home/stamps/$name"
     if [ -f "$fresh/bound/$name.key" ]; then
       mkdir -p "$home/bound"
@@ -960,6 +1092,8 @@ start_from() {
   done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' -o -path './settled/*' \) -printf '%P\n')
   [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
+  [ -z "$at" ] || forget_archives
+  [ -z "${prover_unpacks:-}" ] || unpack $(ls "$home/stamps")
   printf '(kept %s)\n' "$added"
 }
 
@@ -1039,7 +1173,7 @@ engine_kept_at() {
 
 keep_engine() {
   local file="$1" old
-  mkdir -p "${file%/*}" && keep_proofs "$file.$$" > /dev/null && mv -f "$file.$$" "$file" || { rm -f "$file.$$" "$file.$$.part"; return 1; }
+  mkdir -p "${file%/*}" && keep_proofs "$file.$$" > /dev/null && mv -f "$file.$$" "$file" || { rm -rf "$file.$$" "$file.$$.part" "$file.$$.parts"; return 1; }
   while IFS= read -r old; do rm -f "${file%/*}/$old"; done < <(ls -t "${file%/*}" | grep -E '^[0-9a-f]{64}\.tar\.zst$' | tail -n +4)
 }
 
@@ -1081,7 +1215,7 @@ build_engine() {
   fi
   if [ ! -x "$engine" ] || [ "$(cat "$home/stamps/engine.linked" 2>/dev/null || true)" != "$stamp" ]; then
     open_toolchain
-    linked="$(toolchain_link engine evolve "${finder[@]}" shell cli engine)"
+    linked="$(link_crates engine evolve "${finder[@]}" shell cli engine)"
     install -m 0755 "$linked" "$engine.next"
     mv -f "$engine.next" "$engine"
     printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
@@ -1192,7 +1326,7 @@ learn_texts() {
 }
 
 learn_files() {
-  local name placed sum file line
+  local name placed sum file line listed="$home/listed.$BASHPID"
   local -a dirs=()
   local -A of=() lines=()
   for name in "$@"; do
@@ -1210,9 +1344,14 @@ learn_files() {
     [ -n "${of[$name]:-}" ] || fail "the file $file has a name that cannot be read"
     lines[${of[$name]}]+="${line%% *} ${file#"$name"/}"$'\n'
   done < <(find -L "${dirs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
-  while read -r sum name; do holds_files[$name]="$sum"; done < <(
-    for name in "${!lines[@]}"; do printf '%s %s\n' "$(printf '%s' "${lines[$name]}" | digest)" "$name"; done
+  [ "${#lines[@]}" -gt 0 ] || return 0
+  rm -rf "$listed"
+  mkdir -p "$listed"
+  for name in "${!lines[@]}"; do printf '%s' "${lines[$name]}" > "$listed/$name"; done
+  while read -r sum name; do holds_files[${name##*/}]="$sum"; done < <(
+    for name in "${!lines[@]}"; do printf '%s\0' "$listed/$name"; done | xargs -0 sha256sum
   )
+  rm -rf "$listed"
 }
 
 circumstances() {
@@ -1222,39 +1361,78 @@ circumstances() {
   digest < "$root/framework/bounds/Allows.antt"
 }
 
+stamp_line() {
+  local line=""
+  said_line=""
+  [ -f "$home/stamps/$1" ] || return 0
+  while IFS= read -r line; do
+    if [ -z "$2" ]; then said_line="$line"; return 0; fi
+    [[ "$line" != "$2 "* ]] || said_line="${line#"$2" }"
+  done < "$home/stamps/$1"
+}
+
+own_at() {
+  local said_line
+  stamp_line "$1" ""
+  own="${holds_files[$1]:-none} ${said_line:-none}"
+}
+
+is_own() {
+  local own line=""
+  [ -f "$home/settled/$1.own" ] && [ -d "$work/$1" ] || return 1
+  IFS= read -r line < "$home/settled/$1.own" || true
+  own_at "$1"
+  [ "$line" = "$own" ]
+}
+
+mark_own() {
+  local own
+  own_at "$1"
+  mkdir -p "$home/settled"
+  printf '%s\n' "$own" > "$home/settled/$1.own"
+}
+
 settled_at() {
-  local used part line text=""
+  local name="$1" used part own said_line
   local -a closure=()
-  closure_of "$1"
+  [ -n "$around" ] || around="$({ printf '%s\n' "$toolchain_release_sha"; circumstances; } | digest)"
+  closure_of "$name"
   learn_files "${closure[@]}"
+  learn_texts "${closure[@]}"
+  own_at "$name"
+  stamp_line "${name}_bound" ""
+  settled="$around"$'\n'"$own ${said_line:-none}"
   for used in "${closure[@]}"; do
-    text+="$used ${holds_files[$used]:-none}"
+    [ "$used" != "$name" ] || continue
+    settled+=$'\n'"$used ${says[$used]:-none}"
     for part in "$used" "${used}_bound"; do
-      line=""
-      [ ! -f "$home/stamps/$part" ] || IFS= read -r line < "$home/stamps/$part" || true
-      text+=" $line"
+      stamp_line "$part" shown
+      settled+=" ${said_line:-none}"
     done
-    text+=$'\n'
   done
-  settled="$({ printf '%s\n' "$toolchain_release_sha"; circumstances; printf '%s' "$text"; } | digest)"
 }
 
 is_settled() {
   local settled used line=""
   local -a closure=()
+  [ -z "${passed[$1]:-}" ] || return 0
   [ -f "$home/settled/$1" ] && [ -d "$home/bound/$1_bound" ] || return 1
-  closure_of "$1"
-  for used in "${closure[@]}"; do [ -d "$work/$used" ] || return 1; done
-  IFS= read -r line < "$home/settled/$1" || true
   settled_at "$1"
-  [ "$line" = "$settled" ]
+  IFS= read -r -d '' line < "$home/settled/$1" || true
+  [ "${line%$'\n'}" = "$settled" ] || return 1
+  closure_of "$1"
+  for used in "${closure[@]}"; do is_own "$used" || return 1; done
+  passed[$1]=1
 }
 
 mark_settled() {
-  local settled
+  local settled used
+  local -a closure=()
   settled_at "$1"
   mkdir -p "$home/settled"
   printf '%s\n' "$settled" > "$home/settled/$1"
+  closure_of "$1"
+  for used in "${closure[@]}"; do is_own "$used" || mark_own "$used"; done
 }
 
 answers_rest_on() {
@@ -1825,6 +2003,8 @@ revoke() {
     esac
   fi
   mkdir -p "$home"
+  exec 6> "$home/revoking"
+  flock 6
   { [ ! -f "$home/revoked" ] || grep -vxF -e "$1" "$home/revoked" || true; [ "$2" = restore ] || printf '%s\n' "$1"; } \
     > "$home/revoked.next"
   mv -f "$home/revoked.next" "$home/revoked"
@@ -1840,39 +2020,90 @@ point() {
   mv -Tf "$1/next" "$1/live"
 }
 
+live_in() {
+  local at
+  at="$(readlink "$1/live" 2> /dev/null)" || return 1
+  printf '%s\n' "${at%.run}"
+}
+
+take_slot() {
+  mkdir -p "$1"
+  exec 6> "$1/lock"
+  flock 6
+  agree_with_live "$1"
+}
+
+write_history() {
+  local slot="$1"
+  shift
+  [ "$#" -eq 0 ] || printf '%s\n' "$@" > "$slot/history.next"
+  [ "$#" -gt 0 ] || : > "$slot/history.next"
+  sync "$slot/history.next"
+  mv -f "$slot/history.next" "$slot/history"
+}
+
+agree_with_live() {
+  local slot="$1" now=""
+  local -a past=()
+  [ -f "$slot/history" ] || return 0
+  mapfile -t past < "$slot/history"
+  now="$(live_in "$slot" || true)"
+  [ "${#past[@]}" -eq 0 ] || [ "${past[-1]}" != "$now" ] || return 0
+  if [ -n "$now" ] && ! grep -qxF "$now" "$slot/history"; then
+    past+=("$now")
+  else
+    while [ "${#past[@]}" -gt 0 ] && [ "${past[-1]}" != "$now" ]; do unset 'past[-1]'; done
+  fi
+  write_history "$slot" "${past[@]}"
+}
+
 activate() {
   local out="$1" name="$2" slot sha
+  local -a past=()
   slot="$(slot_of "$3")"
   (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
   [ -x "$out/$name.run" ] || fail "$out holds no executable $name"
-  permitted "$out/entries"
   sha="$(sha256sum "$out/$name.run" | cut -d' ' -f1)"
-  mkdir -p "$slot"
+  permitted "$out/entries"
+  take_slot "$slot"
+  permitted "$out/entries"
   install -m 0555 "$out/$name.run" "$slot/$sha.next"
+  cp "$out/entries" "$slot/$sha.entries.next"
+  sync "$slot/$sha.next" "$slot/$sha.entries.next"
+  mv -f "$slot/$sha.entries.next" "$slot/$sha.entries"
   mv -f "$slot/$sha.next" "$slot/$sha.run"
-  cp "$out/entries" "$slot/$sha.entries"
-  printf '%s\n' "$sha" >> "$slot/history"
+  [ ! -f "$slot/history" ] || mapfile -t past < "$slot/history"
+  write_history "$slot" "${past[@]}" "$sha"
+  sync "$slot"
   point "$slot" "$sha"
   printf '(live %s %s)\n' "$3" "$sha"
 }
 
 rollback() {
-  local slot sha
+  local slot
+  local -a past=()
   slot="$(slot_of "$1")"
   [ -f "$slot/history" ] || fail "$1 has no earlier program"
-  cp "$slot/history" "$slot/history.next"
-  while [ "$(wc -l < "$slot/history.next")" -ge 2 ]; do
-    sed -i '$d' "$slot/history.next"
-    sha="$(tail -n 1 "$slot/history.next")"
-    if (permitted "$slot/$sha.entries"); then
-      mv -f "$slot/history.next" "$slot/history"
-      point "$slot" "$sha"
-      printf '(live %s %s)\n' "$1" "$sha"
+  take_slot "$slot"
+  mapfile -t past < "$slot/history"
+  while [ "${#past[@]}" -ge 2 ]; do
+    unset 'past[-1]'
+    if (permitted "$slot/${past[-1]}.entries"); then
+      point "$slot" "${past[-1]}"
+      write_history "$slot" "${past[@]}"
+      printf '(live %s %s)\n' "$1" "${past[-1]}"
       return 0
     fi
   done
-  rm -f "$slot/history.next"
   fail "$1 has no earlier program that is allowed here"
+}
+
+run_live() {
+  local slot now
+  slot="$(slot_of "$1")"
+  now="$(live_in "$slot")" && [ -x "$slot/$now.run" ] || fail "nothing is live in $1"
+  permitted "$slot/$now.entries"
+  exec "$slot/$now.run"
 }
 
 lane() {
@@ -2183,6 +2414,7 @@ case "${args[0]}" in
   artifacts)
     [ "${#args[@]}" -eq 2 ] && [[ "${args[1]}" =~ ^[a-z][a-z0-9_]*$ ]] || fail "artifacts needs a crate"
     [ -f "$home/stamps/${args[1]}" ] || fail "the crate ${args[1]} is not built here"
+    unpack "${args[1]}"
     printf '%s\n' "$work/$toolchain_out/${args[1]}"
     ;;
   lint)
@@ -2213,10 +2445,7 @@ case "${args[0]}" in
     ;;
   live)
     [ "${#args[@]}" -eq 2 ] || fail "live needs a slot"
-    slot="$(slot_of "${args[1]}")"
-    [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
-    permitted "$slot/$(tail -n 1 "$slot/history").entries"
-    exec "$slot/live"
+    run_live "${args[1]}"
     ;;
   race)
     [ "${#args[@]}" -eq 3 ] || [ "${#args[@]}" -eq 4 ] || fail "race needs OLD NEW and may take a draw"

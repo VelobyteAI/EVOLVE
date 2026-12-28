@@ -54,20 +54,51 @@ pub fn recasts_of(packages: &[Package]) -> Vec<Recast> {
     found
 }
 
-fn rests_on(retired: &[Rest], recasts: &[Recast], by: &[Vec<u8>]) -> Vec<Vec<u8>> {
+fn tie(ties: &mut BTreeMap<Vec<u8>, Vec<Vec<u8>>>, name: &Vec<u8>, by: &[Vec<u8>]) {
+    let mut held = match ties.remove(name) {
+        Some(held) => held,
+        None => Vec::new(),
+    };
+    held.extend_from_slice(by);
+    ties.insert(name.clone(), held);
+}
+
+fn ties_of(retired: &[Rest]) -> BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
+    let mut ties = BTreeMap::new();
+    for known in retired {
+        tie(&mut ties, &known.entry, &known.by);
+    }
+    ties
+}
+
+fn ties_named(recasts: &[Recast]) -> BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
+    let mut ties = BTreeMap::new();
+    for recast in recasts {
+        tie(&mut ties, &recast.name, &recast.by);
+    }
+    ties
+}
+
+fn ways_down(recasts: &[Recast]) -> BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
+    let mut ties = ties_named(recasts);
+    for recast in recasts {
+        if recast.conditions.len() == 0 && recast.entry != recast.name {
+            tie(&mut ties, &recast.entry, &recast.by);
+        }
+    }
+    ties
+}
+
+fn rests_on(retired: &BTreeMap<Vec<u8>, Vec<Vec<u8>>>, recasts: &BTreeMap<Vec<u8>, Vec<Vec<u8>>>, by: &[Vec<u8>]) -> Vec<Vec<u8>> {
     let mut seen = by.to_vec();
     let mut next = 0;
     while next < seen.len() {
         let mut more: Vec<Vec<u8>> = Vec::new();
-        for known in retired {
-            if known.entry == seen[next] {
-                more.extend_from_slice(&known.by);
-            }
+        if let Some(held) = retired.get(&seen[next]) {
+            more.extend_from_slice(held);
         }
-        for recast in recasts {
-            if recast.name == seen[next] {
-                more.extend_from_slice(&recast.by);
-            }
+        if let Some(held) = recasts.get(&seen[next]) {
+            more.extend_from_slice(held);
         }
         for name in more {
             if !contains(&seen, &name) {
@@ -83,7 +114,7 @@ pub fn is_retired(retired: &[Rest], name: &[u8]) -> bool {
     retired.iter().any(|known| known.entry.as_slice() == name)
 }
 
-fn reaches(recasts: &[Recast], from: &Vec<u8>, entry: &Vec<u8>) -> bool {
+fn reaches(down: &BTreeMap<Vec<u8>, Vec<Vec<u8>>>, from: &Vec<u8>, entry: &Vec<u8>) -> bool {
     let mut seen = Vec::new();
     seen.push(from.clone());
     let mut next = 0;
@@ -91,12 +122,10 @@ fn reaches(recasts: &[Recast], from: &Vec<u8>, entry: &Vec<u8>) -> bool {
         if &seen[next] == entry {
             return true;
         }
-        for recast in recasts {
-            if recast.name == seen[next] || (recast.entry == seen[next] && recast.conditions.len() == 0) {
-                for name in &recast.by {
-                    if !contains(&seen, name) {
-                        seen.push(name.clone());
-                    }
+        if let Some(held) = down.get(&seen[next]) {
+            for name in held {
+                if !contains(&seen, name) {
+                    seen.push(name.clone());
                 }
             }
         }
@@ -105,13 +134,77 @@ fn reaches(recasts: &[Recast], from: &Vec<u8>, entry: &Vec<u8>) -> bool {
     false
 }
 
-pub fn is_shown(library: &Library, recast: &Recast) -> bool {
-    library.said.iter().any(|known| known.name == recast.name)
-        || library.ran.iter().any(|known| known.name == recast.name)
+struct Shelf {
+    knows: BTreeMap<Vec<u8>, usize>,
+    impls: BTreeMap<Vec<u8>, usize>,
+    said: BTreeMap<Vec<u8>, usize>,
+    ran: BTreeMap<Vec<u8>, usize>,
 }
 
-fn has_entry(library: &Library, name: &Vec<u8>) -> bool {
-    rule_of(library, name).is_some() || impl_of(library, name).is_some()
+fn place(places: &mut BTreeMap<Vec<u8>, usize>, name: &Vec<u8>, at: usize) {
+    if !places.contains_key(name) {
+        places.insert(name.clone(), at);
+    }
+}
+
+fn shelved(library: &Library) -> Shelf {
+    let mut shelf = Shelf { knows: BTreeMap::new(), impls: BTreeMap::new(), said: BTreeMap::new(), ran: BTreeMap::new() };
+    for (at, know) in library.knows.iter().enumerate() {
+        place(&mut shelf.knows, &know.name, at);
+    }
+    for (at, choice) in library.impls.iter().enumerate() {
+        place(&mut shelf.impls, &choice.name, at);
+    }
+    for (at, know) in library.said.iter().enumerate() {
+        place(&mut shelf.said, &know.name, at);
+    }
+    for (at, choice) in library.ran.iter().enumerate() {
+        place(&mut shelf.ran, &choice.name, at);
+    }
+    shelf
+}
+
+fn stands_in(shelf: &Shelf, name: &Vec<u8>) -> bool {
+    shelf.knows.contains_key(name)
+        || shelf.said.contains_key(name)
+        || shelf.impls.contains_key(name)
+        || shelf.ran.contains_key(name)
+}
+
+fn places_in(places: &BTreeMap<Vec<u8>, usize>, names: &[Vec<u8>]) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    for name in names {
+        if let Some(at) = places.get(name) {
+            if !found.iter().any(|known| known == at) {
+                found.push(*at);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn few(library: &Library, shelf: &Shelf, said: &[Know], ran: &[Impl], names: &[Vec<u8>]) -> Library {
+    let mut knows = Vec::new();
+    for at in places_in(&shelf.knows, names) {
+        knows.push(library.knows[at].clone());
+    }
+    let mut impls = Vec::new();
+    for at in places_in(&shelf.impls, names) {
+        impls.push(library.impls[at].clone());
+    }
+    let mut spoken = Vec::new();
+    for at in places_in(&shelf.said, names) {
+        spoken.push(said[at].clone());
+    }
+    let mut run = Vec::new();
+    for at in places_in(&shelf.ran, names) {
+        run.push(ran[at].clone());
+    }
+    let mut small = crate::packages::keeping(library, filled(library.means.clone(), knows, impls));
+    small.said = Rc::new(spoken);
+    small.ran = Rc::new(run);
+    small
 }
 
 pub fn furnished(
@@ -123,23 +216,30 @@ pub fn furnished(
 ) -> Library {
     let mut library = library;
     let recasts = recasts_of(packages);
+    let mut shelf = shelved(&library);
+    let mut said = library.said.as_ref().clone();
+    let mut ran = library.ran.as_ref().clone();
     let mut grew = true;
     while grew {
         grew = false;
         for recast in &recasts {
             if is_revoked(revoked, &recast.name)
-                || is_shown(&library, recast)
+                || shelf.said.contains_key(&recast.name)
+                || shelf.ran.contains_key(&recast.name)
                 || known.get(&recast.name) == Some(&false)
-                || !recast.by.iter().all(|name| has_entry(&library, name))
+                || !recast.by.iter().all(|name| stands_in(&shelf, name))
             {
                 continue;
             }
-            let old = match old_of(&library, recast) {
+            let mut names = recast.by.clone();
+            names.push(recast.entry.clone());
+            let small = few(&library, &shelf, &said, &ran, &names);
+            let old = match old_of(&small, recast) {
                 Ok(found) => found,
                 Err(_) => continue,
             };
             if known.get(&recast.name).is_none() {
-                known.insert(recast.name.clone(), shown(&library, recast, depth).is_ok());
+                known.insert(recast.name.clone(), shown(&small, recast, depth).is_ok());
             }
             if known.get(&recast.name) != Some(&true) {
                 continue;
@@ -147,12 +247,11 @@ pub fn furnished(
             let (binders, premises) = promised(&old, recast);
             match old {
                 Old::Said(know) => {
-                    let mut said = library.said.as_ref().clone();
+                    place(&mut shelf.said, &recast.name, said.len());
                     said.push(Know { name: recast.name.clone(), binders, premises, conclusions: know.conclusions });
-                    library.said = Rc::new(said);
                 }
                 Old::Ran(choice) => {
-                    let mut ran = library.ran.as_ref().clone();
+                    place(&mut shelf.ran, &recast.name, ran.len());
                     ran.push(Impl {
                         name: recast.name.clone(),
                         binders,
@@ -161,12 +260,13 @@ pub fn furnished(
                         sort: choice.sort,
                         total: choice.total,
                     });
-                    library.ran = Rc::new(ran);
                 }
             }
             grew = true;
         }
     }
+    library.said = Rc::new(said);
+    library.ran = Rc::new(ran);
     library
 }
 
@@ -253,30 +353,36 @@ pub fn hidden_by(library: &Library, retired: &[Rest], depth: u64) -> Vec<Rest> {
 
 pub fn retired_by(library: &Library, packages: &[Package]) -> Vec<Rest> {
     let mut all = recasts_of(packages);
-    all.retain(|recast| is_shown(library, recast));
+    let shelf = shelved(library);
+    all.retain(|recast| shelf.said.contains_key(&recast.name) || shelf.ran.contains_key(&recast.name));
     all.sort_by(|one, other| one.name.cmp(&other.name));
+    let named = ties_named(&all);
+    let down = ways_down(&all);
+    let mut done: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
     let mut retired: Vec<Rest> = Vec::new();
     let mut grew = true;
     while grew {
         grew = false;
         for recast in &all {
-            if recast.conditions.len() > 0 || is_retired(&retired, &recast.entry) {
+            if recast.conditions.len() > 0 || done.contains_key(&recast.entry) {
                 continue;
             }
-            let stands = rests_on(&retired, &all, &recast.by).iter().all(|name| {
-                name != &recast.entry && (is_retired(&retired, name) || !reaches(&all, name, &recast.entry))
+            let stands = rests_on(&done, &named, &recast.by).iter().all(|name| {
+                name != &recast.entry && (done.contains_key(name) || !reaches(&down, name, &recast.entry))
             });
             if stands {
+                tie(&mut done, &recast.entry, &recast.by);
                 retired.push(Rest { entry: recast.entry.clone(), by: recast.by.clone() });
                 grew = true;
             }
         }
     }
     let names = evolve::retire::entries(&retired);
+    let none: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
     let mut flat = Vec::new();
     for known in &retired {
-        let mut by = rests_on(&[], &all, &known.by);
-        by.retain(|name| !all.iter().any(|recast| &recast.name == name));
+        let mut by = rests_on(&none, &named, &known.by);
+        by.retain(|name| !named.contains_key(name));
         flat.push(Rest { entry: known.entry.clone(), by });
     }
     let mut placed: Vec<Rest> = Vec::new();
@@ -601,11 +707,11 @@ pub fn unneeded(library: &Library, recast: &Recast, depth: u64) -> bool {
 }
 
 pub fn returns_to(retired: &[Rest], recasts: &[Recast], recast: &Recast) -> bool {
-    contains(&rests_on(retired, recasts, &recast.by), &recast.entry)
+    contains(&rests_on(&ties_of(retired), &ties_named(recasts), &recast.by), &recast.entry)
 }
 
 pub fn cites_own(recasts: &[Recast], recast: &Recast, own: &[Vec<u8>]) -> Vec<Vec<u8>> {
-    let mut found = rests_on(&[], recasts, &recast.by);
+    let mut found = rests_on(&BTreeMap::new(), &ties_named(recasts), &recast.by);
     found.retain(|name| contains(own, name));
     found
 }
