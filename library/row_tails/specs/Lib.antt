@@ -1,9 +1,9 @@
 from Rattle.byte_cuts.specs use Cuts, Resumes
 from Rattle.row_maps.specs use append
-from Rattle.rows.specs use Rows, rows, split
+from Rattle.rows.specs use Rows, each, joined, rows, split
 from Rattle.text.specs use join, stamp
 from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
-from std.List use append_assoc
+from std.List use append-nil, append_assoc
 from std.Path use ap, refl, sym, ◌∙◌
 
 abbrev pub collect : List ℕ → List ℕ → Rows
@@ -19,6 +19,9 @@ complete x = collect [] x
 
 abbrev pub pending : List ℕ → List ℕ
 pending x = fragment [] x
+
+abbrev pub one : List ℕ → Rows
+one x = [ x ]
 
 abbrev OpenRow : List ℕ → Type 0
 OpenRow row = (y : List ℕ) →
@@ -82,3 +85,12 @@ finished x = closed [] x
 
 pub cleared : (x y : List ℕ) → join (pending (stamp x)) y ≡ y
 cleared x y = ap (λ row. join row y) (clears [] x)
+
+pub finish : (x : List ℕ) → rows x ≡ append (complete x) (one (pending x))
+finish x = sym (ap rows (append-nil x)) ∙ read_more [] x []
+
+pub map_one : (f : List ℕ → List ℕ) → (x : List ℕ) → each f (one x) ≡ one (f x)
+map_one _ _ = refl
+
+pub join_one : (x : List ℕ) → joined (one x) ≡ stamp x
+join_one _ = refl
