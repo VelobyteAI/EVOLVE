@@ -25,6 +25,7 @@ took() {
 for length in 200 400; do
   opened="$(took "$length" '(ask state)')"
   stepped="$(took "$length" "(do (rewrite (w$((length / 2))) links.factor 0 forth))")"
-  printf '%s values: opening %s ms, a step %s ms more\n' "$length" "$opened" "$((stepped - opened))"
+  planned="$(took "$length" '(ask plan)')"
+  printf '%s values: opening %s ms, a step %s ms more, a plan %s ms more\n' "$length" "$opened" "$((stepped - opened))" "$((planned - opened))"
 done
 rm -r "$OUT/chain"
