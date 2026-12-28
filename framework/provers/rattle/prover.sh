@@ -211,14 +211,26 @@ prove_package() {
   proved[$name]=1
 }
 
+bound_files() {
+  local name="$1" bound="$2" line
+  local -a files=(src/lib.rt specs/Lib.antt proofs/Lib.antt proofs/Invariants.antt)
+  for line in "${files[@]}"; do : > "$bound/$line"; done
+  while IFS= read -r line; do
+    if [[ "$line" == "(closure "* ]]; then
+      files=("${files[@]:1}")
+    else
+      printf '%s\n' "$line" >> "$bound/${files[0]}"
+    fi
+  done < <(ask_all_about "$name" "bound $name source" "closure $name" "bound $name specs" "closure $name" \
+    "bound $name proofs" "closure $name" "bound $name invariants")
+  [ "${#files[@]}" -eq 1 ] || fail "$name: the engine did not answer what its bound is"
+}
+
 write_bound() {
   local name="$1" bound="$2" part
   rm -rf "$bound" "$bound.key"
   mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
-  ask_about bound "$name" source > "$bound/src/lib.rt"
-  ask_about bound "$name" specs > "$bound/specs/Lib.antt"
-  ask_about bound "$name" proofs > "$bound/proofs/Lib.antt"
-  ask_about bound "$name" invariants > "$bound/proofs/Invariants.antt"
+  bound_files "$name" "$bound"
   [ -s "$bound/proofs/Invariants.antt" ] || rm "$bound/proofs/Invariants.antt"
   for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
