@@ -519,3 +519,181 @@ enter_distinct rows row distinct =
                 ]
             ])
     ]
+
+pub number_distinct : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
+    → Distinct rows → Distinct (number names rows t).0
+number_distinct names rows (Hole x) distinct = enter_distinct rows (Leaf (Hole x)) distinct
+number_distinct names rows (Num n) distinct = enter_distinct rows (Leaf (Num n)) distinct
+number_distinct names rows (Sym x) distinct = enter_distinct rows (Leaf (Sym x)) distinct
+number_distinct names rows (Op code) distinct = enter_distinct rows (Leaf (Op code)) distinct
+number_distinct names rows (Var x) distinct =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦
+          let kept : (number names rows (Var x)).0 ≡ rows = grind only (e) in
+          subst Distinct (sym kept) distinct
+      | inr e ↦
+          let new : (number names rows (Var x)).0 ≡ (enter rows (Leaf (Var x))).0 = grind only (e) in
+          subst Distinct (sym new) (enter_distinct rows (Leaf (Var x)) distinct)
+    ]
+number_distinct names rows (App f a) distinct =
+    let head = number names rows f in
+    let last = number names head.0 a in
+    enter_distinct last.0 (Pair head.1 last.1)
+      (number_distinct names head.0 a (number_distinct names rows f distinct))
+
+row_exists : (k : ℕ) (rows : List Row) → below k (count rows) ≡ true → (row : Row) × (row_at k rows ≡ Some row)
+row_exists k [] e = absurd (grind only e)
+row_exists zero (row ∷ rest) e = (row, refl)
+row_exists (suc k) (_ ∷ rest) e = row_exists k rest e
+
+abbrev is_app : Term → Bool
+is_app (App _ _) = true
+is_app (Hole _) = false
+is_app (Var _) = false
+is_app (Num _) = false
+is_app (Sym _) = false
+is_app (Op _) = false
+
+abbrev left_of : Term → Term
+left_of (App f _) = f
+left_of (Hole x) = Hole x
+left_of (Var x) = Var x
+left_of (Num n) = Num n
+left_of (Sym x) = Sym x
+left_of (Op code) = Op code
+
+abbrev right_of : Term → Term
+right_of (App _ a) = a
+right_of (Hole x) = Hole x
+right_of (Var x) = Var x
+right_of (Num n) = Num n
+right_of (Sym x) = Sym x
+right_of (Op code) = Op code
+
+leaf_of : (means : List Term) (row : Row) (t : Term)
+    → is_app t ≡ false → row_means means row ≡ t → row ≡ Leaf t
+leaf_of means (Leaf u) t plain e = ap Leaf e
+leaf_of means (Pair f a) t plain e =
+    let app : true ≡ is_app t = ap is_app e in
+    absurd (grind only (app, plain))
+
+pair_of : (means : List Term) (n : ℕ) (row : Row) (f a : Term)
+    → fits_in n row ≡ true → row_means means row ≡ App f a
+    → (h l : ℕ) × (row ≡ Pair h l) × (at_place h means ≡ f) × (at_place l means ≡ a)
+pair_of means n (Leaf u) f a fits e =
+    let no : fits_in n (Leaf u) ≡ false = ap (λ it. fits_in n (Leaf it)) e in
+    absurd (grind only (fits, no))
+pair_of means n (Pair h l) f a fits e = (h, l, refl, ap left_of e, ap right_of e)
+
+record Whole (rows : List Row) : Type 0 where
+  good : Good rows
+  distinct : Distinct rows
+
+leaf_once : (rows : List Row) → Whole rows → (t : Term) → is_app t ≡ false → (a b : ℕ)
+    → below a (count rows) ≡ true → below b (count rows) ≡ true
+    → written rows a ≡ t → written rows b ≡ t → a ≡ b
+leaf_once rows whole t plain a b in_a in_b is_a is_b =
+    let (one, at_a) = row_exists a rows in_a in
+    let (two, at_b) = row_exists b rows in_b in
+    let first = leaf_of (all_mean [] rows) one t plain (sym (whole.good.reads a one at_a) ∙ is_a) in
+    let second = leaf_of (all_mean [] rows) two t plain (sym (whole.good.reads b two at_b) ∙ is_b) in
+    whole.distinct a b (Leaf t) (at_a ∙ ap Some first) (at_b ∙ ap Some second)
+
+once : (rows : List Row) → Whole rows → (t : Term) → (a b : ℕ)
+    → below a (count rows) ≡ true → below b (count rows) ≡ true
+    → written rows a ≡ t → written rows b ≡ t → a ≡ b
+once rows whole (Hole x) a b = leaf_once rows whole (Hole x) refl a b
+once rows whole (Var x) a b = leaf_once rows whole (Var x) refl a b
+once rows whole (Num n) a b = leaf_once rows whole (Num n) refl a b
+once rows whole (Sym x) a b = leaf_once rows whole (Sym x) refl a b
+once rows whole (Op code) a b = leaf_once rows whole (Op code) refl a b
+once rows whole (App f x) a b = λ in_a in_b is_a is_b.
+    let (one, at_a) = row_exists a rows in_a in
+    let (two, at_b) = row_exists b rows in_b in
+    let fits_a = whole.good.closed a one at_a in
+    let fits_b = whole.good.closed b two at_b in
+    let (h, l, pair_a, head_a, last_a) =
+      pair_of (all_mean [] rows) (count rows) one f x fits_a (sym (whole.good.reads a one at_a) ∙ is_a) in
+    let (g, m, pair_b, head_b, last_b) =
+      pair_of (all_mean [] rows) (count rows) two f x fits_b (sym (whole.good.reads b two at_b) ∙ is_b) in
+    let (in_h, in_l) = and_is (below h (count rows)) (below l (count rows)) (ap (fits_in (count rows)) (sym pair_a) ∙ fits_a) in
+    let (in_g, in_m) = and_is (below g (count rows)) (below m (count rows)) (ap (fits_in (count rows)) (sym pair_b) ∙ fits_b) in
+    let heads : h ≡ g = once rows whole f h g in_h in_g head_a head_b in
+    let lasts : l ≡ m = once rows whole x l m in_l in_m last_a last_b in
+    let same : Pair g m ≡ Pair h l = cc only (heads, lasts) in
+    whole.distinct a b (Pair h l) (at_a ∙ ap Some pair_a) (at_b ∙ ap Some (pair_b ∙ same))
+
+pub tells : (rows : List Row) → Good rows → Distinct rows → (a b : ℕ)
+    → below a (count rows) ≡ true → below b (count rows) ≡ true
+    → eqb a b ≡ same_term (written rows a) (written rows b)
+tells rows good distinct a b in_a in_b =
+    elim (cases (same_term (written rows a) (written rows b))) [
+      | inl same ↦
+          let equal = same_term_is (written rows a) (written rows b) same in
+          let one = once rows (record { good = good; distinct = distinct }) (written rows b) a b in_a in_b equal refl in
+          (eqb-eq-true_iff a b).1 one ∙ sym same
+      | inr other ↦ elim (cases (eqb a b)) [
+          | inr apart ↦ apart ∙ sym other
+          | inl one ↦
+              let equal : a ≡ b = (eqb-eq-true_iff a b).0 one in
+              let same : same_term (written rows a) (written rows b) ≡ true =
+                ap (λ it. same_term (written rows a) (written rows it)) (sym equal) ∙ same_term_itself (written rows a) in
+              absurd (grind only (other, same))
+        ]
+    ]
+
+abbrev pub folded : {A : Type 0} → (Term → A) → (A → A → A) → Term → A
+folded leaf pair (App f a) = pair (folded leaf pair f) (folded leaf pair a)
+folded leaf pair (Hole x) = leaf (Hole x)
+folded leaf pair (Var x) = leaf (Var x)
+folded leaf pair (Num n) = leaf (Num n)
+folded leaf pair (Sym x) = leaf (Sym x)
+folded leaf pair (Op code) = leaf (Op code)
+
+abbrev pub kept_at : {A : Type 0} → A → ℕ → List A → A
+kept_at other n [] = other
+kept_at other zero (it ∷ rest) = it
+kept_at other (suc n) (it ∷ rest) = kept_at other n rest
+
+abbrev pub row_keeps : {A : Type 0} → (Term → A) → (A → A → A) → List A → Row → A
+row_keeps leaf pair before (Leaf t) = folded leaf pair t
+row_keeps leaf pair before (Pair f a) =
+    pair (kept_at (leaf (Num zero)) f before) (kept_at (leaf (Num zero)) a before)
+
+abbrev pub all_keep : {A : Type 0} → (Term → A) → (A → A → A) → List A → List Row → List A
+all_keep leaf pair before [] = before
+all_keep leaf pair before (row ∷ rest) = all_keep leaf pair (before ++ [ row_keeps leaf pair before row ]) rest
+
+abbrev pub each : {A : Type 0} → (Term → A) → List Term → List A
+each f [] = []
+each f (t ∷ rest) = f t ∷ each f rest
+
+each_last : {A : Type 0} (f : Term → A) (front : List Term) (last : Term) → each f (front ++ [ last ]) ≡ each f front ++ [ f last ]
+each_last f [] last = refl
+each_last f (t ∷ rest) last = ap (λ it. f t ∷ it) (each_last f rest last)
+
+kept_is : {A : Type 0} (leaf : Term → A) (pair : A → A → A) (terms : List Term) (n : ℕ)
+    → kept_at (leaf (Num zero)) n (each (folded leaf pair) terms) ≡ folded leaf pair (at_place n terms)
+kept_is leaf pair [] n = refl
+kept_is leaf pair (t ∷ rest) zero = refl
+kept_is leaf pair (t ∷ rest) (suc n) = kept_is leaf pair rest n
+
+row_keeps_is : {A : Type 0} (leaf : Term → A) (pair : A → A → A) (terms : List Term) (row : Row)
+    → row_keeps leaf pair (each (folded leaf pair) terms) row ≡ folded leaf pair (row_means terms row)
+row_keeps_is leaf pair terms (Leaf t) = refl
+row_keeps_is leaf pair terms (Pair f a) =
+    ap (λ it. pair it (kept_at (leaf (Num zero)) a (each (folded leaf pair) terms))) (kept_is leaf pair terms f)
+      ∙ ap (pair (folded leaf pair (at_place f terms))) (kept_is leaf pair terms a)
+
+all_keep_is : {A : Type 0} (leaf : Term → A) (pair : A → A → A) (terms : List Term) (rows : List Row)
+    → all_keep leaf pair (each (folded leaf pair) terms) rows ≡ each (folded leaf pair) (all_mean terms rows)
+all_keep_is leaf pair terms [] = refl
+all_keep_is leaf pair terms (row ∷ rest) =
+    ap (λ it. all_keep leaf pair (each (folded leaf pair) terms ++ [ it ]) rest) (row_keeps_is leaf pair terms row)
+      ∙ ap (λ it. all_keep leaf pair it rest) (sym (each_last (folded leaf pair) terms (row_means terms row)))
+      ∙ all_keep_is leaf pair (terms ++ [ row_means terms row ]) rest
+
+pub keeping : {A : Type 0} (leaf : Term → A) (pair : A → A → A) (rows : List Row) (n : ℕ)
+    → kept_at (leaf (Num zero)) n (all_keep leaf pair [] rows) ≡ folded leaf pair (written rows n)
+keeping leaf pair rows n =
+    ap (kept_at (leaf (Num zero)) n) (all_keep_is leaf pair [] rows) ∙ kept_is leaf pair (all_mean [] rows) n
