@@ -1,20 +1,21 @@
 at="$OUT/told"
 mkdir -p "$at/now" "$at/later"
-cp -r library/text "$at/now/text"
+cp -r library/text "$at/now/words"
+sed -i 's/^(package text$/(package words/' "$at/now/words/package.evolve"
 write() {
   mkdir -p "$at/now/$1"
-  printf '(package %s (use text) %s)\n' "$1" "$2" > "$at/now/$1/package.evolve"
+  printf '(package %s (use words) %s)\n' "$1" "$2" > "$at/now/$1/package.evolve"
 }
-write first '(know pads ((x Bytes) (y Bytes)) ((same (text.fold x) x) (same (text.clean y) y)) ((same (text.join x y) (text.join y x))))'
-write renamed '(know fills ((b Bytes) (a Bytes)) ((same (text.clean a) a) (same (text.fold b) b)) ((same (text.join b a) (text.join a b))))'
-write turned '(know pads ((x Bytes) (y Bytes)) ((same (text.fold y) y) (same (text.clean x) x)) ((same (text.join x y) (text.join y x))))'
-write weaker '(know pads ((x Bytes) (y Bytes)) ((same (text.fold x) x)) ((same (text.join x y) (text.join y x))))'
-write larger_yet '(mean More () Type) (know pads ((x Bytes) (y Bytes)) ((same (text.fold x) x) (same (text.clean y) y)) ((same (text.join x y) (text.join y x))))'
+write first '(know pads ((x Bytes) (y Bytes)) ((same (words.fold x) x) (same (words.clean y) y)) ((same (words.join x y) (words.join y x))))'
+write renamed '(know fills ((b Bytes) (a Bytes)) ((same (words.clean a) a) (same (words.fold b) b)) ((same (words.join b a) (words.join a b))))'
+write turned '(know pads ((x Bytes) (y Bytes)) ((same (words.fold y) y) (same (words.clean x) x)) ((same (words.join x y) (words.join y x))))'
+write weaker '(know pads ((x Bytes) (y Bytes)) ((same (words.fold x) x)) ((same (words.join x y) (words.join y x))))'
+write larger_yet '(mean More () Type) (know pads ((x Bytes) (y Bytes)) ((same (words.fold x) x) (same (words.clean y) y)) ((same (words.join x y) (words.join y x))))'
 cp -r "$at/now/." "$at/later"
-sed -i 's/^  (mean fold /  (mean added () (fn Bytes Bytes))\n&/' "$at/later/text/package.evolve"
-printf '\nabbrev pub added : List ℕ → List ℕ\nadded x = x\n' >> "$at/later/text/specs/Lib.antt"
+sed -i 's/^  (mean fold /  (mean added () (fn Bytes Bytes))\n&/' "$at/later/words/package.evolve"
+printf '\nabbrev pub added : List ℕ → List ℕ\nadded x = x\n' >> "$at/later/words/specs/Lib.antt"
 cp -r "$at/now" "$at/changed"
-sed -i 's/^join x y = x ++ y$/join x y = y ++ x/' "$at/changed/text/specs/Lib.antt"
+sed -i 's/^join x y = x ++ y$/join x y = y ++ x/' "$at/changed/words/specs/Lib.antt"
 ask() { "$EVOLVE" -L "$at/$1" statements "$2" 2>&1; }
 ask now first | tee "$at/said"
 wanted="$(head -n 1 "$at/said" | cut -d' ' -f1)"
