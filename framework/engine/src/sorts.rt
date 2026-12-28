@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::terms::{fill, lookup, same_term};
+use crate::terms::{fill, fit, lookup, same_term};
 use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SUB};
 
 fn arrow(from: Term, to: Term) -> Term {
@@ -84,6 +84,14 @@ fn settled(sort: &Term) -> bool {
     }
 }
 
+fn settled_but_open(sort: &Term) -> bool {
+    match sort {
+        Term::Hole(_) => true,
+        Term::App(f, a) => settled_but_open(f) && settled_but_open(a),
+        _ => settled(sort),
+    }
+}
+
 pub fn clashes(library: &Library, state: &State, value: &Term, wanted: &Term) -> bool {
     match sort_of(library, state, value) {
         Some(found) => settled(&found) && settled(wanted) && !same_term(&found, wanted),
@@ -97,11 +105,20 @@ pub fn misplaced(
     binders: &[Binder],
     bindings: &[(Vec<u8>, Term)],
 ) -> Option<Vec<u8>> {
+    let mut known = bindings.to_vec();
     for binder in binders {
-        if let Some(value) = lookup(bindings, &binder.name) {
-            if clashes(library, state, &value, &fill(bindings, &binder.sort)) {
-                return Some(binder.name.clone());
-            }
+        let Some(value) = lookup(bindings, &binder.name) else { continue };
+        let wanted = fill(&known, &binder.sort);
+        if !settled_but_open(&wanted) {
+            continue;
+        }
+        let Some(found) = sort_of(library, state, &value) else { continue };
+        if !settled(&found) {
+            continue;
+        }
+        match fit(&wanted, &found, known) {
+            Some(grown) => known = grown,
+            None => return Some(binder.name.clone()),
         }
     }
     None
