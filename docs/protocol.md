@@ -1,5 +1,8 @@
 # Talk to the engine
 
+**Read the copy in your project, `evolve/docs/protocol.md`.** It fits the version you have. On GitHub's main this page can be ahead of the newest
+release.
+
 The engine is one executable. It reads forms on standard input and answers each
 one when its last parenthesis arrives, so the same program serves a file and a
 conversation. It keeps the open program in memory and nothing anywhere else.
