@@ -62,7 +62,7 @@ stage_package() {
 attest() {
   local name="$1" source="$2"
   shift
-  [ -s "$work/$toolchain_out/$name/$name.theorem" ] \
+  has_out "$name" \
     && [ "$(stamp_at "$name")" = "$(grounds_of "$@" | digest)" ] \
     || fail "no proof of the crate $name from $source is at hand, so nothing is claimed about it"
 }
@@ -230,7 +230,7 @@ bear_witness() {
   crate lib cli "$root/framework/filter"
   crate bin witness "$root/framework/witness" cli
   open_toolchain
-  toolchain_link witness "$@" cli witness > /dev/null
+  link_crates witness "$@" cli witness > /dev/null
 }
 
 is_judged() {
@@ -263,7 +263,7 @@ verify_package() {
     older="$(older_stamp_of "$root/framework/witness" "${all[@]}")"
     if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$older" ]; then
       open_toolchain
-      toolchain_link witness "${all[@]}" > /dev/null
+      link_crates witness "${all[@]}" > /dev/null
     fi
     mark_judged "${all[@]}"
   fi
@@ -365,7 +365,7 @@ realize() {
   fi
   if [ -z "$unlinked" ] && printf '%s\n' "$reply" | grep -q '(program yes)'; then
     open_toolchain
-    linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
+    linked="$(link_crates "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
     install -m 0755 "$linked" "$out/$name.run"
   elif [ -z "$unlinked" ]; then
     bear_witness "${deps[@]}" "$name"
@@ -400,7 +400,7 @@ rebuild() {
   done < "$out/order"
   if [ -n "$last" ]; then
     read -r name deps <<< "$last"
-    linked="$(toolchain_link "$name" $deps "$name")"
+    linked="$(link_crates "$name" $deps "$name")"
     install -m 0755 "$linked" "$dest/${name%_program}.run"
     if cmp -s "$dest/${name%_program}.run" "$out/${name%_program}.run"; then
       printf '(rebuilt %s same)\n' "${name%_program}"
