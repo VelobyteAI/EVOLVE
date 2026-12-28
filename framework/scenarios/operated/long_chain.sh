@@ -22,10 +22,10 @@ took() {
   "$EVOLVE" session -L "$OUT/chain" -p "$OUT/chain/problem" < "$OUT/chain/steps" > /dev/null
   printf '%s\n' "$((($(date +%s%N) - start) / 1000000))"
 }
-for length in 200 400; do
-  opened="$(took "$length" '(ask state)')"
-  stepped="$(took "$length" "(do (rewrite (w$((length / 2))) links.factor 0 forth))")"
-  planned="$(took "$length" '(ask plan)')"
-  printf '%s values: opening %s ms, a step %s ms more, a plan %s ms more\n' "$length" "$opened" "$((stepped - opened))" "$((planned - opened))"
-done
+within() {
+  [ "$2" -le "$3" ] && printf '%s: within %s ms\n' "$1" "$3" || printf '%s: %s ms, and %s are the limit\n' "$1" "$2" "$3"
+}
+opened="$(took 400 '(ask state)')"
+within 'a step on 400 shared values' "$(($(took 400 '(do (rewrite (w200) links.factor 0 forth))') - opened))" 2000
+within 'a plan of 400 shared values' "$(($(took 400 '(ask plan)') - opened))" 6000
 rm -r "$OUT/chain"
