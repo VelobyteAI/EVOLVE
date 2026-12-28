@@ -14,6 +14,14 @@ same_term (Sym x) t = elim t [ Sym y ↦ same_name x y | other ↦ false ]
 same_term (Op x) t = elim t [ Op y ↦ eqb x y | other ↦ false ]
 same_term (App f x) t = elim t [ App g y ↦ same_term f g && same_term x y | other ↦ false ]
 
+abbrev pub might_fit : Term → Term → Bool
+might_fit (Hole x) t = true
+might_fit (Var x) t = elim t [ Var y ↦ same_name x y | other ↦ false ]
+might_fit (Num x) t = elim t [ Num y ↦ eqb x y | other ↦ false ]
+might_fit (Sym x) t = elim t [ Sym y ↦ same_name x y | other ↦ false ]
+might_fit (Op x) t = elim t [ Op y ↦ eqb x y | other ↦ false ]
+might_fit (App f x) t = elim t [ App g y ↦ might_fit f g && might_fit x y | other ↦ false ]
+
 abbrev pub lookup : List ℕ → List (List ℕ × Term) → Option Term
 lookup _ [] = None
 lookup name (entry ∷ rest) = cond (same_name entry.0 name) (Some entry.1) (lookup name rest)

@@ -181,7 +181,8 @@ calls the workflow of this repository at the commit of the submodule, `evolve-st
 your packages and `graphide.yml`, with which [Graphide](https://graphide.com) checks and signs every pull request and every push to the default
 branch and the packages are shared publicly. [The terms](terms.md) say what is sent, to whom, and how to keep it private. Neither
 file comes back if you delete it. It then prints
-the settings that only an owner can change. Run it again after you move the submodule,
+the settings that only an owner can change. When a project starts it turns one of them on itself if `gh` may: GitHub then deletes the branch of every
+merged pull request. A later run leaves that as you set it. Run it again after you move the submodule,
 so that the workflow moves too. GitHub starts no workflow from a submodule by itself,
 which is why there is a file to commit.
 

@@ -1,0 +1,96 @@
+from Rattle.byte_cuts.specs use Cuts, Resumes
+from Rattle.row_maps.specs use append
+from Rattle.rows.specs use Rows, each, joined, rows, split
+from Rattle.text.specs use join, stamp
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub collect : List ℕ → List ℕ → Rows
+collect row [] = []
+collect row (b ∷ r) = cond (eqb b 10) (row ∷ collect [] r) (collect (row ++ [ b ]) r)
+
+abbrev pub fragment : List ℕ → List ℕ → List ℕ
+fragment row [] = row
+fragment row (b ∷ r) = cond (eqb b 10) (fragment [] r) (fragment (row ++ [ b ]) r)
+
+abbrev pub complete : List ℕ → Rows
+complete x = collect [] x
+
+abbrev pub pending : List ℕ → List ℕ
+pending x = fragment [] x
+
+abbrev pub one : List ℕ → Rows
+one x = [ x ]
+
+abbrev OpenRow : List ℕ → Type 0
+OpenRow row = (y : List ℕ) →
+    (split row y ≡ rows (join row y)) ×
+    (collect row y ≡ complete (join row y)) ×
+    (fragment row y ≡ pending (join row y))
+
+empty : OpenRow []
+empty y = (refl, refl, refl)
+
+extend : (row : List ℕ) → (b : ℕ) → OpenRow row → eqb b 10 ≡ false → OpenRow (row ++ [ b ])
+extend row b open_row other y =
+    let (a, c, d) = open_row (b ∷ y) in
+    let e = sym (append_assoc row [ b ] y) in
+    let sa : split (row ++ [ b ]) y ≡ split row (b ∷ y) = grind only other in
+    let sc : collect (row ++ [ b ]) y ≡ collect row (b ∷ y) = grind only other in
+    let sd : fragment (row ++ [ b ]) y ≡ fragment row (b ∷ y) = grind only other in
+    (sa ∙ a ∙ ap rows e, sc ∙ c ∙ ap complete e, sd ∙ d ∙ ap pending e)
+
+unfinished : (row x : List ℕ) → OpenRow row → OpenRow (fragment row x)
+unfinished row [] start = start
+unfinished row (b ∷ r) start = by (eqb b 10) refl (λ current. unfinished current r)
+  where
+    by : (cut : Bool) → eqb b 10 ≡ cut →
+        ((current : List ℕ) → OpenRow current → OpenRow (fragment current r)) →
+        OpenRow (cond cut (fragment [] r) (fragment (row ++ [ b ]) r))
+    by true _ next = next [] empty
+    by false other next = next (row ++ [ b ]) (extend row b start other)
+
+read_more : (row x y : List ℕ) →
+    split row (join x y) ≡ append (collect row x) (split (fragment row x) y)
+read_more row [] y = refl
+read_more row (b ∷ r) y = grind (read_more [] r y, read_more (row ++ [ b ]) r y)
+
+emit_more : (row x y : List ℕ) →
+    collect row (join x y) ≡ append (collect row x) (collect (fragment row x) y)
+emit_more row [] y = refl
+emit_more row (b ∷ r) y = grind (emit_more [] r y, emit_more (row ++ [ b ]) r y)
+
+keep_more : (row x y : List ℕ) →
+    fragment row (join x y) ≡ fragment (fragment row x) y
+keep_more row [] y = refl
+keep_more row (b ∷ r) y = grind (keep_more [] r y, keep_more (row ++ [ b ]) r y)
+
+pub lines : Cuts Rows rows complete pending append × Cuts Rows complete complete pending append × Resumes pending
+lines =
+    (λ x y. read_more [] x y ∙ ap (append (complete x)) (unfinished [] x empty y).0,
+     λ x y. let (_, more, _) = unfinished [] x empty y in emit_more [] x y ∙ ap (append (complete x)) more,
+     λ x y. let (_, _, rest) = unfinished [] x empty y in keep_more [] x y ∙ rest)
+
+closed : (row x : List ℕ) → collect row (stamp x) ≡ split row x
+closed row [] = refl
+closed row (b ∷ r) = grind (closed [] r, closed (row ++ [ b ]) r)
+
+clears : (row x : List ℕ) → fragment row (stamp x) ≡ []
+clears row [] = refl
+clears row (b ∷ r) = grind (clears [] r, clears (row ++ [ b ]) r)
+
+pub finished : (x : List ℕ) → complete (stamp x) ≡ rows x
+finished x = closed [] x
+
+pub cleared : (x y : List ℕ) → join (pending (stamp x)) y ≡ y
+cleared x y = ap (λ row. join row y) (clears [] x)
+
+pub finish : (x : List ℕ) → rows x ≡ append (complete x) (one (pending x))
+finish x = sym (ap rows (append-nil x)) ∙ read_more [] x []
+
+pub map_one : (f : List ℕ → List ℕ) → (x : List ℕ) → each f (one x) ≡ one (f x)
+map_one _ _ = refl
+
+pub join_one : (x : List ℕ) → joined (one x) ≡ stamp x
+join_one _ = refl

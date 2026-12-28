@@ -9,7 +9,7 @@ use evolve::carry::{carried, is_ghost, is_held, is_kind, passed as taken, Carry}
 use evolve::course::impl_of;
 use evolve::course::{hole_name, result_name, rule_of, setting_of, sides};
 use evolve::lower::{arity, package_of, parts_of, Line, Lowered};
-use evolve::solve::judge;
+use evolve::near::judged;
 use evolve::terms::replace;
 use evolve::wires::flatten;
 use evolve::novelty::case_of;
@@ -1430,7 +1430,7 @@ fn proof(page: &mut Page, term: &Term, library: &Library, hyps: usize) -> bool {
 }
 
 fn proved(setting: &Setting, atom: &Term) -> Result<Term, Refusal> {
-    match judge(setting.depth, &setting.knows, &setting.facts, atom) {
+    match judged(setting, atom) {
         Verdict::Proved(found) => Ok(found),
         Verdict::Refuted => Err(Refusal::Refuted(atom.clone())),
         _ => Err(Refusal::Unproved(atom.clone())),
@@ -2529,7 +2529,7 @@ pub fn vouched(setting: &Setting, state: &State, atom: &Term) -> Vouched {
         let verdict = if evolve::course::mentions(&atom, &state.params) {
             Verdict::Waiting
         } else {
-            judge(setting.depth, &setting.knows, &setting.facts, &atom)
+            judged(setting, &atom)
         };
         Need { atom, verdict }
     };

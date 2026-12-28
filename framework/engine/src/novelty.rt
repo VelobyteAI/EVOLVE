@@ -6,7 +6,8 @@ use crate::course::{facts_of, indexed, is_test, others, prepared, rewrite, roles
 use crate::numbers::decide;
 use crate::roles::is_hole;
 use crate::sites::{part, walk};
-use crate::solve::{all, judge};
+use crate::near::{all_near, judged};
+use crate::solve::judge;
 use crate::terms::{fill, fit, has_term, is_ground, lookup};
 use crate::{Binder, Impl, Index, Know, Library, Match, Setting, Site, State, Term, Verdict};
 
@@ -100,7 +101,7 @@ fn reached(
                 }
             }
         }
-        choices = all(depth, &setting.knows, &setting.facts, &rule.premises, way.bindings.clone());
+        choices = all_near(&setting, &rule.premises, way.bindings.clone());
     }
     for choice in &choices {
         if choice.len() < rule.binders.len() {
@@ -185,7 +186,7 @@ pub fn redundant(library: &Library, rule: &Know, depth: u64, forms: u64) -> bool
 
 fn holds(setting: &Setting, premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> bool {
     for premise in premises {
-        match judge(setting.depth, &setting.knows, &setting.facts, &fill(bindings, premise)) {
+        match judged(setting, &fill(bindings, premise)) {
             Verdict::Proved(_) => {}
             _ => return false,
         }

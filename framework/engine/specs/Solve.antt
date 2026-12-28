@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero
 from Rattle.evolve.specs.Numbers use denied, decide, reflexive, worked
-from Rattle.evolve.specs.Terms use fill, fit, is_ground, lookup, same_term
+from Rattle.evolve.specs.Terms use fill, fit, is_ground, lookup, might_fit, same_term
 from Rattle.evolve.types use
     App, Binder, GOALS, Hole, Know, Num, Op, Proved, Refuted, Sym, Term, Unfinished, Unknown, Var, Verdict, Waiting
 from RattleGenerated.Prelude use
@@ -106,7 +106,9 @@ abbrev pub fits :
     Term → List (Term × Term) → List (List ℕ × Term) → List (List (List ℕ × Term) × Term)
 fits goal [] s = []
 fits goal (fact ∷ rest) s =
-    elim (fit goal fact.0 s) [ None ↦ fits goal rest s | Some grown ↦ (grown, fact.1) ∷ fits goal rest s ]
+    cond (might_fit goal fact.0)
+      (elim (fit goal fact.0 s) [ None ↦ fits goal rest s | Some grown ↦ (grown, fact.1) ∷ fits goal rest s ])
+      (fits goal rest s)
 
 abbrev pub cite_arguments : Term → List Binder → List (List ℕ × Term) → Option Term
 cite_arguments head [] s = Some head
