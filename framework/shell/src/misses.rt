@@ -1,0 +1,288 @@
+#![dialect(Rust)]
+
+use crate::desk::Desk;
+use crate::print::{put, put_number, put_site, put_term};
+use crate::syntax::word;
+use evolve::course::{holder, sides, wire_index};
+use evolve::sites::part;
+use evolve::terms::{replace, same_name, same_term};
+use evolve::wires::flatten;
+use evolve::{Site, State, Term};
+
+const PARTINGS: usize = 4;
+
+struct Bound {
+    name: Vec<u8>,
+    value: Term,
+    at: Site,
+}
+
+struct Parting {
+    at: Site,
+    stands: Term,
+    wanted: Term,
+    fixed: Option<(Vec<u8>, Site)>,
+    below: Option<Site>,
+}
+
+struct Comparison<'a> {
+    state: &'a State,
+    flat: &'a [(Vec<u8>, Term)],
+    bound: Vec<Bound>,
+    partings: Vec<Parting>,
+    fit: u64,
+}
+
+struct Miss {
+    way: Vec<u8>,
+    fit: u64,
+    size: u64,
+    partings: Vec<Parting>,
+    exchanged: bool,
+}
+
+fn spine(term: &Term) -> (Term, Vec<Term>) {
+    let mut head = term.clone();
+    let mut arguments = Vec::new();
+    while let Term::App(f, a) = head {
+        arguments.push(*a);
+        head = *f;
+    }
+    arguments.reverse();
+    (head, arguments)
+}
+
+fn weight(term: &Term) -> u64 {
+    let (_, arguments) = spine(term);
+    let mut sum = 1;
+    for argument in &arguments {
+        sum += weight(argument);
+    }
+    sum
+}
+
+fn argument_at(site: &Site, index: usize, count: usize) -> Site {
+    let mut spot = site.clone();
+    for _ in index + 1..count {
+        spot.path.push(0u8);
+    }
+    spot.path.push(1u8);
+    spot
+}
+
+fn exposed(state: &State, site: &Site, term: &Term) -> (Site, Term) {
+    let mut at = site.clone();
+    let mut now = term.clone();
+    let mut fuel = state.wires.len() + 1;
+    while fuel > 0 {
+        fuel -= 1;
+        let index = match &now {
+            Term::Var(name) => wire_index(state, name),
+            _ => None,
+        };
+        let Some(index) = index else { break };
+        at = Site { wire: index, path: Vec::new() };
+        now = state.wires[index as usize].1.clone();
+    }
+    (at, now)
+}
+
+fn is_same_head(one: &Term, other: &Term) -> bool {
+    match one {
+        Term::App(_, _) | Term::Hole(_) => false,
+        _ => same_term(one, other),
+    }
+}
+
+impl<'a> Comparison<'a> {
+    fn of(state: &'a State, flat: &'a [(Vec<u8>, Term)]) -> Comparison<'a> {
+        Comparison { state, flat, bound: Vec::new(), partings: Vec::new(), fit: 0 }
+    }
+
+    fn beside(&self) -> Comparison<'a> {
+        let mut bound = Vec::new();
+        for known in &self.bound {
+            bound.push(Bound { name: known.name.clone(), value: known.value.clone(), at: known.at.clone() });
+        }
+        Comparison { state: self.state, flat: self.flat, bound, partings: Vec::new(), fit: 0 }
+    }
+
+    fn fits_below(&self, pattern: &Term, site: &Site, term: &Term) -> Option<Site> {
+        let (_, arguments) = spine(term);
+        for (index, argument) in arguments.iter().enumerate() {
+            let at = argument_at(site, index, arguments.len());
+            let mut trial = self.beside();
+            trial.compare(pattern, &at, argument, false);
+            if trial.partings.is_empty() {
+                return Some(exposed(self.state, &at, argument).0);
+            }
+        }
+        None
+    }
+
+    fn compare(&mut self, pattern: &Term, site: &Site, term: &Term, looks_below: bool) {
+        if let Term::Hole(name) = pattern {
+            let known = self.bound.iter().find(|one| same_name(&one.name, name)).map(|one| (one.value.clone(), one.at.clone()));
+            match known {
+                None => self.bound.push(Bound { name: name.clone(), value: term.clone(), at: site.clone() }),
+                Some((value, at)) => {
+                    if !same_term(&replace(self.flat, &value), &replace(self.flat, term)) {
+                        self.partings.push(Parting {
+                            at: site.clone(),
+                            stands: term.clone(),
+                            wanted: value,
+                            fixed: Some((name.clone(), at)),
+                            below: None,
+                        });
+                        return;
+                    }
+                }
+            }
+            self.fit += 1;
+            return;
+        }
+        let (at, now) = exposed(self.state, site, term);
+        let (wanted, patterns) = spine(pattern);
+        let (stands, arguments) = spine(&now);
+        if !is_same_head(&wanted, &stands) || patterns.len() != arguments.len() {
+            let below = if looks_below && !patterns.is_empty() { self.fits_below(pattern, &at, &now) } else { None };
+            self.partings.push(Parting { at, stands: now, wanted: pattern.clone(), fixed: None, below });
+            return;
+        }
+        self.fit += 1;
+        for (index, inner) in patterns.iter().enumerate() {
+            self.compare(inner, &argument_at(&at, index, arguments.len()), &arguments[index], looks_below);
+        }
+    }
+
+    fn filled(&self, pattern: &Term) -> Term {
+        match pattern {
+            Term::Hole(name) => match self.bound.iter().find(|one| same_name(&one.name, name)) {
+                Some(known) => known.value.clone(),
+                None => Term::Var(b"_".to_vec()),
+            },
+            Term::App(f, a) => Term::App(Box::new(self.filled(f)), Box::new(self.filled(a))),
+            _ => pattern.clone(),
+        }
+    }
+}
+
+fn exchanged(pattern: &Term) -> Option<Term> {
+    match pattern {
+        Term::App(f, last) => match &**f {
+            Term::App(g, before) => Some(Term::App(Box::new(Term::App(g.clone(), last.clone())), before.clone())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn missed(state: &State, flat: &[(Vec<u8>, Term)], way: Vec<u8>, pattern: &Term, site: &Site, term: &Term) -> Option<Miss> {
+    let (wanted, patterns) = spine(pattern);
+    let (stands, arguments) = spine(term);
+    if patterns.len() != arguments.len() || !is_same_head(&wanted, &stands) {
+        return None;
+    }
+    let mut found = Comparison::of(state, flat);
+    found.compare(pattern, site, term, true);
+    if found.partings.is_empty() {
+        return None;
+    }
+    let is_exchanged = match exchanged(pattern) {
+        Some(turned) => {
+            let mut trial = Comparison::of(state, flat);
+            trial.compare(&turned, site, term, false);
+            trial.partings.is_empty()
+        }
+        None => false,
+    };
+    let mut partings = Vec::new();
+    for parting in std::mem::take(&mut found.partings) {
+        let wanted = found.filled(&parting.wanted);
+        partings.push(Parting { wanted, ..parting });
+    }
+    Some(Miss { way, fit: found.fit, size: weight(pattern), partings, exchanged: is_exchanged })
+}
+
+fn put_miss(out: &mut Vec<u8>, state: &State, miss: &Miss) {
+    put(out, b"\n  (miss ");
+    put(out, &miss.way);
+    put(out, b" (fits ");
+    put_number(out, miss.fit);
+    put(out, b" of ");
+    put_number(out, miss.size);
+    out.push(b')');
+    if miss.exchanged {
+        put(out, b" (exchanged fits)");
+    }
+    for parting in miss.partings.iter().take(PARTINGS) {
+        put(out, b"\n    (parts ");
+        put_site(out, &parting.at, state);
+        put(out, b" (stands ");
+        put_term(out, &parting.stands, b"");
+        put(out, b") (wanted ");
+        put_term(out, &parting.wanted, b"");
+        out.push(b')');
+        if let Some((name, at)) = &parting.fixed {
+            put(out, b" (since ");
+            put(out, name);
+            out.push(b' ');
+            put_site(out, at, state);
+            out.push(b')');
+        }
+        if let Some(at) = &parting.below {
+            put(out, b" (fits-below ");
+            put_site(out, at, state);
+            out.push(b')');
+        }
+        out.push(b')');
+    }
+    if miss.partings.len() > PARTINGS {
+        put(out, b"\n    (more ");
+        put_number(out, (miss.partings.len() - PARTINGS) as u64);
+        out.push(b')');
+    }
+    out.push(b')');
+}
+
+pub fn show_misses(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
+    let state = &desk.now().state;
+    let held = match holder(state, site.wire).and_then(|held| part(&held, &site.path)) {
+        Some(term) => term,
+        None => return Err(word(b"there is no such site")),
+    };
+    let (at, term) = exposed(state, site, &held);
+    let flat = flatten(&state.wires);
+    let mut misses = Vec::new();
+    for know in desk.library.knows.iter() {
+        for (index, conclusion) in know.conclusions.iter().enumerate() {
+            let Some((left, right)) = sides(conclusion) else { continue };
+            for (pattern, turn) in [(left, b" forth".as_slice()), (right, b" back".as_slice())] {
+                let mut way = know.name.clone();
+                way.push(b' ');
+                put_number(&mut way, index as u64);
+                put(&mut way, turn);
+                if let Some(miss) = missed(state, &flat, way, &pattern, &at, &term) {
+                    misses.push(miss);
+                }
+            }
+        }
+    }
+    misses.sort_by(|one, other| {
+        one.partings.len().cmp(&other.partings.len()).then((other.fit * one.size).cmp(&(one.fit * other.size)))
+    });
+    let mut out = Vec::new();
+    put(&mut out, b"(misses ");
+    put_site(&mut out, &at, state);
+    let shown = desk.budget as usize;
+    for miss in misses.iter().take(shown) {
+        put_miss(&mut out, state, miss);
+    }
+    if misses.len() > shown {
+        put(&mut out, b"\n  (more ");
+        put_number(&mut out, (misses.len() - shown) as u64);
+        out.push(b')');
+    }
+    put(&mut out, b")\n");
+    Ok(out)
+}
