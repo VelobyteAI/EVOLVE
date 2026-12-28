@@ -16,7 +16,7 @@ export EVOLVE_LIBRARY="$OUT/once" EVOLVE_HOME="$home"
 proves() {
   printf '%s\n' "$1"
   "$EVOLVE" admit trial_inner trial_outer > "$OUT/once_said" 2>&1 || tail -n 20 "$OUT/once_said"
-  grep '^(proves ' "$OUT/once_said" | LC_ALL=C sort
+  sed -n 's/^(proves /  (proves /p' "$OUT/once_said" | LC_ALL=C sort
 }
 proves 'new'
 proves 'nothing changed'

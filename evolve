@@ -748,7 +748,7 @@ write_stamp() {
 why_anew() {
   local name="$1" grounds="$2" had="$home/stamps/$1" dep changed=""
   if [ ! -f "$had" ]; then
-    printf 'no proof of it is kept here'
+    printf 'it has no proof here yet'
   elif [ "$(grep '^toolchain ' "$had" || true)" != "$(grep '^toolchain ' <<< "$grounds")" ]; then
     printf 'it was proved with another toolchain or an older EVOLVE'
   elif [ "$(grep '^own ' "$had")" != "$(grep '^own ' <<< "$grounds")" ]; then
@@ -981,7 +981,7 @@ is_configured() {
 }
 
 configured() {
-  local key name
+  local key name had chosen_from
   local -a wanted=() seen=() uses=()
   mapfile -t wanted < <(grep -oE '[a-z][a-z0-9_]*\.' "$config" | tr -d . | LC_ALL=C sort -u)
   while [ "${#wanted[@]}" -gt 0 ]; do
@@ -993,12 +993,17 @@ configured() {
     read -r -a uses < <(sed -n 's/^  (use\(.*\))$/\1/p' "$root/library/$name/package.evolve") || true
     wanted+=("${uses[@]}")
   done
-  key="$({
-    stamp_at evolve
+  chosen_from="$({
     cat "$config" "$root/framework/race/problem"
     for name in "${seen[@]}"; do (cd "$root/library/$name" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); done
-  } | sha256sum | cut -d' ' -f1)"
-  [ "$(cat "$home/configured.key" 2> /dev/null || true)" != "$key" ] || return 0
+  })"
+  key="$({ stamp_at evolve; printf '%s\n' "$chosen_from"; } | digest)"
+  had="$(cat "$home/configured.key" 2> /dev/null || true)"
+  [ "$had" != "$key" ] || return 0
+  if [ -n "$had" ] && [ "$had" = "$({ older_stamp evolve; printf '%s\n' "$chosen_from"; } | digest)" ]; then
+    printf '%s\n' "$key" > "$home/configured.key"
+    return 0
+  fi
   rm -rf "$home/configured" "$home/configured.key"
   branch_off "$home/plain"
   EVOLVE_ENGINES="" EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
@@ -1057,6 +1062,9 @@ build_engine() {
   crate lib cli "$root/framework/filter"
   crate bin engine "$root/framework/main" evolve "${finder[@]}" shell cli
   stamp="$(code_of evolve "${finder[@]}" shell cli engine)"
+  if [ -x "$engine" ] && [ "$(cat "$home/stamps/engine.linked" 2> /dev/null || true)" = "$(older_stamp engine)" ]; then
+    printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
+  fi
   if [ ! -x "$engine" ] || [ "$(cat "$home/stamps/engine.linked" 2>/dev/null || true)" != "$stamp" ]; then
     open_toolchain
     linked="$(toolchain_link engine evolve "${finder[@]}" shell cli engine)"
