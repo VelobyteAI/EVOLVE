@@ -14,7 +14,7 @@ use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, has_binder, indexed, plain_of, rule_of, scene_of, setting_of, settle, start, taken};
 use evolve::solve::{first, judge};
 use evolve::terms::{fill, has_name, is_ground, lookup, mentions, replace, same_name, same_term};
-use evolve::unify::{given_by, head_name, laws_of};
+use evolve::unify::{given_to, head_name, laws_of, opened_by};
 use evolve::wires::flatten;
 use evolve::{Binder, Index, Know, Library, Match, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
@@ -39,6 +39,7 @@ struct Shelf {
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
     others: BTreeMap<Vec<u8>, More>,
     filled: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
+    heads: Option<Rc<BTreeMap<Vec<u8>, Vec<Term>>>>,
 }
 
 struct Laws {
@@ -97,7 +98,7 @@ pub fn blank() -> Memo {
 }
 
 fn empty(own: Vec<Term>) -> Shelf {
-    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new(), filled: BTreeMap::new() }
+    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new(), filled: BTreeMap::new(), heads: None }
 }
 
 fn alike(some: &[Term], others: &[Term]) -> bool {
@@ -279,6 +280,7 @@ impl Memo {
         self.now.solutions = BTreeMap::new();
         self.now.others = BTreeMap::new();
         self.now.filled = BTreeMap::new();
+        self.now.heads = None;
         self.before = Vec::new();
     }
 
@@ -423,6 +425,21 @@ impl Memo {
         found
     }
 
+    fn heads(&mut self, setting: &Setting) -> Rc<BTreeMap<Vec<u8>, Vec<Term>>> {
+        if let Some(known) = &self.now.heads {
+            return known.clone();
+        }
+        let mut heads: BTreeMap<Vec<u8>, Vec<Term>> = BTreeMap::new();
+        for fact in setting.facts.iter() {
+            if let Some(name) = head_name(&fact.0) {
+                heads.entry(name).or_default().push(fact.0.clone());
+            }
+        }
+        let heads = Rc::new(heads);
+        self.now.heads = Some(heads.clone());
+        heads
+    }
+
     fn look_in_laws(
         &mut self,
         library: &Library,
@@ -448,7 +465,14 @@ impl Memo {
                     }
                     left -= 1;
                 }
-                let mut gives = given_by(library, setting, state, open, law, &goal);
+                let Some((mut known, conditions)) = opened_by(library, state, open, law, &goal) else { continue };
+                if conditions.len() > 0 {
+                    match held_by_facts(&*self.heads(setting), &conditions, Vec::new(), &mut 64) {
+                        Some(found) => known.extend_from_slice(&found),
+                        None => continue,
+                    }
+                }
+                let mut gives = given_to(open, &known);
                 if gives.len() == 0 {
                     continue;
                 }
@@ -462,6 +486,31 @@ impl Memo {
         }
         None
     }
+}
+
+fn held_by_facts(
+    heads: &BTreeMap<Vec<u8>, Vec<Term>>,
+    conditions: &[Term],
+    known: Vec<(Vec<u8>, Term)>,
+    left: &mut u64,
+) -> Option<Vec<(Vec<u8>, Term)>> {
+    let Some((condition, later)) = conditions.split_first() else { return Some(known) };
+    if *left == 0 {
+        return None;
+    }
+    *left -= 1;
+    let goal = fill(&known, condition);
+    if evolve::numbers::decide(&goal) == Some(true) {
+        return held_by_facts(heads, later, known, left);
+    }
+    for fact in heads.get(&head_name(&goal)?)? {
+        if let Some(grown) = evolve::terms::fit(&goal, fact, known.clone()) {
+            if let Some(found) = held_by_facts(heads, later, grown, left) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn proved_or_refuted(verdict: &Verdict) -> bool {
