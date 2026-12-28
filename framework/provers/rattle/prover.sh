@@ -70,6 +70,7 @@ attest() {
 package_crate() {
   local name="$1" used
   [ -z "${packaged[$name]:-}" ] || return 0
+  ! is_settled "$name" || { packaged[$name]=1; return 0; }
   closure_of "$name"
   local -a below=("${closure[@]:0:${#closure[@]}-1}")
   for used in "${below[@]}"; do
@@ -102,6 +103,8 @@ lay_out() {
   local name used
   learn_closures "$@"
   for name in "$@"; do
+    [ -z "${proved[$name]:-}" ] || continue
+    ! is_settled "$name" || { proved[$name]=1; continue; }
     closure_of "$name"
     for used in "${closure[@]}"; do
       [ -z "${needs[$used]+known}" ] || continue
@@ -111,6 +114,7 @@ lay_out() {
   done
   learn_closures "${!needs[@]}"
   learn_texts "${!needs[@]}"
+  learn_files "${!needs[@]}"
   for name in "${!needs[@]}"; do
     package_dir "$name" > /dev/null
     closure_of "$name"
@@ -160,6 +164,10 @@ prove_ahead() {
 prove_package() {
   local name="$1" bound part answers
   [ -z "${proved[$name]:-}" ] || return 0
+  if is_settled "$name"; then
+    proved[$name]=1
+    return 0
+  fi
   screen_package "$name"
   package_crate "$name"
   local -a below=()
@@ -175,6 +183,7 @@ prove_package() {
   fi
   written_crate lib "${name}_bound" "$bound" "${crates[@]}"
   printf '%s\n' "$answers" > "$bound.key"
+  mark_settled "$name"
   proved[$name]=1
 }
 

@@ -7,7 +7,7 @@ work="$home/work"
 prepared="$home/prepared.$$.$EPOCHREALTIME"
 engine="$home/bin/engine"
 config="${EVOLVE_CONFIG:-$root/evolve.config}"
-declare -A built=() packaged=() proved=() closures=() judged=() says=()
+declare -A built=() packaged=() proved=() closures=() judged=() says=() holds_files=()
 declare -a closure=()
 earlier=2
 exec 8>&2
@@ -914,6 +914,7 @@ keep_proofs() {
     [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
     [ ! -d "$home/disclosed" ] || parts+=(disclosed)
     [ ! -d "$home/linked" ] || parts+=(linked)
+    [ ! -d "$home/settled" ] || parts+=(settled)
   fi
   tar --zstd --exclude='*.cache' -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
@@ -933,7 +934,7 @@ start_from() {
     printf '(kept 0 (another toolchain))\n'
     return 0
   fi
-  mkdir -p "$home/stamps" "$home/disclosed" "$home/linked"
+  mkdir -p "$home/stamps" "$home/disclosed" "$home/linked" "$home/settled"
   for name in $(ls "$fresh/stamps"); do
     if [ -f "$home/stamps/$name" ]; then
       stamp="$(head -n 1 "$fresh/stamps/$name")"
@@ -956,7 +957,7 @@ start_from() {
   done
   while IFS= read -r name; do
     [ -e "$home/$name" ] || mv "$fresh/$name" "$home/$name"
-  done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' \) -printf '%P\n')
+  done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' -o -path './settled/*' \) -printf '%P\n')
   [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$added"
@@ -1190,13 +1191,79 @@ learn_texts() {
   done < <(sha256sum "${files[@]}")
 }
 
+learn_files() {
+  local name placed sum file line
+  local -a dirs=()
+  local -A of=() lines=()
+  for name in "$@"; do
+    [ -z "${holds_files[$name]:-}" ] || continue
+    place_package "$name"
+    [ -d "$placed" ] || continue
+    dirs+=("$placed")
+    of[$placed]="$name"
+  done
+  [ "${#dirs[@]}" -gt 0 ] || return 0
+  while IFS= read -r line; do
+    file="${line#*  }"
+    name="$file"
+    while [[ "$name" == */* ]] && [ -z "${of[$name]:-}" ]; do name="${name%/*}"; done
+    [ -n "${of[$name]:-}" ] || fail "the file $file has a name that cannot be read"
+    lines[${of[$name]}]+="${line%% *} ${file#"$name"/}"$'\n'
+  done < <(find -L "${dirs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
+  while read -r sum name; do holds_files[$name]="$sum"; done < <(
+    for name in "${!lines[@]}"; do printf '%s %s\n' "$(printf '%s' "${lines[$name]}" | digest)" "$name"; done
+  )
+}
+
+circumstances() {
+  stamp_at engine.linked
+  limits
+  revocations
+  digest < "$root/framework/bounds/Allows.antt"
+}
+
+settled_at() {
+  local used part line text=""
+  local -a closure=()
+  closure_of "$1"
+  learn_files "${closure[@]}"
+  for used in "${closure[@]}"; do
+    text+="$used ${holds_files[$used]:-none}"
+    for part in "$used" "${used}_bound"; do
+      line=""
+      [ ! -f "$home/stamps/$part" ] || IFS= read -r line < "$home/stamps/$part" || true
+      text+=" $line"
+    done
+    text+=$'\n'
+  done
+  settled="$({ printf '%s\n' "$toolchain_release_sha"; circumstances; printf '%s' "$text"; } | digest)"
+}
+
+is_settled() {
+  local settled used line=""
+  local -a closure=()
+  [ -f "$home/settled/$1" ] && [ -d "$home/bound/$1_bound" ] || return 1
+  closure_of "$1"
+  for used in "${closure[@]}"; do [ -d "$work/$used" ] || return 1; done
+  IFS= read -r line < "$home/settled/$1" || true
+  settled_at "$1"
+  [ "$line" = "$settled" ]
+}
+
+mark_settled() {
+  local settled
+  settled_at "$1"
+  mkdir -p "$home/settled"
+  printf '%s\n' "$settled" > "$home/settled/$1"
+}
+
 answers_rest_on() {
   local used text=""
   local -a closure=()
   closure_of "$1"
   learn_texts "${closure[@]}"
   for used in "${closure[@]}"; do text+="$used ${says[$used]:-}"$'\n'; done
-  answers="$({ stamp_at engine.linked; limits; revocations; printf '%s' "$text"; } | digest)"
+  answers="$({ circumstances; printf '%s' "$text"; } | digest)"
 }
 
 is_answered() {
