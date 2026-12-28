@@ -6,6 +6,15 @@ You need Linux on x86-64 with `bash`, `git`, `jq`, `curl`, `tar` and `zstd`, and
 signed in with `gh auth login`, and `gh auth setup-git` so that `git` uses the same sign-in. Start in a clone of your
 repository, as from `gh repo clone OWNER/NAME`.
 
+Taking packages from the library also needs `bubblewrap`. This says whether it works on your machine:
+
+```
+bwrap --unshare-all --ro-bind / / true && echo works
+```
+
+If it does not, install the package `bubblewrap`. On Ubuntu it then needs [one setting](guide.md#give-ubuntus-bwrap-a-sandbox), by somebody
+who may use `sudo`.
+
 ## 1. Say what you need
 
 A problem is a contract: what comes in, and what has to come out. This one asks for the input, cleaned,
@@ -51,7 +60,7 @@ written in EVOLVE, and your page says what is particular to your project. A proj
   works without it, but the shared library stays closed to the project.
 
 The toolchain is Rattle, which does the proving. You fetch it once for all your projects. It takes 3.2 GB.
-To keep it in another place, name that in the command and in `EVOLVE_SDK_DIR`.
+To keep it in another place, name that in the command and in `EVOLVE_SDK_DIR`, which has to be set in every new shell.
 
 ## 3. Try a first package
 
@@ -79,7 +88,7 @@ evolve/evolve admit first_join
 ```
 
 The first time, this builds EVOLVE itself, which takes a few minutes. Then it proves your package and ends with
-`(verified first_join)`. Change the statement to something false and it refuses.
+`(verified first_join)`. For this one it also says `known`, `decided by nothing` and `verdict review`, since the library has the statement already. Change the statement to something false and it refuses.
 [Contributing](../CONTRIBUTING.md) says what a package can hold, implementations in Rattle included.
 
 ## 4. Choose, build and run
@@ -108,16 +117,31 @@ rm -r library/first_join contract/plan.log out
 
 ## 5. Let the machine merge
 
-Write a package of your own in the form of step 3, about something your project needs, and prove it with `evolve/evolve admit NAME`.
-Put everything that `init` wrote on your default branch, with the contract and the submodule, and the package into a pull request:
+Put everything that `init` wrote on your default branch, with the contract and the submodule:
 
 ```
-name=your_package
 printf '/out\n' >> .gitignore
 git add .gitignore .gitmodules evolve evolve.host contract/plan .github
 git add $(ls AGENTS.md CLAUDE.md 2> /dev/null)
 [ ! -e library/SHARE ] || git add library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
+```
+
+**Then look whether somebody has it already.** `admit` compares with your own library only, so it calls a statement new that others
+have shared long ago. In a project that shares, this lists all that is shared, once Graphide has passed that push:
+
+```
+evolve/evolve fetch library
+```
+
+Look through it for the words of your statement, and on [the website](https://evocompiler.com/network/library), where you can read each
+package. `evolve find` starts from your problem instead and can miss what a word finds. If it is there, [take it](#7-search-what-others-shared).
+
+If not, write a package of your own in the form of step 3, about something your project needs, prove it with `evolve/evolve admit NAME`, and
+put it into a pull request:
+
+```
+name=your_package
 git switch -c "$name"
 git add "library/$name" && git commit -m "Add $name" && git push -u origin "$name"
 gh pr create --fill
@@ -128,7 +152,7 @@ To stop one, turn it back into a draft.
 
 **"Left for review" means that the machine does not merge it and a person has to decide.** The comment gives the reason. Mostly it is one of these:
 
-- *`NAME is OTHER under other names`*: the library has exactly this already. Close the pull request and use `OTHER`.
+- *`NAME is OTHER under other names`*: your library has exactly this already. Close the pull request and use `OTHER`.
 - *A file is changed that is not part of a new package*: put that into a pull request of its own, which somebody with write access merges.
 
 A log that rests on your package goes to the default branch after the merge.
@@ -142,8 +166,7 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
   repository and name an organization there. Its runners do the proving. It gives each organization some minutes
   a month for free and charges for more. It may ask you to wait for approval, or for a card. You can use runners of your own instead,
   see [Admission](admission.md#use-it-in-another-repository). As long as it is off, the jobs wait and never start.
-- **On Ubuntu, let `bwrap` make a sandbox.** `fetch` stops without it. [One setting](guide.md#give-ubuntus-bwrap-a-sandbox) for the whole machine,
-  with `sudo`. `bwrap --unshare-all --ro-bind / / true && echo works` says whether it is needed.
+- **On Ubuntu, let `bwrap` make a sandbox**, if the test at the top of this page fails. `fetch library NAME` stops without it.
 - **Allow workflows from other owners**, under Settings, Actions, General, if someone restricted them. A new repository allows them.
   `gh api repos/{owner}/{repo}/actions/permissions` says `"allowed_actions": "all"` if there is nothing to do.
 
@@ -211,7 +234,7 @@ evolve/evolve fetch library | grep "$name"
 | `AGENTS.md` or `CLAUDE.md` | The project's page for agents does not link to EVOLVE's. Run `init` again and commit the file. |
 | `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
 | `completed success` | `gh run view ID --log-failed` names the step that refused. |
-| A line with your package, if there is a `library/SHARE` | The run is not through, or Careful has not finished with the package or found something in it. An exact copy of a package that the library has is proved, but not listed. |
+| A line with your package, if there is a `library/SHARE` | The run is not through, or Careful has not finished with the package or found something in it. An exact copy of a package that your own library has is proved, but not listed. |
 
 All four together mean that others can now find and take what you contributed. A project without `library/SHARE` is
 done with the first three.
