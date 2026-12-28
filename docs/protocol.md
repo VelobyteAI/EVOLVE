@@ -208,6 +208,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask realize NAME)` | `(realize NAME (packages ...) (program yes\|no) (output untold)?)`: `untold` says that nothing is proved about what the program writes. `(program no)` with a problem from bytes to bytes means that it has an assumption: a caller in Rattle proves it, and nobody does for what comes in on the command line |
 | `(ask emit NAME FILE)` | The text of `source`, `proofs`, `program_source` or `program_proofs` |
 | `(ask canon PACKAGE)` | The package's entry in canonical form |
+| `(ask statements PACKAGE)` | `(states NAME ((SORT...) (PREMISE...) CONCLUSION))...` and then `(brings statements\|more)`: each conclusion by itself, with its binders numbered as they appear and its premises sorted. `more` means that the package holds other declarations too |
 | `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|unclaimed\|vacuous\|circular\|unshown REASON)... | `(ask admit PACKAGE BESIDE...)` | `(admit PACKAGE (mean\|know\|impl\|recast NAME new\|known\|name\|covered\|vacuous\|circular\|unmeasured\|unshown REASON)... (decided by joins\|splits\|retires...\|nothing) (verdict eligible\|case\|review))` |
 | `(ask closure PACKAGE)` | `(closure PACKAGE...)`: what it uses, in the order to build, and itself last |
 | `(ask bound PACKAGE FILE)` | The text of `source`, `specs` or `proofs` of the package's binding crate |
