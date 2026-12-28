@@ -293,7 +293,8 @@ premise generates values for. `shown` is cut off at the request's `budget`.
 
 `plan`, `realize` and `emit` reply `(unmet REASON)` when the selection cannot run
 yet. The reason is the first of: an unbound parameter, an unproved or refuted
-premise, or a site with no implementation.
+premise, or a site with no implementation. `(undeclared NAME)` means that no package in
+the request declares this name, so it is misspelt or its package is missing.
 
 A request that cannot be read gets `(error WORDS)`.
 
