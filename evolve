@@ -548,6 +548,19 @@ its_project() {
   printf '%s\n' "$project"
 }
 
+branches_go() {
+  local goes
+  goes="$(gh api "repos/$1" --jq .delete_branch_on_merge 2> /dev/null)" || goes=""
+  if [ -n "$2" ] && [ "$goes" = false ]; then
+    goes="$(gh api -X PATCH "repos/$1" -F delete_branch_on_merge=true --jq .delete_branch_on_merge 2> /dev/null)" || goes=""
+    [ "$goes" != true ] || printf '  Pull requests, General: GitHub now deletes the branch of every merged pull request. This was turned on for you, and stays off if you turn it off.\n'
+  fi
+  [ "$goes" = true ] || cat <<'EOF'
+  Pull requests, General: automatically delete head branches. EVOLVE deletes the branch of what it merges itself, and this
+    does it for what a person merges. `gh api -X PATCH repos/{owner}/{repo} -F delete_branch_on_merge=true` turns it on.
+EOF
+}
+
 settle_host() {
   (sound_host "$1.next") || { rm -f "$1.next"; fail "evolve.host cannot say that, so nothing was written"; }
   mv "$1.next" "$1"
@@ -583,7 +596,7 @@ tell_agents() {
 }
 
 init() {
-  local above place commit project file="$1" problem own starts=
+  local above place commit project file="$1" problem own starts= begins=
   carrier init
   place="$(realpath --relative-to "$above" "$root")"
   commit="$(git -C "$root" rev-parse HEAD)"
@@ -597,6 +610,7 @@ init() {
     add_contracts "$above/evolve.host" "${@:2}"
   else
     starts="$prover_is_shared"
+    begins=1
     {
       printf 'library %s\n' "$1"
       for problem in "${@:2}"; do printf 'contract %s\n' "$problem"; done
@@ -639,6 +653,7 @@ init() {
     write_graphide "$above" "$commit"
   fi
   cat "$root/framework/admission/settings"
+  branches_go "$project" "$begins"
   [ ! -e "$file" ] || terms_of "$above"
   if [ -n "$starts" ] && [ "$(gh api "repos/$project" --jq .visibility 2> /dev/null)" = private ]; then
     printf '%s is private. Sharing makes its packages public and nothing else of it. Ask whoever it belongs to before you commit.\n' "$project"

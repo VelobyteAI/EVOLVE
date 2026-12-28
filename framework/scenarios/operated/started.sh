@@ -57,4 +57,27 @@ grep -A 1 '^By committing' "$OUT/started.said"
   printf 'library library\ncontract contract/plan\n' > more/evolve.host
   EVOLVE_HOST="$PWD/more" evolve/evolve host library 2>&1
 ) | sed "s|$OUT|OUT|g"
+(
+  cd "$OUT/started"
+  mkdir bin
+  cat > bin/gh <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *PATCH*) [ -e may ] || exit 1; printf 'true\n' > goes; cat goes ;;
+  *delete_branch_on_merge) cat goes ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x bin/gh
+  export PATH="$PWD/bin:$PATH"
+  told() { evolve/evolve init library contract/plan | grep -o 'automatically delete head branches\|This was turned on for you' || printf 'nothing said\n'; }
+  printf 'false\n' > goes
+  rm evolve.host && told
+  touch may
+  rm evolve.host && told
+  told
+  printf 'false\n' > goes
+  told
+  cat goes
+)
 rm -rf "$OUT/started" "$OUT/seed" "$OUT/started.git" "$OUT/started.steps" "$OUT/started.said"
