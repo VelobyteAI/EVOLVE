@@ -286,6 +286,7 @@ program, an agent or a person can hold it open.
 | `turned ATOM` | The same fact across every equation that fits it. |
 | `within SITE (NAMES) QUESTION` | Any question, asked inside the body of a function. |
 | `domain [ATOM...]` | The joint values that the open parameters may still take, and how many also satisfy the atoms. |
+| `place SITE` | What the contract asks at this place, and everything in the library that is proved to give it, also after one is chosen. It reads what the entries record and searches for nothing. |
 | `class SITE` | The equal forms of a term and which of them can run. |
 | `general` | For each step taken, its form through every recast, the wider families that contain its result, and the parameters at which they do. |
 | `apart STEP STEP...` | Which of these steps compete. |
