@@ -23,7 +23,7 @@ took() {
   printf '%s\n' "$((($(date +%s%N) - start) / 1000000))"
 }
 for length in 200 400; do
-  opened="$(took "$length" '(ask buildable)')"
+  opened="$(took "$length" '(ask state)')"
   stepped="$(took "$length" "(do (rewrite (w$((length / 2))) links.factor 0 forth))")"
   printf '%s values: opening %s ms, a step %s ms more\n' "$length" "$opened" "$((stepped - opened))"
 done
