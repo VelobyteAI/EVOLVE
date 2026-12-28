@@ -1,0 +1,207 @@
+#![dialect(Rust)]
+
+use std::collections::BTreeMap;
+
+use crate::desk::Desk;
+use crate::print::{put, put_binders, put_site, put_term};
+use crate::syntax::word;
+use evolve::course::{holder, is_test, result_name};
+use evolve::sites::{part, swap, walk};
+use evolve::sorts::{clashes, sort_of};
+use evolve::terms::{fill, fit, has_term, is_ground, mentions, replace, same_term};
+use evolve::unify::{head_name, holes, resolve, unify};
+use evolve::wires::flatten;
+use evolve::{Binder, Know, Site, State, Term};
+
+const REACH: u64 = 64;
+
+type Record = BTreeMap<Vec<u8>, Vec<(usize, usize)>>;
+
+struct Ask {
+    atom: Term,
+    by: Option<Vec<u8>>,
+}
+
+fn here() -> Vec<u8> {
+    b"this place".to_vec()
+}
+
+fn record_of(knows: &[Know]) -> Record {
+    let mut record: Record = BTreeMap::new();
+    for (place, know) in knows.iter().enumerate() {
+        for (index, conclusion) in know.conclusions.iter().enumerate() {
+            if let Some(name) = head_name(conclusion) {
+                record.entry(name).or_default().push((place, index));
+            }
+        }
+    }
+    record
+}
+
+fn recorded<'a>(record: &'a Record, atom: &Term) -> &'a [(usize, usize)] {
+    match head_name(atom).and_then(|name| record.get(&name)) {
+        Some(found) => found,
+        None => &[],
+    }
+}
+
+fn marked(state: &State, site: &Site) -> Option<Term> {
+    let changed = swap(&holder(state, site.wire)?, &site.path, &Term::Var(here()))?;
+    let mut wires = state.wires.clone();
+    if site.wire == wires.len() as u64 {
+        return Some(replace(&flatten(&wires), &changed));
+    }
+    wires[site.wire as usize].1 = changed;
+    Some(replace(&flatten(&wires), &state.out))
+}
+
+fn arguments(atom: &Term) -> Vec<Term> {
+    let mut found = Vec::new();
+    let mut rest = atom;
+    while let Term::App(f, a) = rest {
+        found.push((**a).clone());
+        rest = f;
+    }
+    found
+}
+
+fn is_about_parts_of(atom: &Term, goal: &Term) -> bool {
+    let mut parts = Vec::new();
+    for path in walk(goal, &Vec::new()) {
+        if let Some(term) = part(goal, &path) {
+            parts.push(term);
+        }
+    }
+    arguments(atom).iter().all(|argument| !mentions(argument, &[here()]) || has_term(&parts, argument))
+}
+
+fn asks_at(knows: &[Know], record: &Record, state: &State, whole: &Term) -> Vec<Ask> {
+    let result = [(result_name(), whole.clone())];
+    let flat = flatten(&state.wires);
+    let mut seen: Vec<Term> = Vec::new();
+    let mut asks = Vec::new();
+    for atom in &state.ensure {
+        let goal = replace(&flat, &replace(&result, atom));
+        if mentions(&goal, &[here()]) && !has_term(&seen, &goal) {
+            seen.push(goal.clone());
+            asks.push(Ask { atom: goal, by: None });
+        }
+    }
+    let mut next = 0;
+    while next < asks.len() {
+        let goal = asks[next].atom.clone();
+        next += 1;
+        for (place, index) in recorded(record, &goal) {
+            let know = &knows[*place];
+            let bindings = match fit(&know.conclusions[*index], &goal, Vec::new()) {
+                Some(found) => found,
+                None => continue,
+            };
+            for premise in &know.premises {
+                let atom = fill(&bindings, premise);
+                if mentions(&atom, &[here()])
+                    && is_ground(&atom)
+                    && !is_test(&atom)
+                    && is_about_parts_of(&atom, &goal)
+                    && !has_term(&seen, &atom)
+                {
+                    seen.push(atom.clone());
+                    asks.push(Ask { atom, by: Some(know.name.clone()) });
+                }
+            }
+        }
+    }
+    asks.retain(|ask| has_term(&arguments(&ask.atom), &Term::Var(here())));
+    asks
+}
+
+fn put_members(out: &mut Vec<u8>, desk: &Desk, record: &Record, now: &Term, ask: &Ask) {
+    let state = &desk.now().state;
+    let open = replace(&[(here(), Term::Hole(here()))], &ask.atom);
+    let sort = sort_of(&desk.library, state, now);
+    for (place, index) in recorded(record, &open) {
+        let know = &desk.library.knows[*place];
+        let mut known = Vec::new();
+        if !unify(&mut known, &know.conclusions[*index], &open) {
+            continue;
+        }
+        let value = resolve(&known, &Term::Hole(here()), REACH);
+        if same_term(&value, &Term::Hole(here())) {
+            continue;
+        }
+        if let Some(wanted) = &sort {
+            if clashes(&desk.library, state, &value, wanted) {
+                continue;
+            }
+        }
+        let mut left = Vec::new();
+        holes(&value, &mut left);
+        let premises: Vec<Term> = know.premises.iter().map(|premise| resolve(&known, premise, REACH)).collect();
+        for premise in &premises {
+            holes(premise, &mut left);
+        }
+        let mut names = Vec::new();
+        let mut opens = Vec::new();
+        for name in &left {
+            names.push((name.clone(), Term::Var(name.clone())));
+        }
+        for binder in &know.binders {
+            if left.contains(&binder.name) {
+                opens.push(Binder { name: binder.name.clone(), sort: fill(&names, &resolve(&known, &binder.sort, REACH)) });
+            }
+        }
+        put(out, b"\n    (member ");
+        put_term(out, &fill(&names, &value), b"");
+        if fit(&value, now, Vec::new()).is_some() {
+            put(out, b" chosen");
+        }
+        put(out, b" (by ");
+        put(out, &know.name);
+        out.push(b')');
+        if !opens.is_empty() {
+            put(out, b" (opens ");
+            put_binders(out, &opens, b"");
+            out.push(b')');
+        }
+        if !premises.is_empty() {
+            put(out, b" (needs");
+            for premise in &premises {
+                out.push(b' ');
+                put_term(out, &fill(&names, premise), b"");
+            }
+            out.push(b')');
+        }
+        out.push(b')');
+    }
+}
+
+pub fn show_place(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
+    let state = &desk.now().state;
+    let now = match holder(state, site.wire).and_then(|held| part(&held, &site.path)) {
+        Some(term) => replace(&flatten(&state.wires), &term),
+        None => return Err(word(b"there is no such site")),
+    };
+    let whole = match marked(state, site) {
+        Some(term) => term,
+        None => return Err(word(b"there is no such site")),
+    };
+    let record = record_of(&desk.library.knows);
+    let mut out = Vec::new();
+    put(&mut out, b"(place ");
+    put_site(&mut out, site, state);
+    out.push(b' ');
+    put_term(&mut out, &now, b"");
+    for ask in &asks_at(&desk.library.knows, &record, state, &whole) {
+        put(&mut out, b"\n  (asks ");
+        put_term(&mut out, &replace(&[(here(), Term::Var(b"_".to_vec()))], &ask.atom), b"");
+        if let Some(name) = &ask.by {
+            put(&mut out, b" (by ");
+            put(&mut out, name);
+            out.push(b')');
+        }
+        put_members(&mut out, desk, &record, &now, ask);
+        out.push(b')');
+    }
+    put(&mut out, b")\n");
+    Ok(out)
+}
