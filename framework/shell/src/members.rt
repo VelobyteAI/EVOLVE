@@ -59,6 +59,10 @@ fn apart(binders: &[Binder], premises: &[Term], gives: &Term, step: usize) -> En
     }
 }
 
+fn as_given(gives: Term) -> Entry {
+    Entry { binders: Vec::new(), premises: Vec::new(), gives }
+}
+
 fn in_order(term: &Term) -> Term {
     let mut found = Vec::new();
     holes(term, &mut found);
@@ -352,6 +356,7 @@ struct Place<'a> {
     now: &'a Term,
     sort: Option<Term>,
     goals: &'a [Term],
+    given: &'a [Term],
 }
 
 impl<'a> Place<'a> {
@@ -372,7 +377,7 @@ impl<'a> Place<'a> {
         }
     }
 
-    fn put_member(&self, out: &mut Vec<u8>, ask: &Term, value: &Term, by: &[u8], entry: &Entry, known: &[(Vec<u8>, Term)], reader: &mut Reader) {
+    fn put_member(&self, out: &mut Vec<u8>, ask: &Term, value: &Term, by: Option<&[u8]>, entry: &Entry, known: &[(Vec<u8>, Term)], reader: &mut Reader) {
         let premises: Vec<Term> = entry.premises.iter().map(|premise| resolve(known, premise, REACH)).collect();
         let mut left = Vec::new();
         holes(ask, &mut left);
@@ -394,9 +399,14 @@ impl<'a> Place<'a> {
         if fit(value, self.now, Vec::new()).is_some() {
             put(out, b" chosen");
         }
-        put(out, b" (by ");
-        put(out, by);
-        out.push(b')');
+        match by {
+            Some(name) => {
+                put(out, b" (by ");
+                put(out, name);
+                out.push(b')');
+            }
+            None => put(out, b" (given)"),
+        }
         put_fits(out, self.fits(value, reader), reader);
         if !opens.is_empty() {
             put(out, b" (opens ");
@@ -426,7 +436,15 @@ impl<'a> Place<'a> {
             };
             if !says_nothing && !self.is_of_another_sort(&value) {
                 is_choice = is_choice || !same_term(&value, self.now);
-                self.put_member(out, &ask.atom, &value, &know.name, &entry, &known, reader);
+                self.put_member(out, &ask.atom, &value, Some(&know.name), &entry, &known, reader);
+            }
+        }
+        for fact in self.given.iter().filter(|_| is_direct) {
+            let mut known = Vec::new();
+            if unify(&mut known, fact, &open) {
+                let value = resolve(&known, &Term::Hole(here()), REACH);
+                is_choice = is_choice || !same_term(&value, self.now);
+                self.put_member(out, &ask.atom, &value, None, &as_given(fact.clone()), &known, reader);
             }
         }
         is_choice
@@ -466,6 +484,12 @@ impl<'a> Place<'a> {
 
     fn put_of_sort(&self, out: &mut Vec<u8>, ask: &Term, sort: &Term, reader: &mut Reader) {
         let mut seen: Vec<Term> = Vec::new();
+        for input in &self.desk.now().state.inputs {
+            if same_term(&input.sort, sort) {
+                let value = Term::Var(input.name.clone());
+                self.put_member(out, ask, &value, None, &as_given(value.clone()), &[], reader);
+            }
+        }
         for way in self.desk.library.impls.iter() {
             let entry = apart(&way.binders, &way.premises, &way.pattern, 0);
             let names: Vec<(Vec<u8>, Vec<u8>)> = way.binders.iter().map(|binder| (binder.name.clone(), numbered(&binder.name, 0))).collect();
@@ -482,7 +506,7 @@ impl<'a> Place<'a> {
                 continue;
             }
             seen.push(plain);
-            self.put_member(out, ask, &value, &way.name, &entry, &known, reader);
+            self.put_member(out, ask, &value, Some(&way.name), &entry, &known, reader);
         }
     }
 }
@@ -528,6 +552,7 @@ pub fn show_place(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
     let goals = promises(state, &whole);
     let mut reader = Reader::of(&desk.library.knows, &record, state);
     let as_it_is: Vec<Term> = goals.iter().map(|goal| replace(&[(here(), now.clone())], goal)).collect();
+    let given = reader.given.clone();
     let holds = reader.read_all(&as_it_is);
     reader.keep();
     let mut out = Vec::new();
@@ -540,7 +565,7 @@ pub fn show_place(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
         Fits::Open => b" (stands open)".as_slice(),
         Fits::No => b" (stands no)".as_slice(),
     });
-    let place = Place { desk, record: &record, now: &now, sort: sort_of(&desk.library, state, &now), goals: &goals };
+    let place = Place { desk, record: &record, now: &now, sort: sort_of(&desk.library, state, &now), goals: &goals, given: &given };
     let mut is_any = false;
     for ask in &asks_at(&desk.library.knows, &record, state, &whole) {
         let mut said = Vec::new();
