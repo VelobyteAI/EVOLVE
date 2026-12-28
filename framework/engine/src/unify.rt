@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use crate::course::setting_of;
-use crate::solve::judge;
+use crate::near::judged;
 use crate::sorts::clashes;
 use crate::terms::{lookup, replace, same_name, same_term};
 use crate::{Binder, Know, Library, Need, State, Term, Verdict};
@@ -157,7 +157,7 @@ pub fn concludes(
 pub fn laws_of(knows: &[Know]) -> Vec<(Vec<u8>, (usize, usize))> {
     let mut found = Vec::new();
     for (place, rule) in knows.iter().enumerate() {
-        if rule.premises.len() > 0 || rule.binders.len() == 0 {
+        if rule.binders.len() == 0 {
             continue;
         }
         for (index, conclusion) in rule.conclusions.iter().enumerate() {
@@ -177,21 +177,28 @@ pub fn head_name(term: &Term) -> Option<Vec<u8>> {
     }
 }
 
-pub fn given_by(
+pub fn opened_by(
     library: &Library,
     state: &State,
     open: &[Binder],
     law: &(usize, usize),
     goal: &Term,
-) -> Vec<(Vec<u8>, Term)> {
-    let mut gives = Vec::new();
+) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)> {
     let rule = &library.knows[law.0];
-    if let Some(known) = concludes(library, state, open, rule, &rule.conclusions[law.1], &hidden(goal)) {
-        for binder in open {
-            let value = resolve(&known, &Term::Hole(marked(&binder.name)), REACH);
-            if crate::terms::is_ground(&value) {
-                gives.push((binder.name.clone(), value));
-            }
+    let known = concludes(library, state, open, rule, &rule.conclusions[law.1], &hidden(goal))?;
+    let mut conditions = Vec::new();
+    for premise in &rule.premises {
+        conditions.push(resolve(&known, premise, REACH));
+    }
+    Some((known, conditions))
+}
+
+pub fn given_to(open: &[Binder], known: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Term)> {
+    let mut gives = Vec::new();
+    for binder in open {
+        let value = resolve(known, &Term::Hole(marked(&binder.name)), REACH);
+        if crate::terms::is_ground(&value) {
+            gives.push((binder.name.clone(), value));
         }
     }
     gives
@@ -243,7 +250,7 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
                     let verdict = if rest.len() > 0 {
                         Verdict::Waiting
                     } else {
-                        judge(depth, &setting.knows, &setting.facts, &instance)
+                        judged(&setting, &instance)
                     };
                     needs.push(Need { atom: shown(&instance), verdict });
                 }

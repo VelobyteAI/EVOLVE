@@ -12,9 +12,9 @@ use crate::syntax::{
 use crate::ways::{more, More};
 use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, has_binder, indexed, plain_of, rule_of, scene_of, setting_of, settle, start, taken};
-use evolve::solve::{first, judge};
+use evolve::near::{facts_near, first_near, judged, key_of, narrowed};
 use evolve::terms::{fill, has_name, is_ground, lookup, mentions, replace, same_name, same_term};
-use evolve::unify::{given_by, head_name, laws_of};
+use evolve::unify::{given_to, head_name, laws_of, opened_by};
 use evolve::wires::flatten;
 use evolve::{Binder, Index, Know, Library, Match, Need, Problem, Refusal, Rest, Role, Scene, Setting, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
@@ -31,12 +31,14 @@ pub struct Frame {
 }
 
 const SHELVES: u64 = 8;
+const CONDITIONAL: u64 = 16;
 
 struct Shelf {
     own: Vec<Term>,
     verdicts: BTreeMap<Vec<u8>, Verdict>,
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
     others: BTreeMap<Vec<u8>, More>,
+    filled: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
 }
 
 struct Laws {
@@ -95,7 +97,7 @@ pub fn blank() -> Memo {
 }
 
 fn empty(own: Vec<Term>) -> Shelf {
-    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new() }
+    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new(), filled: BTreeMap::new() }
 }
 
 fn alike(some: &[Term], others: &[Term]) -> bool {
@@ -276,6 +278,7 @@ impl Memo {
         self.now.verdicts = those(&self.now.verdicts, stays);
         self.now.solutions = BTreeMap::new();
         self.now.others = BTreeMap::new();
+        self.now.filled = BTreeMap::new();
         self.before = Vec::new();
     }
 
@@ -310,7 +313,7 @@ impl Memo {
             return known.clone();
         }
         self.judged += 1;
-        let found = judge(setting.depth, &setting.knows, &setting.facts, atom);
+        let found = judged(setting, atom);
         self.now.verdicts.insert(key, found.clone());
         found
     }
@@ -336,14 +339,7 @@ impl Memo {
             return known.clone();
         }
         self.judged += 1;
-        let found = match first(
-            setting.depth,
-            &setting.knows,
-            &setting.facts,
-            premises,
-            bindings.to_vec(),
-            Vec::new(),
-        ) {
+        let found = match first_near(setting, premises, bindings.to_vec()) {
             Some(solution) => Some(solution.0[bindings.len()..].to_vec()),
             None => None,
         };
@@ -379,7 +375,8 @@ impl Memo {
         if let Some(known) = self.now.others.get(&key) {
             return *known;
         }
-        let more = more(library, setting, found, premises, settled);
+        let goals: Vec<Term> = premises.iter().map(|premise| fill(settled, premise)).collect();
+        let more = more(library, &narrowed(setting, &goals), found, premises, settled);
         self.now.others.insert(key, more);
         more
     }
@@ -407,6 +404,29 @@ impl Memo {
         open: &[Binder],
         premises: &[Term],
         bindings: &[(Vec<u8>, Term)],
+        alone: bool,
+    ) -> Option<Vec<(Vec<u8>, Term)>> {
+        self.align(setting);
+        let mut key = asked_of(rule, bindings);
+        put(&mut key, if alone { b" alone".as_slice() } else { b" among".as_slice() });
+        if let Some(known) = self.now.filled.get(&key) {
+            return known.clone();
+        }
+        let found = self.look_in_laws(library, setting, state, rule, open, premises, bindings, alone);
+        self.now.filled.insert(key, found.clone());
+        found
+    }
+
+    fn look_in_laws(
+        &mut self,
+        library: &Library,
+        setting: &Setting,
+        state: &State,
+        rule: &[u8],
+        open: &[Binder],
+        premises: &[Term],
+        bindings: &[(Vec<u8>, Term)],
+        alone: bool,
     ) -> Option<Vec<(Vec<u8>, Term)>> {
         for premise in premises {
             let goal = fill(bindings, premise);
@@ -414,8 +434,22 @@ impl Memo {
                 continue;
             }
             let Some(name) = head_name(&goal) else { continue };
+            let mut left = CONDITIONAL;
             for law in &self.laws(library, &name) {
-                let mut gives = given_by(library, state, open, law, &goal);
+                if library.knows[law.0].premises.len() > 0 {
+                    if !alone || left == 0 {
+                        continue;
+                    }
+                    left -= 1;
+                }
+                let Some((mut known, conditions)) = opened_by(library, state, open, law, &goal) else { continue };
+                if conditions.len() > 0 {
+                    match held_by_facts(setting, &conditions, Vec::new(), &mut 64) {
+                        Some(found) => known.extend_from_slice(&found),
+                        None => continue,
+                    }
+                }
+                let mut gives = given_to(open, &known);
                 if gives.len() == 0 {
                     continue;
                 }
@@ -429,6 +463,32 @@ impl Memo {
         }
         None
     }
+}
+
+fn held_by_facts(
+    setting: &Setting,
+    conditions: &[Term],
+    known: Vec<(Vec<u8>, Term)>,
+    left: &mut u64,
+) -> Option<Vec<(Vec<u8>, Term)>> {
+    let Some((condition, later)) = conditions.split_first() else { return Some(known) };
+    if *left == 0 {
+        return None;
+    }
+    *left -= 1;
+    let goal = fill(&known, condition);
+    if evolve::numbers::decide(&goal) == Some(true) {
+        return held_by_facts(setting, later, known, left);
+    }
+    head_name(&goal)?;
+    for fact in facts_near(setting, &[key_of(&goal)]) {
+        if let Some(grown) = evolve::terms::fit(&goal, &fact.0, known.clone()) {
+            if let Some(found) = held_by_facts(setting, later, grown, left) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn proved_or_refuted(verdict: &Verdict) -> bool {
@@ -937,7 +997,16 @@ impl Desk {
         }
         let kind = atom_of(&items[0], b"a form starts with its kind")?.clone();
         if kind.as_slice() == b"package" {
-            let package = package_of(items)?;
+            let package = match package_of(items) {
+                Ok(found) => found,
+                Err(mut why) => {
+                    if let Some(Sexp::Atom(name)) = items.get(1) {
+                        put(&mut why, b" in package ");
+                        put(&mut why, name);
+                    }
+                    return Err(why);
+                }
+            };
             for known in &self.packages {
                 if known.name.as_slice() == package.name.as_slice() {
                     return Err(fault(b"this package is given twice:", &package.name));

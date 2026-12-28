@@ -243,7 +243,8 @@ without a site shows the first way and does not say whether there are others, si
 `(gives (BINDER TERM)...)` stands in its place when a statement with binders and without conditions gives the values. The offer is ready
 with them, and a step takes them only if you put them behind it, as in `(rewrite SITE RULE INDEX forth (BINDER TERM)...)`. A step
 without them opens the binders, so that a log means the same whatever the library has gained.
-A premise that a statement gives under conditions stays open in the offer. `enable` shows that statement, with the same `gives`.
+Asked about one site, `offers` also takes values from a statement with conditions if facts settle them, trying at most 16 such statements for
+a premise and 64 steps for each. Without a site it leaves the premise open. `enable` shows every statement that gives it, with the same `gives` and what it needs.
 A `fact` is a statement one of whose conclusions speaks of the term at the site.
 It changes nothing and tells a searcher what is known there.
 

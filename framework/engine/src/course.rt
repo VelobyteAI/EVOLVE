@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use crate::sites::{part, swap};
-use crate::solve::{all, first, judge, prove};
+use crate::near::{all_near, first_near, judged, Near};
+use crate::solve::{first, prove};
 use crate::sorts::{clashes, misplaced};
 use crate::terms::{fill, has_term, lookup, replace, same_name, same_term};
 use crate::unify::{concludes, hidden};
@@ -72,10 +73,11 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
     facts
 }
 
-pub fn plain_of(hyps: &[Term], knows: &[Know], impls: &[Impl], depth: u64) -> Plain {
+pub fn plain_of(hyps: &[Term], knows: &Rc<Vec<Know>>, impls: &[Impl], depth: u64) -> Plain {
     let mut plain = parts_of_facts(facts_of(hyps, knows, depth), depth);
     plain.hyps = hyps.to_vec();
     plain.whole = Rc::new(joined(&[], &plain));
+    plain.near = Some(Rc::new(Near::of(knows, &plain.facts)));
     for (place, rule) in knows.iter().enumerate() {
         plain.rules.push((rule.name.clone(), place));
     }
@@ -128,7 +130,7 @@ fn parts_of_facts(facts: Vec<(Term, Term)>, depth: u64) -> Plain {
     let valued = values_of(&facts, &[&facts]);
     let equations = equations_of(&facts);
     let mirrored = mirrors_of(&equations, &[&equations, &valued]);
-    Plain { depth, hyps: Vec::new(), facts, valued, equations, mirrored, whole: Rc::new(Vec::new()), rules: Vec::new(), choices: Vec::new() }
+    Plain { depth, hyps: Vec::new(), facts, valued, equations, mirrored, whole: Rc::new(Vec::new()), rules: Vec::new(), choices: Vec::new(), near: None }
 }
 
 fn joined(derived: &[(Term, Term)], plain: &Plain) -> Vec<(Term, Term)> {
@@ -243,6 +245,11 @@ pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
                 }
             }
             _ => Rc::new(facts_with(&state.hyps, &state.derived, &library.knows, depth)),
+        },
+        own_facts: state.derived.len(),
+        near: match &library.plain {
+            Some(plain) if is_plain_for(plain, &state.hyps, depth) => plain.near.clone(),
+            _ => None,
         },
         own,
         wires: state.wires.clone(),
@@ -529,7 +536,7 @@ pub fn same_site(left: &Site, right: &Site) -> bool {
 }
 
 fn checked(setting: &Setting, atom: &Term) -> Result<(), Refusal> {
-    match judge(setting.depth, &setting.knows, &setting.facts, atom) {
+    match judged(setting, atom) {
         Verdict::Proved(_) => Ok(()),
         Verdict::Refuted => Err(Refusal::Refuted(atom.clone())),
         _ => Err(Refusal::Unproved(atom.clone())),
@@ -634,7 +641,7 @@ pub fn rewrite(
         }
     }
     let known_count = settled.len();
-    if let Some(solution) = first(depth, &setting.knows, &setting.facts, &ready, settled, Vec::new()) {
+    if let Some(solution) = first_near(&setting, &ready, settled) {
         let mut position = 0;
         for entry in &solution.0 {
             if position >= known_count {
@@ -939,7 +946,7 @@ pub fn turned(
     if let Some(name) = misplaced(library, state, &rule.binders, &bindings) {
         return Err(Refusal::WrongSort(name));
     }
-    let solution = match first(setting.depth, &setting.knows, &setting.facts, &rule.premises, bindings, Vec::new()) {
+    let solution = match first_near(setting, &rule.premises, bindings) {
         Some(found) => found,
         None => return Err(Refusal::Unproved(atom.clone())),
     };
@@ -1174,7 +1181,7 @@ fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64
     }
     let goal = replace(&setting.flat, atom);
     let (enough, step) = turned(library, state, &setting, &goal, turn)?;
-    match judge(depth, &setting.knows, &setting.facts, &enough) {
+    match judged(&setting, &enough) {
         Verdict::Proved(proof) => {
             let mut next = state.clone();
             next.derived.push((goal, Term::App(Box::new(step), Box::new(proof))));
@@ -1191,7 +1198,7 @@ fn stated(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<S
         return Err(Refusal::Unbound(name));
     }
     let goal = replace(&setting.flat, atom);
-    match judge(depth, &setting.knows, &setting.facts, &goal) {
+    match judged(&setting, &goal) {
         Verdict::Proved(proof) => {
             let mut next = state.clone();
             next.derived.push((goal, proof));
@@ -1528,7 +1535,7 @@ pub fn review(library: &Library, state: &State, depth: u64) -> Vec<Need> {
         let verdict = if mentions(atom, &state.params) {
             Verdict::Waiting
         } else {
-            judge(depth, &setting.knows, &setting.facts, atom)
+            judged(&setting, atom)
         };
         needs.push(Need { atom: atom.clone(), verdict });
     }
@@ -1629,7 +1636,7 @@ pub fn domain(
         if fixed.len() == 0 || mentions(&atom, &open) {
             pending.push(atom);
         } else {
-            let verdict = judge(depth, &setting.knows, &setting.facts, &atom);
+            let verdict = judged(&setting, &atom);
             if let Verdict::Proved(_) = &verdict {
             } else {
                 failed.push(Need { atom, verdict });
@@ -1687,7 +1694,7 @@ pub fn domain(
     }
     let mut choices = Vec::new();
     if failed.len() == 0 && goals.len() > 0 {
-        for found in all(depth, &setting.knows, &setting.facts, &goals, Vec::new()) {
+        for found in all_near(&setting, &goals, Vec::new()) {
             let mut choice = fixed.clone();
             choice.extend_from_slice(&found);
             choices.push(choice);
