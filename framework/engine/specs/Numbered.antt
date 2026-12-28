@@ -1,0 +1,58 @@
+from Rattle.evolve.specs.Terms use replace, same_term
+from Rattle.evolve.specs.Wires use flatten
+from Rattle.evolve.types use App, Hole, Num, Op, Sym, Term, Var
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+
+pub data Row : Type 0 where
+  Leaf : Term → Row
+  Pair : ℕ → ℕ → Row
+
+abbrev pub same_row : Row → Row → Bool
+same_row (Leaf t) row = elim row [ Leaf u ↦ same_term t u | Pair _ _ ↦ false ]
+same_row (Pair f a) row = elim row [ Leaf _ ↦ false | Pair g b ↦ eqb f g && eqb a b ]
+
+abbrev pub place_of : ℕ → Row → List Row → Option ℕ
+place_of at row [] = None
+place_of at row (known ∷ rest) = cond (same_row row known) (Some at) (place_of (suc at) row rest)
+
+abbrev pub count : List Row → ℕ
+count [] = zero
+count (_ ∷ rest) = suc (count rest)
+
+abbrev pub enter : List Row → Row → List Row × ℕ
+enter rows row = elim (place_of zero row rows) [ Some at ↦ (rows, at) | None ↦ (rows ++ [ row ], count rows) ]
+
+abbrev pub named : List ℕ → List (List ℕ × ℕ) → Option ℕ
+named name [] = None
+named name (entry ∷ rest) = cond (list_eq eqb entry.0 name) (Some entry.1) (named name rest)
+
+abbrev pub number : List (List ℕ × ℕ) → List Row → Term → List Row × ℕ
+number names rows (Hole x) = enter rows (Leaf (Hole x))
+number names rows (Var x) = elim (named x names) [ Some at ↦ (rows, at) | None ↦ enter rows (Leaf (Var x)) ]
+number names rows (Num n) = enter rows (Leaf (Num n))
+number names rows (Sym x) = enter rows (Leaf (Sym x))
+number names rows (Op code) = enter rows (Leaf (Op code))
+number names rows (App f a) =
+    let head = number names rows f in
+    let last = number names head.0 a in
+    enter last.0 (Pair head.1 last.1)
+
+abbrev pub number_all : List (List ℕ × ℕ) → List Row → List (List ℕ × Term) → List (List ℕ × ℕ) × List Row
+number_all names rows [] = (names, rows)
+number_all names rows (wire ∷ rest) =
+    let next = number names rows wire.1 in
+    number_all (names ++ [ (wire.0, next.1) ]) next.0 rest
+
+abbrev pub is_one : List (List ℕ × Term) → Term → Term → Bool
+is_one wires a b =
+    let table = number_all [] [] wires in
+    let first = number table.0 table.1 a in
+    let second = number table.0 first.0 b in
+    eqb first.1 second.1
+
+pub Numbers_tell : Type 0
+Numbers_tell =
+    (wires : List (List ℕ × Term)) (a b : Term)
+    → is_one wires a b ≡ same_term (replace (flatten [] wires) a) (replace (flatten [] wires) b)
