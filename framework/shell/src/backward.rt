@@ -8,7 +8,7 @@ use crate::syntax::{atom_of, list_of, number_of, open_scope, site_of, step_of, t
 use evolve::course::{holder, is_test, rule_of, setting_of, sides, turned};
 use evolve::novelty::{at, computed, forms_of};
 use evolve::sites::{part, walk};
-use evolve::solve::judge;
+use evolve::near::judged;
 use evolve::terms::{fill, lookup, mentions, replace, same_name, same_term};
 use evolve::unify::{holes, resolve, sufficient, unify, Way};
 use evolve::{Match, Need, Site, State, Step, Term, Turn, Verdict};
@@ -97,7 +97,7 @@ fn put_turns(out: &mut Vec<u8>, desk: &Desk, atom: &Term, all: bool, margin: &[u
                 Ok(pair) => pair.0,
                 Err(_) => continue,
             };
-            let verdict = judge(setting.depth, &setting.knows, &setting.facts, &enough);
+            let verdict = judged(&setting, &enough);
             let proved = if let Verdict::Proved(_) = &verdict { true } else { false };
             if !all && !proved {
                 continue;
@@ -267,7 +267,7 @@ pub fn class(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
                     let verdict = if mentions(&atom, &setting.free) {
                         Verdict::Waiting
                     } else {
-                        evolve::solve::judge(setting.depth, &setting.knows, &setting.facts, &atom)
+                        judged(&setting, &atom)
                     };
                     put_need(&mut out, &Need { atom, verdict });
                 }
@@ -365,7 +365,7 @@ fn families(desk: &Desk, place: usize, site: &Site, rule: &Vec<u8>, index: u64, 
             put(out, b"\n    (needs");
             for premise in &know.premises {
                 let atom = fill(&known, premise);
-                let verdict = evolve::solve::judge(setting.depth, &setting.knows, &setting.facts, &atom);
+                let verdict = judged(&setting, &atom);
                 out.push(b' ');
                 put_need(out, &Need { atom, verdict });
             }

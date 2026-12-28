@@ -1,24 +1,32 @@
 #![dialect(Rust)]
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use crate::{Know, Term, NOT, SAME};
+use crate::solve::{all, denial, first, judge, prove, tried};
+use crate::terms::fill;
+use crate::{Know, Setting, Term, Verdict, NOT, SAME};
 
 pub type Key = (Vec<u8>, Vec<u8>);
 
+#[derive(Clone, Drop)]
 struct Headed {
     every: Vec<usize>,
     open: Vec<usize>,
     by_first: BTreeMap<Vec<u8>, Vec<usize>>,
 }
 
+#[derive(Clone, Drop)]
 pub struct Places {
     size: usize,
     anywhere: Vec<usize>,
     by_head: BTreeMap<Vec<u8>, Headed>,
 }
 
-pub struct Rules {
+#[derive(Clone, Drop)]
+pub struct Near {
+    knows: Rc<Vec<Know>>,
+    facts: Places,
     places: Places,
     needs: Vec<Vec<Key>>,
     carried: Vec<usize>,
@@ -86,7 +94,7 @@ pub fn key_of(atom: &Term) -> Key {
 }
 
 impl Places {
-    pub fn of(atoms: &[(usize, &Term)], size: usize) -> Places {
+    fn of(atoms: &[(usize, &Term)], size: usize) -> Places {
         let mut places = Places { size, anywhere: Vec::new(), by_head: BTreeMap::new() };
         for (place, atom) in atoms {
             let place = *place;
@@ -109,7 +117,7 @@ impl Places {
         places
     }
 
-    pub fn at(&self, key: &Key) -> Vec<usize> {
+    fn at(&self, key: &Key) -> Vec<usize> {
         let (head, first) = key;
         if head.is_empty() {
             return (0..self.size).collect();
@@ -129,22 +137,10 @@ impl Places {
         found.dedup();
         found
     }
-
-    pub fn facts_for(&self, keys: &[Key]) -> Vec<usize> {
-        let mut taken = vec![false; self.size];
-        for key in keys {
-            let of_equation = key.0 == vec![b'o', SAME];
-            let first = if of_equation { Vec::new() } else { key.1.clone() };
-            for place in self.at(&(key.0.clone(), first)) {
-                taken[place] = true;
-            }
-        }
-        (0..self.size).filter(|place| taken[*place]).collect()
-    }
 }
 
-impl Rules {
-    pub fn of(knows: &[Know]) -> Rules {
+impl Near {
+    pub fn of(knows: &Rc<Vec<Know>>, facts: &[(Term, Term)]) -> Near {
         let mut conclusions = Vec::new();
         let mut needs = Vec::new();
         let mut carried = Vec::new();
@@ -165,10 +161,14 @@ impl Rules {
             keys.dedup();
             needs.push(keys);
         }
-        Rules { places: Places::of(&conclusions, knows.len()), needs, carried }
+        let mut atoms = Vec::new();
+        for (place, fact) in facts.iter().enumerate() {
+            atoms.push((place, &fact.0));
+        }
+        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried }
     }
 
-    pub fn reached(&self, goals: &[Key]) -> (Vec<Key>, Vec<usize>) {
+    fn reached(&self, goals: &[Key]) -> (Vec<Key>, Vec<usize>) {
         let mut keys: BTreeMap<Key, bool> = BTreeMap::new();
         let mut taken = vec![false; self.needs.len()];
         let mut waiting = goals.to_vec();
@@ -190,5 +190,137 @@ impl Rules {
         }
         let rules = (0..taken.len()).filter(|place| taken[*place]).collect();
         (keys.into_keys().collect(), rules)
+    }
+}
+
+fn wanted(keys: &[Key]) -> Vec<Key> {
+    let mut wanted = Vec::new();
+    for key in keys {
+        let first = if key.0 == vec![b'o', SAME] { Vec::new() } else { key.1.clone() };
+        wanted.push((key.0.clone(), first));
+    }
+    wanted.sort();
+    wanted.dedup();
+    wanted
+}
+
+fn is_wanted(keys: &[Key], atom: &Term) -> bool {
+    let key = key_of(atom);
+    key.0.is_empty()
+        || keys.iter().any(|one| {
+            one.0.is_empty() || (one.0 == key.0 && (one.1.is_empty() || key.1.is_empty() || one.1 == key.1))
+        })
+}
+
+fn index_of(setting: &Setting) -> Option<&Near> {
+    let near: &Near = setting.near.as_ref()?;
+    if Rc::ptr_eq(&near.knows, &setting.knows) {
+        Some(near)
+    } else {
+        None
+    }
+}
+
+pub fn facts_near(setting: &Setting, keys: &[Key]) -> Vec<(Term, Term)> {
+    let keys = wanted(keys);
+    let mut found = Vec::new();
+    let shared = match index_of(setting) {
+        Some(near) => setting.own_facts..setting.own_facts + near.facts.size,
+        None => 0..0,
+    };
+    for fact in &setting.facts[..shared.start] {
+        if is_wanted(&keys, &fact.0) {
+            found.push(fact.clone());
+        }
+    }
+    if let Some(near) = index_of(setting) {
+        let mut taken = Vec::new();
+        for key in &keys {
+            taken.append(&mut near.facts.at(key));
+        }
+        taken.sort();
+        taken.dedup();
+        for place in taken {
+            found.push(setting.facts[shared.start + place].clone());
+        }
+    }
+    for fact in &setting.facts[shared.end..] {
+        if is_wanted(&keys, &fact.0) {
+            found.push(fact.clone());
+        }
+    }
+    found
+}
+
+pub fn narrowed(setting: &Setting, goals: &[Term]) -> Setting {
+    let mut narrow = setting.clone();
+    if let Some((knows, facts)) = in_reach(setting, goals) {
+        narrow.knows = Rc::new(knows);
+        narrow.facts = Rc::new(facts);
+        narrow.near = None;
+        narrow.own_facts = 0;
+    }
+    narrow
+}
+
+fn in_reach(setting: &Setting, goals: &[Term]) -> Option<(Vec<Know>, Vec<(Term, Term)>)> {
+    let near = index_of(setting)?;
+    let mut keys: Vec<Key> = goals.iter().map(key_of).collect();
+    keys.sort();
+    keys.dedup();
+    if keys.iter().any(|key| key.0.is_empty()) {
+        return None;
+    }
+    let (reached, rules) = near.reached(&keys);
+    if reached.iter().any(|key| key.0.is_empty()) {
+        return None;
+    }
+    let mut knows = Vec::new();
+    for place in rules {
+        knows.push(setting.knows[place].clone());
+    }
+    Some((knows, facts_near(setting, &reached)))
+}
+
+fn filled(premises: &[Term], bindings: &[(Vec<u8>, Term)]) -> Vec<Term> {
+    premises.iter().map(|premise| fill(bindings, premise)).collect()
+}
+
+pub fn judged(setting: &Setting, atom: &Term) -> Verdict {
+    match in_reach(setting, &[atom.clone(), denial(atom)]) {
+        Some((knows, facts)) => judge(setting.depth, &knows, &facts, atom),
+        None => judge(setting.depth, &setting.knows, &setting.facts, atom),
+    }
+}
+
+pub fn proved_near(setting: &Setting, atom: &Term) -> Option<Term> {
+    match in_reach(setting, std::slice::from_ref(atom)) {
+        Some((knows, facts)) => prove(setting.depth, &knows, &facts, atom),
+        None => prove(setting.depth, &setting.knows, &setting.facts, atom),
+    }
+}
+
+pub fn tried_near(setting: &Setting, atom: &Term) -> (Option<Term>, bool) {
+    match in_reach(setting, std::slice::from_ref(atom)) {
+        Some((knows, facts)) => tried(setting.depth, &knows, &facts, atom),
+        None => tried(setting.depth, &setting.knows, &setting.facts, atom),
+    }
+}
+
+pub fn first_near(
+    setting: &Setting,
+    premises: &[Term],
+    bindings: Vec<(Vec<u8>, Term)>,
+) -> Option<(Vec<(Vec<u8>, Term)>, Vec<Term>)> {
+    match in_reach(setting, &filled(premises, &bindings)) {
+        Some((knows, facts)) => first(setting.depth, &knows, &facts, premises, bindings, Vec::new()),
+        None => first(setting.depth, &setting.knows, &setting.facts, premises, bindings, Vec::new()),
+    }
+}
+
+pub fn all_near(setting: &Setting, premises: &[Term], bindings: Vec<(Vec<u8>, Term)>) -> Vec<Vec<(Vec<u8>, Term)>> {
+    match in_reach(setting, &filled(premises, &bindings)) {
+        Some((knows, facts)) => all(setting.depth, &knows, &facts, premises, bindings),
+        None => all(setting.depth, &setting.knows, &setting.facts, premises, bindings),
     }
 }
