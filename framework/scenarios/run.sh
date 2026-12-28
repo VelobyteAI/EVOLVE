@@ -55,6 +55,10 @@ answer() {
   done < "$file"
 }
 
+settle() {
+  sed -i '/^(proves /d' "$1"
+}
+
 name_of() {
   printf '%s/%s' "$(basename "$(dirname "$1")")" "$(basename "$1")"
 }
@@ -64,6 +68,7 @@ bash "$here/tree.sh" "$tree"
 while IFS= read -r file; do
   case="${file%.*}"
   answer every "$file" > "$out/reply" 2>&1
+  settle "$out/reply"
   if [ -n "$record" ]; then
     cp "$out/reply" "$case.reply"
     printf 'recorded %s\n' "$(name_of "$case")"
@@ -81,7 +86,9 @@ if [ -n "$adopt" ]; then
   EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" "$tree/evolve" build > /dev/null
   while IFS= read -r file; do
     answer "" "$file" > "$out/reply" 2>&1
+    settle "$out/reply"
     EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" answer "" "$file" > "$out/adopted" 2>&1
+    settle "$out/adopted"
     if ! cmp -s "$out/reply" "$out/adopted"; then
       printf 'DIFFERS  %s under the engine built from the realized finder\n' "$(name_of "${file%.*}")"
       diff "$out/reply" "$out/adopted" | head -n 40 || true

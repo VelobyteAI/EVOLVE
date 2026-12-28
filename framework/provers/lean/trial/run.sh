@@ -136,6 +136,7 @@ git -C "$trial/lake_project" init -q -b main
   "$evolve" admit moves 2>&1 | grep -E '^\((checks|verified)'
 } >> "$trial/reply" || true
 done=1
+sed -i '/^(proves /d' "$trial/reply"
 if [ "${1:-}" = --record ]; then
   cp "$trial/reply" "$here/reply"
 elif diff "$here/reply" "$trial/reply"; then

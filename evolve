@@ -4,10 +4,13 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 home="${EVOLVE_HOME:-$root/.evolve}"
 work="$home/work"
+prepared="$home/prepared.$$.$EPOCHREALTIME"
 engine="$home/bin/engine"
 config="${EVOLVE_CONFIG:-$root/evolve.config}"
-declare -A built=() packaged=() proved=() closures=()
+declare -A built=() packaged=() proved=() closures=() judged=() says=() holds_files=()
 declare -a closure=()
+earlier=2
+exec 8>&2
 
 
 source "$root/framework/toolchain/rattle.sh"
@@ -73,6 +76,8 @@ options:
   --forms N    how many equal forms of a term the novelty check explores (default 64)
   --prover P   make init start a project whose packages P proves, rattle or lean (default rattle)
   --unproved   make fetch put packages at DIR, which must not exist, to be read before anything is run
+  --from-nothing  prove again what was proved before, when more than a few packages that nobody named have no proof in this home
+  --beyond FILE   make keep write only the proofs that FILE, an earlier one, does not have
   --unlinked   make realize leave out the last verdict and the record, for whoever links the function into a program of their own
   --eligible   make admit stop with status 3, before any proof, unless every package is eligible
 
@@ -678,32 +683,132 @@ open_toolchain() {
   local sdk
   sdk="$(sdk_place)"
   [ -d "$sdk" ] || fail "no Rattle toolchain at $sdk; set EVOLVE_SDK_DIR or run: evolve toolchain $sdk OWNER/REPOSITORY"
+  sdk="$(cd "$sdk" && pwd)"
+  (
+    flock 7
+    [ -e "$prepared" ] || { toolchain_prepare "$sdk" "$work" && : > "$prepared"; }
+  ) 7> "$home/preparing" || exit 1
   toolchain_open "$sdk" "$work"
 }
 
-stamp_of() {
+grounds_of() {
+  local source="$1" dep line
+  shift
+  printf 'toolchain %s\n' "$toolchain_release_sha"
+  printf 'own %s\n' "$(cd "$source" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
+  for dep in "$@"; do
+    while IFS= read -r line; do
+      [[ "$line" != "shown "* ]] || printf 'sees %s %s\n' "$dep" "${line#shown }"
+    done < "$home/stamps/$dep"
+  done
+}
+
+digest() {
+  sha256sum | cut -d' ' -f1
+}
+
+stamp_at() {
+  local line=""
+  [ ! -f "$home/stamps/$1" ] || IFS= read -r line < "$home/stamps/$1" || true
+  printf '%s\n' "$line"
+}
+
+code_of() {
+  local name
+  for name in "$@"; do printf '%s ' "$name"; stamp_at "$name"; done | digest
+}
+
+older_stamp() {
+  local -a lines=(none none)
+  [ ! -f "$home/stamps/$1" ] || mapfile -t lines < "$home/stamps/$1"
+  if [ "${#lines[@]}" -eq 1 ]; then
+    printf '%s\n' "${lines[0]}"
+  elif [[ "${lines[-1]}" == "before "* ]]; then
+    printf '%s\n' "${lines[-1]#before }"
+  else
+    printf 'none\n'
+  fi
+}
+
+older_stamp_of() {
   local source="$1" dep
   shift
   {
     printf '%s\n' "$toolchain_release_sha" "$@"
     (cd "$source" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
-    for dep in "$@"; do cat "$home/stamps/$dep"; done
-  } | sha256sum | cut -d' ' -f1
+    for dep in "$@"; do older_stamp "$dep"; done
+  } | digest
+}
+
+write_stamp() {
+  local name="$1" grounds="$2" before="${3:-}"
+  {
+    digest <<< "$grounds"
+    printf '%s\n' "$grounds"
+    printf 'shown %s\n' "$(toolchain_shown "$name" "$work" | digest)"
+    [ -z "$before" ] || printf 'before %s\n' "$before"
+  } > "$home/stamps/$name.next"
+  mv "$home/stamps/$name.next" "$home/stamps/$name"
+}
+
+why_anew() {
+  local name="$1" grounds="$2" had="$home/stamps/$1" dep changed=""
+  if [ ! -f "$had" ]; then
+    printf 'it has no proof here yet'
+  elif [ "$(grep '^toolchain ' "$had" || true)" != "$(grep '^toolchain ' <<< "$grounds")" ]; then
+    printf 'it was proved with another toolchain or an older EVOLVE'
+  elif [ "$(grep '^own ' "$had")" != "$(grep '^own ' <<< "$grounds")" ]; then
+    printf 'its own files changed'
+  else
+    while read -r _ dep _; do changed+=" $dep"; done < <(grep '^sees ' <<< "$grounds" | grep -vxF -f "$had" || true)
+    printf 'what it can see of these changed:%s' "${changed:- packages that it no longer uses}"
+  fi
+}
+
+set_aside() {
+  local name="$1" old place="$home/earlier/$1"
+  [ -f "$home/stamps/$name" ] && [ -f "$work/$toolchain_out/$name/$name.theorem" ] || return 0
+  old="$(stamp_at "$name")"
+  rm -rf "$place/$old"
+  mkdir -p "$place/$old"
+  mv "$work/$toolchain_out/$name" "$place/$old/out"
+  mv "$home/stamps/$name" "$place/$old/stamp"
+  while IFS= read -r old; do rm -rf "${place:?}/${old:?}"; done < <(ls -t "$place" | tail -n +$((earlier + 1)))
+}
+
+bring_back() {
+  local name="$1" place="$home/earlier/$1/$2"
+  [ -f "$place/stamp" ] && [ -f "$place/out/$name.theorem" ] || return 1
+  rm -rf "${work:?}/$toolchain_out/$name"
+  mkdir -p "$work/$toolchain_out"
+  mv "$place/out" "$work/$toolchain_out/$name"
+  mv "$place/stamp" "$home/stamps/$name"
+  rm -rf "$place"
 }
 
 crate() {
-  local kind="$1" name="$2" source="$3" stamp
+  local kind="$1" name="$2" source="$3" grounds stamp before why
   shift 3
   [ "${built[$name]:-}" != "$source" ] || return 0
-  stamp="$(stamp_of "$source" "$@")"
   toolchain_place "$work" "$name" "$source"
-  if [ "$(cat "$home/stamps/$name" 2>/dev/null || true)" != "$stamp" ] \
-    || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
-    open_toolchain
-    proves_anew=1
-    rm -f "$home/stamps/$name"
-    toolchain_crate "$kind" "$name" "$source" "$@"
-    printf '%s\n' "$stamp" > "$home/stamps/$name"
+  grounds="$(grounds_of "$source" "$@")"
+  stamp="$(digest <<< "$grounds")"
+  if [ "$(stamp_at "$name")" != "$stamp" ] || [ ! -f "$work/$toolchain_out/$name/$name.theorem" ]; then
+    before="$(older_stamp_of "$source" "$@")"
+    if [ -f "$work/$toolchain_out/$name/$name.theorem" ] && [ "$(older_stamp "$name")" = "$before" ]; then
+      write_stamp "$name" "$grounds" "$before"
+    else
+      why="$(why_anew "$name" "$grounds")"
+      set_aside "$name"
+      if ! bring_back "$name" "$stamp"; then
+        [ -n "${told:-}" ] || printf '(proves %s: %s)\n' "$name" "$why" >&8
+        open_toolchain
+        proves_anew=1
+        rm -f "$home/stamps/$name"
+        toolchain_crate "$kind" "$name" "$source" "$@"
+        write_stamp "$name" "$grounds"
+      fi
+    fi
   fi
   built[$name]="$source"
 }
@@ -739,12 +844,47 @@ proofs_under() {
   [ ! -f "$home/configured/order" ] || cut -d' ' -f2 "$home/configured/order"
 }
 
+is_in() {
+  local name="$1" file="$2" line=""
+  [ -f "$file/stamps/$name" ] || return 1
+  IFS= read -r line < "$file/stamps/$name" || true
+  [ "$line" = "$(stamp_at "$name")" ] || [ "$line" = "$(older_stamp "$name")" ]
+}
+
+mind_what_is_kept() {
+  local named=" $1 " name used line
+  local -a without=()
+  local -A seen=()
+  shift
+  [ -z "$from_nothing" ] || return 0
+  learn_closures "$@"
+  for name in "$@"; do
+    closure_of "$name"
+    for used in "${closure[@]}"; do
+      [ -z "${seen[$used]:-}" ] || continue
+      seen[$used]=1
+      [[ "$named" != *" $used "* ]] || continue
+      line=""
+      [ ! -f "$home/stamps/$used" ] || { IFS= read -r _ && IFS= read -r line; } < "$home/stamps/$used" || line="toolchain $toolchain_release_sha"
+      [ -n "$line" ] && [[ "$line" != "toolchain "* || "$line" = "toolchain $toolchain_release_sha" ]] || without+=("$used")
+    done
+  done
+  [ "${#without[@]}" -gt "$most_from_nothing" ] || return 0
+  fail "${#without[@]} packages that nobody named have no proof in this home: ${without[*]:0:5} ... They were proved before, so take the proofs over instead of making them again: evolve kept FILE. To prove them all on purpose, add --from-nothing"
+}
+
 keep_proofs() {
-  local file="$1" name wanted="" here
+  local file="$1" name wanted="" here known=""
   local -a parts=() packages=() functions=()
   shift
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
+  if [ -n "$beyond" ]; then
+    known="$home/known"
+    rm -rf "$known"
+    mkdir -p "$known"
+    tar --zstd -xf "$beyond" -C "$known" stamps || fail "$beyond holds no kept proofs"
+  fi
   if [ "$#" -gt 0 ]; then
     here="$(finished)"
     for name in "$@"; do
@@ -760,14 +900,21 @@ keep_proofs() {
   fi
   while IFS= read -r name; do
     [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
+    [ -z "$known" ] || ! is_in "$name" "$known" || continue
     parts+=("stamps/$name" "work/$toolchain_out/$name")
+    [ ! -f "$home/bound/$name.key" ] || parts+=("bound/$name" "bound/$name.key")
   done < <(finished)
-  [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
+  [ -z "$known" ] || rm -rf "$known"
+  if [ "${#parts[@]}" -eq 0 ]; then
+    [ -z "$beyond" ] || fail "this home has no proof that $beyond does not have, so nothing was written"
+    fail "this home holds no finished proof"
+  fi
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
   if [ "${#functions[@]}" -eq 0 ] || [ "${#packages[@]}" -gt 0 ]; then
     [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
     [ ! -d "$home/disclosed" ] || parts+=(disclosed)
     [ ! -d "$home/linked" ] || parts+=(linked)
+    [ ! -d "$home/settled" ] || parts+=(settled)
   fi
   tar --zstd --exclude='*.cache' -cf "$file.part" -C "$home" kept "${parts[@]}"
   mv "$file.part" "$file"
@@ -775,7 +922,7 @@ keep_proofs() {
 }
 
 start_from() {
-  local file="$1" fresh name added=0
+  local file="$1" fresh name stamp added=0
   [ -f "$file" ] || fail "no file $file"
   hold_home
   fresh="$home/fresh"
@@ -787,17 +934,30 @@ start_from() {
     printf '(kept 0 (another toolchain))\n'
     return 0
   fi
-  mkdir -p "$home/stamps" "$home/disclosed" "$home/linked"
+  mkdir -p "$home/stamps" "$home/disclosed" "$home/linked" "$home/settled"
   for name in $(ls "$fresh/stamps"); do
-    [ ! -f "$home/stamps/$name" ] || continue
+    if [ -f "$home/stamps/$name" ]; then
+      stamp="$(head -n 1 "$fresh/stamps/$name")"
+      if [ "$(stamp_at "$name")" != "$stamp" ] && [ ! -e "$home/earlier/$name/$stamp" ]; then
+        mkdir -p "$home/earlier/$name/$stamp"
+        mv "$fresh/work/$toolchain_out/$name" "$home/earlier/$name/$stamp/out"
+        mv "$fresh/stamps/$name" "$home/earlier/$name/$stamp/stamp"
+      fi
+      continue
+    fi
     rm -rf "${work:?}/$toolchain_out/$name"
     mv "$fresh/work/$toolchain_out/$name" "$work/$toolchain_out/$name"
     mv "$fresh/stamps/$name" "$home/stamps/$name"
+    if [ -f "$fresh/bound/$name.key" ]; then
+      mkdir -p "$home/bound"
+      rm -rf "${home:?}/bound/$name"
+      mv "$fresh/bound/$name" "$fresh/bound/$name.key" "$home/bound/"
+    fi
     added=$((added + 1))
   done
   while IFS= read -r name; do
     [ -e "$home/$name" ] || mv "$fresh/$name" "$home/$name"
-  done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' \) -printf '%P\n')
+  done < <(cd "$fresh" && find . -type f \( -path './disclosed/*' -o -path './linked/*' -o -path './settled/*' \) -printf '%P\n')
   [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   printf '(kept %s)\n' "$added"
@@ -826,6 +986,7 @@ hold_home() {
   mkdir -p "$home"
   exec 9> "$home/lock"
   flock 9
+  rm -f "$home"/prepared.*
   held=1
 }
 
@@ -834,7 +995,7 @@ is_configured() {
 }
 
 configured() {
-  local key name
+  local key name had chosen_from
   local -a wanted=() seen=() uses=()
   mapfile -t wanted < <(grep -oE '[a-z][a-z0-9_]*\.' "$config" | tr -d . | LC_ALL=C sort -u)
   while [ "${#wanted[@]}" -gt 0 ]; do
@@ -846,11 +1007,17 @@ configured() {
     read -r -a uses < <(sed -n 's/^  (use\(.*\))$/\1/p' "$root/library/$name/package.evolve") || true
     wanted+=("${uses[@]}")
   done
-  key="$({
-    cat "$home/stamps/evolve" "$config" "$root/framework/race/problem"
+  chosen_from="$({
+    cat "$config" "$root/framework/race/problem"
     for name in "${seen[@]}"; do (cd "$root/library/$name" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); done
-  } | sha256sum | cut -d' ' -f1)"
-  [ "$(cat "$home/configured.key" 2> /dev/null || true)" != "$key" ] || return 0
+  })"
+  key="$({ stamp_at evolve; printf '%s\n' "$chosen_from"; } | digest)"
+  had="$(cat "$home/configured.key" 2> /dev/null || true)"
+  [ "$had" != "$key" ] || return 0
+  if [ -n "$had" ] && [ "$had" = "$({ older_stamp evolve; printf '%s\n' "$chosen_from"; } | digest)" ]; then
+    printf '%s\n' "$key" > "$home/configured.key"
+    return 0
+  fi
   rm -rf "$home/configured" "$home/configured.key"
   branch_off "$home/plain"
   EVOLVE_ENGINES="" EVOLVE_CONFIG=/dev/null EVOLVE_FINDER="" EVOLVE_LIBRARY="" EVOLVE_HOST="" EVOLVE_HOME="$home/plain" \
@@ -908,7 +1075,10 @@ build_engine() {
   crate lib shell "$root/framework/shell" evolve "${finder[@]}"
   crate lib cli "$root/framework/filter"
   crate bin engine "$root/framework/main" evolve "${finder[@]}" shell cli
-  stamp="$(cat "$home/stamps/engine")"
+  stamp="$(code_of evolve "${finder[@]}" shell cli engine)"
+  if [ -x "$engine" ] && [ "$(cat "$home/stamps/engine.linked" 2> /dev/null || true)" = "$(older_stamp engine)" ]; then
+    printf '%s\n' "$stamp" > "$home/stamps/engine.linked"
+  fi
   if [ ! -x "$engine" ] || [ "$(cat "$home/stamps/engine.linked" 2>/dev/null || true)" != "$stamp" ]; then
     open_toolchain
     linked="$(toolchain_link engine evolve "${finder[@]}" shell cli engine)"
@@ -1003,17 +1173,120 @@ closure_of() {
   read -r -a closure <<< "${closures[$1]}"
 }
 
+learn_texts() {
+  local name placed sum
+  local -a files=() names=()
+  for name in "$@"; do
+    [ -z "${says[$name]:-}" ] || continue
+    place_package "$name"
+    [ -f "$placed/package.evolve" ] || continue
+    files+=("$placed/package.evolve")
+    names+=("$name")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  name=0
+  while read -r sum _; do
+    says[${names[$name]}]="$sum"
+    name=$((name + 1))
+  done < <(sha256sum "${files[@]}")
+}
+
+learn_files() {
+  local name placed sum file line
+  local -a dirs=()
+  local -A of=() lines=()
+  for name in "$@"; do
+    [ -z "${holds_files[$name]:-}" ] || continue
+    place_package "$name"
+    [ -d "$placed" ] || continue
+    dirs+=("$placed")
+    of[$placed]="$name"
+  done
+  [ "${#dirs[@]}" -gt 0 ] || return 0
+  while IFS= read -r line; do
+    file="${line#*  }"
+    name="$file"
+    while [[ "$name" == */* ]] && [ -z "${of[$name]:-}" ]; do name="${name%/*}"; done
+    [ -n "${of[$name]:-}" ] || fail "the file $file has a name that cannot be read"
+    lines[${of[$name]}]+="${line%% *} ${file#"$name"/}"$'\n'
+  done < <(find -L "${dirs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
+  while read -r sum name; do holds_files[$name]="$sum"; done < <(
+    for name in "${!lines[@]}"; do printf '%s %s\n' "$(printf '%s' "${lines[$name]}" | digest)" "$name"; done
+  )
+}
+
+circumstances() {
+  stamp_at engine.linked
+  limits
+  revocations
+  digest < "$root/framework/bounds/Allows.antt"
+}
+
+settled_at() {
+  local used part line text=""
+  local -a closure=()
+  closure_of "$1"
+  learn_files "${closure[@]}"
+  for used in "${closure[@]}"; do
+    text+="$used ${holds_files[$used]:-none}"
+    for part in "$used" "${used}_bound"; do
+      line=""
+      [ ! -f "$home/stamps/$part" ] || IFS= read -r line < "$home/stamps/$part" || true
+      text+=" $line"
+    done
+    text+=$'\n'
+  done
+  settled="$({ printf '%s\n' "$toolchain_release_sha"; circumstances; printf '%s' "$text"; } | digest)"
+}
+
+is_settled() {
+  local settled used line=""
+  local -a closure=()
+  [ -f "$home/settled/$1" ] && [ -d "$home/bound/$1_bound" ] || return 1
+  closure_of "$1"
+  for used in "${closure[@]}"; do [ -d "$work/$used" ] || return 1; done
+  IFS= read -r line < "$home/settled/$1" || true
+  settled_at "$1"
+  [ "$line" = "$settled" ]
+}
+
+mark_settled() {
+  local settled
+  settled_at "$1"
+  mkdir -p "$home/settled"
+  printf '%s\n' "$settled" > "$home/settled/$1"
+}
+
+answers_rest_on() {
+  local used text=""
+  local -a closure=()
+  closure_of "$1"
+  learn_texts "${closure[@]}"
+  for used in "${closure[@]}"; do text+="$used ${says[$used]:-}"$'\n'; done
+  answers="$({ circumstances; printf '%s' "$text"; } | digest)"
+}
+
+is_answered() {
+  local line=""
+  [ -f "$home/bound/$1_bound.key" ] || return 1
+  IFS= read -r line < "$home/bound/$1_bound.key" || true
+  [ "$line" = "$2" ]
+}
+
 screen_package() {
-  local name="$1" dir reply
+  local name="$1" dir reply answers
   [[ ! "$name" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || return 0
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
-  reply="$(ask_about canon "$name")"
-  ! refused "$reply" || fail "$name: $reply"
-  printf '%s\n' "$reply" | cmp -s - <(sed '/^  (in [a-z]*)$/d' "$dir/package.evolve") \
-    || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+  answers_rest_on "$name"
+  if ! is_answered "$name" "$answers"; then
+    reply="$(ask_about canon "$name")"
+    ! refused "$reply" || fail "$name: $reply"
+    printf '%s\n' "$reply" | cmp -s - <(sed '/^  (in [a-z]*)$/d' "$dir/package.evolve") \
+      || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+  fi
   [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
 }
 
@@ -1370,13 +1643,23 @@ brings_case() {
 }
 
 can_build() {
-  local reply
+  local reply room
+  found_without=""
   reply="$(ask_engine buildable)"
-  [ "$reply" != "(buildable yes)" ] && [ "$reply" != "(buildable unknown)" ] || return 0
+  [ "$reply" != "(buildable yes)" ] || return 0
+  [ "$reply" != "(buildable unknown)" ] || return 3
   [[ "$reply" != "(error "* ]] || return 2
-  [ -z "$log_file" ] && grep -q '^ *(params' "$problem_file" || return 1
-  reply="$(budget=512 ask_engine candidates 3)"
-  [[ "$reply" == *"(log "* || "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]]
+  [ -z "$log_file" ] && tr '\n' ' ' < "$problem_file" | grep -qE '\(params +\(' || return 1
+  for room in 512 4096; do
+    reply="$(budget="$room" clock=120 ask_engine candidates 3)" || return 3
+    [[ "$reply" == "(candidates"* && "$reply" != *"(error "* ]] || return 3
+    if [[ "$reply" == *"(log "* ]]; then
+      found_without="$(grep -m 1 '(log ' <<< "$reply" | sed 's/^ *//')"
+      return 0
+    fi
+    [[ "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]] || return 1
+  done
+  return 3
 }
 
 speaks_of_package() {
@@ -1485,6 +1768,10 @@ try_case() {
         can_build || status=$?
         if [ "$status" -eq 0 ]; then
           printf '(the case can be built without %s)\n' "$name"
+          [ -z "$found_without" ] || printf '(for example with %s)\n' "$found_without"
+          return 0
+        elif [ "$status" -eq 3 ]; then
+          printf '(whether the case can be built without %s is not settled: a search without it stopped at its limit and had found nothing. A case that leaves less open settles it)\n' "$name"
           return 0
         elif [ "$status" -eq 2 ] && [ -z "$log_file" ]; then
           printf '(the problem of the case cannot be stated without %s)\n' "${without% }"
@@ -1713,6 +2000,9 @@ budget=64
 forms=64
 eligible=""
 unlinked=""
+beyond=""
+from_nothing="${EVOLVE_FROM_NOTHING:-}"
+most_from_nothing=40
 unproved=""
 prover=""
 default_prover=rattle
@@ -1727,6 +2017,8 @@ while [ "$#" -gt 0 ]; do
     --forms) forms="$2"; shift 2 ;;
     --eligible) eligible=1; shift ;;
     --unlinked) unlinked=1; shift ;;
+    --from-nothing) from_nothing=1; shift ;;
+    --beyond) beyond="$2"; shift 2 ;;
     --unproved) unproved=1; shift ;;
     --prover) prover="$2"; shift 2 ;;
     -h | --help) args=(help); break ;;
@@ -1735,6 +2027,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
 [ -z "$unlinked" ] || [ "${args[0]}" = realize ] || fail "--unlinked is for realize"
+[ -z "$beyond" ] || { [ "${args[0]}" = keep ] && [ -f "$beyond" ]; } || fail "--beyond is for keep and names a file that keep wrote"
 if [ "${args[0]}" = init ]; then host="$(host_above)"; else open_host; fi
 open_prover
 for place in "${given_libraries[@]}"; do
@@ -1813,6 +2106,7 @@ case "${args[0]}" in
       for name in "${args[@]:1}"; do is_original "$name" || exit 3; done
       might_count "${args[@]:1}" || { printf '%s' "$replies"; exit 3; }
     fi
+    mind_what_is_kept "${args[*]:1}" "${args[@]:1}"
     prove_ahead "${args[@]:1}"
     for name in "${args[@]:1}"; do
       verify_package "$name"
@@ -1828,6 +2122,7 @@ case "${args[0]}" in
     ;;
   check)
     build_engine
+    mind_what_is_kept "" $(package_names)
     prove_ahead $(package_names)
     while IFS= read -r name; do
       verify_package "$name"
