@@ -1,4 +1,4 @@
-from Rattle.evolve.specs.Laws use cases, same_term_is
+from Rattle.evolve.specs.Laws use cases, same_term_is, same_term_itself
 from Rattle.evolve.specs.Terms use lookup, replace, same_term
 from Rattle.evolve.specs.Wires use flatten
 from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
@@ -7,6 +7,7 @@ from Prim.Native.Nat use suc, zero
 from native.Bool use eqb-eq-true_iff
 from native.List use length, length-append
 from std.List use append-nil, append_assoc
+from std.Logic use ⊥
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
@@ -381,4 +382,141 @@ unnamed_means (entry ∷ rest) rows x e =
     elim (cases (list_eq eqb entry.0 x)) [
       | inl here ↦ absurd (grind only (e, here))
       | inr other ↦ grind only (other, unnamed_means rest rows x (grind only (e, other)))
+    ]
+
+replace_agrees : (one other : List (List ℕ × Term)) → ((x : List ℕ) → lookup x one ≡ lookup x other)
+    → (t : Term) → replace one t ≡ replace other t
+replace_agrees one other agree (Hole x) = refl
+replace_agrees one other agree (Var x) = ap (λ it. elim it [ None ↦ Var x | Some bound ↦ bound ]) (agree x)
+replace_agrees one other agree (Num n) = refl
+replace_agrees one other agree (Sym x) = refl
+replace_agrees one other agree (Op code) = refl
+replace_agrees one other agree (App f a) =
+    let head = replace_agrees one other agree f in
+    let last = replace_agrees one other agree a in
+    cc only (head, last)
+
+known_later : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
+    → Known names rows → Known names (number names rows t).0
+known_later names rows t known = λ x at e.
+    let (more, grown) = numbered_grows names rows t in
+    ap (λ it. below at (count it)) grown ∙ below_rows rows more at (known x at e)
+
+names_later : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) → Known names rows
+    → (x : List ℕ) → lookup x (names_mean names (number names rows t).0) ≡ lookup x (names_mean names rows)
+names_later names rows t known x =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦
+          named_means names (number names rows t).0 x at e
+            ∙ ap Some (stays names rows t at (known x at e))
+            ∙ sym (named_means names rows x at e)
+      | inr e ↦ unnamed_means names (number names rows t).0 x e ∙ sym (unnamed_means names rows x e)
+    ]
+
+pub record Right (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) : Type 0 where
+  good : Good (number names rows t).0
+  inside : below (number names rows t).1 (count (number names rows t).0) ≡ true
+  means : written (number names rows t).0 (number names rows t).1 ≡ replace (names_mean names rows) t
+
+pub numbered_right : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
+    → Good rows → Known names rows → Right names rows t
+numbered_right names rows (Hole x) good known =
+    let (after, inside) = enter_good rows (Leaf (Hole x)) good refl in
+    record { good = after; inside = inside; means = enter_means rows (Leaf (Hole x)) good }
+numbered_right names rows (Num n) good known =
+    let (after, inside) = enter_good rows (Leaf (Num n)) good refl in
+    record { good = after; inside = inside; means = enter_means rows (Leaf (Num n)) good }
+numbered_right names rows (Sym x) good known =
+    let (after, inside) = enter_good rows (Leaf (Sym x)) good refl in
+    record { good = after; inside = inside; means = enter_means rows (Leaf (Sym x)) good }
+numbered_right names rows (Op code) good known =
+    let (after, inside) = enter_good rows (Leaf (Op code)) good refl in
+    record { good = after; inside = inside; means = enter_means rows (Leaf (Op code)) good }
+numbered_right names rows (Var x) good known =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦
+          let kept : number names rows (Var x) ≡ (rows, at) = grind only (e) in
+          let value : replace (names_mean names rows) (Var x) ≡ written rows at =
+            ap (λ it. elim it [ None ↦ Var x | Some bound ↦ bound ]) (named_means names rows x at e) in
+          record {
+            good = subst (λ it. Good it.0) (sym kept) good;
+            inside = ap (λ it. below it.1 (count it.0)) kept ∙ known x at e;
+            means = ap (λ it. written it.0 it.1) kept ∙ sym value;
+          }
+      | inr e ↦
+          let new : number names rows (Var x) ≡ enter rows (Leaf (Var x)) = grind only (e) in
+          let value : replace (names_mean names rows) (Var x) ≡ Var x =
+            ap (λ it. elim it [ None ↦ Var x | Some bound ↦ bound ]) (unnamed_means names rows x e) in
+          let (after, inside) = enter_good rows (Leaf (Var x)) good refl in
+          record {
+            good = subst (λ it. Good it.0) (sym new) after;
+            inside = ap (λ it. below it.1 (count it.0)) new ∙ inside;
+            means = ap (λ it. written it.0 it.1) new ∙ enter_means rows (Leaf (Var x)) good ∙ sym value;
+          }
+    ]
+numbered_right names rows (App f a) good known =
+    let head = number names rows f in
+    let last = number names head.0 a in
+    let left = numbered_right names rows f good known in
+    let right = numbered_right names head.0 a left.good (known_later names rows f known) in
+    let (more, grown) = numbered_grows names head.0 a in
+    let reach : below head.1 (count last.0) ≡ true =
+      ap (λ it. below head.1 (count it)) grown ∙ below_rows head.0 more head.1 left.inside in
+    let fits : fits_in (count last.0) (Pair head.1 last.1) ≡ true = grind only (reach, right.inside) in
+    let (after, inside) = enter_good last.0 (Pair head.1 last.1) right.good fits in
+    let one : written last.0 head.1 ≡ replace (names_mean names rows) f =
+      stays names head.0 a head.1 left.inside ∙ left.means in
+    let two : written last.0 last.1 ≡ replace (names_mean names rows) a =
+      right.means ∙ replace_agrees (names_mean names head.0) (names_mean names rows) (names_later names rows f known) a in
+    record {
+      good = after;
+      inside = inside;
+      means =
+        enter_means last.0 (Pair head.1 last.1) right.good
+          ∙ ap (λ it. App it (written last.0 last.1)) one
+          ∙ ap (App (replace (names_mean names rows) f)) two;
+    }
+
+same_row_itself : (row : Row) → same_row row row ≡ true
+same_row_itself (Leaf t) = same_term_itself t
+same_row_itself (Pair f a) =
+    let one = (eqb-eq-true_iff f f).1 refl in
+    let two = (eqb-eq-true_iff a a).1 refl in
+    grind only (one, two)
+
+not_there : (at : ℕ) (row : Row) (rows : List Row) (i : ℕ)
+    → place_of at row rows ≡ None → row_at i rows ≡ Some row → ⊥
+not_there at row [] i none e = grind only e
+not_there at row (known ∷ rest) zero none e =
+    let here : known ≡ row = cc only e in
+    let same : same_row row known ≡ true = ap (same_row row) here ∙ same_row_itself row in
+    grind only (none, same)
+not_there at row (known ∷ rest) (suc i) none e =
+    elim (cases (same_row row known)) [
+      | inl same ↦ grind only (none, same)
+      | inr other ↦ not_there (suc at) row rest i (grind only (none, other)) e
+    ]
+
+abbrev pub Distinct : List Row → Type 0
+Distinct rows = (i j : ℕ) (row : Row) → row_at i rows ≡ Some row → row_at j rows ≡ Some row → i ≡ j
+
+enter_distinct : (rows : List Row) (row : Row) → Distinct rows → Distinct (enter rows row).0
+enter_distinct rows row distinct =
+    elim (found_or_not (place_of zero row rows)) [
+      | inl (at, e) ↦
+          let kept : (enter rows row).0 ≡ rows = grind only (e) in
+          subst Distinct (sym kept) distinct
+      | inr e ↦
+          let new : (enter rows row).0 ≡ rows ++ [ row ] = grind only (e) in
+          subst Distinct (sym new) (λ i j other at_i at_j.
+            elim (row_at_split rows row i other at_i) [
+              | inl old_i ↦ elim (row_at_split rows row j other at_j) [
+                  | inl old_j ↦ distinct i j other old_i old_j
+                  | inr (_, same) ↦ absurd (not_there zero row rows i e (old_i ∙ ap Some (sym same)))
+                ]
+              | inr (here_i, same) ↦ elim (row_at_split rows row j other at_j) [
+                  | inl old_j ↦ absurd (not_there zero row rows j e (old_j ∙ ap Some (sym same)))
+                  | inr (here_j, _) ↦ here_i ∙ sym here_j
+                ]
+            ])
     ]
