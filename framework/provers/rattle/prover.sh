@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 prover_builds=1
+judged_at_once=24
 prover_is_shared=1
 prover_settings=()
 prover_packages=(evolve untold)
@@ -100,19 +101,9 @@ bound_below() {
 }
 
 renew_few() {
-  local name used
-  local -a stale=() closure=() all=()
-  local -A seen=()
-  for name in "$@"; do
-    closure_of "$name"
-    for used in "${closure[@]}"; do
-      [ -z "${seen[$used]:-}" ] || continue
-      seen[$used]=1
-      all+=("$used")
-    done
-  done
-  learn_files "${all[@]}"
-  learn_texts "${all[@]}"
+  local used
+  local -a stale=() all=()
+  all_under "$@"
   for used in "${all[@]}"; do is_own "$used" || stale+=("$used"); done
   [ "${#stale[@]}" -le 3 ] || return 0
   for used in "${stale[@]}"; do
@@ -259,6 +250,37 @@ mark_judged() {
   mkdir -p "$home/linked"
   for name in "$@"; do
     is_judged "$name" || stamp_at "$name" >> "$home/linked/$name"
+  done
+}
+
+judge_together() {
+  local name part
+  local -a batch=() crates=() below=()
+  local -A seen=()
+  [ "$#" -gt 1 ] || return 0
+  crate lib cli "$root/framework/filter"
+  crate bin witness "$root/framework/witness" cli
+  for name in "$@" ""; do
+    if [ -n "$name" ]; then
+      prove_package "$name"
+      bound_below "$name"
+      ! is_judged "${below[@]}" "${name}_bound" cli witness || continue
+      if [ -f "$home/linked/$name" ]; then
+        [ "$(< "$home/linked/$name")" != "$(older_stamp_of "$root/framework/witness" "${below[@]}" "${name}_bound" cli witness)" ] || continue
+      fi
+      batch+=("$name")
+      for part in "${below[@]}" "${name}_bound"; do
+        [ -z "${seen[$part]:-}" ] || continue
+        seen[$part]=1
+        crates+=("$part")
+      done
+      [ "${#batch[@]}" -ge "$judged_at_once" ] || continue
+    fi
+    if [ "${#batch[@]}" -gt 1 ]; then
+      open_toolchain
+      if (link_crates witness "${crates[@]}" cli witness) > /dev/null 2>&1; then mark_judged "${crates[@]}" cli witness; fi
+    fi
+    batch=() crates=() seen=()
   done
 }
 
