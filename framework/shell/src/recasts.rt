@@ -228,13 +228,20 @@ pub fn heirs(retired: &[Rest], name: &[u8]) -> Vec<Vec<u8>> {
 }
 
 pub fn hidden_by(library: &Library, retired: &[Rest], depth: u64) -> Vec<Rest> {
-    let facts = facts_of(&[], &library.knows, depth);
+    let made;
+    let facts = match &library.plain {
+        Some(plain) if plain.depth == depth && plain.hyps.len() == 0 => &plain.facts,
+        _ => {
+            made = facts_of(&[], &library.knows, depth);
+            &made
+        }
+    };
     let mut hidden = Vec::new();
     for rest in retired {
         let stays = match rule_of(library, &rest.entry) {
             Some(old) => !heirs(retired, &rest.entry)
                 .iter()
-                .any(|name| rule_of(library, name).map_or(false, |heir| covers(&heir, &old, &facts))),
+                .any(|name| rule_of(library, name).map_or(false, |heir| covers(&heir, &old, facts))),
             None => false,
         };
         if !stays {
