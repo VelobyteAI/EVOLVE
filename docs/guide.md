@@ -348,7 +348,7 @@ equations that fit everywhere.
 
 | Step | Does |
 | --- | --- |
-| `(rewrite SITE RULE INDEX forth\|back (BINDER TERM)...)` | Rewrites the site by conclusion `INDEX` of `RULE`. A new name as a binder's value makes it a parameter. |
+| `(rewrite SITE RULE INDEX forth\|back (BINDER TERM)...)` | Rewrites the site by conclusion `INDEX` of `RULE`. A new name as a binder's value makes it a parameter, and so does one inside the value, if the function around it says what sort it takes. |
 | `(bind PARAMETER TERM)` | Gives a parameter its value. |
 | `(restrict ATOM)` | Adds a condition on the parameters. |
 | `(pick SITE IMPL)` | Chooses the implementation for a site. |

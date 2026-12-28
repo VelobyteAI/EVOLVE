@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::sites::{part, swap};
 use crate::near::{all_near, first_near, judged, Near};
 use crate::solve::{first, prove};
-use crate::sorts::{clashes, misplaced};
+use crate::sorts::{clashes, misplaced, named_inside};
 use crate::terms::{fill, has_term, lookup, replace, same_name, same_term};
 use crate::unify::{concludes, hidden};
 use crate::wires::{fit_in, flatten};
@@ -626,6 +626,16 @@ pub fn rewrite(
                 fresh.push(Binder { name: name.clone(), sort: Term::Hole(entry.0.clone()) });
             }
         }
+        let mut inside = Vec::new();
+        named_inside(library, state, &entry.1, &mut inside);
+        for binder in inside {
+            if !taken_here(state, &binder.name) && !has_binder(&fresh, &binder.name) {
+                if taken(state, &binder.name) {
+                    return Err(Refusal::NameTaken(binder.name.clone()));
+                }
+                fresh.push(binder);
+            }
+        }
         if let Some(name) = unknown_name(state, &fresh, &entry.1) {
             return Err(Refusal::Unbound(name));
         }
@@ -667,8 +677,9 @@ pub fn rewrite(
     }
     let mut next = state.clone();
     for binder in &fresh {
-        let mut sort = Term::Op(crate::TYPE);
+        let mut sort = binder.sort.clone();
         if let Term::Hole(origin) = &binder.sort {
+            sort = Term::Op(crate::TYPE);
             for declared in &rule.binders {
                 if same_name(&declared.name, origin) {
                     sort = fill(&bindings, &declared.sort);
