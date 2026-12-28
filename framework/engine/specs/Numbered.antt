@@ -1,8 +1,10 @@
+from Rattle.evolve.specs.Laws use cases, same_term_is
 from Rattle.evolve.specs.Terms use replace, same_term
 from Rattle.evolve.specs.Wires use flatten
 from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Prim.Native.Nat use suc, zero
+from native.Bool use eqb-eq-true_iff
 from native.List use length, length-append
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, sym, ◌∙◌
@@ -204,3 +206,48 @@ pub stays : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) (n : �
 stays names rows t n e =
     let (more, grown) = numbered_grows names rows t in
     ap (λ it. written it n) grown ∙ entered_stays rows more n e
+
+abbrev pub row_at : ℕ → List Row → Option Row
+row_at n [] = None
+row_at zero (row ∷ rest) = Some row
+row_at (suc n) (row ∷ rest) = row_at n rest
+
+same_row_is : (one other : Row) → same_row one other ≡ true → one ≡ other
+same_row_is (Leaf t) (Leaf u) e = ap Leaf (same_term_is t u e)
+same_row_is (Leaf _) (Pair _ _) e = absurd (grind only e)
+same_row_is (Pair _ _) (Leaf _) e = absurd (grind only e)
+same_row_is (Pair f a) (Pair g b) e =
+    let heads : f ≡ g = (eqb-eq-true_iff f g).0 (grind only e) in
+    let lasts : a ≡ b = (eqb-eq-true_iff a b).0 (grind only e) in
+    cc only (heads, lasts)
+
+place_finds : (at : ℕ) (row : Row) (rows : List Row) (k : ℕ)
+    → place_of at row rows ≡ Some k → (i : ℕ) × (k ≡ at + i) × (row_at i rows ≡ Some row)
+place_finds at row [] k e = absurd (grind only e)
+place_finds at row (known ∷ rest) k e =
+    elim (cases (same_row row known)) [
+      | inl same ↦
+          let here : at ≡ k = grind only (e, same) in
+          (zero, omega only here, ap Some (sym (same_row_is row known same)))
+      | inr other ↦
+          let (i, far, found) = place_finds (suc at) row rest k (grind only (e, other)) in
+          (suc i, omega only far, found)
+    ]
+
+pub record Good (rows : List Row) : Type 0 where
+  reads : (k : ℕ) (row : Row) → row_at k rows ≡ Some row → written rows k ≡ row_means (all_mean [] rows) row
+  closed : (k : ℕ) (row : Row) → row_at k rows ≡ Some row → fits_in (count rows) row ≡ true
+
+pub enter_means : (rows : List Row) (row : Row)
+    → Good rows → written (enter rows row).0 (enter rows row).1 ≡ row_means (all_mean [] rows) row
+enter_means rows row good =
+    elim (found_or_not (place_of zero row rows)) [
+      | inl (at, e) ↦
+          let (i, far, found) = place_finds zero row rows at e in
+          let same : i ≡ at = omega only far in
+          let kept : enter rows row ≡ (rows, at) = grind only (e) in
+          ap (λ it. written it.0 it.1) kept ∙ ap (written rows) (sym same) ∙ good.reads i row found
+      | inr e ↦
+          let new : enter rows row ≡ (rows ++ [ row ], count rows) = grind only (e) in
+          ap (λ it. written it.0 it.1) new ∙ entered_means rows row
+    ]
