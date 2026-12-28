@@ -1,0 +1,154 @@
+#![dialect(Rust)]
+
+use std::collections::BTreeMap;
+
+use crate::{Know, Term, NOT, SAME};
+
+pub type Key = (Vec<u8>, Vec<u8>);
+
+struct Headed {
+    every: Vec<usize>,
+    open: Vec<usize>,
+    by_first: BTreeMap<Vec<u8>, Vec<usize>>,
+}
+
+pub struct Places {
+    size: usize,
+    anywhere: Vec<usize>,
+    by_head: BTreeMap<Vec<u8>, Headed>,
+}
+
+pub struct Rules {
+    places: Places,
+    needs: Vec<Vec<Key>>,
+}
+
+fn head_of(term: &Term) -> Vec<u8> {
+    let mut term = term;
+    while let Term::App(f, _) = term {
+        term = f;
+    }
+    match term {
+        Term::Hole(_) | Term::App(_, _) => Vec::new(),
+        Term::Sym(name) => [b"s", name.as_slice()].concat(),
+        Term::Var(name) => [b"v", name.as_slice()].concat(),
+        Term::Op(code) => vec![b'o', *code],
+        Term::Num(_) => vec![b'n'],
+    }
+}
+
+fn first_of(term: &Term) -> Option<&Term> {
+    let mut term = term;
+    let mut first = None;
+    while let Term::App(f, a) = term {
+        first = Some(&**a);
+        term = f;
+    }
+    match term {
+        Term::Op(code) if *code == SAME || *code == NOT => first,
+        _ => None,
+    }
+}
+
+pub fn key_of(atom: &Term) -> Key {
+    let first = match first_of(atom) {
+        Some(term) => head_of(term),
+        None => Vec::new(),
+    };
+    (head_of(atom), first)
+}
+
+impl Places {
+    pub fn of(atoms: &[(usize, &Term)], size: usize) -> Places {
+        let mut places = Places { size, anywhere: Vec::new(), by_head: BTreeMap::new() };
+        for (place, atom) in atoms {
+            let place = *place;
+            let (head, first) = key_of(atom);
+            if head.is_empty() {
+                places.anywhere.push(place);
+                continue;
+            }
+            let headed = places
+                .by_head
+                .entry(head)
+                .or_insert_with(|| Headed { every: Vec::new(), open: Vec::new(), by_first: BTreeMap::new() });
+            headed.every.push(place);
+            if first.is_empty() {
+                headed.open.push(place);
+            } else {
+                headed.by_first.entry(first).or_default().push(place);
+            }
+        }
+        places
+    }
+
+    pub fn at(&self, key: &Key) -> Vec<usize> {
+        let (head, first) = key;
+        if head.is_empty() {
+            return (0..self.size).collect();
+        }
+        let mut found = self.anywhere.clone();
+        if let Some(headed) = self.by_head.get(head) {
+            if first.is_empty() {
+                found.extend_from_slice(&headed.every);
+            } else {
+                found.extend_from_slice(&headed.open);
+                if let Some(some) = headed.by_first.get(first) {
+                    found.extend_from_slice(some);
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    pub fn facts_for(&self, keys: &[Key]) -> Vec<usize> {
+        let mut taken = vec![false; self.size];
+        for key in keys {
+            let of_equation = key.0 == vec![b'o', SAME];
+            let first = if of_equation { Vec::new() } else { key.1.clone() };
+            for place in self.at(&(key.0.clone(), first)) {
+                taken[place] = true;
+            }
+        }
+        (0..self.size).filter(|place| taken[*place]).collect()
+    }
+}
+
+impl Rules {
+    pub fn of(knows: &[Know]) -> Rules {
+        let mut conclusions = Vec::new();
+        let mut needs = Vec::new();
+        for (place, rule) in knows.iter().enumerate() {
+            for atom in &rule.conclusions {
+                conclusions.push((place, atom));
+            }
+            let mut keys: Vec<Key> = rule.premises.iter().map(key_of).collect();
+            keys.sort();
+            keys.dedup();
+            needs.push(keys);
+        }
+        Rules { places: Places::of(&conclusions, knows.len()), needs }
+    }
+
+    pub fn reached(&self, goals: &[Key]) -> (Vec<Key>, Vec<usize>) {
+        let mut keys: BTreeMap<Key, bool> = BTreeMap::new();
+        let mut taken = vec![false; self.needs.len()];
+        let mut waiting = goals.to_vec();
+        while let Some(key) = waiting.pop() {
+            if keys.contains_key(&key) {
+                continue;
+            }
+            for place in self.places.at(&key) {
+                if !taken[place] {
+                    taken[place] = true;
+                    waiting.extend_from_slice(&self.needs[place]);
+                }
+            }
+            keys.insert(key, true);
+        }
+        let rules = (0..taken.len()).filter(|place| taken[*place]).collect();
+        (keys.into_keys().collect(), rules)
+    }
+}

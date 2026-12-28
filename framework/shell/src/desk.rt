@@ -12,7 +12,8 @@ use crate::syntax::{
 use crate::ways::{more, More};
 use board::{covers, grow, refresh, scan, size, visits, Board};
 use evolve::course::{apply, has_binder, indexed, plain_of, rule_of, scene_of, setting_of, settle, start, taken};
-use evolve::solve::{first, judge};
+use evolve::near::{key_of, Key, Places, Rules};
+use evolve::solve::{denial, first, judge};
 use evolve::terms::{fill, has_name, is_ground, lookup, mentions, replace, same_name, same_term};
 use evolve::unify::{given_to, head_name, laws_of, opened_by};
 use evolve::wires::flatten;
@@ -39,7 +40,20 @@ struct Shelf {
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
     others: BTreeMap<Vec<u8>, More>,
     filled: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
-    heads: Option<Rc<BTreeMap<Vec<u8>, Vec<Term>>>>,
+    places: Option<Rc<Places>>,
+    facts: BTreeMap<usize, Rc<Vec<(Term, Term)>>>,
+}
+
+struct Closed {
+    keys: Vec<Key>,
+    knows: Rc<Vec<Know>>,
+}
+
+struct Reach {
+    knows: Rc<Vec<Know>>,
+    rules: Rules,
+    closed: Vec<Closed>,
+    by_goals: BTreeMap<Vec<Key>, usize>,
 }
 
 struct Laws {
@@ -51,6 +65,7 @@ pub struct Memo {
     now: Shelf,
     before: Vec<Shelf>,
     laws: Option<Laws>,
+    reach: Option<Reach>,
     pub judged: u64,
 }
 
@@ -94,11 +109,11 @@ pub struct Desk {
 }
 
 pub fn blank() -> Memo {
-    Memo { now: empty(Vec::new()), before: Vec::new(), laws: None, judged: 0 }
+    Memo { now: empty(Vec::new()), before: Vec::new(), laws: None, reach: None, judged: 0 }
 }
 
 fn empty(own: Vec<Term>) -> Shelf {
-    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new(), filled: BTreeMap::new(), heads: None }
+    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new(), filled: BTreeMap::new(), places: None, facts: BTreeMap::new() }
 }
 
 fn alike(some: &[Term], others: &[Term]) -> bool {
@@ -280,7 +295,8 @@ impl Memo {
         self.now.solutions = BTreeMap::new();
         self.now.others = BTreeMap::new();
         self.now.filled = BTreeMap::new();
-        self.now.heads = None;
+        self.now.places = None;
+        self.now.facts = BTreeMap::new();
         self.before = Vec::new();
     }
 
@@ -304,6 +320,75 @@ impl Memo {
         self.before.push(std::mem::replace(&mut self.now, next));
     }
 
+    fn places(&mut self, setting: &Setting) -> Rc<Places> {
+        if let Some(known) = &self.now.places {
+            return known.clone();
+        }
+        let atoms: Vec<(usize, &Term)> = setting.facts.iter().enumerate().map(|(place, fact)| (place, &fact.0)).collect();
+        let places = Rc::new(Places::of(&atoms, setting.facts.len()));
+        self.now.places = Some(places.clone());
+        places
+    }
+
+    fn closed(&mut self, knows: &Rc<Vec<Know>>, goals: Vec<Key>) -> usize {
+        if !self.reach.as_ref().is_some_and(|reach| Rc::ptr_eq(&reach.knows, knows)) {
+            self.now.facts = BTreeMap::new();
+            for shelf in &mut self.before {
+                shelf.facts = BTreeMap::new();
+            }
+            self.reach = None;
+        }
+        let reach = self.reach.get_or_insert_with(|| Reach {
+            knows: knows.clone(),
+            rules: Rules::of(knows),
+            closed: Vec::new(),
+            by_goals: BTreeMap::new(),
+        });
+        if let Some(known) = reach.by_goals.get(&goals) {
+            return *known;
+        }
+        let (keys, rules) = reach.rules.reached(&goals);
+        let place = match reach.closed.iter().position(|closed| closed.keys == keys) {
+            Some(place) => place,
+            None => {
+                let near = if rules.len() == knows.len() {
+                    knows.clone()
+                } else {
+                    Rc::new(rules.iter().map(|place| knows[*place].clone()).collect())
+                };
+                reach.closed.push(Closed { keys, knows: near });
+                reach.closed.len() - 1
+            }
+        };
+        reach.by_goals.insert(goals, place);
+        place
+    }
+
+    fn near(&mut self, setting: &Setting, goals: &[Term]) -> Setting {
+        let mut keys: Vec<Key> = goals.iter().map(key_of).collect();
+        keys.sort();
+        keys.dedup();
+        let place = self.closed(&setting.knows, keys);
+        let mut near = setting.clone();
+        let Some(reach) = &self.reach else { return near };
+        near.knows = reach.closed[place].knows.clone();
+        let wanted = reach.closed[place].keys.clone();
+        near.facts = match self.now.facts.get(&place) {
+            Some(known) => known.clone(),
+            None => {
+                let chosen = self.places(setting).facts_for(&wanted);
+                let facts = if chosen.len() == setting.facts.len() {
+                    setting.facts.clone()
+                } else {
+                    Rc::new(chosen.iter().map(|place| setting.facts[*place].clone()).collect())
+                };
+                self.now.facts.insert(place, facts.clone());
+                facts
+            }
+        };
+        near
+    }
+
     pub fn verdict(&mut self, setting: &Setting, atom: &Term) -> Verdict {
         if !is_ground(atom) || mentions(atom, &setting.free) {
             return Verdict::Waiting;
@@ -315,7 +400,8 @@ impl Memo {
             return known.clone();
         }
         self.judged += 1;
-        let found = judge(setting.depth, &setting.knows, &setting.facts, atom);
+        let near = self.near(setting, &[atom.clone(), denial(atom)]);
+        let found = judge(near.depth, &near.knows, &near.facts, atom);
         self.now.verdicts.insert(key, found.clone());
         found
     }
@@ -341,10 +427,12 @@ impl Memo {
             return known.clone();
         }
         self.judged += 1;
+        let goals: Vec<Term> = premises.iter().map(|premise| fill(bindings, premise)).collect();
+        let near = self.near(setting, &goals);
         let found = match first(
-            setting.depth,
-            &setting.knows,
-            &setting.facts,
+            near.depth,
+            &near.knows,
+            &near.facts,
             premises,
             bindings.to_vec(),
             Vec::new(),
@@ -384,7 +472,9 @@ impl Memo {
         if let Some(known) = self.now.others.get(&key) {
             return *known;
         }
-        let more = more(library, setting, found, premises, settled);
+        let goals: Vec<Term> = premises.iter().map(|premise| fill(settled, premise)).collect();
+        let near = self.near(setting, &goals);
+        let more = more(library, &near, found, premises, settled);
         self.now.others.insert(key, more);
         more
     }
@@ -425,21 +515,6 @@ impl Memo {
         found
     }
 
-    fn heads(&mut self, setting: &Setting) -> Rc<BTreeMap<Vec<u8>, Vec<Term>>> {
-        if let Some(known) = &self.now.heads {
-            return known.clone();
-        }
-        let mut heads: BTreeMap<Vec<u8>, Vec<Term>> = BTreeMap::new();
-        for fact in setting.facts.iter() {
-            if let Some(name) = head_name(&fact.0) {
-                heads.entry(name).or_default().push(fact.0.clone());
-            }
-        }
-        let heads = Rc::new(heads);
-        self.now.heads = Some(heads.clone());
-        heads
-    }
-
     fn look_in_laws(
         &mut self,
         library: &Library,
@@ -467,7 +542,7 @@ impl Memo {
                 }
                 let Some((mut known, conditions)) = opened_by(library, state, open, law, &goal) else { continue };
                 if conditions.len() > 0 {
-                    match held_by_facts(&*self.heads(setting), &conditions, Vec::new(), &mut 64) {
+                    match held_by_facts(&setting.facts, &*self.places(setting), &conditions, Vec::new(), &mut 64) {
                         Some(found) => known.extend_from_slice(&found),
                         None => continue,
                     }
@@ -489,7 +564,8 @@ impl Memo {
 }
 
 fn held_by_facts(
-    heads: &BTreeMap<Vec<u8>, Vec<Term>>,
+    facts: &[(Term, Term)],
+    places: &Places,
     conditions: &[Term],
     known: Vec<(Vec<u8>, Term)>,
     left: &mut u64,
@@ -501,11 +577,12 @@ fn held_by_facts(
     *left -= 1;
     let goal = fill(&known, condition);
     if evolve::numbers::decide(&goal) == Some(true) {
-        return held_by_facts(heads, later, known, left);
+        return held_by_facts(facts, places, later, known, left);
     }
-    for fact in heads.get(&head_name(&goal)?)? {
-        if let Some(grown) = evolve::terms::fit(&goal, fact, known.clone()) {
-            if let Some(found) = held_by_facts(heads, later, grown, left) {
+    head_name(&goal)?;
+    for place in places.at(&key_of(&goal)) {
+        if let Some(grown) = evolve::terms::fit(&goal, &facts[place].0, known.clone()) {
+            if let Some(found) = held_by_facts(facts, places, later, grown, left) {
                 return Some(found);
             }
         }
