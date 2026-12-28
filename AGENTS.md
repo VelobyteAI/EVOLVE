@@ -38,8 +38,6 @@ without anybody asking for that:
 - If there is a file `SHARE` in the library, its packages become public under Apache-2.0. [The terms](docs/terms.md) say more.
 - If the project's `AGENTS.md` or `CLAUDE.md` does not link to this page, run `evolve/evolve init LIBRARY` with that library, and commit it.
 
-The rest of this file is for work on EVOLVE itself.
-
 ### Never prove again what is proved
 
 EVOLVE is correct by construction: a proof stands until something it rests on says something else. Checking everything
@@ -53,8 +51,10 @@ size of the library.
   can see changed, stop and find out why before you wait for it.
 - Keep the home of your checkout, `.evolve`. Two versions of a package stay there beside the newest, so going between branches proves nothing again.
   A new home starts from `evolve/evolve kept FILE` and never from nothing.
-- `evolve/evolve check` goes through the whole library. It is for a new toolchain and for doubts about the proofs themselves. Do not run it
-  to see whether a change is right, and do not write a workflow that does.
+- `evolve/evolve check` goes through the whole library. From kept proofs it proves only what is missing. From nothing it proves everything,
+  which is for a new toolchain or a doubt about the proofs themselves, and only on purpose. It is not a way to see whether a change is right.
+
+The rest of this file is for work on EVOLVE itself.
 
 ## Add to the library
 
