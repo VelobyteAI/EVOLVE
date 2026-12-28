@@ -6,7 +6,7 @@ home="${EVOLVE_HOME:-$root/.evolve}"
 work="$home/work"
 engine="$home/bin/engine"
 config="${EVOLVE_CONFIG:-$root/evolve.config}"
-declare -A built=() packaged=() proved=() closures=() judged=()
+declare -A built=() packaged=() proved=() closures=() judged=() says=()
 declare -a closure=()
 earlier=2
 exec 8>&2
@@ -896,6 +896,7 @@ keep_proofs() {
     [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
     [ -z "$known" ] || ! is_in "$name" "$known" || continue
     parts+=("stamps/$name" "work/$toolchain_out/$name")
+    [ ! -f "$home/bound/$name.key" ] || parts+=("bound/$name" "bound/$name.key")
   done < <(finished)
   [ -z "$known" ] || rm -rf "$known"
   if [ "${#parts[@]}" -eq 0 ]; then
@@ -940,6 +941,11 @@ start_from() {
     rm -rf "${work:?}/$toolchain_out/$name"
     mv "$fresh/work/$toolchain_out/$name" "$work/$toolchain_out/$name"
     mv "$fresh/stamps/$name" "$home/stamps/$name"
+    if [ -f "$fresh/bound/$name.key" ]; then
+      mkdir -p "$home/bound"
+      rm -rf "${home:?}/bound/$name"
+      mv "$fresh/bound/$name" "$fresh/bound/$name.key" "$home/bound/"
+    fi
     added=$((added + 1))
   done
   while IFS= read -r name; do
@@ -1159,17 +1165,54 @@ closure_of() {
   read -r -a closure <<< "${closures[$1]}"
 }
 
+learn_texts() {
+  local name placed sum
+  local -a files=() names=()
+  for name in "$@"; do
+    [ -z "${says[$name]:-}" ] || continue
+    place_package "$name"
+    [ -f "$placed/package.evolve" ] || continue
+    files+=("$placed/package.evolve")
+    names+=("$name")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  name=0
+  while read -r sum _; do
+    says[${names[$name]}]="$sum"
+    name=$((name + 1))
+  done < <(sha256sum "${files[@]}")
+}
+
+answers_rest_on() {
+  local used text=""
+  local -a closure=()
+  closure_of "$1"
+  learn_texts "${closure[@]}"
+  for used in "${closure[@]}"; do text+="$used ${says[$used]:-}"$'\n'; done
+  answers="$({ stamp_at engine.linked; limits; revocations; printf '%s' "$text"; } | digest)"
+}
+
+is_answered() {
+  local line=""
+  [ -f "$home/bound/$1_bound.key" ] || return 1
+  IFS= read -r line < "$home/bound/$1_bound.key" || true
+  [ "$line" = "$2" ]
+}
+
 screen_package() {
-  local name="$1" dir reply
+  local name="$1" dir reply answers
   [[ ! "$name" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || return 0
   [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || fail "a package name is lowercase letters, digits and underscores: $name"
   ! reserved "$name" || fail "the package name $name is reserved"
   dir="$(package_dir "$name")"
   [ -f "$dir/package.evolve" ] || fail "no package $name"
-  reply="$(ask_about canon "$name")"
-  ! refused "$reply" || fail "$name: $reply"
-  printf '%s\n' "$reply" | cmp -s - <(sed '/^  (in [a-z]*)$/d' "$dir/package.evolve") \
-    || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+  answers_rest_on "$name"
+  if ! is_answered "$name" "$answers"; then
+    reply="$(ask_about canon "$name")"
+    ! refused "$reply" || fail "$name: $reply"
+    printf '%s\n' "$reply" | cmp -s - <(sed '/^  (in [a-z]*)$/d' "$dir/package.evolve") \
+      || fail "$dir/package.evolve is not in canonical form; compare it with: evolve format $name"
+  fi
   [ ! -d "$dir/src" ] || modules_declared "$name" "$dir/src"
 }
 

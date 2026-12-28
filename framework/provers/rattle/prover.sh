@@ -110,6 +110,7 @@ lay_out() {
     done
   done
   learn_closures "${!needs[@]}"
+  learn_texts "${!needs[@]}"
   for name in "${!needs[@]}"; do
     package_dir "$name" > /dev/null
     closure_of "$name"
@@ -158,7 +159,7 @@ prove_ahead() {
 }
 
 prove_package() {
-  local name="$1" bound part
+  local name="$1" bound part answers
   [ -z "${proved[$name]:-}" ] || return 0
   screen_package "$name"
   package_crate "$name"
@@ -169,7 +170,18 @@ prove_package() {
     [[ "$part" != *_bound ]] || prove_package "${part%_bound}"
   done
   bound="$home/bound/${name}_bound"
-  rm -rf "$bound"
+  answers_rest_on "$name"
+  if [ ! -d "$bound" ] || ! is_answered "$name" "$answers"; then
+    write_bound "$name" "$bound"
+  fi
+  written_crate lib "${name}_bound" "$bound" "${crates[@]}"
+  printf '%s\n' "$answers" > "$bound.key"
+  proved[$name]=1
+}
+
+write_bound() {
+  local name="$1" bound="$2" part
+  rm -rf "$bound" "$bound.key"
   mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
   ask_about bound "$name" source > "$bound/src/lib.rt"
   ask_about bound "$name" specs > "$bound/specs/Lib.antt"
@@ -180,8 +192,6 @@ prove_package() {
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
   done
   bound_effects "$bound" "$name"
-  written_crate lib "${name}_bound" "$bound" "${crates[@]}"
-  proved[$name]=1
 }
 
 bear_witness() {
