@@ -280,6 +280,7 @@ program, an agent or a person can hold it open.
 | `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
 | `everywhere SITE` | The statements that fit any term of the sort at this site. `offers SITE` only counts them. |
 | `changes` | The offers that the last step lost and gained. |
+| `misses SITE` | The statements that almost fit there: where the form parts, what stands there and what is wanted. [What to do then](#go-from-a-miss-to-a-rewrite). |
 | `enable SITE WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
 | `lacking ATOM` | Why a fact is refused as unproved: the smallest facts under it that nothing gives, and with which numbers each of them holds. |
@@ -340,6 +341,27 @@ names the comparison that a value has to meet, and `tied` what has to hold betwe
 An answer that may be incomplete says so: `domain` names the statements that could
 give more values, `class` says whether it is exhausted, and `offers` lists apart the
 equations that fit everywhere.
+
+### Go from a miss to a rewrite
+
+`misses SITE` shows what almost fits and proves nothing. What you do next follows from the reply. Say `scale_sum` gives `(plus x (shift x k))` a
+better form, and the program has `(plus a (shift b 3))`:
+
+```
+(misses (yield) (same-head 1)
+  (miss sums.scale_sum 0 forth (fits 4 of 5)
+    (parts (yield 101) (stands b) (wanted a) (since x (yield 01)))))
+```
+
+- **`parts` with `since`:** two places have to hold the same value. If a statement says that they do, rewrite one of them first. If it only
+  holds under a condition, state the wider form with the condition as a premise, here
+  `(know scale_sum_of ((x Nat) (y Nat) (k Nat)) ((same y x)) ((same (plus x (shift y k)) (lean x k))))`, and `enable` shows what is left to prove.
+- **`(exchanged fits)`:** a rewrite by a statement that lets the two arguments change places comes first, as `add_commutes` does for `add`.
+- **`(fits-below SITE)`:** something stands between. Look for a statement that moves it outward, or state one.
+- **A number that parts:** the statement is for another case. A form for any number, with what it asks of it as a premise, helps more than one more case.
+- **`fails`:** with these values it can never be taken. Leave it.
+
+What you state goes into a package, and `evolve admit` proves it.
 
 ## Select
 
