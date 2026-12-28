@@ -204,11 +204,12 @@ pub fn given_to(open: &[Binder], known: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Ter
     gives
 }
 
-fn callable(state: &State, names: &[Vec<u8>]) -> Vec<(Vec<u8>, Term)> {
+fn callable(state: &State, own: &[Vec<u8>], names: &[Vec<u8>]) -> Vec<(Vec<u8>, Term)> {
     let mut called: Vec<(Vec<u8>, Term)> = Vec::new();
     for name in names {
         let mut free = name.clone();
         while taken(state, &free)
+            || own.contains(&marked(&free))
             || (&free != name && names.contains(&free))
             || called.iter().any(|entry| same_term(&entry.1, &Term::Hole(free.clone())))
         {
@@ -252,7 +253,7 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
                     holes(&value, &mut opens);
                 }
                 opens.retain(|name| name.len() > 0 && name[0] != 63u8);
-                let called = callable(state, &opens);
+                let called = callable(state, &own, &opens);
                 let mut left_open = Vec::new();
                 for entry in &called {
                     for binder in &rule.binders {
