@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::solve::{all, denial, first, judge, prove, tried};
 use crate::terms::fill;
+use crate::unify::holes;
 use crate::{Know, Setting, Term, Verdict, NOT, SAME};
 
 pub type Key = (Vec<u8>, Vec<u8>);
@@ -30,7 +31,11 @@ pub struct Near {
     places: Places,
     needs: Vec<Vec<Key>>,
     carried: Vec<usize>,
+    telling: Vec<Vec<Vec<u8>>>,
+    told: Told,
 }
+
+type Told = BTreeMap<Key, bool>;
 
 fn head_of(term: &Term) -> Vec<u8> {
     let mut term = term;
@@ -46,16 +51,57 @@ fn head_of(term: &Term) -> Vec<u8> {
     }
 }
 
-fn first_of(term: &Term) -> Option<&Term> {
+fn first_argument(term: &Term) -> Option<&Term> {
     let mut term = term;
     let mut first = None;
     while let Term::App(f, a) = term {
         first = Some(&**a);
         term = f;
     }
-    match term {
-        Term::Op(code) if *code == SAME || *code == NOT => first,
-        _ => None,
+    first
+}
+
+fn first_of(term: &Term) -> Option<&Term> {
+    let head = head_of(term);
+    if head == vec![b'o', SAME] || head == vec![b'o', NOT] {
+        first_argument(term)
+    } else {
+        None
+    }
+}
+
+fn telling_of(rule: &Know, carried: &Vec<u8>) -> Vec<Vec<u8>> {
+    let mut bound = Vec::new();
+    for conclusion in &rule.conclusions {
+        holes(conclusion, &mut bound);
+    }
+    let mut telling = Vec::new();
+    for premise in &rule.premises {
+        let mut inside = Vec::new();
+        holes(premise, &mut inside);
+        let stays_open = inside.iter().any(|name| !bound.contains(name));
+        let head = head_of(premise);
+        if stays_open && head.first() == Some(&b's') {
+            if let Some(Term::Hole(name)) = first_argument(premise) {
+                if name == carried {
+                    telling.push(head);
+                }
+            }
+        }
+        bound.append(&mut inside);
+    }
+    telling
+}
+
+fn tell(told: &mut Told, telling: &[Vec<u8>], atom: &Term) {
+    if telling.is_empty() {
+        return;
+    }
+    let head = head_of(atom);
+    if telling.contains(&head) {
+        if let Some(first) = first_argument(atom) {
+            told.insert((head, head_of(first)), true);
+        }
     }
 }
 
@@ -144,6 +190,7 @@ impl Near {
         let mut conclusions = Vec::new();
         let mut needs = Vec::new();
         let mut carried = Vec::new();
+        let mut telling = Vec::new();
         for (place, rule) in knows.iter().enumerate() {
             for atom in &rule.conclusions {
                 conclusions.push((place, atom));
@@ -157,18 +204,34 @@ impl Near {
                 }
             }
             carried.push(carries.map_or(0, |found| found.1));
+            telling.push(match carries {
+                Some((name, _)) => telling_of(rule, name),
+                None => Vec::new(),
+            });
             keys.sort();
             keys.dedup();
             needs.push(keys);
         }
         let mut atoms = Vec::new();
+        let mut told = BTreeMap::new();
+        let asked = telling.concat();
         for (place, fact) in facts.iter().enumerate() {
             atoms.push((place, &fact.0));
+            tell(&mut told, &asked, &fact.0);
         }
-        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried }
+        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried, telling, told }
     }
 
-    fn reached(&self, goals: &[Key]) -> (Vec<Key>, Vec<usize>) {
+    fn may_hold(&self, place: usize, head: &Vec<u8>, own: &Told) -> bool {
+        self.telling[place].iter().all(|premise| {
+            [head.clone(), Vec::new()].iter().any(|first| {
+                let asked = (premise.clone(), first.clone());
+                self.told.contains_key(&asked) || own.contains_key(&asked)
+            })
+        })
+    }
+
+    fn reached(&self, goals: &[Key], own: &Told) -> (Vec<Key>, Vec<usize>) {
         let mut keys: BTreeMap<Key, bool> = BTreeMap::new();
         let mut taken = vec![false; self.needs.len()];
         let mut waiting = goals.to_vec();
@@ -177,6 +240,9 @@ impl Near {
                 continue;
             }
             for place in self.places.at(&key) {
+                if !key.0.is_empty() && !self.may_hold(place, &key.0, own) {
+                    continue;
+                }
                 let changes_first = self.carried[place] > 1 || (self.carried[place] == 1 && key.0 == vec![b'o', NOT]);
                 if changes_first && !key.1.is_empty() {
                     waiting.push((key.0.clone(), Vec::new()));
@@ -271,7 +337,13 @@ fn in_reach(setting: &Setting, goals: &[Term]) -> Option<(Vec<Know>, Vec<(Term, 
     if keys.iter().any(|key| key.0.is_empty()) {
         return None;
     }
-    let (reached, rules) = near.reached(&keys);
+    let asked = near.telling.concat();
+    let shared = setting.own_facts..setting.own_facts + near.facts.size;
+    let mut own = BTreeMap::new();
+    for fact in setting.facts[..shared.start].iter().chain(setting.facts[shared.end..].iter()) {
+        tell(&mut own, &asked, &fact.0);
+    }
+    let (reached, rules) = near.reached(&keys, &own);
     if reached.iter().any(|key| key.0.is_empty()) {
         return None;
     }
