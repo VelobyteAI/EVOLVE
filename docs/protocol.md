@@ -31,8 +31,8 @@ If a rewrite would open a binder whose name is in use, as when the same statemen
 and `(as STEP)` follows it: the same step with free names, which can be taken as it is.
 `put` takes a member as `place` prints it, or a term. What the member `opens` becomes parameters, and what it `needs` of them becomes
 conditions on them. It changes the step that chose what stands there, so it works inside a choice and not in what the problem fixes.
-Parameters that only the old member had go with it. If the member can not stand there, the answer is `(not-put (lost ...)...)` and
-nothing has changed. `mark` before it and `back` undo it.
+Parameters that only the old member had go with it. If the step can not be taken, as for a value of another sort, the answer is
+`(not-put (lost ...)...)` and nothing has changed. `put` does not say whether the promise stands afterwards. `place` does, under `stands`. `mark` before it and `back` undo it.
 `put`, `instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
 `(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
 is refused closes the program, and every later question gets that refusal.

@@ -352,6 +352,7 @@ equations that fit everywhere.
 | --- | --- |
 | `(rewrite SITE RULE INDEX forth\|back (BINDER TERM)...)` | Rewrites the site by conclusion `INDEX` of `RULE`. A new name as a binder's value makes it a parameter. |
 | `(bind PARAMETER TERM)` | Gives a parameter its value. |
+| `(open NAME SORT)` | Makes a new parameter. `put` writes these steps for what a member leaves open. |
 | `(restrict ATOM)` | Adds a condition on the parameters. |
 | `(pick SITE IMPL)` | Chooses the implementation for a site. |
 | `(share NAME SITE)` | Names the value at a site, so that every equal term uses it and it is computed once. |
