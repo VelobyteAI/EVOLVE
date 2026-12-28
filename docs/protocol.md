@@ -191,6 +191,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask parts DEPTH (PARAMETER TERM)...)` | `(parts (depth N) (stopped ...)... (place N ATOM... (values TERM...)? (fit (NAME TERM)... (from NAME... N)... (needs ATOM)... (any NAME SORT)...)...)...)`: each open place once, by the statement that has to hold there. `values` are finished choices for its one open name. A `fit` leaves names open: `from` says at which place each is chosen, `needs` what a test still asks of it, and `any` that nothing is asked. `(every ((NAME SORT)...) (given ATOM...) CLAIM)` says what a statement about a function asks for: a problem of its own, whose answer a `name` step takes. Statements that share an open name are solved together, and what is shown fits all of them. Whether a whole can be built is for `candidates` or `plan` to say |
 | `(ask resting PACKAGE DEPTH (PARAMETER TERM)...)` | As `(ask candidates DEPTH (PARAMETER TERM)...)`, but only complete logs that a statement or an implementation of this package takes part in. Paths that cannot lead to the package are not followed, so the number of other selections does not matter much |
 | `(ask standing (log STEP...)...)` | `(standing (log STEP...)... (falls N REASON)...)`: those of the given logs that hold here, meet all of the problem and can be built, and for the others the first reason, by their number |
+| `(ask place SITE)` | `(place SITE TERM (asks ATOM (by RULE)? (member TERM chosen? (by RULE) (opens ((BINDER SORT)...))? (needs ATOM...)?)...)...)`: `_` in `ATOM` stands for the place. The promise of the problem is followed down, through the entries that conclude it, to what they need of this place. `needs` is not decided |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
 | `(ask general)` | `(general (step K restructured (by RECAST STEP... ...)...)... (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
 | `(ask apart STEP...)` | `(apart (compete I J)...)` |
@@ -293,7 +294,8 @@ premise generates values for. `shown` is cut off at the request's `budget`.
 
 `plan`, `realize` and `emit` reply `(unmet REASON)` when the selection cannot run
 yet. The reason is the first of: an unbound parameter, an unproved or refuted
-premise, or a site with no implementation.
+premise, or a site with no implementation. `(undeclared NAME)` means that no package in
+the request declares this name, so it is misspelt or its package is missing.
 
 A request that cannot be read gets `(error WORDS)`.
 
