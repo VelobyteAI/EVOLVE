@@ -6,7 +6,7 @@ use crate::course::{facts_of, indexed, is_test, others, prepared, rewrite, roles
 use crate::numbers::decide;
 use crate::roles::is_hole;
 use crate::sites::{part, walk};
-use crate::near::{all_near, judged};
+use crate::near::{judged, Reach};
 use crate::solve::judge;
 use crate::terms::{fill, fit, has_term, is_ground, lookup};
 use crate::{Binder, Impl, Index, Know, Library, Match, Setting, Site, State, Term, Verdict};
@@ -52,7 +52,8 @@ pub fn at(case: &State, term: &Term) -> State {
     state
 }
 
-fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, whole: &mut bool) -> Vec<Term> {
+fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, reach: &mut Reach, whole: &mut bool) -> Vec<Term> {
+    let setting = setting_of(library, state, depth);
     let scene = scene_of(index, state);
     let mut found = Vec::new();
     for path in walk(&state.out, &Vec::new()) {
@@ -63,7 +64,7 @@ fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, whole:
         let site = Site { wire: 0, path };
         for way in &crate::find_here(&scene, &subject) {
             if way.kind == 0 {
-                reached(library, state, &site, way, depth, &mut found, whole);
+                reached(library, state, &setting, &site, way, reach, &mut found, whole);
             }
         }
     }
@@ -73,9 +74,10 @@ fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, whole:
 fn reached(
     library: &Library,
     state: &State,
+    setting: &Setting,
     site: &Site,
     way: &Match,
-    depth: u64,
+    reach: &mut Reach,
     found: &mut Vec<Term>,
     whole: &mut bool,
 ) {
@@ -86,7 +88,6 @@ fn reached(
     if way.conclusion >= rule.conclusions.len() as u64 || sides(&rule.conclusions[way.conclusion as usize]).is_none() {
         return;
     }
-    let setting = setting_of(library, state, depth);
     let mut choices = Vec::new();
     if way.bindings.len() == rule.binders.len() {
         choices.push(way.bindings.clone());
@@ -101,7 +102,7 @@ fn reached(
                 }
             }
         }
-        choices = all_near(&setting, &rule.premises, way.bindings.clone());
+        choices = reach.all(setting, &rule.premises, way.bindings.clone());
     }
     for choice in &choices {
         if choice.len() < rule.binders.len() {
@@ -109,7 +110,7 @@ fn reached(
             continue;
         }
         let given = &choice[way.bindings.len()..];
-        if let Ok(next) = rewrite(library, state, site, &way.rule, way.conclusion, way.anchor == 0, given, depth) {
+        if let Ok(next) = rewrite(library, state, site, &way.rule, way.conclusion, way.anchor == 0, given, setting.depth) {
             found.push(next.out);
         }
     }
@@ -121,9 +122,10 @@ pub fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms
     let mut whole = unbounded(library);
     let mut seen: Vec<Term> = Vec::new();
     seen.push(start.clone());
+    let mut reach = Reach::blank();
     let mut next = 0;
     while next < seen.len() {
-        for term in steps(library, &index, &at(case, &seen[next]), depth, &mut whole) {
+        for term in steps(library, &index, &at(case, &seen[next]), depth, &mut reach, &mut whole) {
             if !has_term(&seen, &term) {
                 if (seen.len() as u64) < forms {
                     seen.push(term);

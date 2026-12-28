@@ -329,11 +329,19 @@ pub fn narrowed(setting: &Setting, goals: &[Term]) -> Setting {
     narrow
 }
 
-fn in_reach(setting: &Setting, goals: &[Term]) -> Option<(Vec<Know>, Vec<(Term, Term)>)> {
-    let near = index_of(setting)?;
+fn keys_of(goals: &[Term]) -> Vec<Key> {
     let mut keys: Vec<Key> = goals.iter().map(key_of).collect();
     keys.sort();
     keys.dedup();
+    keys
+}
+
+fn in_reach(setting: &Setting, goals: &[Term]) -> Option<(Vec<Know>, Vec<(Term, Term)>)> {
+    reach_of(setting, keys_of(goals))
+}
+
+fn reach_of(setting: &Setting, keys: Vec<Key>) -> Option<(Vec<Know>, Vec<(Term, Term)>)> {
+    let near = index_of(setting)?;
     if keys.iter().any(|key| key.0.is_empty()) {
         return None;
     }
@@ -387,6 +395,27 @@ pub fn first_near(
     match in_reach(setting, &filled(premises, &bindings)) {
         Some((knows, facts)) => first(setting.depth, &knows, &facts, premises, bindings, Vec::new()),
         None => first(setting.depth, &setting.knows, &setting.facts, premises, bindings, Vec::new()),
+    }
+}
+
+pub struct Reach {
+    kept: BTreeMap<Vec<Key>, Option<(Vec<Know>, Vec<(Term, Term)>)>>,
+}
+
+impl Reach {
+    pub fn blank() -> Reach {
+        Reach { kept: BTreeMap::new() }
+    }
+
+    pub fn all(&mut self, setting: &Setting, premises: &[Term], bindings: Vec<(Vec<u8>, Term)>) -> Vec<Vec<(Vec<u8>, Term)>> {
+        let keys = keys_of(&filled(premises, &bindings));
+        if !self.kept.contains_key(&keys) {
+            self.kept.insert(keys.clone(), reach_of(setting, keys.clone()));
+        }
+        match self.kept.get(&keys) {
+            Some(Some((knows, facts))) => all(setting.depth, knows, facts, premises, bindings),
+            _ => all(setting.depth, &setting.knows, &setting.facts, premises, bindings),
+        }
     }
 }
 
