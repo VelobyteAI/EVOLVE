@@ -32,6 +32,7 @@ pub struct Frame {
 
 const SHELVES: u64 = 8;
 const CONDITIONAL: u64 = 16;
+pub const FILLING: u64 = 4;
 
 struct Shelf {
     own: Vec<Term>,
@@ -404,17 +405,30 @@ impl Memo {
         open: &[Binder],
         premises: &[Term],
         bindings: &[(Vec<u8>, Term)],
-        alone: bool,
+        steps: u64,
     ) -> Option<Vec<(Vec<u8>, Term)>> {
         self.align(setting);
         let mut key = asked_of(rule, bindings);
-        put(&mut key, if alone { b" alone".as_slice() } else { b" among".as_slice() });
+        put(&mut key, b" in ");
+        put_number(&mut key, steps);
         if let Some(known) = self.now.filled.get(&key) {
             return known.clone();
         }
-        let found = self.look_in_laws(library, setting, state, rule, open, premises, bindings, alone);
+        let found = self.look_in_laws(library, setting, state, rule, open, premises, bindings, steps);
         self.now.filled.insert(key, found.clone());
         found
+    }
+
+    fn may_go_on(&mut self, setting: &Setting, premises: &[Term], settled: &[(Vec<u8>, Term)]) -> bool {
+        premises.iter().all(|premise| {
+            let goal = fill(settled, premise);
+            !is_ground(&goal)
+                || mentions(&goal, &setting.free)
+                || match self.verdict(setting, &goal) {
+                    Verdict::Proved(_) => true,
+                    _ => false,
+                }
+        })
     }
 
     fn look_in_laws(
@@ -426,7 +440,7 @@ impl Memo {
         open: &[Binder],
         premises: &[Term],
         bindings: &[(Vec<u8>, Term)],
-        alone: bool,
+        steps: u64,
     ) -> Option<Vec<(Vec<u8>, Term)>> {
         for premise in premises {
             let goal = fill(bindings, premise);
@@ -437,7 +451,7 @@ impl Memo {
             let mut left = CONDITIONAL;
             for law in &self.laws(library, &name) {
                 if library.knows[law.0].premises.len() > 0 {
-                    if !alone || left == 0 {
+                    if steps == 0 || left == 0 {
                         continue;
                     }
                     left -= 1;
@@ -456,6 +470,15 @@ impl Memo {
                 let mut settled = bindings.to_vec();
                 settled.extend_from_slice(&gives);
                 if let Some(mut rest) = self.solution(setting, rule, premises, &settled) {
+                    gives.append(&mut rest);
+                    return Some(gives);
+                }
+                if steps < 2 || !self.may_go_on(setting, premises, &settled) {
+                    continue;
+                }
+                let mut still = open.to_vec();
+                still.retain(|binder| lookup(&settled, &binder.name).is_none());
+                if let Some(mut rest) = self.from_laws(library, setting, state, rule, &still, premises, &settled, steps - 1) {
                     gives.append(&mut rest);
                     return Some(gives);
                 }
