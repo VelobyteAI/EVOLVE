@@ -25,8 +25,10 @@ printf '(package fresh\n  (use text)\n  (know doubled ((b Bytes)) () ((same (tex
 printf '(package partly\n  (use text)\n  (know doubled ((b Bytes)) () ((same (text.twice b) (text.join b b))))\n  (know other ((b Bytes)) () ((same (text.fold b) b))))\n' > "$at/host/library/partly/package.evolve"
 git init -q "$at/host"
 git -C "$at/host" remote add origin git@github.com:someone/theirs.git
-identity="$("$EVOLVE" statements text_twice | sed -n 2p | cut -d' ' -f1)"
-printf 'evolve.statement.2\n%s text_twice %s twice_joins\n' "$identity" "$(printf source | sha256sum | cut -d' ' -f1)" > "$at/list"
+mkdir -p "$at/site/theirs"
+printf '(package theirs\n  (use text)\n  (know twice_joins ((x Bytes)) () ((same (text.twice x) (text.join x x)))))\n' > "$at/site/theirs/package.evolve"
+identity="$("$EVOLVE" -L "$at/site" statements theirs | sed -n 2p | cut -d' ' -f1)"
+printf 'evolve.statement.2\n%s theirs %s twice_joins\n' "$identity" "$(printf source | sha256sum | cut -d' ' -f1)" > "$at/list"
 try() {
   printf '%s:\n' "$1"
   AT="$at" PATH="$at/bin:$PATH" EVOLVE_HOST="$at/host" EVOLVE_SHARED=https://shared.invalid XDG_CONFIG_HOME="$at/config" XDG_CACHE_HOME="$at/cache" \
