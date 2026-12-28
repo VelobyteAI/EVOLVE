@@ -134,7 +134,7 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
 
 ## 6. See it in the library
 
-**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** A package appears in
+**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** Your package appears in
 [the library](https://evocompiler.com/network/library) once Graphide has proved it and Careful has found nothing hostile in it.
 Your project does nothing for the second check. No person has read what is listed.
 
