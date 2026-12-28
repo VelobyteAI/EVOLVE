@@ -42,9 +42,9 @@ if [ "$large" -lt $((2 * small + 300)) ]; then
 else
   printf 'a question gets slower with the library: %s ms against %s ms\n' "$large" "$small"
 fi
-"$EVOLVE" -L "$OUT/grows/large" session -p "$OUT/grows/problem" < "$OUT/grows/once" > "$OUT/grows/said" 2>&1 || true
-printf 'seen %s bytes, %s restructured, %s everywhere\n' "$(wc -c < "$OUT/grows/said")" "$(grep -c '(restructured ' "$OUT/grows/said")" "$(grep -c 'everywhere' "$OUT/grows/said")"
-head -c 1500 "$OUT/grows/said"
-"$EVOLVE" -L "$OUT/grows/large" session -p "$OUT/grows/problem" <<< '(ask parts many.step_1)' 2>&1 | head -c 800
+for which in asked once; do
+  { time "$EVOLVE" -L "$OUT/grows/large" session -p "$OUT/grows/problem" < "$OUT/grows/$which" > "$OUT/grows/said" 2>&1; } 2>&1 | tr '\n' ' '
+  printf '%s: %s lines asked, %s answers, %s bytes, ends %s\n' "$which" "$(wc -l < "$OUT/grows/$which")" "$(grep -c '^(offers' "$OUT/grows/said")" "$(wc -c < "$OUT/grows/said")" "$(tail -c 60 "$OUT/grows/said" | tr '\n' ' ')"
+done
 rm -rf "$OUT/grows"
 printf "numbers %s %s\n" "$small" "$large"
