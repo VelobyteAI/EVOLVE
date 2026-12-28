@@ -1,5 +1,5 @@
 use crate::numbers::{decide, denied, reflexive, worked};
-use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, same_term};
+use crate::terms::{copy_bindings, copy_terms, fill, fit, is_ground, lookup, might_fit, same_term};
 use crate::{Binder, Know, Term, Verdict, BY, COMPUTED, GOALS, NOT, REFLEXIVE, SAME, TURNED};
 
 ghost { use Rattle.evolve.specs.Solve as twin };
@@ -193,9 +193,11 @@ pub fn fits(
 {
     let mut found = Vec::new();
     for fact in facts {
-        match fit(goal, &fact.0, copy_bindings(bindings)) {
-            None => {}
-            Some(grown) => found.push((grown, fact.1.clone())),
+        if might_fit(goal, &fact.0) {
+            match fit(goal, &fact.0, copy_bindings(bindings)) {
+                None => {}
+                Some(grown) => found.push((grown, fact.1.clone())),
+            }
         }
     }
     found
