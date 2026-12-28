@@ -1823,13 +1823,23 @@ brings_case() {
 }
 
 can_build() {
-  local reply
+  local reply room
+  found_without=""
   reply="$(ask_engine buildable)"
-  [ "$reply" != "(buildable yes)" ] && [ "$reply" != "(buildable unknown)" ] || return 0
+  [ "$reply" != "(buildable yes)" ] || return 0
+  [ "$reply" != "(buildable unknown)" ] || return 3
   [[ "$reply" != "(error "* ]] || return 2
-  [ -z "$log_file" ] && grep -q '^ *(params' "$problem_file" || return 1
-  reply="$(budget=512 ask_engine candidates 3)"
-  [[ "$reply" == *"(log "* || "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]]
+  [ -z "$log_file" ] && tr '\n' ' ' < "$problem_file" | grep -qE '\(params +\(' || return 1
+  for room in 512 4096; do
+    reply="$(budget="$room" clock=120 ask_engine candidates 3)" || return 3
+    [[ "$reply" == "(candidates"* && "$reply" != *"(error "* ]] || return 3
+    if [[ "$reply" == *"(log "* ]]; then
+      found_without="$(grep -m 1 '(log ' <<< "$reply" | sed 's/^ *//')"
+      return 0
+    fi
+    [[ "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]] || return 1
+  done
+  return 3
 }
 
 speaks_of_package() {
@@ -1938,6 +1948,10 @@ try_case() {
         can_build || status=$?
         if [ "$status" -eq 0 ]; then
           printf '(the case can be built without %s)\n' "$name"
+          [ -z "$found_without" ] || printf '(for example with %s)\n' "$found_without"
+          return 0
+        elif [ "$status" -eq 3 ]; then
+          printf '(whether the case can be built without %s is not settled: a search without it stopped at its limit and had found nothing. A case that leaves less open settles it)\n' "$name"
           return 0
         elif [ "$status" -eq 2 ] && [ -z "$log_file" ]; then
           printf '(the problem of the case cannot be stated without %s)\n' "${without% }"
