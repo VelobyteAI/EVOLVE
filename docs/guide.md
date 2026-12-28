@@ -262,6 +262,7 @@ program, an agent or a person can hold it open.
 | --- | --- |
 | `(do STEP...)` | Takes steps, and says how many sites each one scanned. |
 | `(undo N)` | Takes back the last steps. |
+| `(put SITE MEMBER)` | Puts a member that `place` lists at the site, as it is printed. What it leaves open becomes places of its own. |
 | `(instead K STEP...)` | Replaces step `K`, or drops it, and replays the rest. Steps that no longer hold are reported as lost. |
 | `(mark NAME)`, `(back NAME)` | Keeps a branch and returns to it. |
 | `(assume ATOM)`, `(withdraw ATOM)` | Changes what the caller promises. Steps that relied on it are lost. |

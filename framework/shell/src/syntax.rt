@@ -806,6 +806,15 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         }
         let name = atom_of(&items[1], b"a bind names a parameter")?;
         Ok(Step::Bind(name.clone(), term_of(&items[2], &scope)?))
+    } else if kind.as_slice() == b"open" {
+        if items.len() != 3 {
+            return Err(word(b"an open is (open NAME SORT)"));
+        }
+        let name = atom_of(&items[1], b"an open names the new parameter")?;
+        if !is_plain_name(name) {
+            return Err(fault(b"this name is reserved or malformed:", name));
+        }
+        Ok(Step::Open(name.clone(), term_of(&items[2], &scope)?))
     } else if kind.as_slice() == b"restrict" {
         if items.len() != 2 {
             return Err(word(b"a restrict is (restrict ATOM)"));
@@ -884,7 +893,7 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         }
         Ok(Step::Slice(steps))
     } else {
-        Err(fault(b"a step is a rewrite, a bind, a restrict, a pick, a share, a derive, a state, a within or a slice, not", kind))
+        Err(fault(b"this EVOLVE knows no such step, so it is misspelt or needs a newer EVOLVE:", kind))
     }
 }
 

@@ -1086,6 +1086,34 @@ impl Desk {
             let problem = self.now().problem.clone();
             return Ok(self.follow(problem, Some((place, &items[2..])), true));
         }
+        if kind.as_slice() == b"put" && items.len() == 3 {
+            let chosen = crate::choose::chosen(self, &items[1], &items[2])?;
+            return match chosen.step {
+                None => self.take(&chosen.steps, false),
+                Some(step) => {
+                    let problem = self.now().problem.clone();
+                    let spare = crate::choose::unused(self);
+                    let before = self.frames.clone();
+                    let said = self.follow(problem.clone(), Some((step, &chosen.steps)), true);
+                    if crate::choose::is_lost(&said, step) {
+                        self.frames = before;
+                        let mut out = b"(not-put".to_vec();
+                        if let Some(line) = said.iter().position(|byte| *byte == b'\n') {
+                            put(&mut out, &said[line..]);
+                        }
+                        return Ok(out);
+                    }
+                    if crate::choose::has_lost(&said) {
+                        return Ok(said);
+                    }
+                    let mut last = said;
+                    while let Some(idle) = crate::choose::idle(self, &spare) {
+                        last = self.follow(problem.clone(), Some((idle, &[])), true);
+                    }
+                    Ok(last)
+                }
+            };
+        }
         if kind.as_slice() == b"mark" && items.len() == 2 {
             let name = atom_of(&items[1], b"a mark is a name")?;
             self.marks.retain(|mark| mark.name.as_slice() != name.as_slice());

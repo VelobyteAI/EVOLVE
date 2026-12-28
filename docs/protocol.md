@@ -14,6 +14,7 @@ and an optional problem and log, and `./evolve ask` asks one question.
 (do STEP...)                                  take steps and report each
 (undo) (undo N)
 (instead K STEP...)                           replace step K by these steps, or by none
+(put SITE MEMBER)                             put a member in the place of what was chosen at a site
 (mark NAME) (back NAME)
 (assume ATOM) (withdraw ATOM)
 (revoke NAME) (restore NAME)                  a package, or an entry as PACKAGE.NAME
@@ -28,7 +29,11 @@ steps so far, `T` the sites of the program and `S` the ones that were matched
 again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
 If a rewrite would open a binder whose name is in use, as when the same statement is open at two places, the reason is `(name-taken NAME)`
 and `(as STEP)` follows it: the same step with free names, which can be taken as it is.
-`instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
+`put` takes a member as `place` prints it, or a term. What the member `opens` becomes parameters, and what it `needs` of them becomes
+conditions on them. It changes the step that chose what stands there, so it works inside a choice and not in what the problem fixes.
+Parameters that only the old member had go with it. If the member can not stand there, the answer is `(not-put (lost ...)...)` and
+nothing has changed. `mark` before it and `back` undo it.
+`put`, `instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
 `(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
 is refused closes the program, and every later question gets that refusal.
 
