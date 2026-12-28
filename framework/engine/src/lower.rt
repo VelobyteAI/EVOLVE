@@ -545,7 +545,13 @@ fn unfold(library: &Library, setting: &Setting, state: &State, site: &Site, term
         if owned(&owner, &rule.name) {
             let mut index: u64 = 0;
             for conclusion in &rule.conclusions {
-                if sides(conclusion).is_some() {
+                let fits = match sides(conclusion) {
+                    Some((left, _)) => {
+                        fit_in(&setting.wires, &setting.flat, setting.reach, &left, term, Vec::new()).is_some()
+                    }
+                    None => false,
+                };
+                if fits {
                     let step = Step::Rewrite(site.clone(), rule.name.clone(), index, true, Vec::new());
                     if let Ok((next, _)) = apply(library, state, &step, setting.depth) {
                         if next.params.len() == state.params.len() {
