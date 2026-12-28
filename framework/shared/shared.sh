@@ -62,14 +62,47 @@ shared_through() {
   printf '%s\n' "$until"
 }
 
-shared_key() {
-  local project="$1" renew="$2" file secret="" until="" hash place="${shared_place#*://}"
-  file="${XDG_CONFIG_HOME:-$HOME/.config}/evolve/keys/${place//\//_}/${project/\//_}"
+shared_key_file() {
+  local place="${shared_place#*://}"
+  printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/evolve/keys/${place//\//_}/${1/\//_}"
+}
+
+shared_key_kept() {
+  local file secret="" until=""
+  file="$(shared_key_file "$1")"
   [ ! -f "$file" ] || read -r secret until < "$file" || true
-  if [ -z "$renew" ] && [ -n "$until" ] && [ "$(date -d "$until" +%s 2> /dev/null || echo 0)" -gt "$(($(date +%s) + 60))" ]; then
-    printf '%s\n' "$secret"
-    return 0
+  [ -n "$until" ] && [ "$(date -d "$until" +%s 2> /dev/null || echo 0)" -gt "$(($(date +%s) + 60))" ] || return 1
+  printf '%s\n' "$secret"
+}
+
+shared_statements() {
+  local form="$2" secret place="${shared_place#*://}" kept status
+  secret="$(shared_key_kept "$1")" || { printf 'this machine is not connected, which evolve fetch library does\n'; return 1; }
+  kept="${XDG_CACHE_HOME:-$HOME/.cache}/evolve/statements/${place//\//_}"
+  mkdir -p "$kept"
+  [ -f "$kept/list" ] && [ -f "$kept/etag" ] || : > "$kept/etag"
+  status="$(curl -sS --compressed --proto =https --max-time 20 --max-filesize 67108864 -A evolve -K - --etag-compare "$kept/etag" \
+    --etag-save "$kept/etag.$$" -o "$kept/list.$$" -w '%{http_code}' "$shared_place/statements" \
+    <<< "header = \"Authorization: Bearer $secret\"" 2> /dev/null)" || status=none
+  if [ "$status" = 200 ]; then
+    mv -f "$kept/list.$$" "$kept/list"
+    if [ -f "$kept/etag.$$" ]; then mv -f "$kept/etag.$$" "$kept/etag"; else : > "$kept/etag"; fi
   fi
+  rm -f "$kept/list.$$" "$kept/etag.$$"
+  case "$status" in
+    200 | 304) ;;
+    401) printf 'the key of this machine is not accepted, and evolve fetch library renews it\n'; return 1 ;;
+    403) printf '%s answers projects that share\n' "$shared_place"; return 1 ;;
+    *) printf 'no answer from %s/statements\n' "$shared_place"; return 1 ;;
+  esac
+  [ "$(head -n 1 "$kept/list" 2> /dev/null)" = "$form" ] || { printf '%s has the statements in another form than this version\n' "$shared_place"; return 1; }
+  printf '%s\n' "$kept/list"
+}
+
+shared_key() {
+  local project="$1" renew="$2" file secret="" until="" hash
+  if [ -z "$renew" ] && shared_key_kept "$project"; then return 0; fi
+  file="$(shared_key_file "$project")"
   secret="evolve_$(od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n')"
   hash="$(printf '%s' "$secret" | sha256sum | cut -d' ' -f1)"
   printf '(connects this machine to %s as %s, with a key that it renews when it expires)\n' "$shared_place" "$project" >&2

@@ -127,8 +127,9 @@ git add $(ls AGENTS.md CLAUDE.md 2> /dev/null)
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 ```
 
-**Then look whether somebody has it already.** `admit` compares with your own library only, so it calls a statement new that others
-have shared long ago. In a project that shares, this lists all that is shared, once Graphide has passed that push:
+**Then look whether somebody has it already.** On a connected machine `admit` notices a package that says exactly what a shared one
+says, and does not prove it again. It does not notice the same thing said in another way, or built on another version of a package.
+So look yourself too. In a project that shares, this connects the machine and lists all that is shared, once Graphide has passed that push:
 
 ```
 evolve/evolve fetch library

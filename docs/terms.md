@@ -46,3 +46,7 @@ Delete either file, best before the first commit. `init` does not write it again
 Projects that share can search the library and take from it with `evolve find` and `evolve fetch`. A project without `SHARE` cannot. Both
 commands send something when you run them: [a key that says which project asks](guide.md#connect-a-machine), and for `find`
 [what your problem is about and which conditions it still lacks](guide.md#ask-what-others-found-for-your-problem).
+
+In a project that shares, on a machine that is connected, `evolve admit` of a package that is not committed yet asks for the list of the
+statements that are shared, and compares on your machine. It sends that key and which list it has already, and nothing about your
+package. It never connects a machine by itself.
