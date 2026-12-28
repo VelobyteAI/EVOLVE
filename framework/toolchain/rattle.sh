@@ -44,6 +44,11 @@ toolchain_prepare() {
 }
 
 toolchain_open() {
+  toolchain_prepare "$1" "$2"
+  toolchain_settings "$1" "$2"
+}
+
+toolchain_settings() {
   toolchain_sdk="$1"
   toolchain_work="$2"
   local rebase='map(sub("^(?<p>([^=]*=)?)(?<q>bazel-out/|external/)"; "\(.p)sdk/\(.q)"))[]'

@@ -689,7 +689,7 @@ open_toolchain() {
     flock 7
     [ -e "$prepared" ] || { toolchain_prepare "$sdk" "$work" && : > "$prepared"; }
   ) 7> "$home/preparing" || exit 1
-  toolchain_open "$sdk" "$work"
+  toolchain_settings "$sdk" "$work"
 }
 
 grounds_of() {
@@ -1044,7 +1044,7 @@ keep_proofs() {
 }
 
 start_from() {
-  local file="$1" fresh name stamp added=0 at=""
+  local file="$1" fresh name stamp added=0 at="" older=""
   [ -f "$file" ] || fail "no file $file"
   hold_home
   fresh="$home/fresh"
@@ -1063,6 +1063,7 @@ start_from() {
     ln "$file" "$home/packed/archives/$at" 2> /dev/null || cp "$file" "$home/packed/archives/$at"
   fi
   for name in $(ls "$fresh/stamps"); do
+    { read -r _ && read -r _; } < "$fresh/stamps/$name" || older=1
     if [ -n "$at" ]; then
       IFS= read -r stamp < "$fresh/stamps/$name"
       mkdir -p "$home/packed/at/$name"
@@ -1095,6 +1096,8 @@ start_from() {
   [ ! -f "$fresh/configured.key" ] || [ -f "$home/configured.key" ] || mv "$fresh/configured" "$fresh/configured.key" "$home/"
   rm -rf "$fresh"
   [ -z "$at" ] || forget_archives
+  [ -z "$older" ] || [ -n "${prover_unpacks:-}" ] \
+    || printf 'evolve: takes over the proofs of an older EVOLVE. That happens once and can take some minutes\n' >&2
   [ -z "${prover_unpacks:-}" ] || unpack $(ls "$home/stamps")
   printf '(kept %s)\n' "$added"
 }
@@ -1261,16 +1264,20 @@ ask_engine() {
 }
 
 ask_about() {
+  ask_all_about "$2" "$*"
+}
+
+ask_all_about() {
   local used
   local -a closure=()
-  closure_of "$2"
+  closure_of "$1"
   {
     limits
     for used in "${closure[@]}"; do
       [[ "$used" =~ ^(call[1-9][0-9]*|exact_copy)$ ]] || printf '%s\n' "$used"
     done | text_of
     revocations
-    printf '(ask %s)\n' "$*"
+    printf '(ask %s)\n' "${@:2}"
   } | run_engine
 }
 
@@ -1381,7 +1388,7 @@ own_at() {
 
 is_own() {
   local own line=""
-  [ -f "$home/settled/$1.own" ] && [ -d "$work/$1" ] || return 1
+  [ -f "$home/settled/$1.own" ] || return 1
   IFS= read -r line < "$home/settled/$1.own" || true
   own_at "$1"
   [ "$line" = "$own" ]
@@ -1414,6 +1421,17 @@ settled_at() {
   done
 }
 
+lay_sources() {
+  local used placed bound
+  for used in "$@"; do
+    place_package "$used"
+    [ "$work/$used" -ef "$placed" ] || [ "$work/$used" -ef "$home/staged/$used" ] \
+      || toolchain_place "$work" "$used" "$(stage_package "$used")"
+    bound="$home/bound/${used}_bound"
+    [ ! -d "$bound" ] || [ "$work/${used}_bound" -ef "$bound" ] || toolchain_place "$work" "${used}_bound" "$bound"
+  done
+}
+
 is_settled() {
   local settled used line=""
   local -a closure=()
@@ -1424,6 +1442,7 @@ is_settled() {
   [ "${line%$'\n'}" = "$settled" ] || return 1
   closure_of "$1"
   for used in "${closure[@]}"; do is_own "$used" || return 1; done
+  lay_sources "${closure[@]}"
   passed[$1]=1
 }
 
