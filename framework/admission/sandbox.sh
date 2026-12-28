@@ -11,7 +11,7 @@ sandbox() {
     --ro-bind "$PWD" "$PWD" --ro-bind "$sdk" "$sdk" --bind "$scratch" "$scratch" --chdir "$PWD" \
     --setenv PATH /usr/local/bin:/usr/bin --setenv HOME "$scratch" --setenv LC_ALL C.UTF-8 \
     --setenv EVOLVE_SDK_DIR "$sdk" --setenv EVOLVE_HOME "$scratch/home" --setenv TMPDIR "$scratch/tmp" \
-    --setenv EVOLVE_ENGINES "" --setenv EVOLVE_HOST "${EVOLVE_HOST:-}" "${own[@]}" \
+    --setenv EVOLVE_ENGINES "" --setenv EVOLVE_FROM_NOTHING 1 --setenv EVOLVE_HOST "${EVOLVE_HOST:-}" "${own[@]}" \
     "$@"
 }
 

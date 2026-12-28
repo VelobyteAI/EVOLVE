@@ -148,19 +148,56 @@ fn is_way(desk: &Desk, found: &Match, name: &[u8], conclusion: u64, way: &[u8]) 
     if found.kind == 1 {
         return way == b"impl";
     }
-    crate::answers::is_rewrite(&desk.library, found) && way == if found.anchor == 0 { b"forth".as_slice() } else { b"back".as_slice() }
+    if crate::answers::is_rewrite(&desk.library, found) {
+        return way == if found.anchor == 0 { b"forth".as_slice() } else { b"back".as_slice() };
+    }
+    number_of(way) == Ok(found.anchor)
+}
+
+fn words_of(ask: &[Sexp]) -> Result<(Vec<u8>, u64, Vec<u8>, usize), Vec<u8>> {
+    if let Sexp::List(way) = &ask[0] {
+        let kind = atom_of(way.first().ok_or(word(b"a way starts with rewrite, fact or impl"))?, b"a way starts with rewrite, fact or impl")?;
+        if kind.as_slice() == b"impl" && way.len() == 2 {
+            return Ok((atom_of(&way[1], b"enable names a rule")?.clone(), 0, b"impl".to_vec(), 1));
+        }
+        if (kind.as_slice() == b"rewrite" || kind.as_slice() == b"fact") && way.len() == 4 {
+            let conclusion = number_of(atom_of(&way[2], b"enable gives the index of the conclusion")?)?;
+            return Ok((atom_of(&way[1], b"enable names a rule")?.clone(), conclusion, atom_of(&way[3], b"enable goes forth or back")?.clone(), 1));
+        }
+        return Err(word(b"a way is written as offers prints it"));
+    }
+    if ask.len() < 3 {
+        return Err(word(b"enable takes SITE RULE INDEX and forth, back or impl, or SITE and a way as offers prints it"));
+    }
+    let conclusion = number_of(atom_of(&ask[1], b"enable gives the index of the conclusion")?)?;
+    Ok((atom_of(&ask[0], b"enable names a rule")?.clone(), conclusion, atom_of(&ask[2], b"enable goes forth or back")?.clone(), 3))
+}
+
+fn placed(desk: &Desk, site: &Site, subject: &Term, bare: &Match, name: &[u8], conclusion: u64, way: &[u8]) -> Option<Match> {
+    let mut known = bare.clone();
+    if bare.bindings.len() == 0 && bare.rule.as_slice() == name && bare.conclusion == conclusion {
+        let rule = evolve::course::rule_of(&desk.library, &bare.rule)?;
+        known.anchor = number_of(way).ok()?;
+        match evolve::roles::arguments(&rule.conclusions[conclusion as usize]).get(known.anchor as usize) {
+            Some(Term::Hole(binder)) => known.bindings.push((binder.clone(), subject.clone())),
+            _ => return None,
+        }
+    } else if is_way(desk, bare, name, conclusion, way) {
+        known.bindings[0].1 = subject.clone();
+    } else {
+        return None;
+    }
+    crate::answers::suiting(desk, site, vec![known]).pop()
 }
 
 pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
-    if ask.len() < 4 {
-        return Err(word(b"enable takes SITE RULE INDEX and forth, back or impl"));
+    if ask.len() < 2 {
+        return Err(word(b"enable takes SITE and a way as offers prints it"));
     }
     let site = site_of(&ask[0], &desk.now().state)?;
-    let name = atom_of(&ask[1], b"enable names a rule")?.clone();
-    let conclusion = number_of(atom_of(&ask[2], b"enable gives the index of the conclusion")?)?;
-    let way = atom_of(&ask[3], b"enable goes forth or back")?.clone();
+    let (name, conclusion, way, words) = words_of(&ask[1..])?;
     let mut given = Vec::new();
-    for item in &ask[4..] {
+    for item in &ask[1 + words..] {
         let pair = list_of(item, b"a binding is a name and a term, not")?;
         if pair.len() != 2 {
             return Err(word(b"a binding is a name and a term"));
@@ -180,13 +217,8 @@ pub fn enable(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
         if let Some(subject) = subject_at(&desk.now().state, &site) {
             let mut bares = desk.everywhere(false);
             bares.append(&mut desk.everywhere(true));
-            bares = crate::answers::suiting(desk, &site, bares);
             for bare in &bares {
-                if is_way(desk, bare, &name, conclusion, &way) {
-                    let mut known = bare.clone();
-                    known.bindings[0].1 = subject.clone();
-                    chosen = Some(known);
-                }
+                chosen = chosen.or(placed(desk, &site, &subject, bare, &name, conclusion, &way));
             }
         }
     }
