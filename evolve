@@ -1370,16 +1370,22 @@ brings_case() {
 }
 
 can_build() {
-  local reply
+  local reply room
+  found_without=""
   reply="$(ask_engine buildable)"
   [ "$reply" != "(buildable yes)" ] || return 0
   [ "$reply" != "(buildable unknown)" ] || return 3
   [[ "$reply" != "(error "* ]] || return 2
   [ -z "$log_file" ] && grep -q '^ *(params' "$problem_file" || return 1
-  reply="$(budget=512 ask_engine candidates 3)"
-  [[ "$reply" != *"(log "* ]] || return 0
-  [[ "$reply" != *"(stopped budget)"* && "$reply" != *"(stopped goals)"* ]] || return 3
-  return 1
+  for room in 512 4096; do
+    reply="$(budget="$room" clock=120 ask_engine candidates 3 || true)"
+    if [[ "$reply" == *"(log "* ]]; then
+      found_without="$(grep -m 1 '(log ' <<< "$reply" | sed 's/^ *//')"
+      return 0
+    fi
+    [[ -z "$reply" || "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]] || return 1
+  done
+  return 3
 }
 
 speaks_of_package() {
@@ -1488,6 +1494,7 @@ try_case() {
         can_build || status=$?
         if [ "$status" -eq 0 ]; then
           printf '(the case can be built without %s)\n' "$name"
+          [ -z "$found_without" ] || printf '(for example with %s)\n' "$found_without"
           return 0
         elif [ "$status" -eq 3 ]; then
           printf '(whether the case can be built without %s is not settled: a search without it stopped at its limit and had found nothing. A case that leaves less open settles it)\n' "$name"
