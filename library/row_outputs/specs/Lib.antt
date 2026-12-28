@@ -1,0 +1,51 @@
+from Rattle.linewise.specs use Linewise
+from Rattle.row_tails.specs use collect, complete, fragment, pending
+from Rattle.rows.specs use Rows, each, joined
+from Rattle.text.specs use join, stamp
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev Writes : (List ℕ → List ℕ) → (Rows → List ℕ) → Type 0
+Writes f emit = (emit [] ≡ []) ×
+    ((row : List ℕ) (rs : Rows) → emit (row ∷ rs) ≡ f row ++ (10 ∷ emit rs))
+
+with_more : (f : List ℕ → List ℕ) (emit : Rows → List ℕ) (row x y : List ℕ) →
+    Linewise f → Writes f emit →
+    join (emit (collect row x)) (f (join (fragment row x) y)) ≡ f (join row (join x y))
+with_more f emit row [] y law writes = ap (λ t. join t (f (join row y))) writes.0
+with_more f emit row (b ∷ r) y law writes = by (eqb b 10) refl (λ start. with_more f emit start r y law writes)
+  where
+    by : (cut : Bool) → eqb b 10 ≡ cut →
+        ((start : List ℕ) → join (emit (collect start r)) (f (join (fragment start r) y)) ≡ f (join start (join r y))) →
+        join (emit (cond cut (row ∷ collect [] r) (collect (row ++ [ b ]) r)))
+             (f (join (cond cut (fragment [] r) (fragment (row ++ [ b ]) r)) y)) ≡ f (join row (join (b ∷ r) y))
+    by false _ next = next (row ++ [ b ]) ∙ ap f (append_assoc row [ b ] (join r y))
+    by true is next =
+        let newline : b ≡ 10 = grind only is in
+        ap (λ t. join t (f (join (fragment [] r) y))) (writes.1 row (collect [] r))
+        ∙ append_assoc (f row) (10 ∷ emit (collect [] r)) (f (join (fragment [] r) y))
+        ∙ ap (λ t. f row ++ (10 ∷ t)) (next [])
+        ∙ sym (law row (join r y))
+        ∙ ap (λ c. f (row ++ (c ∷ join r y))) (sym newline)
+
+at_end : (f : List ℕ → List ℕ) (emit : Rows → List ℕ) (x : List ℕ) →
+    Linewise f → Writes f emit → join (emit (complete x)) (f (pending x)) ≡ f x
+at_end f emit x law writes =
+    ap (λ tail. join (emit (complete x)) (f tail)) (sym (append-nil (pending x)))
+    ∙ with_more f emit [] x [] law writes
+    ∙ ap f (append-nil x)
+
+pub across : (f : List ℕ → List ℕ) (x y : List ℕ) → Linewise f →
+    f (join x y) ≡ join (joined (each f (complete x))) (f (join (pending x) y))
+across f x y law = sym (with_more f (λ rs. joined (each f rs)) [] x y law (refl, λ _ _. refl))
+
+pub finish : (f : List ℕ → List ℕ) (x : List ℕ) → Linewise f →
+    join (joined (each f (complete x))) (f (pending x)) ≡ f x
+finish f x law = at_end f (λ rs. joined (each f rs)) x law (refl, λ _ _. refl)
+
+pub original : (x : List ℕ) → join (joined (complete x)) (pending x) ≡ x
+original x = at_end (λ t. t) joined x (λ _ _. refl) (refl, λ _ _. refl)
+
+pub stamp_after : (x y : List ℕ) → join x (stamp y) ≡ stamp (join x y)
+stamp_after x y = sym (append_assoc x y [ 10 ])

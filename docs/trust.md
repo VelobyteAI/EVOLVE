@@ -20,6 +20,15 @@ everything it uses and that wrapper. A library alone can pass Rattle's checks wi
 a false contract, for example through a function that it declares and never
 defines. Only the verdict rules that out.
 
+What is proved is not proved again. Rattle proves a package against what the
+packages under it show: their interfaces, layouts and specifications, never the
+bodies of their functions. So a new body under the same contract leaves every
+proof above it standing. The body gets a proof of its own and a verdict
+together with a package that uses it. EVOLVE compares what is shown by content. If
+that comparison ever missed something, Rattle's verdict on the next program would refuse the
+proof as out of date. A program that EVOLVE realizes, and its own engine, always get a verdict
+on the code of everything in them.
+
 **Of every restructuring.** For a `recast` admission generates the old entry's own
 statement and a proof of it that cites only the entries the recast lists, or a
 function with the old implementation's contract that calls only those. Rattle checks
