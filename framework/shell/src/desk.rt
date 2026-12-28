@@ -38,6 +38,7 @@ struct Shelf {
     verdicts: BTreeMap<Vec<u8>, Verdict>,
     solutions: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
     others: BTreeMap<Vec<u8>, More>,
+    filled: BTreeMap<Vec<u8>, Option<Vec<(Vec<u8>, Term)>>>,
 }
 
 struct Laws {
@@ -96,7 +97,7 @@ pub fn blank() -> Memo {
 }
 
 fn empty(own: Vec<Term>) -> Shelf {
-    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new() }
+    Shelf { own, verdicts: BTreeMap::new(), solutions: BTreeMap::new(), others: BTreeMap::new(), filled: BTreeMap::new() }
 }
 
 fn alike(some: &[Term], others: &[Term]) -> bool {
@@ -277,6 +278,7 @@ impl Memo {
         self.now.verdicts = those(&self.now.verdicts, stays);
         self.now.solutions = BTreeMap::new();
         self.now.others = BTreeMap::new();
+        self.now.filled = BTreeMap::new();
         self.before = Vec::new();
     }
 
@@ -400,6 +402,28 @@ impl Memo {
     }
 
     pub fn from_laws(
+        &mut self,
+        library: &Library,
+        setting: &Setting,
+        state: &State,
+        rule: &[u8],
+        open: &[Binder],
+        premises: &[Term],
+        bindings: &[(Vec<u8>, Term)],
+        alone: bool,
+    ) -> Option<Vec<(Vec<u8>, Term)>> {
+        self.align(setting);
+        let mut key = asked_of(rule, bindings);
+        put(&mut key, if alone { b" alone".as_slice() } else { b" among".as_slice() });
+        if let Some(known) = self.now.filled.get(&key) {
+            return known.clone();
+        }
+        let found = self.look_in_laws(library, setting, state, rule, open, premises, bindings, alone);
+        self.now.filled.insert(key, found.clone());
+        found
+    }
+
+    fn look_in_laws(
         &mut self,
         library: &Library,
         setting: &Setting,
