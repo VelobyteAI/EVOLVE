@@ -44,7 +44,7 @@ fn satisfiable(library: &Library, binders: &[Binder], premises: &[Term], depth: 
     witnessed(binders, premises) && consistent(library, binders, premises, depth)
 }
 
-pub fn filled(means: Vec<Mean>, knows: Vec<Know>, impls: Vec<Impl>) -> Library {
+pub fn filled(means: Rc<Vec<Mean>>, knows: Vec<Know>, impls: Vec<Impl>) -> Library {
     Library {
         means,
         knows: Rc::new(knows),
@@ -58,7 +58,7 @@ pub fn filled(means: Vec<Mean>, knows: Vec<Know>, impls: Vec<Impl>) -> Library {
 }
 
 pub fn bare() -> Library {
-    filled(Vec::new(), Vec::new(), Vec::new())
+    filled(Rc::new(Vec::new()), Vec::new(), Vec::new())
 }
 
 pub fn allowed(library: &Library, revoked: &[Vec<u8>]) -> Library {
@@ -85,7 +85,7 @@ pub fn keeping(from: &Library, library: Library) -> Library {
 }
 
 pub fn library_with(base: &Library, packages: &[Package]) -> Library {
-    let mut means = base.means.clone();
+    let mut means = base.means.as_ref().clone();
     let mut knows = base.knows.as_ref().clone();
     let mut impls = base.impls.as_ref().clone();
     let mut openers = base.openers.as_ref().clone();
@@ -102,7 +102,7 @@ pub fn library_with(base: &Library, packages: &[Package]) -> Library {
             }
         }
     }
-    let mut library = filled(means, knows, impls);
+    let mut library = filled(Rc::new(means), knows, impls);
     library.openers = Rc::new(openers);
     library.everys = Rc::new(everys);
     library
@@ -195,11 +195,13 @@ pub fn standing_of(desk: &Desk, package: &Package, beside: &[Vec<u8>]) -> Standi
             present.push(other.clone());
         }
     }
+    let mut means = base.means.as_ref().clone();
     for decl in &package.decls {
         if let Decl::Mean(mean) = decl {
-            base.means.push(mean.clone());
+            means.push(mean.clone());
         }
     }
+    base.means = Rc::new(means);
     let mut tried = BTreeMap::new();
     let whole = furnished(library_with(&base, std::slice::from_ref(package)), &present, &[], desk.depth, &mut tried);
     Standing { base, before, present, whole }
