@@ -75,6 +75,8 @@ options:
   --forms N    how many equal forms of a term the novelty check explores (default 64)
   --prover P   make init start a project whose packages P proves, rattle or lean (default rattle)
   --unproved   make fetch put packages at DIR, which must not exist, to be read before anything is run
+  --from-nothing  prove again what was proved before, when more than a few packages that nobody named have no proof in this home
+  --beyond FILE   make keep write only the proofs that FILE, an earlier one, does not have
   --unlinked   make realize leave out the last verdict and the record, for whoever links the function into a program of their own
   --eligible   make admit stop with status 3, before any proof, unless every package is eligible
 
@@ -836,12 +838,47 @@ proofs_under() {
   [ ! -f "$home/configured/order" ] || cut -d' ' -f2 "$home/configured/order"
 }
 
+is_in() {
+  local name="$1" file="$2" line=""
+  [ -f "$file/stamps/$name" ] || return 1
+  IFS= read -r line < "$file/stamps/$name" || true
+  [ "$line" = "$(stamp_at "$name")" ]
+}
+
+mind_what_is_kept() {
+  local named=" $1 " name used line
+  local -a without=()
+  local -A seen=()
+  shift
+  [ -z "$from_nothing" ] || return 0
+  learn_closures "$@"
+  for name in "$@"; do
+    closure_of "$name"
+    for used in "${closure[@]}"; do
+      [ -z "${seen[$used]:-}" ] || continue
+      seen[$used]=1
+      [[ "$named" != *" $used "* ]] || continue
+      line=""
+      [ ! -f "$home/stamps/$used" ] || { IFS= read -r _ && IFS= read -r line; } < "$home/stamps/$used" || line="toolchain $toolchain_release_sha"
+      [ -n "$line" ] && [[ "$line" != "toolchain "* || "$line" = "toolchain $toolchain_release_sha" ]] || without+=("$used")
+    done
+  done
+  [ "${#without[@]}" -gt "$most_from_nothing" ] || return 0
+  fail "${#without[@]} packages that nobody named have no proof in this home: ${without[*]:0:5} ... They were proved before, so take the proofs over instead of making them again: evolve kept FILE. To prove them all on purpose, add --from-nothing"
+}
+
 keep_proofs() {
-  local file="$1" name wanted="" here
+  local file="$1" name wanted="" here known=""
   local -a parts=() packages=() functions=()
   shift
   [ ! -e "$file" ] || fail "$file already exists"
   hold_home
+  if [ -n "$beyond" ]; then
+    known="$home/known"
+    rm -rf "$known"
+    mkdir -p "$known"
+    tar --zstd -xf "$beyond" -C "$known" stamps || fail "$beyond holds no kept proofs"
+  fi
   if [ "$#" -gt 0 ]; then
     here="$(finished)"
     for name in "$@"; do
@@ -857,9 +894,14 @@ keep_proofs() {
   fi
   while IFS= read -r name; do
     [ -z "$wanted" ] || grep -qxF "$name" <<< "$wanted" || continue
+    [ -z "$known" ] || ! is_in "$name" "$known" || continue
     parts+=("stamps/$name" "work/$toolchain_out/$name")
   done < <(finished)
-  [ "${#parts[@]}" -gt 0 ] || fail "this home holds no finished proof"
+  [ -z "$known" ] || rm -rf "$known"
+  if [ "${#parts[@]}" -eq 0 ]; then
+    [ -z "$beyond" ] || fail "this home has no proof that $beyond does not have, so nothing was written"
+    fail "this home holds no finished proof"
+  fi
   printf '%s\n' "$toolchain_release_sha" > "$home/kept"
   if [ "${#functions[@]}" -eq 0 ] || [ "${#packages[@]}" -gt 0 ]; then
     [ ! -f "$home/configured.key" ] || parts+=(configured configured.key)
@@ -1819,6 +1861,9 @@ budget=64
 forms=64
 eligible=""
 unlinked=""
+beyond=""
+from_nothing="${EVOLVE_FROM_NOTHING:-}"
+most_from_nothing=40
 unproved=""
 prover=""
 default_prover=rattle
@@ -1833,6 +1878,8 @@ while [ "$#" -gt 0 ]; do
     --forms) forms="$2"; shift 2 ;;
     --eligible) eligible=1; shift ;;
     --unlinked) unlinked=1; shift ;;
+    --from-nothing) from_nothing=1; shift ;;
+    --beyond) beyond="$2"; shift 2 ;;
     --unproved) unproved=1; shift ;;
     --prover) prover="$2"; shift 2 ;;
     -h | --help) args=(help); break ;;
@@ -1841,6 +1888,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#args[@]}" -gt 0 ] || { usage >&2; exit 2; }
 [ -z "$unlinked" ] || [ "${args[0]}" = realize ] || fail "--unlinked is for realize"
+[ -z "$beyond" ] || { [ "${args[0]}" = keep ] && [ -f "$beyond" ]; } || fail "--beyond is for keep and names a file that keep wrote"
 if [ "${args[0]}" = init ]; then host="$(host_above)"; else open_host; fi
 open_prover
 for place in "${given_libraries[@]}"; do
@@ -1919,6 +1967,7 @@ case "${args[0]}" in
       for name in "${args[@]:1}"; do is_original "$name" || exit 3; done
       might_count "${args[@]:1}" || { printf '%s' "$replies"; exit 3; }
     fi
+    mind_what_is_kept "${args[*]:1}" "${args[@]:1}"
     prove_ahead "${args[@]:1}"
     for name in "${args[@]:1}"; do
       verify_package "$name"
@@ -1934,6 +1983,7 @@ case "${args[0]}" in
     ;;
   check)
     build_engine
+    mind_what_is_kept "" $(package_names)
     prove_ahead $(package_names)
     while IFS= read -r name; do
       verify_package "$name"

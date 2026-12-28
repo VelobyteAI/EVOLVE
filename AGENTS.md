@@ -50,7 +50,9 @@ size of the library.
 - EVOLVE says what it proves, and why: `(proves NAME: ...)`. If it names a package that you did not touch, and it is not that something it
   can see changed, stop and find out why before you wait for it.
 - Keep the home of your checkout, `.evolve`. Two versions of a package stay there beside the newest, so going between branches proves nothing again.
-  A new home starts from `evolve/evolve kept FILE` and never from nothing.
+  A new home starts from `evolve/evolve kept FILE` and never from nothing. `evolve/evolve keep NEW --beyond FILE` writes only what `FILE` lacks.
+- If more than 40 packages that nobody named have no proof in the home, EVOLVE stops. That is a home without its kept proofs and no reason to
+  prove them. `--from-nothing` does it all the same. Use it only if the person you work for asks for just that.
 - `evolve/evolve check` goes through the whole library. From kept proofs it proves only what is missing. From nothing it proves everything,
   which is for a new toolchain or a doubt about the proofs themselves, and only on purpose. It is not a way to see whether a change is right.
 

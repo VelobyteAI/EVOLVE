@@ -294,6 +294,7 @@ realize() {
   done
   mkdir -p "$out/crates"
   : > "$out/order"
+  mind_what_is_kept "" "${packages[@]}"
   prove_ahead "${packages[@]}"
   for package in "${packages[@]}"; do
     prove_package "$package"

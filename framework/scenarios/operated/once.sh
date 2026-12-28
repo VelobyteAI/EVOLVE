@@ -27,4 +27,8 @@ part trial_inner text lower text fold 'fold x' 'text::fold_loop(x)'
 proves 'the first body again'
 part trial_inner text lower text twice 'twice x' 'text::twice_copy(x)'
 proves 'another statement'
+"$EVOLVE" keep "$OUT/once_new" --beyond "$OUT/once_proofs" | sed 's/[0-9][0-9]*/N/'
+tar --zstd -tf "$OUT/once_new" | grep '^stamps/' | LC_ALL=C sort
+"$EVOLVE" keep "$OUT/once_none" --beyond "$OUT/once_new" 2>&1 | grep -c '^(kept ' || true
+rm -rf "$OUT/once_new" "$OUT/once_none"
 rm -rf "$OUT/once" "$OUT/once_proofs" "$OUT/once_said" "$home"
