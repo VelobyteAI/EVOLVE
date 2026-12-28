@@ -1,0 +1,89 @@
+#![dialect(Rust)]
+
+use crate::print::{put, put_number, put_term};
+use crate::syntax::{Decl, Package};
+use evolve::terms::fill;
+use evolve::unify::holes;
+use evolve::{Know, Term};
+
+fn numbered(names: &[Vec<u8>]) -> Vec<(Vec<u8>, Term)> {
+    let mut found = Vec::new();
+    for (count, name) in names.iter().enumerate() {
+        let mut plain = b"_".to_vec();
+        put_number(&mut plain, count as u64);
+        found.push((name.clone(), Term::Var(plain)));
+    }
+    found
+}
+
+fn said(term: &Term) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_term(&mut out, term, b"");
+    out
+}
+
+fn put_statement(out: &mut Vec<u8>, know: &Know, conclusion: &Term) {
+    let mut names = Vec::new();
+    holes(conclusion, &mut names);
+    let known = numbered(&names);
+    let mut premises: Vec<(Vec<u8>, &Term)> = know.premises.iter().map(|premise| {
+        let mut unknown = Vec::new();
+        holes(premise, &mut unknown);
+        unknown.retain(|name| !names.contains(name));
+        let mut all = known.clone();
+        all.extend(unknown.into_iter().map(|name| (name, Term::Var(b"_".to_vec()))));
+        (said(&fill(&all, premise)), premise)
+    }).collect();
+    premises.sort_by(|one, other| one.0.cmp(&other.0));
+    for (_, premise) in &premises {
+        holes(premise, &mut names);
+    }
+    for binder in &know.binders {
+        if !names.contains(&binder.name) {
+            names.push(binder.name.clone());
+        }
+    }
+    let all = numbered(&names);
+    put(out, b"((");
+    for (count, name) in names.iter().enumerate() {
+        for binder in &know.binders {
+            if binder.name.as_slice() == name.as_slice() {
+                if count > 0 {
+                    out.push(b' ');
+                }
+                put(out, &said(&fill(&all, &binder.sort)));
+            }
+        }
+    }
+    put(out, b") (");
+    for (count, (_, premise)) in premises.iter().enumerate() {
+        if count > 0 {
+            out.push(b' ');
+        }
+        put(out, &said(&fill(&all, premise)));
+    }
+    put(out, b") ");
+    put(out, &said(&fill(&all, conclusion)));
+    out.push(b')');
+}
+
+pub fn statements(package: &Package) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut is_more = false;
+    for decl in &package.decls {
+        match decl {
+            Decl::Know(know) => {
+                for conclusion in &know.conclusions {
+                    put(&mut out, b"(states ");
+                    put(&mut out, &know.name);
+                    out.push(b' ');
+                    put_statement(&mut out, know, conclusion);
+                    put(&mut out, b")\n");
+                }
+            }
+            _ => is_more = true,
+        }
+    }
+    put(&mut out, if is_more { b"(brings more)\n".as_slice() } else { b"(brings statements)\n".as_slice() });
+    out
+}
