@@ -1,0 +1,13 @@
+(package row_tails
+  (use byte_cuts row_maps rows text)
+  (mean complete () (fn Bytes rows.Rows))
+  (mean pending () (fn Bytes Bytes))
+  (know lines () () ((byte_cuts.Cuts rows.Rows rows.rows complete pending row_maps.append) (byte_cuts.Cuts rows.Rows complete complete pending row_maps.append) (byte_cuts.Resumes pending)))
+  (know finished ((x Bytes)) () ((same (complete (text.stamp x)) (rows.rows x))))
+  (know cleared ((x Bytes) (y Bytes)) () ((same (text.join (pending (text.stamp x)) y) y)))
+  (impl complete_rows ((x Bytes)) () (complete x) rows.Rows total)
+  (impl last_row ((x Bytes)) () (pending x) Bytes total)
+  (recast after_stamp row_maps.cut () (lines byte_cuts.split finished cleared)
+    ((rewrite (yield) byte_cuts.split 0 forth (A rows.Rows) (emit row_tails.complete) (rest row_tails.pending) (combine row_maps.append))
+     (rewrite (yield 01) row_tails.finished 0 forth)
+     (rewrite (yield 11) row_tails.cleared 0 forth))))

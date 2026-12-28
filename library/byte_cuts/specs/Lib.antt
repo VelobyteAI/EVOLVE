@@ -1,0 +1,28 @@
+from Rattle.text.specs use join
+from RattleGenerated.Prelude use List, ℕ, ◌≡◌
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub Cuts : (A : Type 0) → (List ℕ → A) → (List ℕ → A) → (List ℕ → List ℕ) → (A → A → A) → Type 0
+Cuts A read emit rest combine = (x y : List ℕ) →
+    read (join x y) ≡ combine (emit x) (read (join (rest x) y))
+
+abbrev pub Resumes : (List ℕ → List ℕ) → Type 0
+Resumes rest = (x y : List ℕ) → rest (join x y) ≡ rest (join (rest x) y)
+
+pub split : (A : Type 0) → (read emit : List ℕ → A) → (rest : List ℕ → List ℕ) →
+    (combine : A → A → A) → (x y : List ℕ) → Cuts A read emit rest combine →
+    read (join x y) ≡ combine (emit x) (read (join (rest x) y))
+split A read emit rest combine x y law = law x y
+
+pub resume : (rest : List ℕ → List ℕ) → (x y : List ℕ) → Resumes rest →
+    rest (join x y) ≡ rest (join (rest x) y)
+resume rest x y law = law x y
+
+pub earlier : (A : Type 0) → (read emit : List ℕ → A) → (rest : List ℕ → List ℕ) →
+    (combine : A → A → A) → (x y z : List ℕ) → Cuts A read emit rest combine →
+    read (join (join x y) z) ≡ combine (emit x) (read (join (join (rest x) y) z))
+earlier A read emit rest combine x y z law =
+    ap read (append_assoc x y z)
+    ∙ law x (join y z)
+    ∙ ap (λ w. combine (emit x) (read w)) (sym (append_assoc (rest x) y z))
