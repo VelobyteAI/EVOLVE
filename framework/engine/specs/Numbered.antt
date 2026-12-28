@@ -6,7 +6,7 @@ from Prim.Native.Nat use suc, zero
 from native.List use length, length-append
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, sym, ◌∙◌
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
 abbrev pub same_row : Row → Row → Bool
 same_row (Leaf t) row = elim row [ Leaf u ↦ same_term t u | Pair _ _ ↦ false ]
@@ -142,8 +142,65 @@ mean_count before (row ∷ rest) =
     let here = length-append before [ row_means before row ] in
     omega only (later, here)
 
+mean_size : (rows : List Row) → count (all_mean [] rows) ≡ count rows
+mean_size rows = omega only (mean_count [] rows)
+
 pub entered_stays : (rows more : List Row) (n : ℕ)
     → below n (count rows) ≡ true → written (rows ++ more) n ≡ written rows n
 entered_stays rows more n e =
-    let known : below n (count (all_mean [] rows)) ≡ true = ap (below n) (mean_count [] rows) ∙ e in
-    ap (at_place n) (mean_append [] rows more) ∙ mean_front (all_mean [] rows) more n known
+    ap (at_place n) (mean_append [] rows more)
+      ∙ mean_front (all_mean [] rows) more n (ap (below n) (mean_size rows) ∙ e)
+
+at_end : (front : List Term) (t : Term) → at_place (count front) (front ++ [ t ]) ≡ t
+at_end [] t = refl
+at_end (_ ∷ rest) t = at_end rest t
+
+pub entered_means : (rows : List Row) (row : Row)
+    → written (rows ++ [ row ]) (count rows) ≡ row_means (all_mean [] rows) row
+entered_means rows row =
+    ap (at_place (count rows)) (mean_append [] rows [ row ])
+      ∙ ap (λ n. at_place n (all_mean [] rows ++ [ row_means (all_mean [] rows) row ])) (sym (mean_size rows))
+      ∙ at_end (all_mean [] rows) (row_means (all_mean [] rows) row)
+
+Grown : List Row → List Row → Type 0
+Grown rows after = (more : List Row) × (after ≡ rows ++ more)
+
+found_or_not : (found : Option ℕ) → ((at : ℕ) × (found ≡ Some at)) ⊎ (found ≡ None)
+found_or_not (Some at) = inl (at, refl)
+found_or_not None = inr refl
+
+entered_grows : (rows : List Row) (row : Row) → Grown rows (enter rows row).0
+entered_grows rows row =
+    elim (found_or_not (place_of zero row rows)) [
+      | inl (at, e) ↦ ([], (let kept : (enter rows row).0 ≡ rows = grind only (e) in kept ∙ sym (append-nil rows)))
+      | inr e ↦ ([ row ], grind only (e))
+    ]
+
+grown_twice : (a b c : List Row) → Grown a b → Grown b c → Grown a c
+grown_twice a b c (one, first) (two, second) =
+    (one ++ two, second ∙ ap (λ it. it ++ two) first ∙ append_assoc a one two)
+
+pub numbered_grows : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) → Grown rows (number names rows t).0
+numbered_grows names rows (Hole x) = entered_grows rows (Leaf (Hole x))
+numbered_grows names rows (Var x) =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦ ([], (let kept : (number names rows (Var x)).0 ≡ rows = grind only (e) in kept ∙ sym (append-nil rows)))
+      | inr e ↦
+          let (more, grown) = entered_grows rows (Leaf (Var x)) in
+          (more, (let same : (number names rows (Var x)).0 ≡ (enter rows (Leaf (Var x))).0 = grind only (e) in same ∙ grown))
+    ]
+numbered_grows names rows (Num n) = entered_grows rows (Leaf (Num n))
+numbered_grows names rows (Sym x) = entered_grows rows (Leaf (Sym x))
+numbered_grows names rows (Op code) = entered_grows rows (Leaf (Op code))
+numbered_grows names rows (App f a) =
+    let head = number names rows f in
+    let last = number names head.0 a in
+    grown_twice rows last.0 (enter last.0 (Pair head.1 last.1)).0
+      (grown_twice rows head.0 last.0 (numbered_grows names rows f) (numbered_grows names head.0 a))
+      (entered_grows last.0 (Pair head.1 last.1))
+
+pub stays : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) (n : ℕ)
+    → below n (count rows) ≡ true → written (number names rows t).0 n ≡ written rows n
+stays names rows t n e =
+    let (more, grown) = numbered_grows names rows t in
+    ap (λ it. written it n) grown ∙ entered_stays rows more n e
