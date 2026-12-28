@@ -12,8 +12,10 @@ the files that `init` writes you accept this:
   the package, in a private repository of its own. Your repository gives Careful no access.
   Careful told us on 28 December 2026 that it holds the source in memory while it checks it, neither stores nor runs it, and **sends it to
   outside providers of AI models, who may keep it for a limited time under terms of their own**. Careful does not train models with it. It
-  did not say whether those providers do. It keeps the signed result until its deletion is asked for: the name of that private repository, commits, the paths and digests of the
-  files, the verdict and its findings, which can quote a little of the code. It has no public page about this yet.
+  did not say whether those providers do. It keeps the signed result until its deletion is asked for: the name of
+  that private repository, commits, the paths of the files with the name of your package in them, their digests, the verdict and its
+  findings, which can quote a little of the code. The name of your repository is not handed over, unless a file of the package has it.
+  It has no public page about this yet.
   Packages of VelobyteAI's own projects can be listed before it is done with them, and a finding takes any package back.
 - **VelobyteAI, which runs evocompiler.com, gets the results** listed below. It keeps them, those of failed runs included, to run
   the library and to learn from. Only packages that are listed, and whether a commit passed, are shown to others.
