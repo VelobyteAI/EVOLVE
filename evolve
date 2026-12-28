@@ -1904,7 +1904,7 @@ is_new_here() {
 
 shared_already() {
   local list="$1" said identity name same found=""
-  said="$(statements "$2" 2> /dev/null)" || return 1
+  said="$(statements "$2" 2> /dev/null)" || return 2
   [ "$(tail -n 1 <<< "$said")" = '(brings statements)' ] || return 1
   while read -r identity name; do
     [[ "$identity" =~ ^[0-9a-f]{64}$ ]] || continue
@@ -1924,7 +1924,13 @@ compare_with_shared() {
   [ "${#fresh[@]}" -gt 0 ] || return 0
   project="$(its_project "$host" 2> /dev/null)" || return 0
   list="$(shared_statements "$project" "$statement_form")" || { printf '(not compared with the shared library: %s)\n' "$list"; return 0; }
-  for name in "${fresh[@]}"; do ! said="$(shared_already "$list" "$name")" || copies+="$said"$'\n'; done
+  for name in "${fresh[@]}"; do
+    if said="$(shared_already "$list" "$name")"; then
+      copies+="$said"$'\n'
+    elif [ "$?" -eq 2 ]; then
+      printf '(%s was not compared with the shared library: its statements have no identity here)\n' "$name"
+    fi
+  done
   [ -n "$copies" ] || return 0
   printf '%s' "$copies"
   fail "this is in the shared library already, so it is not proved again. Take it with: evolve fetch library NAME"
