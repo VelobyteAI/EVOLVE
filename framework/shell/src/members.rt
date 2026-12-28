@@ -15,7 +15,12 @@ use evolve::{Binder, Know, Site, State, Term};
 
 const REACH: u64 = 64;
 
-type Record = BTreeMap<Vec<u8>, Vec<(usize, usize)>>;
+type Entries = Vec<(usize, usize)>;
+
+struct Record {
+    of: BTreeMap<Vec<u8>, Entries>,
+    about: BTreeMap<(Vec<u8>, usize, Option<Vec<u8>>), Entries>,
+}
 
 struct Ask {
     atom: Term,
@@ -27,22 +32,41 @@ fn here() -> Vec<u8> {
 }
 
 fn record_of(knows: &[Know]) -> Record {
-    let mut record: Record = BTreeMap::new();
+    let mut record = Record { of: BTreeMap::new(), about: BTreeMap::new() };
     for (place, know) in knows.iter().enumerate() {
         for (index, conclusion) in know.conclusions.iter().enumerate() {
             if let Some(name) = head_name(conclusion) {
-                record.entry(name).or_default().push((place, index));
+                for (position, argument) in arguments(conclusion).iter().enumerate() {
+                    record.about.entry((name.clone(), position, head_name(argument))).or_default().push((place, index));
+                }
+                record.of.entry(name).or_default().push((place, index));
             }
         }
     }
     record
 }
 
-fn recorded<'a>(record: &'a Record, atom: &Term) -> &'a [(usize, usize)] {
-    match head_name(atom).and_then(|name| record.get(&name)) {
-        Some(found) => found,
-        None => &[],
+fn that_give(record: &Record, atom: &Term) -> Entries {
+    match head_name(atom).and_then(|name| record.of.get(&name)) {
+        Some(found) => found.clone(),
+        None => Vec::new(),
     }
+}
+
+fn about(record: &Record, goal: &Term) -> Entries {
+    let mut found = Vec::new();
+    let Some(name) = head_name(goal) else { return found };
+    for (position, argument) in arguments(goal).iter().enumerate() {
+        if mentions(argument, &[here()]) {
+            let class = head_name(argument);
+            if class.is_some() {
+                found.extend(record.about.get(&(name.clone(), position, class)).into_iter().flatten());
+            }
+            found.extend(record.about.get(&(name, position, None)).into_iter().flatten());
+            break;
+        }
+    }
+    found
 }
 
 fn marked(state: &State, site: &Site) -> Option<Term> {
@@ -91,9 +115,9 @@ fn asks_at(knows: &[Know], record: &Record, state: &State, whole: &Term) -> Vec<
     while next < asks.len() {
         let goal = asks[next].atom.clone();
         next += 1;
-        for (place, index) in recorded(record, &goal) {
-            let know = &knows[*place];
-            let bindings = match fit(&know.conclusions[*index], &goal, Vec::new()) {
+        for (place, index) in about(record, &goal) {
+            let know = &knows[place];
+            let bindings = match fit(&know.conclusions[index], &goal, Vec::new()) {
                 Some(found) => found,
                 None => continue,
             };
@@ -119,10 +143,10 @@ fn put_members(out: &mut Vec<u8>, desk: &Desk, record: &Record, now: &Term, ask:
     let state = &desk.now().state;
     let open = replace(&[(here(), Term::Hole(here()))], &ask.atom);
     let sort = sort_of(&desk.library, state, now);
-    for (place, index) in recorded(record, &open) {
-        let know = &desk.library.knows[*place];
+    for (place, index) in that_give(record, &open) {
+        let know = &desk.library.knows[place];
         let mut known = Vec::new();
-        if !unify(&mut known, &know.conclusions[*index], &open) {
+        if !unify(&mut known, &know.conclusions[index], &open) {
             continue;
         }
         let value = resolve(&known, &Term::Hole(here()), REACH);
