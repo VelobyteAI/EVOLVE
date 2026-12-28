@@ -35,6 +35,32 @@ pub struct Near {
     told: Told,
     counts: Vec<bool>,
     denies: Vec<bool>,
+    standing: BTreeMap<Vec<u8>, Named>,
+}
+
+#[derive(Clone, Drop)]
+struct Named {
+    head: Vec<u8>,
+    place: usize,
+    heads: Vec<Vec<u8>>,
+    anything: bool,
+}
+
+impl Named {
+    fn learn(&mut self, atom: &Term) {
+        if head_of(atom) != self.head {
+            return;
+        }
+        let found = match arguments_of(atom).get(self.place) {
+            Some(term) => head_of(term),
+            None => Vec::new(),
+        };
+        if found.is_empty() {
+            self.anything = true;
+        } else if !self.heads.contains(&found) {
+            self.heads.push(found);
+        }
+    }
 }
 
 type Told = BTreeMap<Key, bool>;
@@ -51,6 +77,34 @@ fn head_of(term: &Term) -> Vec<u8> {
         Term::Op(code) => vec![b'o', *code],
         Term::Num(_) => vec![b'n'],
     }
+}
+
+fn arguments_of(term: &Term) -> Vec<&Term> {
+    let mut term = term;
+    let mut found = Vec::new();
+    while let Term::App(f, a) = term {
+        found.push(&**a);
+        term = f;
+    }
+    found.reverse();
+    found
+}
+
+fn named_by(rule: &Know, name: &Vec<u8>) -> Option<Named> {
+    for premise in &rule.premises {
+        let head = head_of(premise);
+        if head.first() != Some(&b's') {
+            continue;
+        }
+        for (place, term) in arguments_of(premise).iter().enumerate() {
+            if let Term::Hole(known) = term {
+                if known == name {
+                    return Some(Named { head, place, heads: Vec::new(), anything: false });
+                }
+            }
+        }
+    }
+    None
 }
 
 fn first_argument(term: &Term) -> Option<&Term> {
@@ -233,6 +287,7 @@ impl Near {
         let mut telling = Vec::new();
         let mut counts = Vec::new();
         let mut denies = Vec::new();
+        let mut standing: BTreeMap<Vec<u8>, Named> = BTreeMap::new();
         for (place, rule) in knows.iter().enumerate() {
             for atom in &rule.conclusions {
                 conclusions.push((place, atom));
@@ -244,6 +299,17 @@ impl Near {
             for premise in &rule.premises {
                 match (carries, open_head(premise)) {
                     (Some((name, _)), Some((other, _))) if name == other => {}
+                    (_, Some((other, _))) => match named_by(rule, other) {
+                        Some(named) => {
+                            let mut sign = vec![b'?', named.place as u8];
+                            sign.extend_from_slice(&named.head);
+                            keys.push((sign.clone(), Vec::new()));
+                            if !standing.contains_key(&sign) {
+                                standing.insert(sign, named);
+                            }
+                        }
+                        None => keys.push(key_of(premise)),
+                    },
                     _ => keys.push(key_of(premise)),
                 }
             }
@@ -263,7 +329,20 @@ impl Near {
             atoms.push((place, &fact.0));
             tell(&mut told, &asked, &fact.0);
         }
-        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried, telling, told, counts, denies }
+        let mut standing_now = BTreeMap::new();
+        for (sign, named) in standing {
+            let mut named = named;
+            for rule in knows.iter() {
+                for atom in &rule.conclusions {
+                    named.learn(atom);
+                }
+            }
+            for fact in facts.iter() {
+                named.learn(&fact.0);
+            }
+            standing_now.insert(sign, named);
+        }
+        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried, telling, told, counts, denies, standing: standing_now }
     }
 
     fn has_sorts_for(&self, place: usize, head: &Vec<u8>) -> bool {
@@ -285,12 +364,26 @@ impl Near {
         })
     }
 
-    fn reached(&self, goals: &[Key], own: &Told) -> (Vec<Key>, Vec<usize>) {
+    fn reached(&self, goals: &[Key], own: &Told, beside: &[&Term]) -> (Vec<Key>, Vec<usize>) {
         let mut keys: BTreeMap<Key, bool> = BTreeMap::new();
         let mut taken = vec![false; self.needs.len()];
         let mut waiting = goals.to_vec();
         while let Some(key) = waiting.pop() {
             if keys.contains_key(&key) {
+                continue;
+            }
+            if let Some(named) = self.standing.get(&key.0) {
+                let mut named = named.clone();
+                for atom in beside {
+                    named.learn(atom);
+                }
+                if named.anything {
+                    waiting.push((Vec::new(), Vec::new()));
+                }
+                for head in named.heads {
+                    waiting.push((head, Vec::new()));
+                }
+                keys.insert(key, true);
                 continue;
             }
             for place in self.places.at(&key) {
@@ -402,10 +495,12 @@ fn reach_of(setting: &Setting, keys: Vec<Key>) -> Option<(Vec<Know>, Vec<(Term, 
     let asked = near.telling.concat();
     let shared = setting.own_facts..setting.own_facts + near.facts.size;
     let mut own = BTreeMap::new();
+    let mut beside = Vec::new();
     for fact in setting.facts[..shared.start].iter().chain(setting.facts[shared.end..].iter()) {
         tell(&mut own, &asked, &fact.0);
+        beside.push(&fact.0);
     }
-    let (reached, rules) = near.reached(&keys, &own);
+    let (reached, rules) = near.reached(&keys, &own, &beside);
     if reached.iter().any(|key| key.0.is_empty()) {
         return None;
     }
