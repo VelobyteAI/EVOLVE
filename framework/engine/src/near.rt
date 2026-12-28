@@ -6,7 +6,7 @@ use std::rc::Rc;
 use crate::solve::{all, denial, first, judge, prove, tried};
 use crate::terms::{fill, same_term};
 use crate::unify::holes;
-use crate::{Know, Setting, Term, Verdict, NOT, SAME};
+use crate::{Know, Setting, Term, Verdict, FN, LE, LT, NAT, NOT, PROP, SAME};
 
 pub type Key = (Vec<u8>, Vec<u8>);
 
@@ -33,6 +33,8 @@ pub struct Near {
     carried: Vec<usize>,
     telling: Vec<Vec<Vec<u8>>>,
     told: Told,
+    counts: Vec<bool>,
+    denies: Vec<bool>,
 }
 
 type Told = BTreeMap<Key, bool>;
@@ -131,6 +133,44 @@ fn carried_by(rule: &Know) -> Option<(&Vec<u8>, usize)> {
     carried
 }
 
+fn may_be(sort: &Term, code: u8) -> bool {
+    let mut head = sort;
+    while let Term::App(f, _) = head {
+        head = f;
+    }
+    match head {
+        Term::Hole(_) | Term::Var(_) => true,
+        Term::Op(known) => *known == code,
+        _ => false,
+    }
+}
+
+fn takes(rule: &Know, carried: Option<(&Vec<u8>, usize)>, code: u8) -> bool {
+    let (name, arguments) = match carried {
+        Some(found) => found,
+        None => return true,
+    };
+    let mut sort = match rule.binders.iter().find(|binder| &binder.name == name) {
+        Some(binder) => &binder.sort,
+        None => return true,
+    };
+    for _ in 0..arguments {
+        if let Term::App(function, to) = sort {
+            if let Term::App(arrow, from) = &**function {
+                if head_of(arrow) == vec![b'o', FN] {
+                    if !may_be(from, code) {
+                        return false;
+                    }
+                    sort = to;
+                    continue;
+                }
+            }
+        }
+        return true;
+    }
+    true
+}
+
 pub fn key_of(atom: &Term) -> Key {
     let first = match first_of(atom) {
         Some(term) => head_of(term),
@@ -191,11 +231,15 @@ impl Near {
         let mut needs = Vec::new();
         let mut carried = Vec::new();
         let mut telling = Vec::new();
+        let mut counts = Vec::new();
+        let mut denies = Vec::new();
         for (place, rule) in knows.iter().enumerate() {
             for atom in &rule.conclusions {
                 conclusions.push((place, atom));
             }
             let carries = carried_by(rule);
+            counts.push(takes(rule, carries, NAT));
+            denies.push(takes(rule, carries, PROP));
             let mut keys = Vec::new();
             for premise in &rule.premises {
                 match (carries, open_head(premise)) {
@@ -219,7 +263,17 @@ impl Near {
             atoms.push((place, &fact.0));
             tell(&mut told, &asked, &fact.0);
         }
-        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried, telling, told }
+        Near { knows: knows.clone(), facts: Places::of(&atoms, facts.len()), places: Places::of(&conclusions, knows.len()), needs, carried, telling, told, counts, denies }
+    }
+
+    fn has_sorts_for(&self, place: usize, head: &Vec<u8>) -> bool {
+        if head == &vec![b'o', LE] || head == &vec![b'o', LT] {
+            self.counts[place]
+        } else if head == &vec![b'o', NOT] {
+            self.denies[place]
+        } else {
+            true
+        }
     }
 
     fn may_hold(&self, place: usize, head: &Vec<u8>, own: &Told) -> bool {
@@ -240,7 +294,7 @@ impl Near {
                 continue;
             }
             for place in self.places.at(&key) {
-                if !key.0.is_empty() && !self.may_hold(place, &key.0, own) {
+                if !key.0.is_empty() && !(self.has_sorts_for(place, &key.0) && self.may_hold(place, &key.0, own)) {
                     continue;
                 }
                 let changes_first = self.carried[place] > 1 || (self.carried[place] == 1 && key.0 == vec![b'o', NOT]);
