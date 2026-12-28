@@ -17,6 +17,9 @@ fn of_name(binders: &[Binder], name: &Vec<u8>) -> Option<Term> {
 }
 
 pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
+    if let Some(sort) = instance_of(library, term) {
+        return Some(sort);
+    }
     match term {
         Term::Num(_) => Some(Term::Op(NAT)),
         Term::Var(name) => match of_name(&state.inputs, name) {
@@ -75,6 +78,45 @@ pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
     }
 }
 
+fn instance_of(library: &Library, term: &Term) -> Option<Term> {
+    let mut given = Vec::new();
+    let mut head = term;
+    while let Term::App(f, a) = head {
+        given.push((**a).clone());
+        head = f;
+    }
+    given.reverse();
+    let Term::Sym(name) = head else { return None };
+    let mean = library.means.iter().find(|mean| &mean.name == name)?;
+    if mean.binders.is_empty() || mean.binders.len() != given.len() {
+        return None;
+    }
+    let mut bindings = Vec::new();
+    for (binder, value) in mean.binders.iter().zip(given) {
+        bindings.push((binder.name.clone(), value));
+    }
+    Some(fill(&bindings, &mean.sort))
+}
+
+fn is_rigid(sort: &Term) -> bool {
+    match sort {
+        Term::Op(code) => *code == NAT || *code == BYTES || *code == FN || *code == PROP,
+        Term::Sym(_) => true,
+        Term::App(f, _) => is_rigid(f),
+        _ => false,
+    }
+}
+
+fn are_apart(left: &Term, right: &Term) -> bool {
+    if !is_rigid(left) || !is_rigid(right) {
+        return false;
+    }
+    match (left, right) {
+        (Term::App(f, a), Term::App(g, b)) => are_apart(f, g) || are_apart(a, b),
+        _ => !same_term(left, right),
+    }
+}
+
 fn settled(sort: &Term) -> bool {
     match sort {
         Term::Op(code) => *code == NAT || *code == BYTES || *code == FN || *code == PROP,
@@ -94,7 +136,7 @@ fn settled_but_open(sort: &Term) -> bool {
 
 pub fn clashes(library: &Library, state: &State, value: &Term, wanted: &Term) -> bool {
     match sort_of(library, state, value) {
-        Some(found) => settled(&found) && settled(wanted) && !same_term(&found, wanted),
+        Some(found) => are_apart(&found, wanted),
         None => false,
     }
 }
