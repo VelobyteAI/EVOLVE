@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::solve::{all, denial, first, judge, prove, tried};
-use crate::terms::fill;
+use crate::terms::{fill, same_term};
 use crate::unify::holes;
 use crate::{Know, Setting, Term, Verdict, NOT, SAME};
 
@@ -400,11 +400,29 @@ pub fn first_near(
 
 pub struct Reach {
     kept: BTreeMap<Vec<Key>, Option<(Vec<Know>, Vec<(Term, Term)>)>>,
+    told: BTreeMap<Key, Vec<(Term, bool)>>,
 }
 
 impl Reach {
     pub fn blank() -> Reach {
-        Reach { kept: BTreeMap::new() }
+        Reach { kept: BTreeMap::new(), told: BTreeMap::new() }
+    }
+
+    pub fn proves(&mut self, setting: &Setting, atom: &Term) -> bool {
+        let key = key_of(atom);
+        if let Some(told) = self.told.get(&key) {
+            for (known, held) in told {
+                if same_term(known, atom) {
+                    return *held;
+                }
+            }
+        }
+        let held = match judged(setting, atom) {
+            Verdict::Proved(_) => true,
+            _ => false,
+        };
+        self.told.entry(key).or_default().push((atom.clone(), held));
+        held
     }
 
     pub fn all(&mut self, setting: &Setting, premises: &[Term], bindings: Vec<(Vec<u8>, Term)>) -> Vec<Vec<(Vec<u8>, Term)>> {

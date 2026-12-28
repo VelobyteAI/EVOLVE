@@ -52,7 +52,7 @@ pub fn at(case: &State, term: &Term) -> State {
     state
 }
 
-fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, seen: &[Term], reach: &mut Reach, whole: &mut bool) -> Vec<Term> {
+fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, seen: &[Term], room: usize, reach: &mut Reach, whole: &mut bool) -> Vec<Term> {
     let setting = setting_of(library, state, depth);
     let scene = scene_of(index, state);
     let mut found = Vec::new();
@@ -64,7 +64,10 @@ fn steps(library: &Library, index: &Rc<Index>, state: &State, depth: u64, seen: 
         let site = Site { wire: 0, path };
         for way in &crate::find_here(&scene, &subject) {
             if way.kind == 0 {
-                reached(library, state, &setting, &site, way, seen, reach, &mut found, whole);
+                reached(library, state, &setting, &site, way, seen, room, reach, &mut found, whole);
+                if found.len() > room {
+                    return found;
+                }
             }
         }
     }
@@ -78,6 +81,7 @@ fn reached(
     site: &Site,
     way: &Match,
     seen: &[Term],
+    room: usize,
     reach: &mut Reach,
     found: &mut Vec<Term>,
     whole: &mut bool,
@@ -119,9 +123,17 @@ fn reached(
                 continue;
             }
         }
+        if !rule.premises.iter().all(|premise| reach.proves(setting, &fill(choice, premise))) {
+            continue;
+        }
         let given = &choice[way.bindings.len()..];
         if let Ok(next) = rewrite(library, state, site, &way.rule, way.conclusion, way.anchor == 0, given, setting.depth) {
-            found.push(next.out);
+            if !has_term(seen, &next.out) && !has_term(found, &next.out) {
+                found.push(next.out);
+                if found.len() > room {
+                    return;
+                }
+            }
         }
     }
 }
@@ -135,7 +147,8 @@ pub fn forms_of(library: &Library, case: &State, start: &Term, depth: u64, forms
     let mut reach = Reach::blank();
     let mut next = 0;
     while next < seen.len() {
-        for term in steps(library, &index, &at(case, &seen[next]), depth, &seen, &mut reach, &mut whole) {
+        let room = (forms as usize).saturating_sub(seen.len());
+        for term in steps(library, &index, &at(case, &seen[next]), depth, &seen, room, &mut reach, &mut whole) {
             if !has_term(&seen, &term) {
                 if (seen.len() as u64) < forms {
                     seen.push(term);
