@@ -1378,12 +1378,13 @@ can_build() {
   [[ "$reply" != "(error "* ]] || return 2
   [ -z "$log_file" ] && tr '\n' ' ' < "$problem_file" | grep -qE '\(params +\(' || return 1
   for room in 512 4096; do
-    reply="$(budget="$room" clock=120 ask_engine candidates 3 || true)"
+    reply="$(budget="$room" clock=120 ask_engine candidates 3)" || return 3
+    [[ "$reply" == "(candidates"* && "$reply" != *"(error "* ]] || return 3
     if [[ "$reply" == *"(log "* ]]; then
       found_without="$(grep -m 1 '(log ' <<< "$reply" | sed 's/^ *//')"
       return 0
     fi
-    [[ -z "$reply" || "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]] || return 1
+    [[ "$reply" == *"(stopped budget)"* || "$reply" == *"(stopped goals)"* ]] || return 1
   done
   return 3
 }
