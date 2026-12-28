@@ -1822,6 +1822,28 @@ brings_case() {
   done < <(sed -n 's/^  (impl \([^ ]*\) [a-z]*)$/\1/p' <<< "$2")
 }
 
+steps_in() {
+  tr '\n' ' ' < "$1" | tr -d '\r' | sed 's/[()]/\n&\n/g' | {
+    local piece depth=0 step=""
+    while IFS= read -r piece; do
+      [ "$piece" != ")" ] || depth=$((depth - 1))
+      if [ "$depth" -gt 1 ] || { [ "$depth" -eq 1 ] && [[ "$piece" == [\(\)] ]]; }; then step+="$piece"; fi
+      if [ "$piece" = ")" ] && [ "$depth" -eq 1 ]; then printf '%s\n' "$step"; step=""; fi
+      [ "$piece" != "(" ] || depth=$((depth + 1))
+    done
+  }
+}
+
+builds_with_the_rest() {
+  local kept="$1" step reply
+  reply="$({
+    log_file="" opening
+    while IFS= read -r step; do printf '(do %s)\n' "$step"; done < <(steps_in "$kept")
+    printf '(ask buildable)\n'
+  } | run_engine)" || return 1
+  [ "${reply##*$'\n'}" = "(buildable yes)" ]
+}
+
 can_build() {
   local reply room
   found_without=""
@@ -1960,6 +1982,12 @@ try_case() {
       done
       [ "$apart" != "$name" ] || break
     done
+    log_file=""
+    without="$(resting_on "$name" | tr '\n' ' ')"
+    if builds_with_the_rest "$dir/log"; then
+      printf '(the case can be built without %s)\n(its own log does so when the steps that need %s are left out)\n' "$name" "$name"
+      return 0
+    fi
     without=""
     log_file="$dir/log"
     built=()
