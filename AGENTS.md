@@ -40,6 +40,22 @@ without anybody asking for that:
 
 The rest of this file is for work on EVOLVE itself.
 
+### Never prove again what is proved
+
+EVOLVE is correct by construction: a proof stands until something it rests on says something else. Checking everything
+again shows nothing new and takes hours in a large library. The time a change takes should follow the change, and not the
+size of the library.
+
+- While you work, prove the one package that you change: `evolve/evolve admit NAME`. It proves what is missing under it and nothing else.
+- A new body under the same contract costs one proof. A changed statement or definition reaches everything that uses it. So change bodies
+  freely, and add a new statement beside an old one rather than changing it.
+- EVOLVE says what it proves, and why: `(proves NAME: ...)`. If it names a package that you did not touch, and it is not that something it
+  can see changed, stop and find out why before you wait for it.
+- Keep the home of your checkout, `.evolve`. Two versions of a package stay there beside the newest, so going between branches proves nothing again.
+  A new home starts from `evolve/evolve kept FILE` and never from nothing.
+- `evolve/evolve check` goes through the whole library. It is for a new toolchain and for doubts about the proofs themselves. Do not run it
+  to see whether a change is right, and do not write a workflow that does.
+
 ## Add to the library
 
 Follow [Contributing](CONTRIBUTING.md). One pull request adds one or more new

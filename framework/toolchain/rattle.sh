@@ -118,6 +118,20 @@ toolchain_crate() {
   fi
 }
 
+toolchain_shown() {
+  local out="$toolchain_out/$1/$1" part
+  (
+    cd "$2"
+    for part in rti rtc rtg contracts.below contracts.layouts contracts.records; do
+      [ ! -f "$out.$part" ] || printf '%s %s\n' "$part" "$(sha256sum < "$out.$part")"
+    done
+    cd "$1"
+    for part in specs lemmas proofs/Impls proofs/Impls.antt; do
+      [ ! -e "$part" ] || find -L "$part" -type f -name '*.antt' -print0
+    done | LC_ALL=C sort -z | xargs -0 -r sha256sum
+  )
+}
+
 toolchain_link() {
   local main="$1" crates
   shift

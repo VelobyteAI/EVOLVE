@@ -63,7 +63,7 @@ attest() {
   local name="$1" source="$2"
   shift
   [ -s "$work/$toolchain_out/$name/$name.theorem" ] \
-    && [ "$(cat "$home/stamps/$name" 2> /dev/null || true)" = "$(stamp_of "$@")" ] \
+    && [ "$(stamp_at "$name")" = "$(grounds_of "$@" | digest)" ] \
     || fail "no proof of the crate $name from $source is at hand, so nothing is claimed about it"
 }
 
@@ -191,20 +191,39 @@ bear_witness() {
   toolchain_link witness "$@" cli witness > /dev/null
 }
 
+is_judged() {
+  local name
+  for name in "$@"; do
+    [ -z "${judged[$name]:-}" ] || continue
+    [ -f "$home/linked/$name" ] && [[ "$(< "$home/linked/$name")" == *"$(stamp_at "$name")"* ]] || return 1
+    judged[$name]=1
+  done
+}
+
+mark_judged() {
+  local name
+  mkdir -p "$home/linked"
+  for name in "$@"; do
+    is_judged "$name" || stamp_at "$name" >> "$home/linked/$name"
+  done
+}
+
 verify_package() {
-  local name="$1" stamp
+  local name="$1" older
   prove_package "$name"
   local -a below=()
   bound_below "$name"
   local -a crates=("${below[@]}")
   crate lib cli "$root/framework/filter"
   crate bin witness "$root/framework/witness" cli
-  stamp="$(stamp_of "$root/framework/witness" "${crates[@]}" "${name}_bound" cli witness)"
-  if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$stamp" ]; then
-    open_toolchain
-    toolchain_link witness "${crates[@]}" "${name}_bound" cli witness > /dev/null
-    mkdir -p "$home/linked"
-    printf '%s\n' "$stamp" > "$home/linked/$name"
+  local -a all=("${crates[@]}" "${name}_bound" cli witness)
+  if ! is_judged "${all[@]}"; then
+    older="$(older_stamp_of "$root/framework/witness" "${all[@]}")"
+    if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$older" ]; then
+      open_toolchain
+      toolchain_link witness "${all[@]}" > /dev/null
+    fi
+    mark_judged "${all[@]}"
   fi
   attest "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
   attest "${name}_bound" "$home/bound/${name}_bound" "${crates[@]}"
@@ -238,7 +257,7 @@ disclose() {
 }
 
 written_crate() {
-  local proofs="$3/proofs/Lib.antt" status round message="$home/messages/$2" known
+  local proofs="$3/proofs/Lib.antt" status round message="$home/messages/$2" known told=""
   mkdir -p "$home/messages"
   known="$home/disclosed/$(sha256sum < "$proofs" | cut -d' ' -f1)"
   [ ! -f "$known" ] || cp "$known" "$proofs"
@@ -248,6 +267,7 @@ written_crate() {
     status=$?
     set -e
     [ "$status" -ne 0 ] || break
+    told=1
     disclose "$proofs" "$message" || { cat "$message" >&2; exit 1; }
     mkdir -p "$home/disclosed"
     cp "$proofs" "$known"
