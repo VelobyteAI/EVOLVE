@@ -11,14 +11,14 @@ cat > "$at/library/shelves/package.evolve" << 'EOF'
   (know filled ((A Type) (l (Shelf A))) () ((same (empty A) (long A l))))
   (impl long_red ((l (Shelf Red))) () (long Red l) Nat total))
 EOF
-cat > "$at/library/shelves/src/lib.rt" << 'EOF'
+sed 's/^@/#/' > "$at/library/shelves/src/lib.rt" << 'EOF'
 #![targets("x86_64-linux")]
 
 pub type Red = u64;
 pub type Blue = Vec<u8>;
 pub type Shelf<A> = Vec<A>;
 
-#[total]
+@[total]
 pub fn long_red(l: &Shelf<Red>) -> u64
     ensures { result ≡ specs.long specs.Red l.now }
 {
