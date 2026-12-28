@@ -16,6 +16,7 @@ lean_base=""
 declare -gA lean_stamps=()
 lake_place="$([ -z "$host" ] || host_says lake)"
 [ -z "$lake_place" ] || lake_place="$host/$lake_place"
+prover_reads_beside="$lake_place"
 
 proved_here() {
   grep -lxF '  (in lean)' -- "$@" || true
