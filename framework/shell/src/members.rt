@@ -26,6 +26,7 @@ struct Record {
 struct Ask {
     atom: Term,
     by: Option<Vec<u8>>,
+    opened: Vec<Binder>,
     through: Vec<Use>,
 }
 
@@ -182,19 +183,33 @@ fn is_about_parts_of(atom: &Term, goal: &Term) -> bool {
     arguments(atom).iter().all(|argument| !mentions(argument, &[here()]) || has_term(&parts, argument))
 }
 
+fn still_opened(before: &[Binder], own: &[Binder], known: &[(Vec<u8>, Term)], used: &[&Term]) -> Vec<Binder> {
+    let mut left = Vec::new();
+    for term in used {
+        holes(term, &mut left);
+    }
+    before
+        .iter()
+        .chain(own.iter())
+        .filter(|binder| left.contains(&binder.name))
+        .map(|binder| Binder { name: binder.name.clone(), sort: resolve(known, &binder.sort, REACH) })
+        .collect()
+}
+
 fn asks_at(knows: &[Know], record: &Record, state: &State, whole: &Term) -> Vec<Ask> {
     let mut seen: Vec<Term> = Vec::new();
     let mut asks = Vec::new();
     for goal in promises(state, whole) {
         if mentions(&goal, &[here()]) && !has_term(&seen, &goal) {
             seen.push(goal.clone());
-            asks.push(Ask { atom: goal, by: None, through: Vec::new() });
+            asks.push(Ask { atom: goal, by: None, opened: Vec::new(), through: Vec::new() });
         }
     }
     let mut next = 0;
     while next < asks.len() {
         let goal = asks[next].atom.clone();
         let through = asks[next].through.clone();
+        let opened = asks[next].opened.clone();
         next += 1;
         for (place, index) in about(record, &goal) {
             let one = Use { place, index, size: size_of(&goal) };
@@ -215,7 +230,8 @@ fn asks_at(knows: &[Know], record: &Record, state: &State, whole: &Term) -> Vec<
                 let plain = in_order(&atom);
                 if mentions(&atom, &[here()]) && !is_test(&atom) && is_about_parts_of(&atom, &met) && !has_term(&seen, &plain) {
                     seen.push(plain);
-                    asks.push(Ask { atom, by: Some(know.name.clone()), through: uses.clone() });
+                    let opened = still_opened(&opened, &entry.binders, &known, &[&atom]);
+                    asks.push(Ask { atom, by: Some(know.name.clone()), opened, through: uses.clone() });
                 }
             }
         }
@@ -421,21 +437,21 @@ impl<'a> Place<'a> {
         }
     }
 
-    fn put_member(&self, out: &mut Vec<u8>, ask: &Term, value: &Term, by: Option<&[u8]>, entry: &Entry, known: &[(Vec<u8>, Term)], reader: &mut Reader) {
+    fn put_member(&self, out: &mut Vec<u8>, ask: &Ask, value: &Term, by: Option<&[u8]>, entry: &Entry, known: &[(Vec<u8>, Term)], reader: &mut Reader) {
         let premises: Vec<Term> = entry.premises.iter().map(|premise| resolve(known, premise, REACH)).collect();
         let mut left = Vec::new();
-        holes(ask, &mut left);
+        holes(&ask.atom, &mut left);
         holes(value, &mut left);
         for premise in &premises {
             holes(premise, &mut left);
         }
         let names = spoken(&self.desk.now().state, &left);
+        let mut used = vec![value];
+        used.extend(premises.iter());
         let mut opens = Vec::new();
-        for binder in &entry.binders {
-            if left.contains(&binder.name) {
-                if let Term::Var(name) = fill(&names, &Term::Hole(binder.name.clone())) {
-                    opens.push(Binder { name, sort: fill(&names, &resolve(known, &binder.sort, REACH)) });
-                }
+        for binder in still_opened(&ask.opened, &entry.binders, known, &used) {
+            if let Term::Var(name) = fill(&names, &Term::Hole(binder.name)) {
+                opens.push(Binder { name, sort: fill(&names, &binder.sort) });
             }
         }
         put(out, b"\n    (member ");
@@ -480,7 +496,7 @@ impl<'a> Place<'a> {
             };
             if !says_nothing && !self.is_of_another_sort(&value) {
                 is_choice = is_choice || !same_term(&value, self.now);
-                self.put_member(out, &ask.atom, &value, Some(&know.name), &entry, &known, reader);
+                self.put_member(out, ask, &value, Some(&know.name), &entry, &known, reader);
             }
         }
         for fact in self.given.iter().filter(|_| is_direct) {
@@ -488,7 +504,7 @@ impl<'a> Place<'a> {
             if unify(&mut known, fact, &open) {
                 let value = resolve(&known, &Term::Hole(here()), REACH);
                 is_choice = is_choice || !same_term(&value, self.now);
-                self.put_member(out, &ask.atom, &value, None, &as_given(fact.clone()), &known, reader);
+                self.put_member(out, ask, &value, None, &as_given(fact.clone()), &known, reader);
             }
         }
         is_choice
@@ -519,14 +535,14 @@ impl<'a> Place<'a> {
             out.push(b')');
             put_fits(out, found, reader);
             put_needs(out, &about_it, &[]);
-            self.put_of_sort(out, &ask.atom, sort, reader);
+            self.put_of_sort(out, ask, sort, reader);
             out.push(b')');
             return true;
         }
         false
     }
 
-    fn put_of_sort(&self, out: &mut Vec<u8>, ask: &Term, sort: &Term, reader: &mut Reader) {
+    fn put_of_sort(&self, out: &mut Vec<u8>, ask: &Ask, sort: &Term, reader: &mut Reader) {
         let mut seen: Vec<Term> = Vec::new();
         for input in &self.desk.now().state.inputs {
             if same_term(&input.sort, sort) {
