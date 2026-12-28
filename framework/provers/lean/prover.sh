@@ -262,6 +262,10 @@ prove_ahead() {
   settle_packages "$@"
 }
 
+judge_together() {
+  :
+}
+
 verify_package() {
   [ -n "${proved[$1]:-}" ] || settle_packages "$1"
   lean_attest "$1"
