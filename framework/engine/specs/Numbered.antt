@@ -1,13 +1,11 @@
 from Rattle.evolve.specs.Terms use replace, same_term
 from Rattle.evolve.specs.Wires use flatten
-from Rattle.evolve.types use App, Hole, Num, Op, Sym, Term, Var
+from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Prim.Native.Nat use suc, zero
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
-
-pub data Row : Type 0 where
-  Leaf : Term → Row
-  Pair : ℕ → ℕ → Row
 
 abbrev pub same_row : Row → Row → Bool
 same_row (Leaf t) row = elim row [ Leaf u ↦ same_term t u | Pair _ _ ↦ false ]
@@ -17,7 +15,7 @@ abbrev pub place_of : ℕ → Row → List Row → Option ℕ
 place_of at row [] = None
 place_of at row (known ∷ rest) = cond (same_row row known) (Some at) (place_of (suc at) row rest)
 
-abbrev pub count : List Row → ℕ
+abbrev pub count : {A : Type 0} → List A → ℕ
 count [] = zero
 count (_ ∷ rest) = suc (count rest)
 
@@ -114,3 +112,13 @@ pub Numbers_all : Type 0
 Numbers_all =
     (wires : List (List ℕ × Term))
     → names_mean (number_all [] [] wires).0 (number_all [] [] wires).1 ≡ flatten [] wires
+
+mean_append : (before : List Term) (rows more : List Row)
+    → all_mean before (rows ++ more) ≡ all_mean (all_mean before rows) more
+mean_append before [] more = refl
+mean_append before (row ∷ rest) more = mean_append (before ++ [ row_means before row ]) rest more
+
+at_front : (front back : List Term) (n : ℕ) → below n (count front) ≡ true → at_place n (front ++ back) ≡ at_place n front
+at_front [] back n e = absurd (grind only e)
+at_front (t ∷ rest) back zero e = refl
+at_front (t ∷ rest) back (suc n) e = at_front rest back n e

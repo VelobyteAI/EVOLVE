@@ -1,0 +1,87 @@
+use crate::terms::{same_name, same_term};
+use crate::{Row, Term};
+
+ghost { use Rattle.evolve.specs.Numbered as twin };
+
+pub fn same_row(one: &Row, other: &Row) -> bool
+    ensures { result ≡ twin.same_row one.now other.now }
+{
+    match (one, other) {
+        (Row::Leaf(a), Row::Leaf(b)) => same_term(a, b),
+        (Row::Pair(f, a), Row::Pair(g, b)) => *f == *g && *a == *b,
+        _ => false,
+    }
+}
+
+pub fn place_of(at: u64, row: &Row, rows: &[Row]) -> Option<u64>
+    ensures { result ≡ twin.place_of at row.now rows.now }
+{
+    match rows {
+        [] => None,
+        [known, rest @ ..] => {
+            if same_row(row, known) {
+                Some(at)
+            } else {
+                place_of(at + 1, row, rest)
+            }
+        }
+    }
+}
+
+pub fn count(rows: &[Row]) -> u64
+    ensures { result ≡ twin.count rows.now }
+{
+    match rows {
+        [] => 0,
+        [_, rest @ ..] => count(rest) + 1,
+    }
+}
+
+pub fn enter(rows: Vec<Row>, row: Row) -> (Vec<Row>, u64)
+    ensures { result ≡ twin.enter rows row }
+{
+    match place_of(0, &row, &rows) {
+        Some(at) => (rows, at),
+        None => {
+            let at = count(&rows);
+            let mut grown = rows;
+            grown.push(row);
+            (grown, at)
+        }
+    }
+}
+
+pub fn named(name: &Vec<u8>, names: &[(Vec<u8>, u64)]) -> Option<u64>
+    ensures { result ≡ twin.named name.now names.now }
+{
+    match names {
+        [] => None,
+        [first, rest @ ..] => {
+            if same_name(&first.0, name) {
+                Some(first.1)
+            } else {
+                named(name, rest)
+            }
+        }
+    }
+}
+
+pub fn number(names: &[(Vec<u8>, u64)], rows: Vec<Row>, term: &Term) -> (Vec<Row>, u64)
+    ensures { result ≡ twin.number names.now rows term.now }
+{
+    match term {
+        Term::Var(x) => match named(x, names) {
+            Some(at) => (rows, at),
+            None => enter(rows, Row::Leaf(Term::Var(x.clone()))),
+        },
+        Term::App(f, a) => {
+            let (some, head) = number(names, rows, f);
+            let (all, last) = number(names, some, a);
+            enter(all, Row::Pair(head, last))
+        }
+        Term::Hole(x) => enter(rows, Row::Leaf(Term::Hole(x.clone()))),
+        Term::Num(n) => enter(rows, Row::Leaf(Term::Num(*n))),
+        Term::Sym(x) => enter(rows, Row::Leaf(Term::Sym(x.clone()))),
+        Term::Op(code) => enter(rows, Row::Leaf(Term::Op(*code))),
+    }
+}
