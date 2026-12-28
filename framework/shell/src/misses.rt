@@ -3,11 +3,12 @@
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_site, put_term};
 use crate::syntax::word;
-use evolve::course::{holder, sides, wire_index};
+use evolve::course::{holder, is_test, sides, wire_index};
+use evolve::numbers::decide;
 use evolve::sites::part;
-use evolve::terms::{replace, same_name, same_term};
+use evolve::terms::{fill, is_ground, replace, same_name, same_term};
 use evolve::wires::flatten;
-use evolve::{Site, State, Term};
+use evolve::{Know, Site, State, Term};
 
 const PARTINGS: usize = 4;
 
@@ -39,6 +40,7 @@ struct Miss {
     size: u64,
     partings: Vec<Parting>,
     exchanged: bool,
+    fails: Vec<Term>,
 }
 
 fn spine(term: &Term) -> (Term, Vec<Term>) {
@@ -177,7 +179,7 @@ fn exchanged(pattern: &Term) -> Option<Term> {
     }
 }
 
-fn missed(state: &State, flat: &[(Vec<u8>, Term)], way: Vec<u8>, pattern: &Term, site: &Site, term: &Term) -> Option<Miss> {
+fn missed(state: &State, flat: &[(Vec<u8>, Term)], know: &Know, way: Vec<u8>, pattern: &Term, site: &Site, term: &Term) -> Option<Miss> {
     let (wanted, patterns) = spine(pattern);
     let (stands, arguments) = spine(term);
     if patterns.len() != arguments.len() || !is_same_head(&wanted, &stands) {
@@ -196,12 +198,20 @@ fn missed(state: &State, flat: &[(Vec<u8>, Term)], way: Vec<u8>, pattern: &Term,
         }
         None => false,
     };
+    let values: Vec<(Vec<u8>, Term)> = found.bound.iter().map(|one| (one.name.clone(), replace(flat, &one.value))).collect();
+    let mut fails = Vec::new();
+    for premise in &know.premises {
+        let atom = fill(&values, premise);
+        if is_ground(&atom) && is_test(&atom) && decide(&atom) == Some(false) {
+            fails.push(atom);
+        }
+    }
     let mut partings = Vec::new();
     for parting in std::mem::take(&mut found.partings) {
         let wanted = found.filled(&parting.wanted);
         partings.push(Parting { wanted, ..parting });
     }
-    Some(Miss { way, fit: found.fit, size: weight(pattern), partings, exchanged: is_exchanged })
+    Some(Miss { way, fit: found.fit, size: weight(pattern), partings, exchanged: is_exchanged, fails })
 }
 
 fn put_miss(out: &mut Vec<u8>, state: &State, miss: &Miss) {
@@ -214,6 +224,14 @@ fn put_miss(out: &mut Vec<u8>, state: &State, miss: &Miss) {
     out.push(b')');
     if miss.exchanged {
         put(out, b" (exchanged fits)");
+    }
+    if !miss.fails.is_empty() {
+        put(out, b" (fails");
+        for atom in &miss.fails {
+            out.push(b' ');
+            put_term(out, atom, b"");
+        }
+        out.push(b')');
     }
     for parting in miss.partings.iter().take(PARTINGS) {
         put(out, b"\n    (parts ");
@@ -262,14 +280,14 @@ pub fn show_misses(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
                 way.push(b' ');
                 put_number(&mut way, index as u64);
                 put(&mut way, turn);
-                if let Some(miss) = missed(state, &flat, way, &pattern, &at, &term) {
+                if let Some(miss) = missed(state, &flat, know, way, &pattern, &at, &term) {
                     misses.push(miss);
                 }
             }
         }
     }
     misses.sort_by(|one, other| {
-        one.partings.len().cmp(&other.partings.len()).then((other.fit * one.size).cmp(&(one.fit * other.size)))
+        one.fails.is_empty().cmp(&other.fails.is_empty()).reverse().then(one.partings.len().cmp(&other.partings.len())).then((other.fit * one.size).cmp(&(one.fit * other.size)))
     });
     let mut out = Vec::new();
     put(&mut out, b"(misses ");
