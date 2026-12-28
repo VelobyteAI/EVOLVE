@@ -665,19 +665,19 @@ pub fn rewrite(
             found.push((binder.name.clone(), Term::Var(binder.name.clone())));
         }
     }
+    let arguments = inlined(&setting.flat, &bindings);
     let mut next = state.clone();
     for binder in &fresh {
         let mut sort = Term::Op(crate::TYPE);
         if let Term::Hole(origin) = &binder.sort {
             for declared in &rule.binders {
                 if same_name(&declared.name, origin) {
-                    sort = fill(&bindings, &declared.sort);
+                    sort = fill(&arguments, &declared.sort);
                 }
             }
         }
         next.params.push(Binder { name: binder.name.clone(), sort });
     }
-    let arguments = inlined(&setting.flat, &bindings);
     let mut premises = Vec::new();
     for premise in &rule.premises {
         let atom = fill(&arguments, premise);
@@ -872,7 +872,7 @@ fn open(state: &State, name: &Vec<u8>, sort: &Term) -> Result<State, Refusal> {
         return Err(Refusal::Unbound(unknown));
     }
     let mut next = state.clone();
-    next.params.push(Binder { name: name.clone(), sort: sort.clone() });
+    next.params.push(Binder { name: name.clone(), sort: replace(&flatten(&state.wires), sort) });
     Ok(next)
 }
 
