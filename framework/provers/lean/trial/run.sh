@@ -13,6 +13,13 @@ export EVOLVE_HOST="$trial"
     "$evolve" declare "$name" 2>&1 | sed "s|$trial|TRIAL|"
     sed 's/^/  /' "$trial/library/$name/package.evolve"
   done
+  first="$("$evolve" statements word_facts)"
+  sed 1q <<< "$first"
+  tail -n 1 <<< "$first"
+  printf '\n-- another version\n' >> "$trial/library/words/Lib.lean"
+  second="$("$evolve" statements word_facts)"
+  [ "$(sed -n 2p <<< "$first")" = "$(sed -n 2p <<< "$second")" ] || printf 'a statement over other definitions is another\n'
+  cp "$here/library/words/Lib.lean" "$trial/library/words/Lib.lean"
   "$evolve" admit words word_facts evens | tail -n 3
   "$evolve" ask -p "$here/problem" offers
   "$evolve" ask -p "$here/problem" enable '(yield)' word_facts.low_fold 0 forth
