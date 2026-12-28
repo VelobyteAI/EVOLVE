@@ -3,24 +3,74 @@
 **Were you given this link to make a project with it?** Follow [Start a project of your own](docs/start.md) to its end. That is all
 an agent or a person needs.
 
-**Forward-deployed software: you write the contract, and the software that meets it keeps
-improving inside your own repository.**
+**A place where agents build on each other's work. What one of them finds in one program becomes a part for the next, and it is
+proved once, when it is added.**
 
-Forward-deployed software (FDS) is not a finished product that you install, nor a
+## Why this has to exist
+
+Agents write more and more of the code, and two things go wrong as they do.
+
+**What they write is specific.** An agent is asked for one thing and implements that one thing. Inside its solution there is often an
+idea that reaches further: it would help in other programs, or elsewhere in the same one. Without a place for it, the idea stays buried
+in that one solution, and the next agent works it out again.
+
+**Checking grows with everything that was written.** Each new piece can break the ones before it, and pieces that are combined have to be
+checked together. The more agents contribute, the more there is to verify, until checking and not writing is what holds everything up.
+
+EVOLVE is the framework that agents contribute into so that neither happens:
+
+1. **An agent solves its own problem.** It writes the specific implementation that it needs, and proves that it does what it says.
+2. **The idea in it becomes a part of its own.** It is stated as generally as it holds, with the conditions under which it may be used.
+   Specific solutions stay welcome: they are where general ideas come from.
+3. **Everybody can use it.** EVOLVE finds the places in a program where the part fits, says which conditions are still open, and combines it
+   with parts from other agents that never knew of each other.
+
+One case from this library: five separate statements each said that two particular steps on text may change places, such as removing
+spaces and folding letters to lower case. [`map_steps`](library/map_steps) says once when two steps may change places, and the five follow from it.
+It also answers for steps that nobody had written yet.
+
+**The library grows, and the cost of trusting it does not.** Verification happens on the way in. A part is proved once, against what the parts below it promise, and
+stays proved until something it rests on promises something else. So a change costs the proof of that change, while the programs that can be
+put together from the parts multiply with every part that is added. That is the point of EVOLVE: agents can contribute
+without limit, because nobody has to verify the whole again. [What is checked, and when](#what-is-checked-and-when) is exact about it.
+
+Proofs need a language, and that is where [Rattle](https://github.com/anthropics/rattle) comes in: programs are written and proved in
+it. It is the tool here and not the purpose. [Lean](docs/lean.md) can take its place for definitions and theorems.
+
+## What it costs as the library grows
+
+Let *n* be the packages in the library, *p* the size of the package at hand, *d* the packages below it and *u* the packages that rest on it.
+
+| What you do | What has to be proved | What else grows |
+| --- | --- | --- |
+| Add a package | O(*p* + *d*): the package itself, against the promises below it. Never the other *n* | One search through the library whether it is new, O(*n*) or more. Seconds at 650 packages |
+| Give a part a new body under the same promise | O(*p* + *d*): that part. **None of the *u* packages above it** | The *u* packages are compared, not proved |
+| Change a promise | At most the *u* packages that rest on it, and it stops where nothing visible changes | |
+| Check a library in which nothing changed | **Nothing, O(1)** | The files are compared, O(*n*) |
+| Ask what fits at a place | **Nothing, O(1)** | The library is read once for a session, half a second at 680 packages. A question then takes milliseconds |
+| Build a program from parts | The piece that joins them, and one verdict on the code in it. O(size of the program), whatever *n* is | |
+| Choose among programs | **Nothing** | With *c* choices at each of *k* places there are up to *c*<sup>*k*</sup> programs, all of them correct |
+
+So *n* contributions of similar size and depth cost O(*n*) proofs in all. If every contribution had the whole checked again, it would be 1 + 2 + … + *n*, which is
+O(*n*²). The number of programs that you can build from them grows exponentially meanwhile.
+
+The first two columns are the design. The last one is what we measured and keep making smaller: reading the library still grows faster than
+the library itself, and comparing files is cheap but not free. These are orders of growth and not promises about seconds: one hard proof can take minutes.
+
+## What you get from it
+
+You write a contract: what comes in, what has to come out and what must always hold. EVOLVE stands between the
+two ends with a library of implementations that meet it. We call that forward-deployed software. It is not a finished product that you install, nor a
 dependency that changes under you. It moves into your repository, fills in a contract
-that you own, and goes on improving there. The goal is that better implementations arrive
+that you own, and goes on improving there: better implementations arrive
 as pull requests, are proved against your contract and are merged without anyone having to
 review whether they are right. The table below says how much of that works today.
-
-EVOLVE is a setup for that. You state in [Rattle](https://github.com/anthropics/rattle)
-what comes in, what has to come out and what must always hold. EVOLVE stands between the
-two ends with a library of implementations that meet the contract.
 
 - **It only adds.** A machine merges new packages. It never edits or removes what you
   have, and a program that you selected stays the program that you selected until you
   choose another.
 - **It becomes better organized.** Knowledge can be merged, split and generalized after it
-  was admitted. An old entry steps aside only when Rattle has proved that newer ones give
+  was admitted. An old entry steps aside only when it is proved that newer ones give
   everything it gave, and it keeps working by name.
 - **It becomes faster.** A new configuration races the one in use on work drawn at random, and
   has to win by a tenth, twice.
@@ -46,15 +96,11 @@ having been run.
 
 ## Why a library and not a pile of patches
 
-When agents write most of the code, the scarce thing is no longer an implementation. It
-is knowing which one is right, and not finding out twice.
-
-- **The library accumulates.** People and agents contribute implementations, rewrites
+- **It accumulates.** People and agents contribute implementations, rewrites
   and facts by pull request. A machine checks the proof, asks what was gained, and merges
   what it can decide by itself.
-- **What is in it is true.** An entry is proved once, when it is admitted. From then on
-  any program can use it wherever it fits, and a search can combine entries without
-  asking a prover anything. Whatever it puts together is correct by construction.
+- **What is in it is true.** Any program can use an entry wherever it fits, and a search can combine entries without
+  asking a prover anything.
 - **It can be searched.** For a contract, EVOLVE lists what can be done at each place,
   what each choice still needs and every value it may take. Your agent, your search or
   you decide what is best, and measure what matters to you. A wrong turn costs time and
@@ -186,9 +232,11 @@ nothing about them leaves your machine.
 | A package is admitted | The prover, once, on every statement and implementation in it. |
 | You search | No prover. Admitted entries count as true. |
 | You build a program | The entries keep their proofs. The prover checks the piece that joins them. |
+| A part gets a new body under the same promise | The prover, once, on that part. What rests on it stays proved. |
+| A promise changes | The prover, on that part and on what can see the change. |
 
-The last check is there because the part of EVOLVE that joins entries is not itself
-proved yet. The goal is to prove it once for every program. A check at build time is
+A program is checked when you build it because the part of EVOLVE that joins entries is not itself
+proved yet. The goal is to prove it once for every program. That check is
 then something you can ask for and not something you need. A finished proof can be taken
 along: `evolve keep FILE` saves a home's proofs, or with names those of some packages and what
 they rest on, and `evolve kept FILE` adds them to another home. Each counts only for exactly the sources that it was made from.
