@@ -17,10 +17,10 @@ sed -i 's/^at_least .*/at_least = refl/' "$OUT/moved/library/order/specs/Lib.ant
 rm -f "$OUT/some"
 "$OUT/moved/evolve" keep "$OUT/some" order 2>&1 | tail -n 1
 EVOLVE_HOME="$first" "$EVOLVE" keep "$OUT/some" order | sed 's/[0-9][0-9]*/N/'
-tar --zstd -tf "$OUT/some" | grep -xE 'stamps/(cli|engine|shell|order|order_bound)'
+tar -xOf "$OUT/some" small.tar.zst | tar --zstd -tf - | grep -xE 'stamps/(cli|engine|shell|order|order_bound)'
 rm -f "$OUT/some"
 EVOLVE_HOME="$first" "$EVOLVE" realize -p "$here/problem" -l "$here/fused.log" alone "$OUT/alone" > /dev/null
 EVOLVE_HOME="$first" "$EVOLVE" keep "$OUT/some" alone
-tar --zstd -tf "$OUT/some" | grep -E '^(stamps/|linked|disclosed|configured)'
+tar -xOf "$OUT/some" small.tar.zst | tar --zstd -tf - | grep -E '^(stamps/|linked|disclosed|configured)'
 rm -rf "$OUT/some" "$OUT/alone"
 rm -rf "$OUT/moved" "$OUT/moved_home"

@@ -62,7 +62,7 @@ stage_package() {
 attest() {
   local name="$1" source="$2"
   shift
-  [ -s "$work/$toolchain_out/$name/$name.theorem" ] \
+  has_out "$name" \
     && [ "$(stamp_at "$name")" = "$(grounds_of "$@" | digest)" ] \
     || fail "no proof of the crate $name from $source is at hand, so nothing is claimed about it"
 }
@@ -99,9 +99,33 @@ bound_below() {
   fi
 }
 
+renew_few() {
+  local name used
+  local -a stale=() closure=() all=()
+  local -A seen=()
+  for name in "$@"; do
+    closure_of "$name"
+    for used in "${closure[@]}"; do
+      [ -z "${seen[$used]:-}" ] || continue
+      seen[$used]=1
+      all+=("$used")
+    done
+  done
+  learn_files "${all[@]}"
+  learn_texts "${all[@]}"
+  for used in "${all[@]}"; do is_own "$used" || stale+=("$used"); done
+  [ "${#stale[@]}" -le 3 ] || return 0
+  for used in "${stale[@]}"; do
+    screen_package "$used"
+    package_crate "$used"
+    mark_own "$used"
+  done
+}
+
 lay_out() {
   local name used
   learn_closures "$@"
+  renew_few "$@"
   for name in "$@"; do
     [ -z "${proved[$name]:-}" ] || continue
     ! is_settled "$name" || { proved[$name]=1; continue; }
@@ -187,14 +211,26 @@ prove_package() {
   proved[$name]=1
 }
 
+bound_files() {
+  local name="$1" bound="$2" line
+  local -a files=(src/lib.rt specs/Lib.antt proofs/Lib.antt proofs/Invariants.antt)
+  for line in "${files[@]}"; do : > "$bound/$line"; done
+  while IFS= read -r line; do
+    if [[ "$line" == "(closure "* ]]; then
+      files=("${files[@]:1}")
+    else
+      printf '%s\n' "$line" >> "$bound/${files[0]}"
+    fi
+  done < <(ask_all_about "$name" "bound $name source" "closure $name" "bound $name specs" "closure $name" \
+    "bound $name proofs" "closure $name" "bound $name invariants")
+  [ "${#files[@]}" -eq 1 ] || fail "$name: the engine did not answer what its bound is"
+}
+
 write_bound() {
   local name="$1" bound="$2" part
   rm -rf "$bound" "$bound.key"
   mkdir -p "$bound/src" "$bound/specs" "$bound/proofs"
-  ask_about bound "$name" source > "$bound/src/lib.rt"
-  ask_about bound "$name" specs > "$bound/specs/Lib.antt"
-  ask_about bound "$name" proofs > "$bound/proofs/Lib.antt"
-  ask_about bound "$name" invariants > "$bound/proofs/Invariants.antt"
+  bound_files "$name" "$bound"
   [ -s "$bound/proofs/Invariants.antt" ] || rm "$bound/proofs/Invariants.antt"
   for part in src/lib.rt specs/Lib.antt proofs/Lib.antt; do
     ! refused "$(head -n 1 "$bound/$part")" || fail "$name: $(cat "$bound/$part")"
@@ -206,7 +242,7 @@ bear_witness() {
   crate lib cli "$root/framework/filter"
   crate bin witness "$root/framework/witness" cli
   open_toolchain
-  toolchain_link witness "$@" cli witness > /dev/null
+  link_crates witness "$@" cli witness > /dev/null
 }
 
 is_judged() {
@@ -239,7 +275,7 @@ verify_package() {
     older="$(older_stamp_of "$root/framework/witness" "${all[@]}")"
     if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$older" ]; then
       open_toolchain
-      toolchain_link witness "${all[@]}" > /dev/null
+      link_crates witness "${all[@]}" > /dev/null
     fi
     mark_judged "${all[@]}"
   fi
@@ -341,7 +377,7 @@ realize() {
   fi
   if [ -z "$unlinked" ] && printf '%s\n' "$reply" | grep -q '(program yes)'; then
     open_toolchain
-    linked="$(toolchain_link "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
+    linked="$(link_crates "${name}_program" "${deps[@]}" "$name" cli "${name}_program")"
     install -m 0755 "$linked" "$out/$name.run"
   elif [ -z "$unlinked" ]; then
     bear_witness "${deps[@]}" "$name"
@@ -376,7 +412,7 @@ rebuild() {
   done < "$out/order"
   if [ -n "$last" ]; then
     read -r name deps <<< "$last"
-    linked="$(toolchain_link "$name" $deps "$name")"
+    linked="$(link_crates "$name" $deps "$name")"
     install -m 0755 "$linked" "$dest/${name%_program}.run"
     if cmp -s "$dest/${name%_program}.run" "$out/${name%_program}.run"; then
       printf '(rebuilt %s same)\n' "${name%_program}"

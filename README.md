@@ -240,6 +240,7 @@ proved yet. The goal is to prove it once for every program. That check is
 then something you can ask for and not something you need. A finished proof can be taken
 along: `evolve keep FILE` saves a home's proofs, or with names those of some packages and what
 they rest on, and `evolve kept FILE` adds them to another home. Each counts only for exactly the sources that it was made from.
+A proof is unpacked from such a file when something needs it, so a large file costs little to take over.
 [What EVOLVE proves](docs/trust.md) is exact about this, about what is taken on
 trust and about what has never been tried. EVOLVE is an early preview.
 

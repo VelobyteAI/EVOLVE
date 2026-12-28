@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
 use evolve::{Binder, Every, Impl, Know, Mean, Opener, Problem, Site, State, Step, Term, Turn};
+use std::collections::BTreeMap;
 
 pub enum Sexp {
     Atom(Vec<u8>),
@@ -887,10 +888,10 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
     }
 }
 
-fn symbols_known(term: &Term, package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
+fn symbols_known(term: &Term, package: &Package, means: &BTreeMap<Vec<u8>, bool>) -> Result<(), Vec<u8>> {
     match term {
         Term::Sym(name) => {
-            if !contains(means, name) {
+            if !means.contains_key(name) {
                 return Err(fault(b"this symbol has no mean:", name));
             }
             let mut owner = Vec::new();
@@ -913,14 +914,14 @@ fn symbols_known(term: &Term, package: &Package, means: &[Vec<u8>]) -> Result<()
     }
 }
 
-fn all_known(terms: &[Term], package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
+fn all_known(terms: &[Term], package: &Package, means: &BTreeMap<Vec<u8>, bool>) -> Result<(), Vec<u8>> {
     for term in terms {
         symbols_known(term, package, means)?;
     }
     Ok(())
 }
 
-fn binders_known(binders: &[Binder], package: &Package, means: &[Vec<u8>]) -> Result<(), Vec<u8>> {
+fn binders_known(binders: &[Binder], package: &Package, means: &BTreeMap<Vec<u8>, bool>) -> Result<(), Vec<u8>> {
     for binder in binders {
         symbols_known(&binder.sort, package, means)?;
     }
@@ -947,17 +948,25 @@ fn binders_only(term: &Term, binders: &[Binder]) -> Result<(), Vec<u8>> {
 pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
     let known = crate::packages::library_with(&crate::packages::bare(), packages);
     let mut names: Vec<Vec<u8>> = Vec::new();
-    let mut means: Vec<Vec<u8>> = Vec::new();
+    let mut means: BTreeMap<Vec<u8>, bool> = BTreeMap::new();
     let mut entries: Vec<(Vec<u8>, Vec<Binder>)> = Vec::new();
     for package in packages {
         names.push(package.name.clone());
         for decl in &package.decls {
             match decl {
-                Decl::Mean(mean) => means.push(mean.name.clone()),
+                Decl::Mean(mean) => {
+                    means.insert(mean.name.clone(), true);
+                }
                 Decl::Know(know) => entries.push((know.name.clone(), know.binders.clone())),
                 Decl::Impl(choice) => entries.push((choice.name.clone(), choice.binders.clone())),
                 Decl::Recast(_) | Decl::Opener(_) | Decl::Every(_) => {}
             }
+        }
+    }
+    let mut places: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    for (place, (name, _)) in entries.iter().enumerate() {
+        if !places.contains_key(name) {
+            places.insert(name.clone(), place);
         }
     }
     let mut named_recasts: Vec<Vec<u8>> = Vec::new();
@@ -965,13 +974,12 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
         for decl in &package.decls {
             if let Decl::Recast(recast) = decl {
                 named_recasts.push(recast.name.clone());
-                let mut place = 0;
-                while place < entries.len() && entries[place].0 != recast.entry {
-                    place += 1;
-                }
-                if place < entries.len() {
+                if let Some(place) = places.get(&recast.entry).map(|at| *at) {
                     let binders = entries[place].1.clone();
                     entries.push((recast.name.clone(), binders));
+                    if !places.contains_key(&recast.name) {
+                        places.insert(recast.name.clone(), entries.len() - 1);
+                    }
                 }
             }
         }
@@ -1007,15 +1015,13 @@ pub fn validate(packages: &[Package]) -> Result<(), Vec<u8>> {
                         return Err(fault(b"recast the entry itself, not a recast of it:", &recast.entry));
                     }
                     all_known(&recast.conditions, package, &means)?;
-                    for known in &entries {
-                        if known.0 == recast.entry {
-                            for condition in &recast.conditions {
-                                binders_only(condition, &known.1)?;
-                            }
+                    if let Some(place) = places.get(&recast.entry) {
+                        for condition in &recast.conditions {
+                            binders_only(condition, &entries[*place].1)?;
                         }
                     }
                     for name in std::iter::once(&recast.entry).chain(recast.by.iter()) {
-                        if !entries.iter().any(|known| &known.0 == name) {
+                        if !places.contains_key(name) {
                             return Err(fault(b"a recast speaks of an entry that is not in the library:", name));
                         }
                         let home = evolve::lower::package_of(name);
