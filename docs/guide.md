@@ -2,6 +2,9 @@
 
 The [README](../README.md) says what EVOLVE is for. This is how to work with it. [The protocol](protocol.md) has every form and reply.
 
+**Read the copy in your project, `evolve/docs/guide.md`.** It fits the version you have. On GitHub's main this page can be ahead of the newest
+release.
+
 ## What the library holds
 
 A package under `library/` declares five kinds of thing.

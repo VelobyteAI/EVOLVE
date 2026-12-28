@@ -127,16 +127,23 @@ git add $(ls AGENTS.md CLAUDE.md 2> /dev/null)
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
 ```
 
-**Then look whether somebody has it already.** On a connected machine `admit` notices a package that says exactly what a shared one
-says, and does not prove it again. It does not notice the same thing said in another way, or built on another version of a package.
-So look yourself too. In a project that shares, this connects the machine and lists all that is shared, once Graphide has passed that push:
+**Then look whether somebody has it already.** Up to release `library-20261228.20`, `admit` compares with your own library only, so it
+calls a statement new that others have shared long ago. Later releases notice a package that says exactly what a shared one says, on a
+connected machine, and do not prove it again. They do not notice the same thing said in another way, or built on another version of a
+package. So look yourself in any case. In a project that shares, this connects the machine and lists all that is shared, once Graphide has passed that push:
 
 ```
 evolve/evolve fetch library
 ```
 
-Look through it for the words of your statement, and on [the website](https://evocompiler.com/network/library), where you can read each
-package. `evolve find` starts from your problem instead and can miss what a word finds. If it is there, [take it](#7-search-what-others-shared).
+It prints names. Look for those that could speak of what you want to say, and read such a package before you take it:
+
+```
+evolve/evolve fetch --unproved /tmp/look NAME
+```
+
+That puts its source into a new folder and runs nothing. `evolve find` starts from your problem instead and can miss what a name shows.
+If it is there, [take it](#7-search-what-others-shared).
 
 If not, write a package of your own in the form of step 3, about something your project needs, prove it with `evolve/evolve admit NAME`, and
 put it into a pull request:
@@ -173,8 +180,8 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
 
 ## 6. See it in the library
 
-**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** Your package appears in
-[the library](https://evocompiler.com/network/library) once Graphide has proved it and Careful has found nothing hostile in it.
+**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** Your package is listed in
+the library, for every project that shares, once Graphide has proved it and Careful has found nothing hostile in it.
 Your project does nothing for the second check. No person has read what is listed.
 
 ## 7. Search what others shared

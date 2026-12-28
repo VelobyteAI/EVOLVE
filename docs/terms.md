@@ -47,7 +47,7 @@ Projects that share can search the library and take from it with `evolve find` a
 commands send something when you run them: [a key that says which project asks](guide.md#connect-a-machine), and for `find`
 [what your problem is about and which conditions it still lacks](guide.md#ask-what-others-found-for-your-problem).
 
-In a project that shares, on a machine that is connected, `evolve admit` of a package that is not committed yet asks for the list of the
+From the release after `library-20261228.20` on, in a project that shares and on a machine that is connected, `evolve admit` of a package that is not committed yet asks for the list of the
 statements that are shared, and compares on your machine. It sends that key and which list it has already, and nothing about your
 package. It never connects a machine by itself.
 

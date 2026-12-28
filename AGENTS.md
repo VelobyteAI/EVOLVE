@@ -93,6 +93,8 @@ bash framework/admission/trial.sh
 
 - The engine is Rattle. The command and the admission script are Bash. Add no
   other language.
+- `README.md` and `docs/start.md` are read on main by people whose project stands on the newest release. They say only what that
+  release does. What a change brings goes into them with the release that has it.
 - Source files carry no comments. Names, contracts and the documents say what a
   comment would.
 - Each module hides one decision. The modules of `framework/engine` whose
