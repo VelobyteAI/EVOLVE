@@ -1,0 +1,31 @@
+from Rattle.fixed_maps.specs use Commute
+from Rattle.join_maps.specs use Joins
+from Rattle.linewise.specs use Linewise
+from Rattle.text.specs use join, stamp
+use Rattle.text.specs as text
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub twice : (f : List ℕ → List ℕ) → Joins f → Commute f text.twice
+twice f law x = law x x
+
+abbrev tail : List ℕ → List ℕ
+tail [] = []
+tail (_ ∷ xs) = xs
+
+no_more : (x y : List ℕ) → x ++ y ≡ x → y ≡ []
+no_more [] y eq = eq
+no_more (_ ∷ x) y eq = no_more x y (ap tail eq)
+
+pub stamped : (f : List ℕ → List ℕ) → Joins f → Linewise f → Commute f stamp
+stamped f parts law x =
+    law x [] ∙ ap (λ y. f x ++ (10 ∷ y)) (no_more (f []) (f []) (sym (parts [] [])))
+
+pub lines : (f : List ℕ → List ℕ) → Joins f → Commute f stamp → Linewise f
+lines f parts law x y =
+    ap f (sym (append_assoc x [ 10 ] y)) ∙ parts (stamp x) y
+    ∙ ap (λ z. join z (f y)) (law x) ∙ append_assoc (f x) [ 10 ] (f y)
+
+pub exchange : (f g : List ℕ → List ℕ) (x : List ℕ) → Commute f g → f (g x) ≡ g (f x)
+exchange f g x law = law x
