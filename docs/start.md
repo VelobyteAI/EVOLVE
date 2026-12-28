@@ -53,7 +53,10 @@ written in EVOLVE, and your page says what is particular to your project. A proj
 The toolchain is Rattle, which does the proving. You fetch it once for all your projects. It takes 3.2 GB.
 To keep it in another place, name that in the command and in `EVOLVE_SDK_DIR`.
 
-## 3. Add a first package
+## 3. Try a first package
+
+This package and the log of step 4 are for practice on your machine. The library holds the same statement already, as `text_twice`,
+so do not share it. Step 5 takes a package of your own.
 
 A package says something and proves it. This one says that a text twice in a row is that text joined to itself:
 
@@ -97,28 +100,38 @@ evolve/evolve realize -p contract/plan -l contract/plan.log plan out
 printf ' A b ' | evolve/evolve run out plan
 ```
 
-`out` now holds the source, the proof and the program. It does not belong in the repository.
+`out` now holds the source, the proof and the program. It does not belong in the repository. Then clear the practice away:
+
+```
+rm -r library/first_join contract/plan.log out
+```
 
 ## 5. Let the machine merge
 
-Put everything that `init` wrote on your default branch, with the contract and the submodule, and the package into a pull request.
-`first_join` stands for a package of your own here. Contribute one that says something your project needs:
+Write a package of your own in the form of step 3, about something your project needs, and prove it with `evolve/evolve admit NAME`.
+Put everything that `init` wrote on your default branch, with the contract and the submodule, and the package into a pull request:
 
 ```
+name=your_package
 printf '/out\n' >> .gitignore
 git add .gitignore .gitmodules evolve evolve.host contract/plan .github
 git add $(ls AGENTS.md CLAUDE.md 2> /dev/null)
 [ ! -e library/SHARE ] || git add library/SHARE
 git commit -m "Bring in EVOLVE" && git push -u origin HEAD
-git switch -c first-join
-git add library && git commit -m "Add first_join" && git push -u origin first-join
+git switch -c "$name"
+git add "library/$name" && git commit -m "Add $name" && git push -u origin "$name"
 gh pr create --fill
 ```
 
 The pull request is proved, and merged if it only adds packages that hold. A comment says what was decided and why.
 To stop one, turn it back into a draft.
 
-`contract/plan.log` rests on the package, so commit it to the default branch after the merge.
+**"Left for review" means that the machine does not merge it and a person has to decide.** The comment gives the reason. Mostly it is one of these:
+
+- *`NAME is OTHER under other names`*: the library has exactly this already. Close the pull request and use `OTHER`.
+- *A file is changed that is not part of a new package*: put that into a pull request of its own, which somebody with write access merges.
+
+A log that rests on your package goes to the default branch after the merge.
 
 ### What only a person can do
 
@@ -129,6 +142,8 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
   repository and name an organization there. Its runners do the proving. It gives each organization some minutes
   a month for free and charges for more. It may ask you to wait for approval, or for a card. You can use runners of your own instead,
   see [Admission](admission.md#use-it-in-another-repository). As long as it is off, the jobs wait and never start.
+- **On Ubuntu, let `bwrap` make a sandbox.** `fetch` stops without it. [One setting](guide.md#give-ubuntus-bwrap-a-sandbox) for the whole machine,
+  with `sudo`. `bwrap --unshare-all --ro-bind / / true && echo works` says whether it is needed.
 - **Allow workflows from other owners**, under Settings, Actions, General, if someone restricted them. A new repository allows them.
   `gh api repos/{owner}/{repo}/actions/permissions` says `"allowed_actions": "all"` if there is nothing to do.
 
@@ -184,10 +199,11 @@ since neither prover can use what the other proved.
 ## 8. Check that it worked
 
 ```
-git grep -l evolve/AGENTS.md origin/HEAD -- AGENTS.md CLAUDE.md
-gh pr view first-join --json state,mergedBy --jq '.state + " by " + .mergedBy.login'
-gh run list --workflow graphide --branch first-join --event pull_request --limit 1
-evolve/evolve fetch library | grep first_join
+name=your_package
+git fetch && git grep -l evolve/AGENTS.md "origin/$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" -- AGENTS.md CLAUDE.md
+gh pr view "$name" --json state,mergedBy --jq '.state + " by " + .mergedBy.login'
+gh run list --workflow graphide --branch "$name" --event pull_request --limit 1
+evolve/evolve fetch library | grep "$name"
 ```
 
 | It says | If not |
@@ -195,7 +211,7 @@ evolve/evolve fetch library | grep first_join
 | `AGENTS.md` or `CLAUDE.md` | The project's page for agents does not link to EVOLVE's. Run `init` again and commit the file. |
 | `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
 | `completed success` | `gh run view ID --log-failed` names the step that refused. |
-| A line with your package, if there is a `library/SHARE` | The run is not through, or Careful has not finished with the package or found something in it. |
+| A line with your package, if there is a `library/SHARE` | The run is not through, or Careful has not finished with the package or found something in it. An exact copy of a package that the library has is proved, but not listed. |
 
 All four together mean that others can now find and take what you contributed. A project without `library/SHARE` is
 done with the first three.

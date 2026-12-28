@@ -13,7 +13,7 @@ one to work in. It brings EVOLVE in, connects the project to the library that al
 checks that it arrived. You need no further instructions for that.
 
 - Say what the user asked for as a problem in `contract/`, and contribute a package that serves it.
-  `text.twice` and `first_join` on that page are an example.
+  `text.twice` and `first_join` on that page are practice, and `first_join` is not to be shared.
 - Contributed packages are shared publicly under Apache-2.0. [The page](docs/start.md#2-bring-evolve-in) says when to tell the user so,
   and when to ask first.
 - Some steps only a person can do. The page [lists them](docs/start.md#what-only-a-person-can-do). Do everything else first, then ask
