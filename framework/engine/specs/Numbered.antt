@@ -45,14 +45,72 @@ number_all names rows (wire ∷ rest) =
     let next = number names rows wire.1 in
     number_all (names ++ [ (wire.0, next.1) ]) next.0 rest
 
-abbrev pub is_one : List (List ℕ × Term) → Term → Term → Bool
-is_one wires a b =
-    let table = number_all [] [] wires in
-    let first = number table.0 table.1 a in
-    let second = number table.0 first.0 b in
-    eqb first.1 second.1
+abbrev pub at_place : ℕ → List Term → Term
+at_place n [] = Num zero
+at_place zero (t ∷ rest) = t
+at_place (suc n) (t ∷ rest) = at_place n rest
 
-pub Numbers_tell : Type 0
-Numbers_tell =
-    (wires : List (List ℕ × Term)) (a b : Term)
-    → is_one wires a b ≡ same_term (replace (flatten [] wires) a) (replace (flatten [] wires) b)
+abbrev pub row_means : List Term → Row → Term
+row_means before (Leaf t) = t
+row_means before (Pair f a) = App (at_place f before) (at_place a before)
+
+abbrev pub all_mean : List Term → List Row → List Term
+all_mean before [] = before
+all_mean before (row ∷ rest) = all_mean (before ++ [ row_means before row ]) rest
+
+abbrev pub written : List Row → ℕ → Term
+written rows n = at_place n (all_mean [] rows)
+
+abbrev pub names_mean : List (List ℕ × ℕ) → List Row → List (List ℕ × Term)
+names_mean [] rows = []
+names_mean (entry ∷ rest) rows = (entry.0, written rows entry.1) ∷ names_mean rest rows
+
+abbrev pub below : ℕ → ℕ → Bool
+below n zero = false
+below zero (suc m) = true
+below (suc n) (suc m) = below n m
+
+abbrev pub fits_in : ℕ → Row → Bool
+fits_in size (Leaf (App _ _)) = false
+fits_in size (Leaf _) = true
+fits_in size (Pair f a) = below f size && below a size
+
+abbrev pub is_table : List Row → List Row → Bool
+is_table before [] = true
+is_table before (row ∷ rest) =
+    fits_in (count before) row
+      && elim (place_of zero row before) [ Some _ ↦ false | None ↦ true ]
+      && is_table (before ++ [ row ]) rest
+
+abbrev pub all_in : List (List ℕ × ℕ) → List Row → Bool
+all_in [] rows = true
+all_in (entry ∷ rest) rows = below entry.1 (count rows) && all_in rest rows
+
+pub Stays : Type 0
+Stays =
+    (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) (k : ℕ)
+    → is_table [] rows ≡ true → all_in names rows ≡ true → below k (count rows) ≡ true
+    → written (number names rows t).0 k ≡ written rows k
+
+pub Remains_table : Type 0
+Remains_table =
+    (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
+    → is_table [] rows ≡ true → all_in names rows ≡ true
+    → is_table [] (number names rows t).0 ≡ true × below (number names rows t).1 (count (number names rows t).0) ≡ true
+
+pub Means : Type 0
+Means =
+    (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
+    → is_table [] rows ≡ true → all_in names rows ≡ true
+    → written (number names rows t).0 (number names rows t).1 ≡ replace (names_mean names rows) t
+
+pub Tells : Type 0
+Tells =
+    (rows : List Row) (a b : ℕ)
+    → is_table [] rows ≡ true → below a (count rows) ≡ true → below b (count rows) ≡ true
+    → eqb a b ≡ same_term (written rows a) (written rows b)
+
+pub Numbers_all : Type 0
+Numbers_all =
+    (wires : List (List ℕ × Term))
+    → names_mean (number_all [] [] wires).0 (number_all [] [] wires).1 ≡ flatten [] wires
