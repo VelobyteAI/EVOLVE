@@ -9,13 +9,17 @@ cp -R "$source/evolve" "$source/evolve.config" "$source/framework" "$source/libr
 git -C "$OUT/seed" init -q
 git -C "$OUT/seed" add -A
 git -C "$OUT/seed" commit -q -m seed
+git -C "$OUT/seed" tag library-20260101.9
+git -C "$OUT/seed" tag library-20260101.10
+git -C "$OUT/seed" commit -q --allow-empty -m later
 git config --global protocol.file.allow always
 git config --global "url.$OUT/seed.insteadOf" https://github.com/VelobyteAI/EVOLVE
 git -C "$OUT/started" init -q
 git -C "$OUT/started" remote add origin https://github.com/someone/new.git
 sed -n '/^```sh$/,/^```$/p' "$here/../../../docs/start.md" | grep -v -e '^```' -e 'evolve toolchain' > "$OUT/started.steps"
 (cd "$OUT/started" && bash -euo pipefail "$OUT/started.steps") > "$OUT/started.said" 2>&1 || { printf 'the page stopped:\n'; tail -n 20 "$OUT/started.said"; }
-grep -xE '\(wrote .*\)|\(verified .*\)' "$OUT/started.said" | sed -E 's/[0-9a-f]{40}/COMMIT/'
+grep -xE '\(wrote .*\)|\(verified .*\)|\(stands .*\)' "$OUT/started.said" | sed -E 's/[0-9a-f]{40}/COMMIT/'
+(cd "$OUT/started" && git -C evolve checkout -q "$(git -C "$OUT/seed" rev-parse HEAD)" && evolve/evolve init library contract/plan | grep '^(stands'; git -C evolve checkout -q library-20260101.10) || true
 grep -o 'rewrite first_join.twice_joins 0 forth' "$OUT/started.said" | head -n 1
 tail -n 1 "$OUT/started.said"
 printf '\n'

@@ -507,8 +507,7 @@ gets no more rights than before, and the restriction stays on for everything els
 
 ### Connect a machine
 
-The library is open to projects that share: those whose default branch passed Graphide with a `SHARE` beside the packages, and those
-of accounts that were let in. A package need not be there yet. `fetch` and `find` connect your machine when they first need it, and
+The library is open to projects that share: those whose default branch passed Graphide with a `SHARE` beside the packages. A package need not be there yet. `fetch` and `find` connect your machine when they first need it, and
 again after about 30 days:
 
 - The machine makes a key and keeps it in `~/.config/evolve/keys`, where only you can read it. It goes to the website
