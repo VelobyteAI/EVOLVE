@@ -41,6 +41,6 @@ compare() {
 }
 compare 'a package with nothing to do'
 sed -i 's/^    text::fold_loop(x)$/    let folded = text::fold_loop(x);\n    folded/' "$OUT/steady/trial_level_a/src/lib.rt"
-"$EVOLVE" admit trial_level_a 2>&1 | grep '^(' | sed 's/^/  /'
+"$EVOLVE" admit trial_level_a 2>&1 | grep -E '^\((proves|verified) ' | sed 's/^/  /'
 compare 'a package above a new body'
 rm -rf "$OUT/steady" "$OUT/steady_home" "$OUT/steady_tools" "$OUT/steady_proofs" "$OUT/steady_count" "$OUT/steady_said"
