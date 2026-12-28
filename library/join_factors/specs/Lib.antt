@@ -1,0 +1,29 @@
+from Rattle.join_maps.specs use Joins, Preserves
+from Rattle.map_factors.specs use Faithful, Via
+from Rattle.text.specs use join
+from RattleGenerated.Prelude use List, ℕ
+from std.Path use ap, sym, ◌∙◌
+
+pub compose : (A B C : Type 0) → (f : A → B) → (g : B → C) → (h : A → C) →
+    (left : A → A → A) → (between : B → B → B) → (right : C → C → C) →
+    Via A B C f g h → Preserves A B f left between → Preserves B C g between right →
+    Preserves A C h left right
+compose A B C f g h left between right law first second x y =
+    law (left x y) ∙ ap g (first x y) ∙ second (f x) (f y)
+    ∙ ap (λ t. right t (g (f y))) (sym (law x))
+    ∙ ap (right (h x)) (sym (law y))
+
+pub reflect : (A B C : Type 0) → (f : A → B) → (g : B → C) → (h : A → C) →
+    (left : A → A → A) → (between : B → B → B) → (right : C → C → C) →
+    Via A B C f g h → Faithful B C g → Preserves A C h left right →
+    Preserves B C g between right → Preserves A B f left between
+reflect A B C f g h left between right law unique full part x y =
+    unique (f (left x y)) (between (f x) (f y))
+      (sym (law (left x y)) ∙ full x y
+       ∙ ap (λ t. right t (h y)) (law x)
+       ∙ ap (right (g (f x))) (law y)
+       ∙ sym (part (f x) (f y)))
+
+pub joined : (f g h : List ℕ → List ℕ) → Via (List ℕ) (List ℕ) (List ℕ) f g h →
+    Joins f → Joins g → Joins h
+joined f g h = compose (List ℕ) (List ℕ) (List ℕ) f g h join join join

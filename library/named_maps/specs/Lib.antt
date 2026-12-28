@@ -1,0 +1,28 @@
+from Rattle.fixed_maps.specs use Commute
+from Rattle.join_factors.specs use compose
+from Rattle.linewise.specs use Linewise
+from Rattle.map_factors.specs use Via
+from Rattle.text.specs use clean, fold, squeeze
+from Rattle.text_fused.specs use fuse, squeeze_fold
+from Rattle.text_parts.specs use clean_splits
+from RattleGenerated.Prelude use List, ℕ, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub alternatives : Via (List ℕ) (List ℕ) (List ℕ) squeeze fold clean ×
+    Via (List ℕ) (List ℕ) (List ℕ) squeeze fold squeeze_fold
+alternatives = (clean_splits, λ x. sym (fuse x))
+
+abbrev line : List ℕ → List ℕ → List ℕ
+line x y = x ++ (10 ∷ y)
+
+pub lined : (f g h : List ℕ → List ℕ) → Via (List ℕ) (List ℕ) (List ℕ) f g h →
+    Linewise f → Linewise g → Linewise h
+lined f g h = compose (List ℕ) (List ℕ) (List ℕ) f g h line line line
+
+pub own : (f : List ℕ → List ℕ) → Commute f f
+own f x = refl
+
+pub passed : (k f g h : List ℕ → List ℕ) → Via (List ℕ) (List ℕ) (List ℕ) f g h →
+    Commute k f → Commute k g → Commute k h
+passed k f g h law first second x =
+    ap k (law x) ∙ second (f x) ∙ ap g (first x) ∙ sym (law (k x))
