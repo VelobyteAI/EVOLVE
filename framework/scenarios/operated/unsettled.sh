@@ -21,4 +21,6 @@ mv "$case/line" "$case/problem"
 printf '(problem (inputs (input Bytes)) (params (out (fn Bytes Bytes))) (require (join_maps.Joins out)) (yield (out input) Bytes) (promise total))\n' > "$case/problem"
 sed -i 's/(bind out .*/(bind out text.fold))/' "$case/log"
 "$EVOLVE" -L "$OUT/unsettled" case map_steps || true
+sed -i 's/(params (/(params\t(/; s/$/\r/' "$case/problem"
+"$EVOLVE" -L "$OUT/unsettled" case map_steps || true
 rm -rf "$OUT/unsettled"
