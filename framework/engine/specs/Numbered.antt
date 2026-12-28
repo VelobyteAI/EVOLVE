@@ -3,9 +3,10 @@ from Rattle.evolve.specs.Wires use flatten
 from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Prim.Native.Nat use suc, zero
+from native.List use length, length-append
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, sym, ◌∙◌
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌
 
 abbrev pub same_row : Row → Row → Bool
 same_row (Leaf t) row = elim row [ Leaf u ↦ same_term t u | Pair _ _ ↦ false ]
@@ -16,8 +17,7 @@ place_of at row [] = None
 place_of at row (known ∷ rest) = cond (same_row row known) (Some at) (place_of (suc at) row rest)
 
 abbrev pub count : {A : Type 0} → List A → ℕ
-count [] = zero
-count (_ ∷ rest) = suc (count rest)
+count rows = length rows
 
 abbrev pub enter : List Row → Row → List Row × ℕ
 enter rows row = elim (place_of zero row rows) [ Some at ↦ (rows, at) | None ↦ (rows ++ [ row ], count rows) ]
@@ -122,3 +122,28 @@ at_front : (front back : List Term) (n : ℕ) → below n (count front) ≡ true
 at_front [] back n e = absurd (grind only e)
 at_front (t ∷ rest) back zero e = refl
 at_front (t ∷ rest) back (suc n) e = at_front rest back n e
+
+below_more : (front back : List Term) (n : ℕ) → below n (count front) ≡ true → below n (count (front ++ back)) ≡ true
+below_more [] back n e = absurd (grind only e)
+below_more (t ∷ rest) back zero e = refl
+below_more (t ∷ rest) back (suc n) e = below_more rest back n e
+
+mean_front : (before : List Term) (rows : List Row) (n : ℕ)
+    → below n (count before) ≡ true → at_place n (all_mean before rows) ≡ at_place n before
+mean_front before [] n e = refl
+mean_front before (row ∷ rest) n e =
+    mean_front (before ++ [ row_means before row ]) rest n (below_more before [ row_means before row ] n e)
+      ∙ at_front before [ row_means before row ] n e
+
+mean_count : (before : List Term) (rows : List Row) → count (all_mean before rows) ≡ count before + count rows
+mean_count before [] = omega
+mean_count before (row ∷ rest) =
+    let later = mean_count (before ++ [ row_means before row ]) rest in
+    let here = length-append before [ row_means before row ] in
+    omega only (later, here)
+
+pub entered_stays : (rows more : List Row) (n : ℕ)
+    → below n (count rows) ≡ true → written (rows ++ more) n ≡ written rows n
+entered_stays rows more n e =
+    let known : below n (count (all_mean [] rows)) ≡ true = ap (below n) (mean_count [] rows) ∙ e in
+    ap (at_place n) (mean_append [] rows more) ∙ mean_front (all_mean [] rows) more n known
