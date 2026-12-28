@@ -4,6 +4,7 @@ toolchain_asset_sha="15c606e0a9786a95e1ca3583ee4d4f238641474352d72218d2d6a04f236
 toolchain_release_sha="1a4905df3398b8d45be753b3dc6a8dca33905c5ad09e8c05b09c300a0d1ee9ec"
 toolchain_library_crates="core,os,access,global,alloc,heap,std"
 toolchain_out="bazel-out/k8-fastbuild/bin"
+toolchain_threads="${EVOLVE_THREADS:-$(nproc)}"
 
 toolchain_fail() {
   echo "evolve: $1" >&2
@@ -27,25 +28,28 @@ toolchain_fetch() {
   rm -rf "$scratch"
 }
 
-toolchain_open() {
-  toolchain_sdk="$(cd "$1" && pwd)"
-  toolchain_work="$2"
-  [ -x "$toolchain_sdk/rattle" ] && [ -f "$toolchain_sdk/release.json" ] || toolchain_fail "no Rattle toolchain at $1"
+toolchain_prepare() {
+  local sdk="$1" work="$2"
+  [ -x "$sdk/rattle" ] && [ -f "$sdk/release.json" ] || toolchain_fail "no Rattle toolchain at $sdk"
   (
-    cd "$toolchain_sdk" \
+    cd "$sdk" \
       && printf '%s  release.json\n' "$toolchain_release_sha" | sha256sum -c --quiet \
       && jq -r '.files | to_entries[] | "\(.value | ltrimstr("sha256:"))  \(.key)"' release.json | sha256sum -c --quiet \
       && diff <(jq -r '.files | keys[]' release.json | LC_ALL=C sort) \
         <(find . ! -type d ! -path ./release.json | sed 's|^\./||' | LC_ALL=C sort) > /dev/null
-  ) || toolchain_fail "the Rattle toolchain at $1 is not the pinned release"
-  mkdir -p "$toolchain_work/sdk" "$toolchain_work/$toolchain_out"
-  ln -sfn "$toolchain_sdk/bazel-out" "$toolchain_work/sdk/bazel-out"
-  ln -sfn "$toolchain_sdk/external" "$toolchain_work/sdk/external"
+  ) || toolchain_fail "the Rattle toolchain at $sdk is not the pinned release"
+  mkdir -p "$work/sdk" "$work/$toolchain_out"
+  ln -sfn "$sdk/bazel-out" "$work/sdk/bazel-out"
+  ln -sfn "$sdk/external" "$work/sdk/external"
+}
+
+toolchain_open() {
+  toolchain_sdk="$1"
+  toolchain_work="$2"
   local rebase='map(sub("^(?<p>([^=]*=)?)(?<q>bazel-out/|external/)"; "\(.p)sdk/\(.q)"))[]'
   mapfile -t toolchain_std_interfaces < <(jq -r ".actions[0][7:11] | $rebase" "$toolchain_sdk/release.json")
   mapfile -t toolchain_std_layouts < <(jq -r ".actions[0][11:15] | $rebase" "$toolchain_sdk/release.json")
   mapfile -t toolchain_logic < <(jq -r ".actions[1][7:-4] | $rebase" "$toolchain_sdk/release.json")
-  toolchain_threads="${EVOLVE_THREADS:-$(nproc)}"
 }
 
 toolchain_reserved() {

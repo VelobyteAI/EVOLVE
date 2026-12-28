@@ -132,10 +132,9 @@ prove_ahead() {
   local lanes job used ready pid failed="" running=0
   local -a jobs=() below=()
   local -A needs=() begun=() ended=() doing=()
-  open_toolchain
+  lay_out "$@"
   lanes=$((toolchain_threads / 4 < 4 ? toolchain_threads / 4 : 4))
   [ "$lanes" -gt 1 ] || return 0
-  lay_out "$@"
   while :; do
     for job in "${jobs[@]}"; do
       [ -z "$failed" ] && [ "$running" -lt "$lanes" ] || break

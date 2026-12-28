@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 home="${EVOLVE_HOME:-$root/.evolve}"
 work="$home/work"
+prepared="$home/prepared.$$.$EPOCHREALTIME"
 engine="$home/bin/engine"
 config="${EVOLVE_CONFIG:-$root/evolve.config}"
 declare -A built=() packaged=() proved=() closures=() judged=() says=()
@@ -682,6 +683,11 @@ open_toolchain() {
   local sdk
   sdk="$(sdk_place)"
   [ -d "$sdk" ] || fail "no Rattle toolchain at $sdk; set EVOLVE_SDK_DIR or run: evolve toolchain $sdk OWNER/REPOSITORY"
+  sdk="$(cd "$sdk" && pwd)"
+  (
+    flock 7
+    [ -e "$prepared" ] || { toolchain_prepare "$sdk" "$work" && : > "$prepared"; }
+  ) 7> "$home/preparing" || exit 1
   toolchain_open "$sdk" "$work"
 }
 
@@ -979,6 +985,7 @@ hold_home() {
   mkdir -p "$home"
   exec 9> "$home/lock"
   flock 9
+  rm -f "$home"/prepared.*
   held=1
 }
 
