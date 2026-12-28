@@ -121,7 +121,9 @@ A pull request cannot change what others start from. GitHub shows what a pull re
 writes to the cache to that pull request alone, and the job that runs its sources in the
 sandbox has no access to the cache at all. A kept proof counts only for exactly the same
 sources. To prove everything from nothing, delete the entries `evolve-proofs-*` under
-Actions, Caches, or run `./evolve check` in a home of your own.
+Actions, Caches, or run `./evolve check --from-nothing` in a home of your own. Without that option a command stops when more than 40
+packages that nobody named have no proof in its home, since they were proved before and can be taken over. The jobs here set
+`EVOLVE_FROM_NOTHING`, because they keep what they prove.
 
 ## The configuration that EVOLVE runs on
 
