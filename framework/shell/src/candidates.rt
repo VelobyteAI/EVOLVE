@@ -4,10 +4,10 @@ use crate::answers::ensured;
 use crate::desk::{out_step, Desk};
 use crate::print::{put, put_need, put_number, put_refusal, put_sexp, put_term};
 use crate::syntax::{contains, head_is, list_of, step_of, word, Sexp};
-use evolve::course::{apply, result_name, review, setting_of};
+use evolve::course::{apply, left_open, mentions, result_name, review, setting_of};
 use evolve::roles::{is_hole, spine};
 use evolve::near::all_near;
-use evolve::terms::{fill, replace};
+use evolve::terms::{fill, has_term, replace};
 use evolve::unify::{holes, resolve, unify};
 use evolve::wires::flatten;
 use evolve::{Binder, Know, Need, State, Step, Term, Verdict};
@@ -42,14 +42,6 @@ pub fn out_made(out: &mut Vec<u8>, step: &Step) {
     }
 }
 
-fn speaks(term: &Term, params: &[Binder]) -> bool {
-    match term {
-        Term::Var(name) => params.iter().any(|binder| &binder.name == name),
-        Term::App(f, a) => speaks(f, params) || speaks(a, params),
-        _ => false,
-    }
-}
-
 pub fn asked(state: &State) -> Vec<Term> {
     let flat = flatten(&state.wires);
     let mut result = Vec::new();
@@ -57,16 +49,21 @@ pub fn asked(state: &State) -> Vec<Term> {
     let mut found = Vec::new();
     for atom in &state.ensure {
         let whole = replace(&flat, &replace(&result, atom));
-        if speaks(&whole, &state.params) {
+        if mentions(&whole, &state.params) {
             found.push(whole);
         }
     }
-    if found.is_empty() {
-        for duty in &state.duties {
-            let whole = replace(&flat, duty);
-            if speaks(&whole, &state.params) {
-                found.push(whole);
-            }
+    let mut unnamed = Vec::new();
+    for binder in &state.params {
+        let alone = std::slice::from_ref(binder);
+        if !found.iter().any(|goal| mentions(goal, alone)) {
+            unnamed.push(binder.clone());
+        }
+    }
+    for atom in left_open(state, &unnamed) {
+        let whole = replace(&flat, &atom);
+        if !has_term(&found, &whole) {
+            found.push(whole);
         }
     }
     found
