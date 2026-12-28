@@ -353,15 +353,27 @@ better form, and the program has `(plus a (shift b 3))`:
     (parts (yield 101) (stands b) (wanted a) (since x (yield 01)))))
 ```
 
-- **`parts` with `since`:** two places have to hold the same value. If a statement says that they do, rewrite one of them first. If it only
-  holds under a condition, state the wider form with the condition as a premise, here
-  `(know scale_sum_of ((x Nat) (y Nat) (k Nat)) ((same y x)) ((same (plus x (shift y k)) (lean x k))))`, and `enable` shows what is left to prove.
-- **`(exchanged fits)`:** a rewrite by a statement that lets the two arguments change places comes first, as `add_commutes` does for `add`.
-- **`(fits-below SITE)`:** something stands between. Look for a statement that moves it outward, or state one.
-- **A number that parts:** the statement is for another case. A form for any number, with what it asks of it as a premise, helps more than one more case.
-- **`fails`:** with these values it can never be taken. Leave it.
+- **`fails`:** with these values it can never be taken. Leave it. That goes for two different numbers, too.
+- **`parts` with `since`:** two places have to hold the same value, and either can be the odd one. If a statement in the library says that they are the
+  same, rewrite one of them by it first. If it only holds under a condition, state the wider form with the condition as a premise:
 
-What you state goes into a package, and `evolve admit` proves it.
+  ```
+  (package sums_more
+    (use sums)
+    (know scale_sum_of ((x Nat) (y Nat) (k Nat)) ((same y x)) ((same (sums.plus x (sums.shift y k)) (sums.lean x k)))))
+  ```
+
+  Then `enable` shows whether the program meets the condition, here `(same b a)`.
+- **`(exchanged fits)`:** first comes a rewrite by a statement that lets the two arguments change places, as `algebra.add_commutes` with
+  `algebra.swap` allows for `add`. If there is none for this operation, state it, and expect that it may be false.
+- **`(fits-below SITE)`:** something stands between. Look for a statement that moves it outward, or state one.
+- **`asks`:** the form is not all. These premises are left to prove once it fits.
+- **None of these:** the term is another one, and the statement is not for it.
+
+**Never let the caller promise something so that a rewrite fits.** Whether two inputs are the same, only the caller can know. `(assume ATOM)` changes the
+problem, and the result then holds only for callers who keep the promise. If the contract does not say it already, the rewrite is not for this program.
+
+What you state goes into a package of your library, with its proof beside it. `evolve admit` checks the proof.
 
 ## Select
 

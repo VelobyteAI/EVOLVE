@@ -18,12 +18,17 @@ struct Bound {
     at: Site,
 }
 
+struct Premises {
+    fails: Vec<Term>,
+    asks: Vec<Term>,
+}
+
 struct Parting {
     at: Site,
     stands: Term,
     wanted: Term,
     fixed: Option<(Vec<u8>, Site)>,
-    below: Option<(Site, Vec<Term>)>,
+    below: Option<(Site, Premises)>,
 }
 
 struct Comparison<'a> {
@@ -40,8 +45,8 @@ struct Miss {
     fit: u64,
     size: u64,
     partings: Vec<Parting>,
-    exchanged: Option<Vec<Term>>,
-    fails: Vec<Term>,
+    exchanged: Option<Premises>,
+    direct: Premises,
 }
 
 fn spine(term: &Term) -> (Term, Vec<Term>) {
@@ -110,26 +115,35 @@ impl<'a> Comparison<'a> {
         Comparison { state: self.state, flat: self.flat, premises: self.premises, bound, partings: Vec::new(), fit: 0 }
     }
 
-    fn fails(&self) -> Vec<Term> {
+    fn judged(&self) -> Premises {
         let values: Vec<(Vec<u8>, Term)> = self.bound.iter().map(|one| (one.name.clone(), replace(self.flat, &one.value))).collect();
-        let mut failing = Vec::new();
+        let mut fails = Vec::new();
+        let mut asks = Vec::new();
         for premise in self.premises {
             let atom = fill(&values, premise);
-            if is_ground(&atom) && is_test(&atom) && decide(&atom) == Some(false) {
-                failing.push(atom);
+            let known = if is_ground(&atom) && is_test(&atom) { decide(&atom) } else { None };
+            match known {
+                Some(true) => {}
+                Some(false) => fails.push(atom),
+                None => asks.push(self.filled(premise)),
             }
         }
-        failing
+        for parting in &self.partings {
+            if let (Term::Num(one), Term::Num(other)) = (&parting.stands, &parting.wanted) {
+                fails.push(same(*one, *other));
+            }
+        }
+        Premises { fails, asks }
     }
 
-    fn fits_below(&self, pattern: &Term, site: &Site, term: &Term) -> Option<(Site, Vec<Term>)> {
+    fn fits_below(&self, pattern: &Term, site: &Site, term: &Term) -> Option<(Site, Premises)> {
         let (_, arguments) = spine(term);
         for (index, argument) in arguments.iter().enumerate() {
             let at = argument_at(site, index, arguments.len());
             let mut trial = self.beside();
             trial.compare(pattern, &at, argument, false);
             if trial.partings.is_empty() {
-                return Some((exposed(self.state, &at, argument).0, trial.fails()));
+                return Some((exposed(self.state, &at, argument).0, trial.judged()));
             }
         }
         None
@@ -182,6 +196,11 @@ impl<'a> Comparison<'a> {
     }
 }
 
+fn same(one: u64, other: u64) -> Term {
+    let head = Term::App(Box::new(Term::Op(evolve::SAME)), Box::new(Term::Num(one)));
+    Term::App(Box::new(head), Box::new(Term::Num(other)))
+}
+
 fn exchanged(pattern: &Term) -> Option<Term> {
     match pattern {
         Term::App(f, last) => match &**f {
@@ -207,35 +226,40 @@ fn missed(state: &State, flat: &[(Vec<u8>, Term)], know: &Know, way: Vec<u8>, pa
     let is_exchanged = exchanged(pattern).and_then(|turned| {
         let mut trial = Comparison::of(state, flat, &know.premises);
         trial.compare(&turned, site, term, false);
-        if trial.partings.is_empty() { Some(trial.fails()) } else { None }
+        if trial.partings.is_empty() { Some(trial.judged()) } else { None }
     });
-    let fails = found.fails();
+    let direct = found.judged();
     let mut partings = Vec::new();
     for parting in std::mem::take(&mut found.partings) {
         let wanted = found.filled(&parting.wanted);
         partings.push(Parting { wanted, ..parting });
     }
-    Some(Miss { way, fit: found.fit, size: weight(pattern), partings, exchanged: is_exchanged, fails })
+    Some(Miss { way, fit: found.fit, size: weight(pattern), partings, exchanged: is_exchanged, direct })
 }
 
-fn put_fails(out: &mut Vec<u8>, fails: &[Term]) {
-    if fails.is_empty() {
+fn put_atoms(out: &mut Vec<u8>, word: &[u8], atoms: &[Term]) {
+    if atoms.is_empty() {
         return;
     }
-    put(out, b" (fails");
-    for atom in fails {
+    put(out, word);
+    for atom in atoms {
         out.push(b' ');
         put_term(out, atom, b"");
     }
     out.push(b')');
 }
 
+fn put_premises(out: &mut Vec<u8>, premises: &Premises) {
+    put_atoms(out, b" (fails", &premises.fails);
+    put_atoms(out, b" (asks", &premises.asks);
+}
+
 fn has_failing(miss: &Miss) -> bool {
     match &miss.exchanged {
-        Some(fails) => !fails.is_empty(),
+        Some(premises) => !premises.fails.is_empty(),
         None => {
-            !miss.fails.is_empty()
-                || miss.partings.iter().any(|parting| matches!(&parting.below, Some((_, fails)) if !fails.is_empty()))
+            !miss.direct.fails.is_empty()
+                || miss.partings.iter().any(|parting| matches!(&parting.below, Some((_, premises)) if !premises.fails.is_empty()))
         }
     }
 }
@@ -252,13 +276,13 @@ fn put_miss(out: &mut Vec<u8>, state: &State, miss: &Miss) {
     put(out, b" of ");
     put_number(out, miss.size);
     out.push(b')');
-    if let Some(fails) = &miss.exchanged {
+    if let Some(premises) = &miss.exchanged {
         put(out, b" (exchanged fits");
-        put_fails(out, fails);
+        put_premises(out, premises);
         put(out, b"))");
         return;
     }
-    put_fails(out, &miss.fails);
+    put_premises(out, &miss.direct);
     for parting in miss.partings.iter().take(PARTINGS) {
         put(out, b"\n    (parts ");
         put_site(out, &parting.at, state);
@@ -274,10 +298,10 @@ fn put_miss(out: &mut Vec<u8>, state: &State, miss: &Miss) {
             put_site(out, at, state);
             out.push(b')');
         }
-        if let Some((at, fails)) = &parting.below {
+        if let Some((at, premises)) = &parting.below {
             put(out, b" (fits-below ");
             put_site(out, at, state);
-            put_fails(out, fails);
+            put_premises(out, premises);
             out.push(b')');
         }
         out.push(b')');
