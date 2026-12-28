@@ -1989,6 +1989,8 @@ revoke() {
     esac
   fi
   mkdir -p "$home"
+  exec 6> "$home/revoking"
+  flock 6
   { [ ! -f "$home/revoked" ] || grep -vxF -e "$1" "$home/revoked" || true; [ "$2" = restore ] || printf '%s\n' "$1"; } \
     > "$home/revoked.next"
   mv -f "$home/revoked.next" "$home/revoked"
@@ -2004,39 +2006,90 @@ point() {
   mv -Tf "$1/next" "$1/live"
 }
 
+live_in() {
+  local at
+  at="$(readlink "$1/live" 2> /dev/null)" || return 1
+  printf '%s\n' "${at%.run}"
+}
+
+take_slot() {
+  mkdir -p "$1"
+  exec 6> "$1/lock"
+  flock 6
+  agree_with_live "$1"
+}
+
+write_history() {
+  local slot="$1"
+  shift
+  [ "$#" -eq 0 ] || printf '%s\n' "$@" > "$slot/history.next"
+  [ "$#" -gt 0 ] || : > "$slot/history.next"
+  sync "$slot/history.next"
+  mv -f "$slot/history.next" "$slot/history"
+}
+
+agree_with_live() {
+  local slot="$1" now=""
+  local -a past=()
+  [ -f "$slot/history" ] || return 0
+  mapfile -t past < "$slot/history"
+  now="$(live_in "$slot" || true)"
+  [ "${#past[@]}" -eq 0 ] || [ "${past[-1]}" != "$now" ] || return 0
+  if [ -n "$now" ] && ! grep -qxF "$now" "$slot/history"; then
+    past+=("$now")
+  else
+    while [ "${#past[@]}" -gt 0 ] && [ "${past[-1]}" != "$now" ]; do unset 'past[-1]'; done
+  fi
+  write_history "$slot" "${past[@]}"
+}
+
 activate() {
   local out="$1" name="$2" slot sha
+  local -a past=()
   slot="$(slot_of "$3")"
   (cd "$out" && sha256sum -c --quiet record) || fail "$out differs from its record"
   [ -x "$out/$name.run" ] || fail "$out holds no executable $name"
-  permitted "$out/entries"
   sha="$(sha256sum "$out/$name.run" | cut -d' ' -f1)"
-  mkdir -p "$slot"
+  permitted "$out/entries"
+  take_slot "$slot"
+  permitted "$out/entries"
   install -m 0555 "$out/$name.run" "$slot/$sha.next"
+  cp "$out/entries" "$slot/$sha.entries.next"
+  sync "$slot/$sha.next" "$slot/$sha.entries.next"
+  mv -f "$slot/$sha.entries.next" "$slot/$sha.entries"
   mv -f "$slot/$sha.next" "$slot/$sha.run"
-  cp "$out/entries" "$slot/$sha.entries"
-  printf '%s\n' "$sha" >> "$slot/history"
+  [ ! -f "$slot/history" ] || mapfile -t past < "$slot/history"
+  write_history "$slot" "${past[@]}" "$sha"
+  sync "$slot"
   point "$slot" "$sha"
   printf '(live %s %s)\n' "$3" "$sha"
 }
 
 rollback() {
-  local slot sha
+  local slot
+  local -a past=()
   slot="$(slot_of "$1")"
   [ -f "$slot/history" ] || fail "$1 has no earlier program"
-  cp "$slot/history" "$slot/history.next"
-  while [ "$(wc -l < "$slot/history.next")" -ge 2 ]; do
-    sed -i '$d' "$slot/history.next"
-    sha="$(tail -n 1 "$slot/history.next")"
-    if (permitted "$slot/$sha.entries"); then
-      mv -f "$slot/history.next" "$slot/history"
-      point "$slot" "$sha"
-      printf '(live %s %s)\n' "$1" "$sha"
+  take_slot "$slot"
+  mapfile -t past < "$slot/history"
+  while [ "${#past[@]}" -ge 2 ]; do
+    unset 'past[-1]'
+    if (permitted "$slot/${past[-1]}.entries"); then
+      point "$slot" "${past[-1]}"
+      write_history "$slot" "${past[@]}"
+      printf '(live %s %s)\n' "$1" "${past[-1]}"
       return 0
     fi
   done
-  rm -f "$slot/history.next"
   fail "$1 has no earlier program that is allowed here"
+}
+
+run_live() {
+  local slot now
+  slot="$(slot_of "$1")"
+  now="$(live_in "$slot")" && [ -x "$slot/$now.run" ] || fail "nothing is live in $1"
+  permitted "$slot/$now.entries"
+  exec "$slot/$now.run"
 }
 
 lane() {
@@ -2378,10 +2431,7 @@ case "${args[0]}" in
     ;;
   live)
     [ "${#args[@]}" -eq 2 ] || fail "live needs a slot"
-    slot="$(slot_of "${args[1]}")"
-    [ -x "$slot/live" ] || fail "nothing is live in ${args[1]}"
-    permitted "$slot/$(tail -n 1 "$slot/history").entries"
-    exec "$slot/live"
+    run_live "${args[1]}"
     ;;
   race)
     [ "${#args[@]}" -eq 3 ] || [ "${#args[@]}" -eq 4 ] || fail "race needs OLD NEW and may take a draw"

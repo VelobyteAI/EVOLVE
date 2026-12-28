@@ -441,9 +441,11 @@ Give each its own home to run them side by side.
 | --- | --- |
 | `rebuild OUT DEST` | Proves and builds a realized program again from the sources it carries, without the library or a network. |
 | `artifacts CRATE` | Prints the directory of a built crate's compiled files, so that another Rattle build can link it. Copy the whole directory before the next build, and put the crate's sources from `OUT/crates` at `CRATE/src/lib.rt` of that build, where the files expect them. |
-| `activate OUT NAME SLOT` | Makes a realized program the live one of a slot. A program that is already running keeps its own executable. |
+| `activate OUT NAME SLOT` | Makes a realized program the live one of a slot. A program that is already running keeps its own executable. An activation that is cut off leaves the earlier program live. |
 | `rollback SLOT`, `live SLOT` | Return to the program before, and run the live one. |
 | `revoke NAME`, `restore NAME` | Forbid a package or an entry in this home. Nothing that rests on it can be selected, realized, run, rebuilt, adopted, activated or rolled back to until it is restored. |
+
+`live` runs exactly the program whose permission it checked. A `revoke` counts from the next start on and stops nothing that runs already.
 
 Permission is separate from proof. Revoking an entry changes no statement, and the
 programs that rest on it are kept.
