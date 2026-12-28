@@ -364,29 +364,25 @@ impl Memo {
         place
     }
 
-    fn near(&mut self, setting: &Setting, goals: &[Term]) -> Setting {
+    fn near(&mut self, setting: &Setting, goals: &[Term]) -> (Rc<Vec<Know>>, Rc<Vec<(Term, Term)>>) {
         let mut keys: Vec<Key> = goals.iter().map(key_of).collect();
         keys.sort();
         keys.dedup();
         let place = self.closed(&setting.knows, keys);
-        let mut near = setting.clone();
-        let Some(reach) = &self.reach else { return near };
-        near.knows = reach.closed[place].knows.clone();
+        let Some(reach) = &self.reach else { return (setting.knows.clone(), setting.facts.clone()) };
+        let knows = reach.closed[place].knows.clone();
+        if let Some(known) = self.now.facts.get(&place) {
+            return (knows, known.clone());
+        }
         let wanted = reach.closed[place].keys.clone();
-        near.facts = match self.now.facts.get(&place) {
-            Some(known) => known.clone(),
-            None => {
-                let chosen = self.places(setting).facts_for(&wanted);
-                let facts = if chosen.len() == setting.facts.len() {
-                    setting.facts.clone()
-                } else {
-                    Rc::new(chosen.iter().map(|place| setting.facts[*place].clone()).collect())
-                };
-                self.now.facts.insert(place, facts.clone());
-                facts
-            }
+        let chosen = self.places(setting).facts_for(&wanted);
+        let facts = if chosen.len() == setting.facts.len() {
+            setting.facts.clone()
+        } else {
+            Rc::new(chosen.iter().map(|place| setting.facts[*place].clone()).collect())
         };
-        near
+        self.now.facts.insert(place, facts.clone());
+        (knows, facts)
     }
 
     pub fn verdict(&mut self, setting: &Setting, atom: &Term) -> Verdict {
@@ -400,8 +396,8 @@ impl Memo {
             return known.clone();
         }
         self.judged += 1;
-        let near = self.near(setting, &[atom.clone(), denial(atom)]);
-        let found = judge(near.depth, &near.knows, &near.facts, atom);
+        let (knows, facts) = self.near(setting, &[atom.clone(), denial(atom)]);
+        let found = judge(setting.depth, &knows, &facts, atom);
         self.now.verdicts.insert(key, found.clone());
         found
     }
@@ -428,11 +424,11 @@ impl Memo {
         }
         self.judged += 1;
         let goals: Vec<Term> = premises.iter().map(|premise| fill(bindings, premise)).collect();
-        let near = self.near(setting, &goals);
+        let (knows, facts) = self.near(setting, &goals);
         let found = match first(
-            near.depth,
-            &near.knows,
-            &near.facts,
+            setting.depth,
+            &knows,
+            &facts,
             premises,
             bindings.to_vec(),
             Vec::new(),
@@ -473,7 +469,10 @@ impl Memo {
             return *known;
         }
         let goals: Vec<Term> = premises.iter().map(|premise| fill(settled, premise)).collect();
-        let near = self.near(setting, &goals);
+        let (knows, facts) = self.near(setting, &goals);
+        let mut near = setting.clone();
+        near.knows = knows;
+        near.facts = facts;
         let more = more(library, &near, found, premises, settled);
         self.now.others.insert(key, more);
         more

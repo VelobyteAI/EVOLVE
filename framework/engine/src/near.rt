@@ -21,6 +21,7 @@ pub struct Places {
 pub struct Rules {
     places: Places,
     needs: Vec<Vec<Key>>,
+    carried: Vec<usize>,
 }
 
 fn head_of(term: &Term) -> Vec<u8> {
@@ -48,6 +49,32 @@ fn first_of(term: &Term) -> Option<&Term> {
         Term::Op(code) if *code == SAME || *code == NOT => first,
         _ => None,
     }
+}
+
+fn open_head(term: &Term) -> Option<(&Vec<u8>, usize)> {
+    let mut term = term;
+    let mut arguments = 0;
+    while let Term::App(f, _) = term {
+        term = f;
+        arguments += 1;
+    }
+    match term {
+        Term::Hole(name) => Some((name, arguments)),
+        _ => None,
+    }
+}
+
+fn carried_by(rule: &Know) -> Option<(&Vec<u8>, usize)> {
+    let mut carried = None;
+    for conclusion in &rule.conclusions {
+        let (name, arguments) = open_head(conclusion)?;
+        carried = match carried {
+            None => Some((name, arguments)),
+            Some((known, most)) if known == name => Some((name, if arguments > most { arguments } else { most })),
+            _ => return None,
+        };
+    }
+    carried
 }
 
 pub fn key_of(atom: &Term) -> Key {
@@ -120,16 +147,25 @@ impl Rules {
     pub fn of(knows: &[Know]) -> Rules {
         let mut conclusions = Vec::new();
         let mut needs = Vec::new();
+        let mut carried = Vec::new();
         for (place, rule) in knows.iter().enumerate() {
             for atom in &rule.conclusions {
                 conclusions.push((place, atom));
             }
-            let mut keys: Vec<Key> = rule.premises.iter().map(key_of).collect();
+            let carries = carried_by(rule);
+            let mut keys = Vec::new();
+            for premise in &rule.premises {
+                match (carries, open_head(premise)) {
+                    (Some((name, _)), Some((other, _))) if name == other => {}
+                    _ => keys.push(key_of(premise)),
+                }
+            }
+            carried.push(carries.map_or(0, |found| found.1));
             keys.sort();
             keys.dedup();
             needs.push(keys);
         }
-        Rules { places: Places::of(&conclusions, knows.len()), needs }
+        Rules { places: Places::of(&conclusions, knows.len()), needs, carried }
     }
 
     pub fn reached(&self, goals: &[Key]) -> (Vec<Key>, Vec<usize>) {
@@ -141,6 +177,10 @@ impl Rules {
                 continue;
             }
             for place in self.places.at(&key) {
+                let changes_first = self.carried[place] > 1 || (self.carried[place] == 1 && key.0 == vec![b'o', NOT]);
+                if changes_first && !key.1.is_empty() {
+                    waiting.push((key.0.clone(), Vec::new()));
+                }
                 if !taken[place] {
                     taken[place] = true;
                     waiting.extend_from_slice(&self.needs[place]);
