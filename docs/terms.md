@@ -46,3 +46,5 @@ Delete either file, best before the first commit. `init` does not write it again
 Projects that share can search the library and take from it with `evolve find` and `evolve fetch`. A project without `SHARE` cannot. Both
 commands send something when you run them: [a key that says which project asks](guide.md#connect-a-machine), and for `find`
 [what your problem is about and which conditions it still lacks](guide.md#ask-what-others-found-for-your-problem).
+We keep no record of these requests. The services that carry them, Cloudflare and Supabase, log their time, the path that was asked for
+and the address they came from for a while. For `fetch` of a package the path names which one.
