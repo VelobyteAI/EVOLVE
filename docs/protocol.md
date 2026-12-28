@@ -236,6 +236,10 @@ every machine.
 `not-known-to-end` appears on an implementation that a total program cannot use.
 `finds` appears when the engine found values for them that prove every premise.
 It looks for them among facts, and a step without values takes the same ones.
+They are the first way that there is. `(ways more (ask ways SITE WAY))` says that other values give another result, and that question lists
+each, as `(ways SITE WAY (finds (BINDER TERM)...)... (stopped budget)?)`, the first way first. Values that only the premises see make no
+way of their own. `(ways unknown ...)` says that the look for a second way stopped at its limit. Only `offers SITE` looks for one. `offers`
+without a site shows the first way and does not say whether there are others, since looking costs more the larger the library is.
 `(gives (BINDER TERM)...)` stands in its place when a statement with binders and without conditions gives the values. The offer is ready
 with them, and a step takes them only if you put them behind it, as in `(rewrite SITE RULE INDEX forth (BINDER TERM)...)`. A step
 without them opens the binders, so that a log means the same whatever the library has gained.

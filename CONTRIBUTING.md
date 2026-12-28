@@ -210,7 +210,10 @@ A case is one of two things:
   somebody's work gains nothing. It does not have to be the best there is: another way
   that beats the default is worth having, since others can build on it.
 
-`./evolve case <name>` tries it.
+`./evolve case <name>` tries it. `./evolve admit --eligible <name>` proves the package, tries its case and asks everything else that the
+machine asks here, in one run. Each command checks the whole toolchain against its release first, so on a slow disk that saves minutes.
+In the library of another project, `admit --eligible` proves the package and realizes contracts that it can serve, for at most five
+minutes, and `case` is a run of its own.
 
 Several packages can come in one pull request if they belong together. At least one has to be
 good for something by itself, in words that the library had before. The words of the other new
