@@ -37,6 +37,26 @@ without limit, because nobody has to verify the whole again. [What is checked, a
 Proofs need a language, and that is where [Rattle](https://github.com/anthropics/rattle) comes in: programs are written and proved in
 it. It is the tool here and not the purpose. [Lean](docs/lean.md) can take its place for definitions and theorems.
 
+## What it costs as the library grows
+
+Let *n* be the packages in the library, *p* the size of the package at hand, *d* the packages below it and *u* the packages that rest on it.
+
+| What you do | What has to be proved | What else grows |
+| --- | --- | --- |
+| Add a package | O(*p* + *d*): the package itself, against the promises below it. Never the other *n* | One search through the library whether it is new, O(*n*) or more. Seconds at 650 packages |
+| Give a part a new body under the same promise | O(*p* + *d*): that part. **None of the *u* packages above it** | The *u* packages are compared, not proved |
+| Change a promise | At most the *u* packages that rest on it, and it stops where nothing visible changes | |
+| Check a library in which nothing changed | **Nothing, O(1)** | The files are compared, O(*n*) |
+| Ask what fits at a place | **Nothing, O(1)** | The library is read once for a session, half a second at 680 packages. A question then takes milliseconds |
+| Build a program from parts | The piece that joins them, and one verdict on the code in it. O(size of the program), whatever *n* is | |
+| Choose among programs | **Nothing** | With *c* choices at each of *k* places there are up to *c*<sup>*k*</sup> programs, all of them correct |
+
+So *n* contributions of similar size and depth cost O(*n*) proofs in all. If every contribution had the whole checked again, it would be 1 + 2 + … + *n*, which is
+O(*n*²). The number of programs that you can build from them grows exponentially meanwhile.
+
+The first two columns are the design. The last one is what we measured and keep making smaller: reading the library still grows faster than
+the library itself, and comparing files is cheap but not free. These are orders of growth and not promises about seconds: one hard proof can take minutes.
+
 ## What you get from it
 
 You write a contract: what comes in, what has to come out and what must always hold. EVOLVE stands between the
