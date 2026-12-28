@@ -1192,7 +1192,7 @@ learn_texts() {
 }
 
 learn_files() {
-  local name placed sum file line
+  local name placed sum file line listed="$home/listed.$BASHPID"
   local -a dirs=()
   local -A of=() lines=()
   for name in "$@"; do
@@ -1210,9 +1210,14 @@ learn_files() {
     [ -n "${of[$name]:-}" ] || fail "the file $file has a name that cannot be read"
     lines[${of[$name]}]+="${line%% *} ${file#"$name"/}"$'\n'
   done < <(find -L "${dirs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
-  while read -r sum name; do holds_files[$name]="$sum"; done < <(
-    for name in "${!lines[@]}"; do printf '%s %s\n' "$(printf '%s' "${lines[$name]}" | digest)" "$name"; done
+  [ "${#lines[@]}" -gt 0 ] || return 0
+  rm -rf "$listed"
+  mkdir -p "$listed"
+  for name in "${!lines[@]}"; do printf '%s' "${lines[$name]}" > "$listed/$name"; done
+  while read -r sum name; do holds_files[${name##*/}]="$sum"; done < <(
+    for name in "${!lines[@]}"; do printf '%s\0' "$listed/$name"; done | xargs -0 sha256sum
   )
+  rm -rf "$listed"
 }
 
 circumstances() {
