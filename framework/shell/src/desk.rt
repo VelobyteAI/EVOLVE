@@ -997,7 +997,16 @@ impl Desk {
         }
         let kind = atom_of(&items[0], b"a form starts with its kind")?.clone();
         if kind.as_slice() == b"package" {
-            let package = package_of(items)?;
+            let package = match package_of(items) {
+                Ok(found) => found,
+                Err(mut why) => {
+                    if let Some(Sexp::Atom(name)) = items.get(1) {
+                        put(&mut why, b" in package ");
+                        put(&mut why, name);
+                    }
+                    return Err(why);
+                }
+            };
             for known in &self.packages {
                 if known.name.as_slice() == package.name.as_slice() {
                     return Err(fault(b"this package is given twice:", &package.name));

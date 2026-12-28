@@ -1776,7 +1776,11 @@ case "${args[0]}" in
   format)
     [ "${#args[@]}" -eq 2 ] || fail "format needs a package"
     build_engine
-    ask_engine canon "${args[1]}"
+    reply="$(ask_engine canon "${args[1]}")"
+    grep '^(error ' <<< "$reply" >&2 || true
+    reply="$(grep -v '^(error ' <<< "$reply" || true)"
+    [[ "$reply" == "(package ${args[1]}"* ]] || fail "${args[1]} is not a package that can be written in its form"
+    printf '%s\n' "$reply"
     ;;
   admit)
     [ "${#args[@]}" -ge 2 ] || fail "admit needs a package"
