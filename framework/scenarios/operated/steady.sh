@@ -29,11 +29,18 @@ started() {
 for name in trial_level_b trial_level_h trial_level_b trial_level_h; do
   "$EVOLVE" admit "$name" 2> /dev/null | tail -n 1
 done
-short="$(started trial_level_b)"
-long="$(started trial_level_h)"
-if [ "$short" -gt 0 ] && [ "$long" -eq "$short" ]; then
-  printf 'a package with nothing to do starts as many programs on eight levels as on two\n'
-else
-  printf 'a package with nothing to do starts %s programs on two levels and %s on eight\n' "$short" "$long"
-fi
+compare() {
+  local short long
+  short="$(started trial_level_b)"
+  long="$(started trial_level_h)"
+  if [ "$short" -gt 0 ] && [ "$long" -eq "$short" ]; then
+    printf '%s starts as many programs on eight levels as on two\n' "$1"
+  else
+    printf '%s starts %s programs on two levels and %s on eight\n' "$1" "$short" "$long"
+  fi
+}
+compare 'a package with nothing to do'
+sed -i 's/^    text::fold_loop(x)$/    let folded = text::fold_loop(x);\n    folded/' "$OUT/steady/trial_level_a/src/lib.rt"
+"$EVOLVE" admit trial_level_a 2>&1 | grep '^(' | sed 's/^/  /'
+compare 'a package above a new body'
 rm -rf "$OUT/steady" "$OUT/steady_home" "$OUT/steady_tools" "$OUT/steady_proofs" "$OUT/steady_count" "$OUT/steady_said"

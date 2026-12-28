@@ -7,7 +7,8 @@ work="$home/work"
 prepared="$home/prepared.$$.$EPOCHREALTIME"
 engine="$home/bin/engine"
 config="${EVOLVE_CONFIG:-$root/evolve.config}"
-declare -A built=() packaged=() proved=() closures=() judged=() says=() holds_files=()
+declare -A built=() packaged=() proved=() closures=() judged=() says=() holds_files=() passed=()
+around=""
 declare -a closure=()
 earlier=2
 exec 8>&2
@@ -1227,39 +1228,78 @@ circumstances() {
   digest < "$root/framework/bounds/Allows.antt"
 }
 
+stamp_line() {
+  local line=""
+  said_line=""
+  [ -f "$home/stamps/$1" ] || return 0
+  while IFS= read -r line; do
+    if [ -z "$2" ]; then said_line="$line"; return 0; fi
+    [[ "$line" != "$2 "* ]] || said_line="${line#"$2" }"
+  done < "$home/stamps/$1"
+}
+
+own_at() {
+  local said_line
+  stamp_line "$1" ""
+  own="${holds_files[$1]:-none} ${said_line:-none}"
+}
+
+is_own() {
+  local own line=""
+  [ -f "$home/settled/$1.own" ] && [ -d "$work/$1" ] || return 1
+  IFS= read -r line < "$home/settled/$1.own" || true
+  own_at "$1"
+  [ "$line" = "$own" ]
+}
+
+mark_own() {
+  local own
+  own_at "$1"
+  mkdir -p "$home/settled"
+  printf '%s\n' "$own" > "$home/settled/$1.own"
+}
+
 settled_at() {
-  local used part line text=""
+  local name="$1" used part own said_line
   local -a closure=()
-  closure_of "$1"
+  [ -n "$around" ] || around="$({ printf '%s\n' "$toolchain_release_sha"; circumstances; } | digest)"
+  closure_of "$name"
   learn_files "${closure[@]}"
+  learn_texts "${closure[@]}"
+  own_at "$name"
+  stamp_line "${name}_bound" ""
+  settled="$around"$'\n'"$own ${said_line:-none}"
   for used in "${closure[@]}"; do
-    text+="$used ${holds_files[$used]:-none}"
+    [ "$used" != "$name" ] || continue
+    settled+=$'\n'"$used ${says[$used]:-none}"
     for part in "$used" "${used}_bound"; do
-      line=""
-      [ ! -f "$home/stamps/$part" ] || IFS= read -r line < "$home/stamps/$part" || true
-      text+=" $line"
+      stamp_line "$part" shown
+      settled+=" ${said_line:-none}"
     done
-    text+=$'\n'
   done
-  settled="$({ printf '%s\n' "$toolchain_release_sha"; circumstances; printf '%s' "$text"; } | digest)"
 }
 
 is_settled() {
   local settled used line=""
   local -a closure=()
+  [ -z "${passed[$1]:-}" ] || return 0
   [ -f "$home/settled/$1" ] && [ -d "$home/bound/$1_bound" ] || return 1
-  closure_of "$1"
-  for used in "${closure[@]}"; do [ -d "$work/$used" ] || return 1; done
-  IFS= read -r line < "$home/settled/$1" || true
   settled_at "$1"
-  [ "$line" = "$settled" ]
+  IFS= read -r -d '' line < "$home/settled/$1" || true
+  [ "${line%$'\n'}" = "$settled" ] || return 1
+  closure_of "$1"
+  for used in "${closure[@]}"; do is_own "$used" || return 1; done
+  passed[$1]=1
 }
 
 mark_settled() {
-  local settled
+  local settled used
+  local -a closure=()
   settled_at "$1"
   mkdir -p "$home/settled"
   printf '%s\n' "$settled" > "$home/settled/$1"
+  closure_of "$1"
+  for used in "${closure[@]}"; do is_own "$used" || mark_own "$used"; done
 }
 
 answers_rest_on() {

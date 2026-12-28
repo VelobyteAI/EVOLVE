@@ -99,9 +99,33 @@ bound_below() {
   fi
 }
 
+renew_few() {
+  local name used
+  local -a stale=() closure=() all=()
+  local -A seen=()
+  for name in "$@"; do
+    closure_of "$name"
+    for used in "${closure[@]}"; do
+      [ -z "${seen[$used]:-}" ] || continue
+      seen[$used]=1
+      all+=("$used")
+    done
+  done
+  learn_files "${all[@]}"
+  learn_texts "${all[@]}"
+  for used in "${all[@]}"; do is_own "$used" || stale+=("$used"); done
+  [ "${#stale[@]}" -le 3 ] || return 0
+  for used in "${stale[@]}"; do
+    screen_package "$used"
+    package_crate "$used"
+    mark_own "$used"
+  done
+}
+
 lay_out() {
   local name used
   learn_closures "$@"
+  renew_few "$@"
   for name in "$@"; do
     [ -z "${proved[$name]:-}" ] || continue
     ! is_settled "$name" || { proved[$name]=1; continue; }
