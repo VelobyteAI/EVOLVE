@@ -1861,6 +1861,7 @@ form_of() {
     | sed "${changes[@]}" | sha256sum | cut -d' ' -f1
 }
 
+statement_form=evolve.statement.2
 declare -A meanings=()
 meaning_of() {
   local used dir said=""
@@ -1879,7 +1880,7 @@ statements() {
   [ -z "${prover_reads_beside:-}" ] || fail "definitions can come from $prover_reads_beside, outside of the packages, so statements of this project have no identity"
   reply="$(ask_about statements "$1")" || return 1
   ! grep '^(error ' <<< "$reply" >&2 || return 1
-  printf '(form evolve.statement.2)\n'
+  printf '(form %s)\n' "$statement_form"
   while IFS= read -r line; do
     if [[ "$line" != "(states "* ]]; then
       printf '%s\n' "$line"
@@ -1893,8 +1894,46 @@ statements() {
       meant="$(printf '%s %s\n' "${meanings[${word%%.*}]}" "${word#*.}" | sha256sum | cut -d' ' -f1)"
       body="$(sed -E "s/(^|[ (])${word/./\\.}([ )]|\$)/\\1${meant}\\2/g;s/(^|[ (])${word/./\\.}([ )]|\$)/\\1${meant}\\2/g" <<< "$body")"
     done < <(grep -oE '[a-z0-9_]+\.[A-Za-z0-9_]+' <<< "$body" | LC_ALL=C sort -u)
-    printf '%s %s\n' "$(printf 'evolve.statement.2\n%s\n%s\n' "$prover" "${body%)}" | sha256sum | cut -d' ' -f1)" "${name#*.}"
+    printf '%s %s\n' "$(printf '%s\n%s\n%s\n' "$statement_form" "$prover" "${body%)}" | sha256sum | cut -d' ' -f1)" "${name#*.}"
   done <<< "$reply"
+}
+
+is_new_here() {
+  ! git -C "$host" cat-file -e "HEAD:$shelf/$1/package.evolve" 2> /dev/null
+}
+
+shared_already() {
+  local list="$1" said identity name same found=""
+  said="$(statements "$2" 2> /dev/null)" || return 2
+  [ "$(tail -n 1 <<< "$said")" = '(brings statements)' ] || return 1
+  while read -r identity name; do
+    [[ "$identity" =~ ^[0-9a-f]{64}$ ]] || continue
+    same="$(grep "^$identity " "$list" | head -n 1)" || return 1
+    [ "$(cut -d' ' -f2 <<< "$same")" != "$2" ] || return 1
+    found+="$(printf '(%s.%s is shared as %s.%s)' "$2" "$name" "$(cut -d' ' -f2 <<< "$same")" "$(cut -d' ' -f4 <<< "$same")")"$'\n'
+  done <<< "$said"
+  [ -n "$found" ] || return 1
+  printf '%s' "$found"
+}
+
+compare_with_shared() {
+  local name project list said copies=""
+  local -a fresh=()
+  [ -n "$host" ] && [ -z "$eligible" ] && [ "$(cat "$host/$shelf/SHARE" 2> /dev/null)" = Apache-2.0 ] || return 0
+  for name in "$@"; do ! is_new_here "$name" || fresh+=("$name"); done
+  [ "${#fresh[@]}" -gt 0 ] || return 0
+  project="$(its_project "$host" 2> /dev/null)" || return 0
+  list="$(shared_statements "$project" "$statement_form")" || { printf '(not compared with the shared library: %s)\n' "$list"; return 0; }
+  for name in "${fresh[@]}"; do
+    if said="$(shared_already "$list" "$name")"; then
+      copies+="$said"$'\n'
+    elif [ "$?" -eq 2 ]; then
+      printf '(%s was not compared with the shared library: its statements have no identity here)\n' "$name"
+    fi
+  done
+  [ -n "$copies" ] || return 0
+  printf '%s' "$copies"
+  fail "this is in the shared library already, so it is not proved again. Take it with: evolve fetch library NAME"
 }
 
 as_long_as() {
@@ -2459,6 +2498,7 @@ case "${args[0]}" in
     build_engine
     replies=""
     say_what_is_new "${args[@]:1}"
+    compare_with_shared "${args[@]:1}"
     if [ -n "$eligible" ]; then
       { bash "$root/framework/lint.sh" && { [ -z "$host" ] || bash "$root/framework/lint.sh" "$host/$shelf"; }; } > /dev/null || fail "the sources do not have the form that admission asks for"
     fi
