@@ -1,0 +1,38 @@
+from Rattle.functions.specs use compose, compose_is
+from RattleGenerated.Prelude use List, ℕ
+from std.Path use ap, fun_ext, sym, ◌≡◌, ◌∙◌
+
+abbrev pub Via : (A B C : Type 0) → (A → B) → (B → C) → (A → C) → Type 0
+Via A B C f g h = (x : A) → h x ≡ g (f x)
+
+abbrev pub Returns : (A B : Type 0) → (A → B) → (B → A) → Type 0
+Returns A B put get = (x : A) → get (put x) ≡ x
+
+abbrev pub Faithful : (A B : Type 0) → (A → B) → Type 0
+Faithful A B put = (x y : A) → put x ≡ put y → x ≡ y
+
+pub steps : (A B C : Type 0) → (f : A → B) → (g : B → C) → (h : A → C) → (x : A) →
+    Via A B C f g h → h x ≡ g (f x)
+steps A B C f g h x law = law x
+
+pub composed : (f g : List ℕ → List ℕ) → Via (List ℕ) (List ℕ) (List ℕ) f g (compose g f)
+composed f g = compose_is g f
+
+pub across : (f g h k j : List ℕ → List ℕ) → Via (List ℕ) (List ℕ) (List ℕ) f g h →
+    Via (List ℕ) (List ℕ) (List ℕ) g k j → compose k h ≡ compose j f
+across f g h k j first second = fun_ext (λ x. ap k (first x) ∙ sym (second (f x)))
+
+pub back : (A B : Type 0) → (put : A → B) → (get : B → A) → (x : A) →
+    Returns A B put get → get (put x) ≡ x
+back A B put get x law = law x
+
+pub middle : (A B C : Type 0) → (read : A → B) → (pack : B → C) → (view : A → C) →
+    (split : C → B) → (store : C → A) →
+    Via A B C read pack view → Via C A B store read split →
+    Returns C A store view → Returns C B split pack
+middle A B C read pack view split store reading pieces large x =
+    ap pack (pieces x) ∙ sym (reading (store x)) ∙ large x
+
+pub faithful : (A B : Type 0) → (put : A → B) → (get : B → A) →
+    Returns A B put get → Faithful A B put
+faithful A B put get law x y eq = sym (law x) ∙ ap get eq ∙ law y
