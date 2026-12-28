@@ -1,15 +1,11 @@
+here="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 rm -rf "$OUT/afresh" "$OUT/afresh_home"
 mkdir -p "$OUT/afresh"
-"$EVOLVE" admit map_steps row_maps > /dev/null 2>&1
-"$EVOLVE" keep "$OUT/afresh/proofs" > /dev/null 2>&1
-for name in map_steps row_maps; do
-  cp -R "$(dirname "$EVOLVE")/library/$name" "$OUT/afresh/$name"
-  [ -f "$OUT/afresh/$name/specs/Lib.antt" ] || { mkdir -p "$OUT/afresh/$name/specs"; : > "$OUT/afresh/$name/specs/Lib.antt"; }
-  printf '\n' >> "$OUT/afresh/$name/specs/Lib.antt"
-  mkdir -p "$OUT/afresh/library"
-  mv "$OUT/afresh/$name" "$OUT/afresh/library/$name"
-done
+bash "$here/rest.sh" "$OUT/afresh/library" > /dev/null
 export EVOLVE_LIBRARY="$OUT/afresh/library"
+"$EVOLVE" admit map_steps row_maps > "$OUT/afresh/said" 2>&1 || tail -n 5 "$OUT/afresh/said"
+"$EVOLVE" keep "$OUT/afresh/proofs" > /dev/null 2>&1
+for name in map_steps row_maps; do printf '\n' >> "$OUT/afresh/library/$name/specs/Lib.antt"; done
 for threads in 1 16; do
   printf 'a fresh home, two packages changed, %s threads\n' "$threads"
   rm -rf "$OUT/afresh_home"
