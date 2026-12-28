@@ -44,18 +44,19 @@ Let *n* be the packages in the library, *p* the size of the package at hand, *d*
 | What you do | What has to be proved | What else grows |
 | --- | --- | --- |
 | Add a package | O(*p* + *d*): the package itself, against the promises below it. Never the other *n* | One search through the library whether it is new, O(*n*) or more. Seconds at 650 packages |
-| Give a part a new body under the same promise | O(*p* + *d*): that part. **None of the *u* packages above it** | The *u* packages are compared, not proved |
+| Give a part a new body under the same promise | O(*p* + *d*): that part. **None of the *u* packages above it** | The files are compared, O(*n*). With 42 packages below, a check after a new body took as long as one with nothing changed, 1.6 s |
 | Change a promise | At most the *u* packages that rest on it, and it stops where nothing visible changes | |
 | Check a library in which nothing changed | **Nothing, O(1)** | The files are compared, O(*n*) |
-| Ask what fits at a place | **Nothing, O(1)** | The library is read once for a session, half a second at 680 packages. A question then takes milliseconds |
+| Ask what fits at a place | **Nothing, O(1)** | The library is read once for a session, 0.28 s at 657 packages. A question then takes milliseconds |
 | Build a program from parts | The piece that joins them, and one verdict on the code in it. O(size of the program), whatever *n* is | |
 | Choose among programs | **Nothing** | With *c* choices at each of *k* places there are up to *c*<sup>*k*</sup> programs, all of them correct |
 
 So *n* contributions of similar size and depth cost O(*n*) proofs in all. If every contribution had the whole checked again, it would be 1 + 2 + … + *n*, which is
 O(*n*²). The number of programs that you can build from them grows exponentially meanwhile.
 
-The first two columns are the design. The last one is what we measured and keep making smaller: reading the library still grows faster than
-the library itself, and comparing files is cheap but not free. These are orders of growth and not promises about seconds: one hard proof can take minutes.
+The first two columns are the design. The last one is measured, in processor time on one thread of a Ryzen 7 5800X. Reading the library
+grows a little faster than its text does: 0.03, 0.10 and 0.28 s for 164, 328 and 657 packages, which hold about 0.16, 0.4 and 1 MB. These are orders of
+growth and not promises about seconds: one hard proof can take minutes.
 
 ## What you get from it
 
