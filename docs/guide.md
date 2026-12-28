@@ -348,8 +348,9 @@ equations that fit everywhere.
 
 | Step | Does |
 | --- | --- |
-| `(rewrite SITE RULE INDEX forth\|back (BINDER TERM)...)` | Rewrites the site by conclusion `INDEX` of `RULE`. A new name as a binder's value makes it a parameter, and so does one inside the value, if the function around it says what sort it takes. |
+| `(rewrite SITE RULE INDEX forth\|back (BINDER TERM)...)` | Rewrites the site by conclusion `INDEX` of `RULE`. A new name as a binder's value makes it a parameter. |
 | `(bind PARAMETER TERM)` | Gives a parameter its value. |
+| `(open NAME SORT)` | Makes a new parameter. `enable` and `sufficient` print these steps under `first` for the names that an answer leaves open. |
 | `(restrict ATOM)` | Adds a condition on the parameters. |
 | `(pick SITE IMPL)` | Chooses the implementation for a site. |
 | `(share NAME SITE)` | Names the value at a site, so that every equal term uses it and it is computed once. |

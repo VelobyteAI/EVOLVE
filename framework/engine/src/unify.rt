@@ -1,9 +1,9 @@
 #![dialect(Rust)]
 
-use crate::course::setting_of;
+use crate::course::{setting_of, taken};
 use crate::near::judged;
 use crate::sorts::clashes;
-use crate::terms::{lookup, replace, same_name, same_term};
+use crate::terms::{fill, lookup, replace, same_name, same_term};
 use crate::{Binder, Know, Library, Need, State, Term, Verdict};
 
 pub struct Way {
@@ -11,7 +11,7 @@ pub struct Way {
     pub conclusion: u64,
     pub sets: Vec<(Vec<u8>, Term)>,
     pub gives: Vec<(Vec<u8>, Term)>,
-    pub opens: Vec<Vec<u8>>,
+    pub opens: Vec<Binder>,
     pub needs: Vec<Need>,
 }
 
@@ -204,6 +204,21 @@ pub fn given_to(open: &[Binder], known: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Ter
     gives
 }
 
+fn callable(state: &State, names: &[Vec<u8>]) -> Vec<(Vec<u8>, Term)> {
+    let mut called: Vec<(Vec<u8>, Term)> = Vec::new();
+    for name in names {
+        let mut free = name.clone();
+        while taken(state, &free)
+            || (&free != name && names.contains(&free))
+            || called.iter().any(|entry| same_term(&entry.1, &Term::Hole(free.clone())))
+        {
+            free.extend_from_slice(b"_");
+        }
+        called.push((name.clone(), Term::Hole(free)));
+    }
+    called
+}
+
 pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> Vec<Way> {
     let setting = setting_of(library, state, depth);
     let unknown = unknowns(state);
@@ -236,11 +251,19 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
                     let value = resolve(&known, &Term::Hole(binder.name.clone()), REACH);
                     holes(&value, &mut opens);
                 }
+                opens.retain(|name| name.len() > 0 && name[0] != 63u8);
+                let called = callable(state, &opens);
                 let mut left_open = Vec::new();
-                for name in &opens {
-                    if name.len() > 0 && name[0] != 63u8 {
-                        left_open.push(name.clone());
+                for entry in &called {
+                    for binder in &rule.binders {
+                        if let (true, Term::Hole(name)) = (same_name(&binder.name, &entry.0), &entry.1) {
+                            let sort = fill(&called, &shown(&resolve(&known, &binder.sort, REACH)));
+                            left_open.push(Binder { name: name.clone(), sort });
+                        }
                     }
+                }
+                for entry in sets.iter_mut().chain(gives.iter_mut()) {
+                    entry.1 = fill(&called, &entry.1);
                 }
                 let mut needs = Vec::new();
                 for premise in &rule.premises {
@@ -252,7 +275,7 @@ pub fn sufficient(library: &Library, state: &State, atom: &Term, depth: u64) -> 
                     } else {
                         judged(&setting, &instance)
                     };
-                    needs.push(Need { atom: shown(&instance), verdict });
+                    needs.push(Need { atom: fill(&called, &shown(&instance)), verdict });
                 }
                 ways.push(Way { rule: rule.name.clone(), conclusion: index, sets, gives, opens: left_open, needs });
             }

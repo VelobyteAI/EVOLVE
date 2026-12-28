@@ -84,36 +84,6 @@ fn settled(sort: &Term) -> bool {
     }
 }
 
-fn taken_by(library: &Library, state: &State, function: &Term) -> Option<Term> {
-    if let Term::App(arrow, _) = sort_of(library, state, function)? {
-        if let Term::App(op, from) = *arrow {
-            if let Term::Op(code) = *op {
-                if code == FN {
-                    return Some(*from);
-                }
-            }
-        }
-    }
-    None
-}
-
-pub fn named_inside(library: &Library, state: &State, term: &Term, found: &mut Vec<Binder>) {
-    if let Term::App(f, a) = term {
-        named_inside(library, state, f, found);
-        if let Term::Var(name) = &**a {
-            if of_name(found, name).is_none() {
-                if let Some(sort) = taken_by(library, state, f) {
-                    if settled(&sort) {
-                        found.push(Binder { name: name.clone(), sort });
-                    }
-                }
-            }
-        } else {
-            named_inside(library, state, a, found);
-        }
-    }
-}
-
 fn settled_but_open(sort: &Term) -> bool {
     match sort {
         Term::Hole(_) => true,
