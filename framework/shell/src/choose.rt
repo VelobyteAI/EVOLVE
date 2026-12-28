@@ -1,0 +1,178 @@
+#![dialect(Rust)]
+
+use crate::desk::Desk;
+use crate::print::{put_number, put_term};
+use crate::syntax::{atom_of, field, head_is, list_of, open_scope, site_of, term_of, word, Sexp};
+use evolve::course::holder;
+use evolve::sites::{part, swap};
+use evolve::terms::{mentions, same_name};
+use evolve::{Site, State, Term};
+
+pub struct Chosen {
+    pub step: Option<usize>,
+    pub steps: Vec<Sexp>,
+}
+
+struct Bound {
+    step: usize,
+    name: Vec<u8>,
+    value: Term,
+    rest: Vec<u8>,
+}
+
+fn atom(bytes: &[u8]) -> Sexp {
+    Sexp::Atom(bytes.to_vec())
+}
+
+fn written(term: &Term) -> Result<Sexp, Vec<u8>> {
+    let mut text = Vec::new();
+    put_term(&mut text, term, b"");
+    match crate::syntax::read(&text)?.pop() {
+        Some(found) => Ok(found),
+        None => Err(word(b"a term is missing")),
+    }
+}
+
+fn step_at(desk: &Desk, step: usize) -> Option<&Vec<Sexp>> {
+    match desk.frames[step].step.as_deref() {
+        Some(Sexp::List(items)) => Some(items),
+        _ => None,
+    }
+}
+
+fn bound_at(desk: &Desk, site: &Site) -> Result<Option<Bound>, Vec<u8>> {
+    let mut step = desk.frames.len();
+    while step > 1 {
+        step -= 1;
+        let before = &desk.frames[step - 1].state;
+        let Some(items) = step_at(desk, step) else { continue };
+        if items.len() != 3 || !matches!(&items[0], Sexp::Atom(kind) if kind.as_slice() == b"bind") {
+            continue;
+        }
+        let name = atom_of(&items[1], b"a bind names a parameter")?;
+        let Some(held) = holder(before, site.wire) else { continue };
+        for length in 0..site.path.len() + 1 {
+            if let Some(Term::Var(found)) = part(&held, &site.path[..length]) {
+                if same_name(&found, name) {
+                    if desk.now().state.moves.len() != before.moves.len() {
+                        return Err(word(b"something was rewritten after this was chosen, so undo that first"));
+                    }
+                    let value = term_of(&items[2], &open_scope(before))?;
+                    return Ok(Some(Bound { step, name: name.clone(), value, rest: site.path[length..].to_vec() }));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub fn chosen(desk: &Desk, at: &Sexp, member: &Sexp) -> Result<Chosen, Vec<u8>> {
+    let state = &desk.now().state;
+    let site = site_of(at, state)?;
+    let there = match holder(state, site.wire).and_then(|held| part(&held, &site.path)) {
+        Some(term) => term,
+        None => return Err(word(b"there is no such site")),
+    };
+    let mut steps = Vec::new();
+    let mut names = Vec::new();
+    let mut needs = Vec::new();
+    let mut wanted = member;
+    if head_is(member, b"member") {
+        let items = list_of(member, b"a member is a list, not")?;
+        if items.len() < 2 {
+            return Err(word(b"a member is written as place prints it"));
+        }
+        wanted = &items[1];
+        if let Some(opens) = field(items, b"opens") {
+            for binder in list_of(&opens[1], b"a list of binders is expected, not")? {
+                let pair = list_of(binder, b"a binder is a name and a sort, not")?;
+                if pair.len() != 2 {
+                    return Err(word(b"a binder is a name and a sort"));
+                }
+                names.push(atom_of(&pair[0], b"a binder starts with its name")?.clone());
+                steps.push(Sexp::List(vec![atom(b"open"), crate::syntax::copy(&pair[0]), crate::syntax::copy(&pair[1])]));
+            }
+        }
+        if let Some(found) = field(items, b"needs") {
+            for need in &found[1..] {
+                if mentions(&term_of(need, &open_scope(state))?, &names) {
+                    needs.push(Sexp::List(vec![atom(b"restrict"), crate::syntax::copy(need)]));
+                }
+            }
+        }
+    }
+    let value = term_of(wanted, &open_scope(state))?;
+    let (step, name, whole) = match bound_at(desk, &site)? {
+        Some(bound) => match swap(&bound.value, &bound.rest, &value) {
+            Some(whole) => (Some(bound.step), bound.name, whole),
+            None => return Err(word(b"there is no such site")),
+        },
+        None => match &there {
+            Term::Var(name) if state.params.iter().any(|binder| same_name(&binder.name, name)) => (None, name.clone(), value),
+            _ => return Err(word(b"the problem fixes this term, so nothing else can stand here")),
+        },
+    };
+    steps.push(Sexp::List(vec![atom(b"bind"), atom(&name), written(&whole)?]));
+    steps.append(&mut needs);
+    Ok(Chosen { step, steps })
+}
+
+fn is_named_in(state: &State, name: &Vec<u8>) -> bool {
+    let sole = [name.clone()];
+    mentions(&state.out, &sole) || state.wires.iter().any(|wire| mentions(&wire.1, &sole))
+}
+
+fn holds(text: &[u8], wanted: &[u8]) -> bool {
+    text.windows(wanted.len()).any(|part| part == wanted)
+}
+
+pub fn has_lost(said: &[u8]) -> bool {
+    holds(said, b"\n  (lost ")
+}
+
+pub fn is_lost(said: &[u8], step: usize) -> bool {
+    let mut wanted = b"\n  (lost ".to_vec();
+    put_number(&mut wanted, step as u64);
+    wanted.push(b' ');
+    holds(said, &wanted)
+}
+
+pub fn unused(desk: &Desk) -> Vec<Vec<u8>> {
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for step in 1..desk.frames.len() {
+        if let Some(items) = step_at(desk, step) {
+            if items.len() == 3 && matches!(&items[0], Sexp::Atom(kind) if kind.as_slice() == b"open") {
+                if let Sexp::Atom(name) = &items[1] {
+                    let used = (step..desk.frames.len()).any(|later| is_named_in(&desk.frames[later].state, name));
+                    if !used {
+                        names.push(name.clone());
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+pub fn idle(desk: &Desk, spare: &[Vec<u8>]) -> Option<usize> {
+    let mut names = unused(desk);
+    names.retain(|name| !spare.contains(name));
+    let mut step = desk.frames.len();
+    while step > 1 {
+        step -= 1;
+        let Some(items) = step_at(desk, step) else { continue };
+        let Sexp::Atom(kind) = &items[0] else { continue };
+        let about = match kind.as_slice() {
+            b"open" | b"bind" => matches!(&items[1], Sexp::Atom(name) if names.contains(name)),
+            b"restrict" => match term_of(&items[1], &open_scope(&desk.frames[step - 1].state)) {
+                Ok(atom) => mentions(&atom, &names),
+                Err(_) => false,
+            },
+            _ => false,
+        };
+        if about {
+            return Some(step);
+        }
+    }
+    None
+}

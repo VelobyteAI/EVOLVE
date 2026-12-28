@@ -864,6 +864,18 @@ pub fn with_value(step: &Step, change: &[(Vec<u8>, Term)]) -> Step {
     }
 }
 
+fn open(state: &State, name: &Vec<u8>, sort: &Term) -> Result<State, Refusal> {
+    if taken(state, name) {
+        return Err(Refusal::NameTaken(name.clone()));
+    }
+    if let Some(unknown) = unknown_name(state, &[], sort) {
+        return Err(Refusal::Unbound(unknown));
+    }
+    let mut next = state.clone();
+    next.params.push(Binder { name: name.clone(), sort: sort.clone() });
+    Ok(next)
+}
+
 fn restrict(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<State, Refusal> {
     if let Some(unknown) = unknown_name(state, &[], atom) {
         return Err(Refusal::Unbound(unknown));
@@ -1522,6 +1534,7 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
             (crate::named::everywhere(library, state, atom, names, steps, depth)?, step.clone())
         }
         Step::Name(named) => (crate::named::name(library, state, named)?, step.clone()),
+        Step::Open(name, sort) => (open(state, name, sort)?, step.clone()),
         Step::Slice(steps) => slice(library, state, steps, depth)?,
         Step::Within(site, names, inner) => within(library, state, site, names, inner, depth)?,
     };
