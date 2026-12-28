@@ -1869,13 +1869,14 @@ meaning_of() {
   closure_of "$1"
   for used in $(printf '%s\n' "$1" "${closure[@]}" | LC_ALL=C sort -u); do
     dir="$(package_dir "$used")"
-    said+="$used"$'\n'"$(cd "$dir" && for part in specs src; do [ ! -d "$part" ] || find "$part" -type f -print0; done | LC_ALL=C sort -z | xargs -0 -r sha256sum)"$'\n'
+    said+="$used"$'\n'"$(cd "$dir" && find . -type f ! -path ./package.evolve ! -path './proofs/*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)"$'\n'
   done
   meanings[$1]="$(sha256sum <<< "$said" | cut -d' ' -f1)"
 }
 
 statements() {
   local reply line name body word meant
+  [ -z "${prover_reads_beside:-}" ] || fail "definitions can come from $prover_reads_beside, outside of the packages, so statements of this project have no identity"
   reply="$(ask_about statements "$1")" || return 1
   ! grep '^(error ' <<< "$reply" >&2 || return 1
   printf '(form evolve.statement.2)\n'
@@ -1892,7 +1893,7 @@ statements() {
       meant="$(printf '%s %s\n' "${meanings[${word%%.*}]}" "${word#*.}" | sha256sum | cut -d' ' -f1)"
       body="$(sed -E "s/(^|[ (])${word/./\\.}([ )]|\$)/\\1${meant}\\2/g;s/(^|[ (])${word/./\\.}([ )]|\$)/\\1${meant}\\2/g" <<< "$body")"
     done < <(grep -oE '[a-z0-9_]+\.[A-Za-z0-9_]+' <<< "$body" | LC_ALL=C sort -u)
-    printf '%s %s\n' "$(printf 'evolve.statement.2\n%s\n' "${body%)}" | sha256sum | cut -d' ' -f1)" "${name#*.}"
+    printf '%s %s\n' "$(printf 'evolve.statement.2\n%s\n%s\n' "$prover" "${body%)}" | sha256sum | cut -d' ' -f1)" "${name#*.}"
   done <<< "$reply"
 }
 
