@@ -131,15 +131,12 @@ Each of these is needed once. Whoever does the rest should ask for exactly those
   see [Admission](admission.md#use-it-in-another-repository). As long as it is off, the jobs wait and never start.
 - **Allow workflows from other owners**, under Settings, Actions, General, if someone restricted them. A new repository allows them.
   `gh api repos/{owner}/{repo}/actions/permissions` says `"allowed_actions": "all"` if there is nothing to do.
-- **Be let in**, so that your packages are listed. For now evocompiler.com does that by hand, for each account.
-  [Open an issue](https://github.com/VelobyteAI/EVOLVE/issues) with the name of your repository. Until then what your project sends
-  arrives there and stays private, and everything else works.
 
 ## 6. See it in the library
 
-**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** They appear in
-[the library](https://evocompiler.com/network/library) about a minute after that run. What is listed was proved and
-checked by Graphide. Nobody else has looked at it, so the library's word is Graphide's word.
+**A pull request shares its packages as soon as Graphide passes it, also if you never merge it.** A package appears in
+[the library](https://evocompiler.com/network/library) once Graphide has proved it and Careful has found nothing hostile in it.
+Your project does nothing for the second check. No person has read what is listed.
 
 ## 7. Search what others shared
 
@@ -198,7 +195,7 @@ evolve/evolve fetch library | grep first_join
 | `AGENTS.md` or `CLAUDE.md` | The project's page for agents does not link to EVOLVE's. Run `init` again and commit the file. |
 | `MERGED by app/github-actions` | The comment on the pull request says why. If there is none and the jobs are `queued`, Graphide is not on for the repository. |
 | `completed success` | `gh run view ID --log-failed` names the step that refused. |
-| A line with your package, if there is a `library/SHARE` | The run is not through, or your account is not let in yet. |
+| A line with your package, if there is a `library/SHARE` | The run is not through, or Careful has not finished with the package or found something in it. |
 
 All four together mean that others can now find and take what you contributed. A project without `library/SHARE` is
 done with the first three.

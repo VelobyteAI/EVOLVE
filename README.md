@@ -90,8 +90,8 @@ having been run.
 | Bring EVOLVE into your own repository with one command | Works. [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM) takes in its packages this way |
 | Packages proved by Lean instead of Rattle | [Works](docs/lean.md) for definitions and theorems in a repository of your own, with the Lean version and the dependencies of your Lake project. Packages that need nothing but Lean itself can be shared. Programs that run are still to come |
 | Checks signed by an independent runner ([Graphide](https://graphide.com)) | Works. The packages of EVOLVE and of EVOLVE-LLM have come this way |
-| A second independent check that contributed code is not hostile | Planned |
-| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. It is [open to projects that share](docs/start.md#7-search-what-others-shared). The library holds the packages of EVOLVE and of [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM), about 650, all checked by Graphide and by nobody else. Whose packages are listed is still [decided by hand](docs/start.md#6-see-it-in-the-library) |
+| A second independent check that contributed code is not hostile | Works for shared packages: Careful examines each one before it is listed |
+| Taking shared packages from the website into your library | `evolve fetch` proves each one on your machine first. It is [open to projects that share](docs/start.md#7-search-what-others-shared). The library holds the packages of EVOLVE and of [EVOLVE-LLM](https://github.com/VelobyteAI/EVOLVE-LLM), about 650, all proved under Graphide. [When a package is listed](docs/start.md#6-see-it-in-the-library) |
 | Asking the website which shared packages speak of your problem | `evolve find` [says what it sends](docs/guide.md#ask-what-others-found-for-your-problem), and is open to the same projects |
 | Community improvements reaching your repository by themselves | Planned. Until then you update EVOLVE, or fetch, and select |
 

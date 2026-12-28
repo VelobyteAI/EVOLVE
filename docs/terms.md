@@ -8,6 +8,8 @@ the files that `init` writes you accept this:
   Whoever took a package keeps it under that license, also if it is no longer listed.
 - **Graphide checks every pull request and every push to the default branch, and the default branch when somebody starts it by hand, and signs the result.** It gets the
   repository at that commit. What it keeps is said in [its own terms](https://graphide.com/docs/data).
+- **Careful examines each shared package for hostile code before it is listed.** VelobyteAI hands it the source of the package, from a
+  repository of its own. Your repository gives Careful no access.
 - **VelobyteAI, which runs evocompiler.com, gets the results** listed below. It keeps them, those of failed runs included, to run
   the library and to learn from. Only packages that are listed, and whether a commit passed, are shown to others.
 - **It keeps them until you ask for their deletion.** Ask with [an issue in EVOLVE](https://github.com/VelobyteAI/EVOLVE/issues) that names
