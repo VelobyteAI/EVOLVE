@@ -72,8 +72,9 @@ pub fn facts_of(hyps: &[Term], knows: &[Know], depth: u64) -> Vec<(Term, Term)> 
     facts
 }
 
-pub fn plain_of(knows: &[Know], impls: &[Impl], depth: u64) -> Plain {
-    let mut plain = parts_of_facts(facts_of(&[], knows, depth), depth);
+pub fn plain_of(hyps: &[Term], knows: &[Know], impls: &[Impl], depth: u64) -> Plain {
+    let mut plain = parts_of_facts(facts_of(hyps, knows, depth), depth);
+    plain.hyps = hyps.to_vec();
     plain.whole = Rc::new(joined(&[], &plain));
     for (place, rule) in knows.iter().enumerate() {
         plain.rules.push((rule.name.clone(), place));
@@ -84,6 +85,21 @@ pub fn plain_of(knows: &[Know], impls: &[Impl], depth: u64) -> Plain {
     plain.rules.sort();
     plain.choices.sort();
     plain
+}
+
+fn is_plain_for(plain: &Plain, hyps: &[Term], depth: u64) -> bool {
+    plain.depth == depth
+        && plain.hyps.len() == hyps.len()
+        && plain.hyps.iter().zip(hyps).all(|(known, hyp)| same_term(known, hyp))
+}
+
+pub fn prepared(library: &Library, hyps: &[Term], depth: u64) -> Library {
+    let mut prepared = library.clone();
+    let is_ready = library.plain.as_ref().is_some_and(|plain| is_plain_for(plain, hyps, depth));
+    if !is_ready {
+        prepared.plain = Some(Rc::new(plain_of(hyps, &library.knows, &library.impls, depth)));
+    }
+    prepared
 }
 
 fn place_of(places: &[(Vec<u8>, usize)], name: &Vec<u8>) -> Option<usize> {
@@ -112,7 +128,7 @@ fn parts_of_facts(facts: Vec<(Term, Term)>, depth: u64) -> Plain {
     let valued = values_of(&facts, &[&facts]);
     let equations = equations_of(&facts);
     let mirrored = mirrors_of(&equations, &[&equations, &valued]);
-    Plain { depth, facts, valued, equations, mirrored, whole: Rc::new(Vec::new()), rules: Vec::new(), choices: Vec::new() }
+    Plain { depth, hyps: Vec::new(), facts, valued, equations, mirrored, whole: Rc::new(Vec::new()), rules: Vec::new(), choices: Vec::new() }
 }
 
 fn joined(derived: &[(Term, Term)], plain: &Plain) -> Vec<(Term, Term)> {
@@ -219,7 +235,7 @@ pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
         knows: library.knows.clone(),
         impls: library.impls.clone(),
         facts: match &library.plain {
-            Some(plain) if plain.depth == depth && state.hyps.len() == 0 => {
+            Some(plain) if is_plain_for(plain, &state.hyps, depth) => {
                 if state.derived.len() == 0 {
                     plain.whole.clone()
                 } else {

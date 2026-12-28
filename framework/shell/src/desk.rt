@@ -724,7 +724,14 @@ impl Desk {
     }
 
     fn make_plain(&mut self) {
-        self.library.plain = Some(Rc::new(plain_of(&self.library.knows, &self.library.impls, self.depth)));
+        let hyps = match &self.wanted {
+            Some(problem) => match start(problem) {
+                Ok(state) => state.hyps,
+                Err(_) => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        self.library.plain = Some(Rc::new(plain_of(&hyps, &self.library.knows, &self.library.impls, self.depth)));
     }
 
     fn resettle(&mut self) -> Vec<u8> {
@@ -820,6 +827,7 @@ impl Desk {
         self.rest = Vec::new();
         let problem = Rc::new(problem);
         self.wanted = Some(problem.clone());
+        self.make_plain();
         self.stopped = match self.replayed(problem, &[], None, true) {
             Ok((frames, _)) => {
                 self.frames = frames;

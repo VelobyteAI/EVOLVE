@@ -336,6 +336,20 @@ cased() {
   printf '(problem\n  (inputs (input Bytes))\n  (assume (text_facts.Tight input))\n  (yield (hasher.digest input) Bytes)\n  (promise total))\n' > library/whole/case/problem
   printf '(log (rewrite (yield) whole.digest_once 0 forth) (pick (yield) once.run))\n' > library/whole/case/log
 }
+cased_and_split() {
+  cased
+  splits
+  mkdir -p library/whole/src library/whole/proofs
+  mv library/halved/src/lib.rt library/whole/src/lib.rt
+  mv library/halved/proofs/Lib.antt library/whole/proofs/Lib.antt
+  sed -i -e 's/(use hasher once text_facts)/(use hasher once text text_facts)/' -e '$d' library/whole/package.evolve
+  printf '  (know digest_once ((x Bytes)) ((text_facts.Tight x)) ((same (hasher.digest x) (once.once (once.once x)))))\n' >> library/whole/package.evolve
+  sed -n '3,$p' library/halved/package.evolve >> library/whole/package.evolve
+  sed -i -e '/^from RattleGenerated.Prelude use/d' -e '/^from std.Path use refl$/d' library/halved/specs/Lib.antt
+  { grep '^from' library/halved/specs/Lib.antt; cat library/whole/specs/Lib.antt; grep -v '^from' library/halved/specs/Lib.antt; } > library/whole/joined
+  mv library/whole/joined library/whole/specs/Lib.antt
+  rm -r library/halved
+}
 selfish() {
   mkdir -p library/words/specs library/talk/specs
   printf '(package words\n  (use text)\n  (mean one () (fn Bytes Bytes))\n  (mean other () (fn Bytes Bytes)))\n' > library/words/package.evolve
@@ -650,6 +664,7 @@ propose crowded crowds
 propose rivalled rivals
 propose smuggled carried
 propose by_case cased
+propose by_case_and_split cased_and_split
 propose idling idles
 propose commented comments
 propose repeated repeats
@@ -702,6 +717,7 @@ expect about_itself false 0 'nothing shows what'
 expect crowded false 0 'under other names'
 expect rivalled false 0 'the case can be built without'
 expect by_case true 0 'once is needed by the case of whole'
+expect by_case_and_split true 0 'once is needed by the case of whole'
 expect idling false 0 'nothing shows what nop is good for'
 expect smuggled false 0 'nothing shows what words is good for'
 expect added true 0 'publication is paused'

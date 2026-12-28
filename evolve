@@ -1415,6 +1415,7 @@ might_count() {
     reply="$(ask_engine admit "$name" "$name")"
     if [[ "$reply" != *"(verdict case)"* ]]; then
       counted+=("$name")
+      [ ! -f "$(package_dir "$name")/case/log" ] || held_cases+=("$name")
     elif brings_case "$name" "$reply"; then
       counted+=("$name")
       held_cases+=("$name")
@@ -1445,6 +1446,12 @@ do_count() {
       grew=1
       break
     done
+  done
+  for name in "$@"; do
+    ! counted_by "$@" > /dev/null || break
+    [[ " ${held_cases[*]} " != *" $name "* ]] && [ -f "$(package_dir "$name")/case/log" ] || continue
+    try_case "$name" "$*"
+    [ -z "$holds" ] || held_cases+=("$name")
   done
   counted_by "$@"
 }
