@@ -19,7 +19,7 @@ took() {
   printf '(problem (inputs (a Nat) (b Nat)) (wires %s) (yield w%s Nat))\n' "$wires" "$((length - 1))" > "$OUT/chain/problem"
   printf '%s\n' "$2" > "$OUT/chain/steps"
   start="$(date +%s%N)"
-  "$EVOLVE" session -L "$OUT/chain" -p "$OUT/chain/problem" < "$OUT/chain/steps" >&2
+  "$EVOLVE" session -L "$OUT/chain" -p "$OUT/chain/problem" < "$OUT/chain/steps" > /dev/null
   printf '%s\n' "$((($(date +%s%N) - start) / 1000000))"
 }
 for length in 200 400; do
