@@ -14,6 +14,7 @@ and an optional problem and log, and `./evolve ask` asks one question.
 (do STEP...)                                  take steps and report each
 (undo) (undo N)
 (instead K STEP...)                           replace step K by these steps, or by none
+(put SITE MEMBER)                             put a member in the place of what was chosen at a site
 (mark NAME) (back NAME)
 (assume ATOM) (withdraw ATOM)
 (revoke NAME) (restore NAME)                  a package, or an entry as PACKAGE.NAME
@@ -28,7 +29,11 @@ steps so far, `T` the sites of the program and `S` the ones that were matched
 again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
 If a rewrite would open a binder whose name is in use, as when the same statement is open at two places, the reason is `(name-taken NAME)`
 and `(as STEP)` follows it: the same step with free names, which can be taken as it is.
-`instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
+`put` takes a member as `place` prints it, or a term. What the member `opens` becomes parameters, and what it `needs` of them becomes
+conditions on them. It changes the step that chose what stands there, so it works inside a choice and not in what the problem fixes.
+Parameters that only the old member had go with it. If the step can not be taken, as for a value of another sort, the answer is
+`(not-put (lost ...)...)` and nothing has changed. `put` does not say whether the promise stands afterwards. `place` does, under `stands`. `mark` before it and `back` undo it.
+`put`, `instead`, `assume`, `withdraw`, `revoke` and `restore` replay the steps after the change and add
 `(lost K STEP REASON)` for each that no longer holds. A step inside a `log` that
 is refused closes the program, and every later question gets that refusal.
 
@@ -191,7 +196,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask parts DEPTH (PARAMETER TERM)...)` | `(parts (depth N) (stopped ...)... (place N ATOM... (values TERM...)? (fit (NAME TERM)... (from NAME... N)... (needs ATOM)... (any NAME SORT)...)...)...)`: each open place once, by the statement that has to hold there. `values` are finished choices for its one open name. A `fit` leaves names open: `from` says at which place each is chosen, `needs` what a test still asks of it, and `any` that nothing is asked. `(every ((NAME SORT)...) (given ATOM...) CLAIM)` says what a statement about a function asks for: a problem of its own, whose answer a `name` step takes. Statements that share an open name are solved together, and what is shown fits all of them. Whether a whole can be built is for `candidates` or `plan` to say |
 | `(ask resting PACKAGE DEPTH (PARAMETER TERM)...)` | As `(ask candidates DEPTH (PARAMETER TERM)...)`, but only complete logs that a statement or an implementation of this package takes part in. Paths that cannot lead to the package are not followed, so the number of other selections does not matter much |
 | `(ask standing (log STEP...)...)` | `(standing (log STEP...)... (falls N REASON)...)`: those of the given logs that hold here, meet all of the problem and can be built, and for the others the first reason, by their number |
-| `(ask place SITE)` | `(place SITE TERM (asks ATOM (by RULE)? (member TERM chosen? (by RULE) (opens ((BINDER SORT)...))? (needs ATOM...)?)...)...)`: `_` in `ATOM` stands for the place. The promise of the problem is followed down, through the entries that conclude it, to what they need of this place. `needs` is not decided |
+| `(ask place SITE)` | `(place SITE TERM (stands yes\|open\|no) (asks ATOM (by RULE)? (member TERM chosen? (by RULE) (fits yes\|open\|no) (lacks ATOM...)? (opens ((BINDER SORT)...))? (needs ATOM...)?)...)...)`: `_` in `ATOM` stands for the place. The promise of the problem is followed down, through the entries that conclude it, to what they need of this place. `stands` says whether the entries give the promise for the program as it is, and `fits` whether they do with that member here. All that one entry needs has to hold together, so what stands at other places counts. `open` means that it depends on what is left open. `lacks` lists what no entry gives, over all the ways to the promise. An ask can hold names that only the conditions of an entry fix, and then nothing under it is more than `open`. Where an entry leaves the place free, `(any SORT (by RULE) (fits yes\|open) (needs TEST...)? (member ...)...)` says so once: anything of that sort may stand there that meets the comparisons, and the members are the inputs of that sort and what runs and gives it. `(given)` stands in place of `(by RULE)` where the caller supplies a member. They are there by their sort alone, and no property is proved of them. The names under `opens` are free in the program. Only entries are read: a promise that needs an equation or a law about any property is not seen |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
 | `(ask general)` | `(general (step K restructured (by RECAST STEP... ...)...)... (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
 | `(ask apart STEP...)` | `(apart (compete I J)...)` |
