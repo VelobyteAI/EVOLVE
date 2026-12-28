@@ -792,9 +792,11 @@ adopted_finder() {
   local from="$1" kind name deps
   [ -f "$from/order" ] || fail "$from is not a realized program"
   (cd "$from" && sha256sum -c --quiet record) || fail "$from differs from its record"
-  rm -rf "$home/finder"
-  mkdir -p "$home/finder"
-  cp -R "$from/crates" "$home/finder/crates"
+  if ! diff -r "$from/crates" "$home/finder/crates" > /dev/null 2>&1; then
+    rm -rf "$home/finder"
+    mkdir -p "$home/finder"
+    cp -R "$from/crates" "$home/finder/crates"
+  fi
   while read -r kind name deps; do
     [[ "$kind $name $deps" =~ ^[a-z0-9_\ ]+$ ]] || fail "$from/order is malformed"
     [ "$kind" = lib ] && [ "$name" != evolve ] && [ "$name" != cli ] || continue
