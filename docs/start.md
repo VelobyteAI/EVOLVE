@@ -27,12 +27,15 @@ EOF
 
 ```sh
 git submodule add https://github.com/VelobyteAI/EVOLVE evolve
+git -C evolve checkout -q "$(git -C evolve tag -l 'library-*' | sort -V | tail -n 1)"
 evolve/evolve init library contract/plan
 ```
 
 ```sh
 evolve/evolve toolchain ~/.local/share/evolve/toolchain VelobyteAI/EVOLVE
 ```
+
+The second command takes the newest release and not what was merged since. `init` says which release your project stands on.
 
 `init` writes `evolve.host`, which names your library and your contract, four workflows, and `library/SHARE`. With them your
 project takes part in the library that all projects can take from: **packages that you contribute are shared publicly under Apache-2.0**.

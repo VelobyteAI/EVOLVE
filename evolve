@@ -475,6 +475,16 @@ realize_samples() {
   done
 }
 
+say_release() {
+  local release
+  release="$(git -C "$root" describe --tags --exact-match --match 'library-*' HEAD 2> /dev/null || true)"
+  if [ -n "$release" ]; then
+    printf '(stands on the release %s)\n' "$release"
+  else
+    printf '(stands on no release that %s knows of. git -C %s tag -l "library-*" lists them)\n' "$1" "$1"
+  fi
+}
+
 carrier() {
   above="$(git -C "$root" rev-parse --show-superproject-working-tree)"
   [ -n "$above" ] || fail "$1 is for a repository that carries this one as a submodule"
@@ -630,6 +640,7 @@ init() {
       printf '(wrote %s/SHARE)\n' "$1"
     fi
   fi
+  say_release "$place"
   tell_agents "$above" "$place"
   file="$above/.github/workflows/evolve.yml"
   mkdir -p "${file%/*}"

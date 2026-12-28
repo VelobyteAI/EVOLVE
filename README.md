@@ -213,6 +213,7 @@ same machine for a library and a contract of its own:
 
 ```sh
 git submodule add https://github.com/VelobyteAI/EVOLVE evolve
+git -C evolve checkout -q "$(git -C evolve tag -l 'library-*' | sort -V | tail -n 1)"
 evolve/evolve init library/programs contract/plan
 ```
 
