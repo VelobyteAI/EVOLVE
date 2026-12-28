@@ -133,7 +133,7 @@ Binders that the site determines cannot be given. For each other binder:
 
 - A value given as a name that the problem does not have makes a parameter of
   that name.
-- Such a name inside a value, as `x` in `(write (g x))`, makes one too, if the
+- Such a name inside a value, as `y` in `(text.join y)`, makes one too, if the
   function that takes it says of what sort it is. If not, the step is refused with
   `(unbound NAME)`.
 - With no value, the engine takes the first value for which it can prove the
