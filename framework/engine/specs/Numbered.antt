@@ -3,9 +3,9 @@ from Rattle.evolve.specs.Terms use fit, lookup, mentions, replace, same_name, sa
 from Rattle.evolve.specs.Wires use flatten
 from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
 from Rattle.core.specs.Traits.Cmp use list_eq
-from Prim.Native.Nat use suc, zero
+from Prim.Native.Nat use suc, zero, ◌<◌
 from native.Bool use eqb-eq-true_iff
-from native.List use get_elem?, get_or, length, length-append
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, set
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
@@ -1238,3 +1238,121 @@ empty_table = record {
 pub program_means : (wires : List (List ℕ × Term))
     → Program (number_all [] [] wires).0 (number_all [] [] wires).1 (flatten [] wires)
 program_means wires = numbers_all [] [] wires empty_table refl
+
+abbrev pub is_row : List Row → Row → ℕ → Bool
+is_row rows row k = elim (row_at k rows) [ None ↦ false | Some known ↦ same_row row known ]
+
+abbrev pub find_in : List Row → Row → List ℕ → Option ℕ
+find_in rows row [] = None
+find_in rows row (k ∷ rest) = cond (is_row rows row k) (Some k) (find_in rows row rest)
+
+abbrev pub has_number : List ℕ → ℕ → Bool
+has_number [] k = false
+has_number (first ∷ rest) k = eqb first k || has_number rest k
+
+abbrev pub Indexed : (Row → ℕ) → List Row → List (List ℕ) → Type 0
+Indexed spot rows spots =
+    (k : ℕ) (row : Row) → row_at k rows ≡ Some row → has_number (get_or spots (spot row) []) k ≡ true
+
+is_row_is : (rows : List Row) (row : Row) (k : ℕ) → is_row rows row k ≡ true → row_at k rows ≡ Some row
+is_row_is rows row k e =
+    elim (some_or_none (row_at k rows)) [
+      | inl (known, at) ↦
+          let same : same_row row known ≡ true = grind only (at, e) in
+          at ∙ ap Some (sym (same_row_is row known same))
+      | inr none ↦ absurd (grind only (none, e))
+    ]
+
+is_row_there : (rows : List Row) (row : Row) (k : ℕ) → row_at k rows ≡ Some row → is_row rows row k ≡ true
+is_row_there rows row k at = let same = same_row_itself row in grind only (at, same)
+
+find_sound : (rows : List Row) (row : Row) (numbers : List ℕ) (k : ℕ)
+    → find_in rows row numbers ≡ Some k → row_at k rows ≡ Some row
+find_sound rows row [] k e = absurd (grind only e)
+find_sound rows row (first ∷ rest) k e =
+    elim (cases (is_row rows row first)) [
+      | inl here ↦
+          let same : first ≡ k = grind only (e, here) in
+          ap (λ it. row_at it rows) (sym same) ∙ is_row_is rows row first here
+      | inr other ↦ find_sound rows row rest k (grind only (e, other))
+    ]
+
+find_complete : (rows : List Row) (row : Row) (numbers : List ℕ) (at : ℕ)
+    → has_number numbers at ≡ true → row_at at rows ≡ Some row → (k : ℕ) × (find_in rows row numbers ≡ Some k)
+find_complete rows row [] at e there = absurd (grind only e)
+find_complete rows row (first ∷ rest) at e there =
+    elim (cases (is_row rows row first)) [
+      | inl here ↦ (first, grind only (here))
+      | inr other ↦ elim (cases (eqb first at)) [
+          | inl same ↦
+              let equal : first ≡ at = (eqb-eq-true_iff first at).0 same in
+              let here : is_row rows row first ≡ true = ap (is_row rows row) equal ∙ is_row_there rows row at there in
+              absurd (grind only (other, here))
+          | inr apart ↦
+              let (k, found) = find_complete rows row rest at (grind only (e, apart)) there in
+              (k, grind only (other, found))
+        ]
+    ]
+
+pub quick_place : (spot : Row → ℕ) (rows : List Row) (spots : List (List ℕ)) (row : Row)
+    → Distinct rows → Indexed spot rows spots → find_in rows row (get_or spots (spot row) []) ≡ place_of zero row rows
+quick_place spot rows spots row distinct indexed =
+    elim (found_or_not (place_of zero row rows)) [
+      | inl (at, e) ↦
+          let (i, far, found) = place_finds zero row rows at e in
+          let same : i ≡ at = omega only far in
+          let (k, some) = find_complete rows row (get_or spots (spot row) []) i (indexed i row found) found in
+          let there = find_sound rows row (get_or spots (spot row) []) k some in
+          let one : k ≡ at = distinct k i row there found ∙ same in
+          some ∙ ap Some one ∙ sym e
+      | inr e ↦ elim (found_or_not (find_in rows row (get_or spots (spot row) []))) [
+          | inl (k, some) ↦ absurd (not_there zero row rows k e (find_sound rows row (get_or spots (spot row) []) k some))
+          | inr none ↦ none ∙ sym e
+        ]
+    ]
+
+number_front : (numbers : List ℕ) (last k : ℕ) → has_number numbers k ≡ true → has_number (numbers ++ [ last ]) k ≡ true
+number_front [] last k e = absurd (grind only e)
+number_front (first ∷ rest) last k e =
+    elim (cases (eqb first k)) [
+      | inl here ↦ grind only (here)
+      | inr other ↦
+          let later = number_front rest last k (grind only (e, other)) in
+          grind only (other, later)
+    ]
+
+number_back : (numbers : List ℕ) (last : ℕ) → has_number (numbers ++ [ last ]) last ≡ true
+number_back [] last = let here = (eqb-eq-true_iff last last).1 refl in grind only (here)
+number_back (first ∷ rest) last =
+    let later = number_back rest last in
+    elim (cases (eqb first last)) [ inl here ↦ grind only (here) | inr other ↦ grind only (other, later) ]
+
+pub index_grown : (spot : Row → ℕ) (rows : List Row) (spots : List (List ℕ)) (row : Row)
+    → spot row < length spots → Indexed spot rows spots
+    → Indexed spot (rows ++ [ row ]) (set spots (spot row) (get_or spots (spot row) [] ++ [ count rows ]))
+index_grown spot rows spots row room indexed = λ k other at.
+    let bucket = get_or spots (spot row) [] ++ [ count rows ] in
+    let filled : get_or (set spots (spot row) bucket) (spot row) [] ≡ bucket =
+      get_or-set_same spots (spot row) bucket [] room in
+    elim (row_at_split rows row k other at) [
+      | inl old ↦
+          let had = indexed k other old in
+          elim (cases (eqb (spot row) (spot other))) [
+            | inl one ↦
+                let same : spot row ≡ spot other = (eqb-eq-true_iff (spot row) (spot other)).0 one in
+                ap (λ s. has_number (get_or (set spots (spot row) bucket) s []) k) (sym same)
+                  ∙ ap (λ it. has_number it k) filled
+                  ∙ number_front (get_or spots (spot row) []) (count rows) k
+                      (ap (λ s. has_number (get_or spots s []) k) same ∙ had)
+            | inr apart ↦
+                ap (λ it. has_number it k)
+                    (get_or-set-ne spots (spot row) (spot other) bucket []
+                      (λ same. (let one = (eqb-eq-true_iff (spot row) (spot other)).1 same in grind only (apart, one))))
+                  ∙ had
+          ]
+      | inr (here, same) ↦
+          ap (λ it. has_number (get_or (set spots (spot row) bucket) (spot it) []) k) (sym same)
+            ∙ ap (λ it. has_number it k) filled
+            ∙ ap (has_number bucket) here
+            ∙ number_back (get_or spots (spot row) []) (count rows)
+    ]
