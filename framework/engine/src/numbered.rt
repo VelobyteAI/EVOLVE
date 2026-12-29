@@ -1,4 +1,4 @@
-use crate::terms::{same_name, same_term};
+use crate::terms::{mentions, same_name, same_term};
 use crate::{Row, Term};
 
 ghost { use Rattle.evolve.specs.Numbered as twin };
@@ -123,5 +123,110 @@ pub fn shift(names: &[(Vec<u8>, u64)], table: Vec<Row>, moves: Vec<u64>, rows: &
             longer.push(at);
             shift(names, next, longer, rest)
         }
+    }
+}
+
+pub fn number_all(names: Vec<(Vec<u8>, u64)>, rows: Vec<Row>, wires: &[(Vec<u8>, Term)]) -> (Vec<(Vec<u8>, u64)>, Vec<Row>)
+    ensures { result ≡ twin.number_all names rows wires.now }
+{
+    match wires {
+        [] => (names, rows),
+        [wire, rest @ ..] => {
+            let (next, at) = number(&names, rows, &wire.1);
+            let mut longer = names;
+            longer.push((wire.0.clone(), at));
+            number_all(longer, next, rest)
+        }
+    }
+}
+
+pub fn kept_flag(n: u64, flags: &[bool]) -> bool
+    ensures { result ≡ twin.kept_at false n flags.now }
+{
+    match flags {
+        [] => false,
+        [it, rest @ ..] => {
+            if n == 0 {
+                *it
+            } else {
+                kept_flag(n - 1, rest)
+            }
+        }
+    }
+}
+
+pub fn row_mentions(names: &[Vec<u8>], before: &[bool], row: &Row) -> bool
+    ensures { result ≡ twin.row_mentions names.now before.now row.now }
+{
+    match row {
+        Row::Leaf(t) => mentions(t, names),
+        Row::Pair(f, a) => kept_flag(*f, before) || kept_flag(*a, before),
+    }
+}
+
+pub fn mentioned(names: &[Vec<u8>], before: Vec<bool>, rows: &[Row]) -> Vec<bool>
+    ensures { result ≡ twin.mentioned names.now before rows.now }
+{
+    match rows {
+        [] => before,
+        [row, rest @ ..] => {
+            let flag = row_mentions(names, &before, row);
+            let mut longer = before;
+            longer.push(flag);
+            mentioned(names, longer, rest)
+        }
+    }
+}
+
+pub fn row_at(n: u64, rows: &[Row]) -> Option<Row>
+    ensures { result ≡ twin.row_at n rows.now }
+{
+    match rows {
+        [] => None,
+        [row, rest @ ..] => {
+            if n == 0 {
+                Some(row.clone())
+            } else {
+                row_at(n - 1, rest)
+            }
+        }
+    }
+}
+
+pub fn fit_by(rows: &[Row], pattern: &Term, n: u64, bound: Vec<(Vec<u8>, u64)>) -> Option<Vec<(Vec<u8>, u64)>>
+    ensures { result ≡ twin.fit_by rows.now pattern.now n bound }
+{
+    match pattern {
+        Term::Hole(x) => match named(x, &bound) {
+            None => {
+                let mut grown = bound;
+                grown.push((x.clone(), n));
+                Some(grown)
+            }
+            Some(at) => {
+                if at == n {
+                    Some(bound)
+                } else {
+                    None
+                }
+            }
+        },
+        Term::App(f, a) => match row_at(n, rows) {
+            Some(Row::Pair(g, b)) => match fit_by(rows, f, g, bound) {
+                None => None,
+                Some(grown) => fit_by(rows, a, b, grown),
+            },
+            _ => None,
+        },
+        _ => match row_at(n, rows) {
+            Some(Row::Leaf(t)) => {
+                if same_term(pattern, &t) {
+                    Some(bound)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
     }
 }

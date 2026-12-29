@@ -75,45 +75,9 @@ fits_in size (Leaf (App _ _)) = false
 fits_in size (Leaf _) = true
 fits_in size (Pair f a) = below f size && below a size
 
-abbrev pub is_table : List Row → List Row → Bool
-is_table before [] = true
-is_table before (row ∷ rest) =
-    fits_in (count before) row
-      && elim (place_of zero row before) [ Some _ ↦ false | None ↦ true ]
-      && is_table (before ++ [ row ]) rest
-
 abbrev pub all_in : List (List ℕ × ℕ) → List Row → Bool
 all_in [] rows = true
 all_in (entry ∷ rest) rows = below entry.1 (count rows) && all_in rest rows
-
-pub Stays : Type 0
-Stays =
-    (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term) (k : ℕ)
-    → is_table [] rows ≡ true → all_in names rows ≡ true → below k (count rows) ≡ true
-    → written (number names rows t).0 k ≡ written rows k
-
-pub Remains_table : Type 0
-Remains_table =
-    (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
-    → is_table [] rows ≡ true → all_in names rows ≡ true
-    → is_table [] (number names rows t).0 ≡ true × below (number names rows t).1 (count (number names rows t).0) ≡ true
-
-pub Means : Type 0
-Means =
-    (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
-    → is_table [] rows ≡ true → all_in names rows ≡ true
-    → written (number names rows t).0 (number names rows t).1 ≡ replace (names_mean names rows) t
-
-pub Tells : Type 0
-Tells =
-    (rows : List Row) (a b : ℕ)
-    → is_table [] rows ≡ true → below a (count rows) ≡ true → below b (count rows) ≡ true
-    → eqb a b ≡ same_term (written rows a) (written rows b)
-
-pub Numbers_all : Type 0
-Numbers_all =
-    (wires : List (List ℕ × Term))
-    → names_mean (number_all [] [] wires).0 (number_all [] [] wires).1 ≡ flatten [] wires
 
 mean_append : (before : List Term) (rows more : List Row)
     → all_mean before (rows ++ more) ≡ all_mean (all_mean before rows) more
@@ -698,8 +662,13 @@ pub keeping : {A : Type 0} (leaf : Term → A) (pair : A → A → A) (rows : Li
 keeping leaf pair rows n =
     ap (kept_at (leaf (Num zero)) n) (all_keep_is leaf pair [] rows) ∙ kept_is leaf pair (all_mean [] rows) n
 
+abbrev pub row_mentions : List (List ℕ) → List Bool → Row → Bool
+row_mentions names before (Leaf t) = mentions t names
+row_mentions names before (Pair f a) = kept_at false f before || kept_at false a before
+
 abbrev pub mentioned : List (List ℕ) → List Bool → List Row → List Bool
-mentioned names before rows = all_keep (λ t. mentions t names) (λ f a. f || a) before rows
+mentioned names before [] = before
+mentioned names before (row ∷ rest) = mentioned names (before ++ [ row_mentions names before row ]) rest
 
 mentions_folds : (names : List (List ℕ)) (t : Term)
     → folded (λ it. mentions it names) (λ f a. f || a) t ≡ mentions t names
@@ -713,10 +682,24 @@ mentions_folds names (App f a) =
     let last = mentions_folds names a in
     cc only (head, last)
 
+row_mentions_keeps : (names : List (List ℕ)) (before : List Bool) (row : Row)
+    → row_mentions names before row ≡ row_keeps (λ t. mentions t names) (λ f a. f || a) before row
+row_mentions_keeps names before (Leaf t) = sym (mentions_folds names t)
+row_mentions_keeps names before (Pair f a) = refl
+
+mentioned_keeps : (names : List (List ℕ)) (before : List Bool) (rows : List Row)
+    → mentioned names before rows ≡ all_keep (λ t. mentions t names) (λ f a. f || a) before rows
+mentioned_keeps names before [] = refl
+mentioned_keeps names before (row ∷ rest) =
+    ap (λ it. mentioned names (before ++ [ it ]) rest) (row_mentions_keeps names before row)
+      ∙ mentioned_keeps names (before ++ [ row_keeps (λ t. mentions t names) (λ f a. f || a) before row ]) rest
+
 pub mentioned_is : (names : List (List ℕ)) (rows : List Row) (n : ℕ)
-    → kept_at (mentions (Num zero) names) n (mentioned names [] rows) ≡ mentions (written rows n) names
+    → kept_at false n (mentioned names [] rows) ≡ mentions (written rows n) names
 mentioned_is names rows n =
-    keeping (λ t. mentions t names) (λ f a. f || a) rows n ∙ mentions_folds names (written rows n)
+    ap (kept_at false n) (mentioned_keeps names [] rows)
+      ∙ keeping (λ t. mentions t names) (λ f a. f || a) rows n
+      ∙ mentions_folds names (written rows n)
 
 abbrev pub leaf_fits : Term → Term → List (List ℕ × ℕ) → Option (List (List ℕ × ℕ))
 leaf_fits pattern t s = cond (same_term pattern t) (Some s) None
@@ -1181,3 +1164,81 @@ pub put_means : (names : List (List ℕ × ℕ)) (rows : List Row) (n : ℕ) →
     → written (put names rows).0 (kept_at zero n (put names rows).1) ≡ replace (names_mean names rows) (written rows n)
 put_means names rows n table known inside =
     (put_table names rows table known).means n (ap (below n) (mean_size rows) ∙ inside)
+
+all_known : (names : List (List ℕ × ℕ)) (rows : List Row) → all_in names rows ≡ true → Known names rows
+all_known [] rows e = λ x at found. absurd (grind only found)
+all_known (entry ∷ rest) rows e = λ x at found.
+    let (first, later) = and_is (below entry.1 (count rows)) (all_in rest rows) e in
+    elim (cases (list_eq eqb entry.0 x)) [
+      | inl here ↦
+          let same : entry.1 ≡ at = grind only (found, here) in
+          ap (λ it. below it (count rows)) (sym same) ∙ first
+      | inr other ↦ all_known rest rows later x at (grind only (found, other))
+    ]
+
+all_in_more : (names : List (List ℕ × ℕ)) (rows more : List Row)
+    → all_in names rows ≡ true → all_in names (rows ++ more) ≡ true
+all_in_more [] rows more e = refl
+all_in_more (entry ∷ rest) rows more e =
+    let (first, later) = and_is (below entry.1 (count rows)) (all_in rest rows) e in
+    let one = below_rows rows more entry.1 first in
+    let others = all_in_more rest rows more later in
+    grind only (one, others)
+
+all_in_last : (names : List (List ℕ × ℕ)) (rows : List Row) (x : List ℕ) (n : ℕ)
+    → all_in names rows ≡ true → below n (count rows) ≡ true → all_in (names ++ [ (x, n) ]) rows ≡ true
+all_in_last [] rows x n e here = grind only (here)
+all_in_last (entry ∷ rest) rows x n e here =
+    let (first, later) = and_is (below entry.1 (count rows)) (all_in rest rows) e in
+    let others = all_in_last rest rows x n later here in
+    grind only (first, others)
+
+means_stay : (names : List (List ℕ × ℕ)) (rows more : List Row)
+    → all_in names rows ≡ true → names_mean names (rows ++ more) ≡ names_mean names rows
+means_stay [] rows more e = refl
+means_stay (entry ∷ rest) rows more e =
+    let (first, later) = and_is (below entry.1 (count rows)) (all_in rest rows) e in
+    ap (λ it. (entry.0, it) ∷ names_mean rest (rows ++ more)) (entered_stays rows more entry.1 first)
+      ∙ ap (λ it. (entry.0, written rows entry.1) ∷ it) (means_stay rest rows more later)
+
+pub record Program (names : List (List ℕ × ℕ)) (rows : List Row) (flat : List (List ℕ × Term)) : Type 0 where
+  whole : Table rows
+  within : all_in names rows ≡ true
+  means : names_mean names rows ≡ flat
+
+pub numbers_all : (names : List (List ℕ × ℕ)) (rows : List Row) (wires : List (List ℕ × Term))
+    → Table rows → all_in names rows ≡ true
+    → Program (number_all names rows wires).0 (number_all names rows wires).1 (flatten (names_mean names rows) wires)
+numbers_all names rows [] table within = record { whole = table; within = within; means = refl }
+numbers_all names rows (wire ∷ rest) table within =
+    let known = all_known names rows within in
+    let next = number names rows wire.1 in
+    let right = numbered_right names rows wire.1 table.good known in
+    let (more, grown) = numbered_grows names rows wire.1 in
+    let all_there : all_in names next.0 ≡ true =
+      ap (all_in names) grown ∙ all_in_more names rows more within in
+    let before : names_mean names next.0 ≡ names_mean names rows =
+      ap (names_mean names) grown ∙ means_stay names rows more within in
+    let so_far : names_mean (names ++ [ (wire.0, next.1) ]) next.0
+        ≡ names_mean names rows ++ [ (wire.0, replace (names_mean names rows) wire.1) ] =
+      names_mean_last next.0 names wire.0 next.1
+        ∙ ap (λ it. it ++ [ (wire.0, written next.0 next.1) ]) before
+        ∙ ap (λ it. names_mean names rows ++ [ (wire.0, it) ]) right.means in
+    let later = numbers_all (names ++ [ (wire.0, next.1) ]) next.0 rest
+      (number_table names rows wire.1 table known) (all_in_last names next.0 wire.0 next.1 all_there right.inside) in
+    record {
+      whole = later.whole;
+      within = later.within;
+      means = later.means ∙ ap (λ it. flatten it rest) so_far;
+    }
+
+empty_table : Table []
+empty_table = record {
+  good = record { reads = λ k row e. absurd (grind only e); closed = λ k row e. absurd (grind only e) };
+  distinct = λ i j row e. absurd (grind only e);
+  back = refl;
+}
+
+pub program_means : (wires : List (List ℕ × Term))
+    → Program (number_all [] [] wires).0 (number_all [] [] wires).1 (flatten [] wires)
+program_means wires = numbers_all [] [] wires empty_table refl
