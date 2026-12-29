@@ -273,7 +273,7 @@ pub fn row_mark(row: &Row) -> u32
 
 pub fn enter_by(held: (Vec<Row>, Vec<Vec<u64>>), row: Row) -> ((Vec<Row>, Vec<Vec<u64>>), u64)
     requires { 0 < length held.1 }
-    ensures { result ≡ twin.enter_by held row }
+    ensures { (result ≡ twin.enter_by held row) × (length result.0.1 ≡ length held.1) }
 {
     let (rows, spots) = held;
     let at = (row_mark(&row) as usize) % spots.len();
@@ -287,5 +287,57 @@ pub fn enter_by(held: (Vec<Row>, Vec<Vec<u64>>), row: Row) -> ((Vec<Row>, Vec<Ve
             filled[at].push(next);
             ((grown, filled), next)
         }
+    }
+}
+
+pub fn number_by(names: &[(Vec<u8>, u64)], held: (Vec<Row>, Vec<Vec<u64>>), term: &Term) -> ((Vec<Row>, Vec<Vec<u64>>), u64)
+    requires { 0 < length held.1 }
+    ensures { (result ≡ twin.number_by names.now held term.now) × (length result.0.1 ≡ length held.1) }
+{
+    match term {
+        Term::Var(x) => match named(x, names) {
+            Some(at) => (held, at),
+            None => enter_by(held, Row::Leaf(Term::Var(x.clone()))),
+        },
+        Term::App(f, a) => {
+            let (some, head) = number_by(names, held, f);
+            let (all, last) = number_by(names, some, a);
+            enter_by(all, Row::Pair(head, last))
+        }
+        Term::Hole(x) => enter_by(held, Row::Leaf(Term::Hole(x.clone()))),
+        Term::Num(n) => enter_by(held, Row::Leaf(Term::Num(*n))),
+        Term::Sym(x) => enter_by(held, Row::Leaf(Term::Sym(x.clone()))),
+        Term::Op(code) => enter_by(held, Row::Leaf(Term::Op(*code))),
+    }
+}
+
+pub fn number_all_by(
+    names: Vec<(Vec<u8>, u64)>,
+    held: (Vec<Row>, Vec<Vec<u64>>),
+    wires: &[(Vec<u8>, Term)],
+) -> (Vec<(Vec<u8>, u64)>, (Vec<Row>, Vec<Vec<u64>>))
+    requires { 0 < length held.1 }
+    ensures { result ≡ twin.number_all_by names held wires.now }
+{
+    match wires {
+        [] => (names, held),
+        [wire, rest @ ..] => {
+            let (next, at) = number_by(&names, held, &wire.1);
+            let mut longer = names;
+            longer.push((wire.0.clone(), at));
+            number_all_by(longer, next, rest)
+        }
+    }
+}
+
+pub fn blanks(n: u64) -> Vec<Vec<u64>>
+    ensures { result ≡ twin.blanks n }
+{
+    if n == 0 {
+        Vec::new()
+    } else {
+        let mut some = blanks(n - 1);
+        some.push(Vec::new());
+        some
     }
 }
