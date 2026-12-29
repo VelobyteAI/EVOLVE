@@ -8,7 +8,7 @@ from native.Bool use eqb-eq-true_iff
 from native.List use length, length-append
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
 abbrev pub same_row : Row → Row → Bool
 same_row (Leaf t) row = elim row [ Leaf u ↦ same_term t u | Pair _ _ ↦ false ]
@@ -843,16 +843,16 @@ leaf_case : (rows : List Row) (p : Term) (n : ℕ) (s : List (List ℕ × ℕ)) 
 leaf_case rows p n s (Leaf t) at right known leaf =
     let opened : leaf_by rows p n s ≡ cond (same_term p t) (Some s) None = grind only at in
     elim (cases (same_term p t)) [
-      | inl yes ↦
-          (ap (all_written rows) opened ∙ (grind only yes) ∙ sym right,
-            λ r e. (let one : s ≡ r = grind only (opened, yes, e) in subst (λ it. Known it rows) one known))
-      | inr no ↦
-          (ap (all_written rows) opened ∙ (grind only no) ∙ sym right, λ r e. absurd (grind only (opened, no, e)))
+      | inl agrees ↦
+          (ap (all_written rows) opened ∙ (grind only agrees) ∙ sym right,
+            λ r e. (let one : s ≡ r = grind only (opened, agrees, e) in subst (λ it. Known it rows) one known))
+      | inr differs ↦
+          (ap (all_written rows) opened ∙ (grind only differs) ∙ sym right, λ r e. absurd (grind only (opened, differs, e)))
     ]
 leaf_case rows p n s (Pair g b) at right known leaf =
     let opened : leaf_by rows p n s ≡ None = grind only at in
-    let no = leaf_not_app p (at_place g (all_mean [] rows)) (at_place b (all_mean [] rows)) leaf in
-    (ap (all_written rows) opened ∙ (grind only no) ∙ sym right, λ r e. absurd (grind only (opened, e)))
+    let differs = leaf_not_app p (at_place g (all_mean [] rows)) (at_place b (all_mean [] rows)) leaf in
+    (ap (all_written rows) opened ∙ (grind only differs) ∙ sym right, λ r e. absurd (grind only (opened, e)))
 
 leaf_fitting : (rows : List Row) (p : Term) (n : ℕ) (s : List (List ℕ × ℕ)) → is_leaf p ≡ true
     → Whole rows → below n (count rows) ≡ true → Known s rows
@@ -916,13 +916,13 @@ fitting rows (Hole x) n s whole inside known =
           let on : fit (Hole x) (written rows n) (names_mean s rows)
               ≡ cond (same_term (written rows at) (written rows n)) (Some (names_mean s rows)) None = grind only (bound) in
           elim (cases (eqb at n)) [
-            | inl yes ↦ record {
-                same = ap (all_written rows) by ∙ (grind only (yes, one)) ∙ sym on;
-                known = λ r found. (let kept : s ≡ r = grind only (by, yes, found) in subst (λ it. Known it rows) kept known);
+            | inl agrees ↦ record {
+                same = ap (all_written rows) by ∙ (grind only (agrees, one)) ∙ sym on;
+                known = λ r found. (let kept : s ≡ r = grind only (by, agrees, found) in subst (λ it. Known it rows) kept known);
               }
-            | inr no ↦ record {
-                same = ap (all_written rows) by ∙ (grind only (no, one)) ∙ sym on;
-                known = λ r found. absurd (grind only (by, no, found));
+            | inr differs ↦ record {
+                same = ap (all_written rows) by ∙ (grind only (differs, one)) ∙ sym on;
+                known = λ r found. absurd (grind only (by, differs, found));
               }
           ]
       | inr e ↦
