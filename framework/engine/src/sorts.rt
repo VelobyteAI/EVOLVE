@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
-use crate::terms::{fill, fit, lookup, same_term};
+use crate::terms::{fill, fit, lookup, replace, same_term};
+use crate::wires::flatten;
 use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SUB};
 
 fn arrow(from: Term, to: Term) -> Term {
@@ -134,9 +135,25 @@ fn settled_but_open(sort: &Term) -> bool {
     }
 }
 
+fn names_shared(state: &State, sort: &Term) -> bool {
+    match sort {
+        Term::Var(name) => state.wires.iter().any(|wire| &wire.0 == name),
+        Term::App(f, a) => names_shared(state, f) || names_shared(state, a),
+        _ => false,
+    }
+}
+
+fn written_out(state: &State, sort: Term) -> Term {
+    if names_shared(state, &sort) {
+        replace(&flatten(&state.wires), &sort)
+    } else {
+        sort
+    }
+}
+
 pub fn clashes(library: &Library, state: &State, value: &Term, wanted: &Term) -> bool {
     match sort_of(library, state, value) {
-        Some(found) => are_apart(&found, wanted),
+        Some(found) => are_apart(&written_out(state, found), &written_out(state, wanted.clone())),
         None => false,
     }
 }
@@ -150,11 +167,12 @@ pub fn misplaced(
     let mut known = bindings.to_vec();
     for binder in binders {
         let Some(value) = lookup(bindings, &binder.name) else { continue };
-        let wanted = fill(&known, &binder.sort);
+        let wanted = written_out(state, fill(&known, &binder.sort));
         if !settled_but_open(&wanted) {
             continue;
         }
         let Some(found) = sort_of(library, state, &value) else { continue };
+        let found = written_out(state, found);
         if !settled(&found) {
             continue;
         }
