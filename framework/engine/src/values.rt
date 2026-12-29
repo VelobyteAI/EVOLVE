@@ -1,0 +1,54 @@
+use crate::numbered::{find_in, named, row_mark};
+use crate::terms::same_term;
+use crate::{Row, Term};
+
+ghost { use Rattle.evolve.specs.Values as twin };
+
+fn place_by(held: &(Vec<Row>, Vec<Vec<u64>>), row: &Row) -> Option<u64>
+    requires { 0 < length held.now.1 }
+    ensures { result ≡ twin.place_by held.now row.now }
+{
+    let at = (row_mark(row) as usize) % held.1.len();
+    find_in(&held.0, row, &held.1[at])
+}
+
+pub fn number_of(names: &[(Vec<u8>, u64)], held: &(Vec<Row>, Vec<Vec<u64>>), term: &Term) -> Option<u64>
+    requires { 0 < length held.now.1 }
+    ensures { result ≡ twin.number_of names.now held.now term.now }
+{
+    match term {
+        Term::Var(x) => match named(x, names) {
+            Some(at) => Some(at),
+            None => place_by(held, &Row::Leaf(Term::Var(x.clone()))),
+        },
+        Term::App(f, a) => match number_of(names, held, f) {
+            None => None,
+            Some(head) => match number_of(names, held, a) {
+                None => None,
+                Some(last) => place_by(held, &Row::Pair(head, last)),
+            },
+        },
+        Term::Hole(x) => place_by(held, &Row::Leaf(Term::Hole(x.clone()))),
+        Term::Num(n) => place_by(held, &Row::Leaf(Term::Num(*n))),
+        Term::Sym(x) => place_by(held, &Row::Leaf(Term::Sym(x.clone()))),
+        Term::Op(code) => place_by(held, &Row::Leaf(Term::Op(*code))),
+    }
+}
+
+pub fn same_value(names: &[(Vec<u8>, u64)], held: &(Vec<Row>, Vec<Vec<u64>>), one: &Term, other: &Term) -> bool
+    requires { 0 < length held.now.1 }
+    ensures { result ≡ twin.same_value names.now held.now one.now other.now }
+{
+    match (number_of(names, held, one), number_of(names, held, other)) {
+        (Some(a), Some(b)) => a == b,
+        (Some(_), None) => false,
+        (None, Some(_)) => false,
+        (None, None) => match one {
+            Term::App(f, x) => match other {
+                Term::App(g, y) => same_value(names, held, f, g) && same_value(names, held, x, y),
+                _ => false,
+            },
+            _ => same_term(one, other),
+        },
+    }
+}

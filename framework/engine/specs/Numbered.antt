@@ -132,7 +132,7 @@ entered_means rows row =
 abbrev pub Grown : List Row → List Row → Type 0
 Grown rows after = (more : List Row) × (after ≡ rows ++ more)
 
-found_or_not : (found : Option ℕ) → ((at : ℕ) × (found ≡ Some at)) ⊎ (found ≡ None)
+pub found_or_not : (found : Option ℕ) → ((at : ℕ) × (found ≡ Some at)) ⊎ (found ≡ None)
 found_or_not (Some at) = inl (at, refl)
 found_or_not None = inr refl
 
@@ -184,7 +184,7 @@ same_row_is (Pair f a) (Pair g b) e =
     let lasts : a ≡ b = (eqb-eq-true_iff a b).0 (grind only e) in
     cc only (heads, lasts)
 
-place_finds : (at : ℕ) (row : Row) (rows : List Row) (k : ℕ)
+pub place_finds : (at : ℕ) (row : Row) (rows : List Row) (k : ℕ)
     → place_of at row rows ≡ Some k → (i : ℕ) × (k ≡ at + i) × (row_at i rows ≡ Some row)
 place_finds at row [] k e = absurd (grind only e)
 place_finds at row (known ∷ rest) k e =
@@ -215,12 +215,12 @@ enter_means rows row good =
           ap (λ it. written it.0 it.1) new ∙ entered_means rows row
     ]
 
-and_is : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+pub and_is : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
 and_is true true e = (refl, refl)
 and_is true false e = absurd (grind only e)
 and_is false b e = absurd (grind only e)
 
-row_at_in : (k : ℕ) (rows : List Row) (row : Row) → row_at k rows ≡ Some row → below k (count rows) ≡ true
+pub row_at_in : (k : ℕ) (rows : List Row) (row : Row) → row_at k rows ≡ Some row → below k (count rows) ≡ true
 row_at_in k [] row e = absurd (grind only e)
 row_at_in zero (_ ∷ rest) row e = refl
 row_at_in (suc k) (_ ∷ rest) row e = row_at_in k rest row e
@@ -326,7 +326,7 @@ enter_good rows row good fits =
 abbrev pub Known : List (List ℕ × ℕ) → List Row → Type 0
 Known names rows = (x : List ℕ) (at : ℕ) → named x names ≡ Some at → below at (count rows) ≡ true
 
-named_means : (names : List (List ℕ × ℕ)) (rows : List Row) (x : List ℕ) (at : ℕ)
+pub named_means : (names : List (List ℕ × ℕ)) (rows : List Row) (x : List ℕ) (at : ℕ)
     → named x names ≡ Some at → lookup x (names_mean names rows) ≡ Some (written rows at)
 named_means [] rows x at e = absurd (grind only e)
 named_means (entry ∷ rest) rows x at e =
@@ -337,7 +337,7 @@ named_means (entry ∷ rest) rows x at e =
       | inr other ↦ grind only (other, named_means rest rows x at (grind only (e, other)))
     ]
 
-unnamed_means : (names : List (List ℕ × ℕ)) (rows : List Row) (x : List ℕ)
+pub unnamed_means : (names : List (List ℕ × ℕ)) (rows : List Row) (x : List ℕ)
     → named x names ≡ None → lookup x (names_mean names rows) ≡ None
 unnamed_means [] rows x e = refl
 unnamed_means (entry ∷ rest) rows x e =
@@ -446,7 +446,7 @@ same_row_itself (Pair f a) =
     let two = (eqb-eq-true_iff a a).1 refl in
     grind only (one, two)
 
-not_there : (at : ℕ) (row : Row) (rows : List Row) (i : ℕ)
+pub not_there : (at : ℕ) (row : Row) (rows : List Row) (i : ℕ)
     → place_of at row rows ≡ None → row_at i rows ≡ Some row → ⊥
 not_there at row [] i none e = grind only e
 not_there at row (known ∷ rest) zero none e =
@@ -504,12 +504,12 @@ number_distinct names rows (App f a) distinct =
     enter_distinct last.0 (Pair head.1 last.1)
       (number_distinct names head.0 a (number_distinct names rows f distinct))
 
-row_exists : (k : ℕ) (rows : List Row) → below k (count rows) ≡ true → (row : Row) × (row_at k rows ≡ Some row)
+pub row_exists : (k : ℕ) (rows : List Row) → below k (count rows) ≡ true → (row : Row) × (row_at k rows ≡ Some row)
 row_exists k [] e = absurd (grind only e)
 row_exists zero (row ∷ rest) e = (row, refl)
 row_exists (suc k) (_ ∷ rest) e = row_exists k rest e
 
-abbrev is_app : Term → Bool
+abbrev pub is_app : Term → Bool
 is_app (App _ _) = true
 is_app (Hole _) = false
 is_app (Var _) = false
@@ -533,14 +533,14 @@ right_of (Num n) = Num n
 right_of (Sym x) = Sym x
 right_of (Op code) = Op code
 
-leaf_of : (means : List Term) (row : Row) (t : Term)
+pub leaf_of : (means : List Term) (row : Row) (t : Term)
     → is_app t ≡ false → row_means means row ≡ t → row ≡ Leaf t
 leaf_of means (Leaf u) t plain e = ap Leaf e
 leaf_of means (Pair f a) t plain e =
     let app : true ≡ is_app t = ap is_app e in
     absurd (grind only (app, plain))
 
-pair_of : (means : List Term) (n : ℕ) (row : Row) (f a : Term)
+pub pair_of : (means : List Term) (n : ℕ) (row : Row) (f a : Term)
     → fits_in n row ≡ true → row_means means row ≡ App f a
     → (h l : ℕ) × (row ≡ Pair h l) × (at_place h means ≡ f) × (at_place l means ≡ a)
 pair_of means n (Leaf u) f a fits e =
@@ -562,7 +562,7 @@ leaf_once rows whole t plain a b in_a in_b is_a is_b =
     let second = leaf_of (all_mean [] rows) two t plain (sym (whole.good.reads b two at_b) ∙ is_b) in
     whole.distinct a b (Leaf t) (at_a ∙ ap Some first) (at_b ∙ ap Some second)
 
-once : (rows : List Row) → Whole rows → (t : Term) → (a b : ℕ)
+pub once : (rows : List Row) → Whole rows → (t : Term) → (a b : ℕ)
     → below a (count rows) ≡ true → below b (count rows) ≡ true
     → written rows a ≡ t → written rows b ≡ t → a ≡ b
 once rows whole (Hole x) a b = leaf_once rows whole (Hole x) refl a b
@@ -749,7 +749,7 @@ known_last rows s x n known here = λ y at e.
       | inr one ↦ ap (λ it. below it (count rows)) (sym one) ∙ here
     ]
 
-some_or_none : {A : Type 0} (found : Option A) → ((it : A) × (found ≡ Some it)) ⊎ (found ≡ None)
+pub some_or_none : {A : Type 0} (found : Option A) → ((it : A) × (found ≡ Some it)) ⊎ (found ≡ None)
 some_or_none (Some it) = inl (it, refl)
 some_or_none None = inr refl
 
@@ -1162,7 +1162,7 @@ pub put_means : (names : List (List ℕ × ℕ)) (rows : List Row) (n : ℕ) →
 put_means names rows n table known inside =
     (put_table names rows table known).means n (ap (below n) (mean_size rows) ∙ inside)
 
-all_known : (names : List (List ℕ × ℕ)) (rows : List Row) → all_in names rows ≡ true → Known names rows
+pub all_known : (names : List (List ℕ × ℕ)) (rows : List Row) → all_in names rows ≡ true → Known names rows
 all_known [] rows e = λ x at found. absurd (grind only found)
 all_known (entry ∷ rest) rows e = λ x at found.
     let (first, later) = and_is (below entry.1 (count rows)) (all_in rest rows) e in

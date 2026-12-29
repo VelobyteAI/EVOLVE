@@ -1,0 +1,301 @@
+from Rattle.evolve.specs.Laws use cases, same_term_is
+from Rattle.evolve.specs.Numbered use
+    Held, Ready, Table, Whole, all_in, all_known, all_mean, and_is, at_place, below, count,
+    find_in, fits_in, found_or_not, is_app, leaf_of, named, named_means, names_mean, not_there, once, pair_of, place_finds,
+    place_of, quick_place, row_at, row_at_in, row_exists, row_means, some_or_none, spot, tells, unnamed_means, written
+from Rattle.evolve.specs.Terms use replace, same_term
+from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
+from Prim.Native.Nat use zero
+from native.List use get_or, length
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌≡◌, ◌⊎◌
+
+abbrev pub place_by : Held → Row → Option ℕ
+place_by held row = find_in held.0 row (get_or held.1 (spot (length held.1) row) [])
+
+abbrev pub number_of : List (List ℕ × ℕ) → Held → Term → Option ℕ
+number_of names held (Hole x) = place_by held (Leaf (Hole x))
+number_of names held (Var x) = elim (named x names) [ Some at ↦ Some at | None ↦ place_by held (Leaf (Var x)) ]
+number_of names held (Num n) = place_by held (Leaf (Num n))
+number_of names held (Sym x) = place_by held (Leaf (Sym x))
+number_of names held (Op code) = place_by held (Leaf (Op code))
+number_of names held (App f a) =
+    elim (number_of names held f) [
+      | None ↦ None
+      | Some head ↦ elim (number_of names held a) [ None ↦ None | Some last ↦ place_by held (Pair head last) ]
+    ]
+
+abbrev pub settled_by : Option ℕ → Option ℕ → Bool → Bool
+settled_by one other neither =
+    elim one [
+      | Some a ↦ elim other [ Some b ↦ eqb a b | None ↦ false ]
+      | None ↦ elim other [ Some b ↦ false | None ↦ neither ]
+    ]
+
+abbrev pub same_value : List (List ℕ × ℕ) → Held → Term → Term → Bool
+same_value names held (App f x) other =
+    settled_by (number_of names held (App f x)) (number_of names held other)
+      (elim other [ App g y ↦ same_value names held f g && same_value names held x y | unlike ↦ false ])
+same_value names held (Hole x) other =
+    settled_by (number_of names held (Hole x)) (number_of names held other) (same_term (Hole x) other)
+same_value names held (Var x) other =
+    settled_by (number_of names held (Var x)) (number_of names held other) (same_term (Var x) other)
+same_value names held (Num n) other =
+    settled_by (number_of names held (Num n)) (number_of names held other) (same_term (Num n) other)
+same_value names held (Sym x) other =
+    settled_by (number_of names held (Sym x)) (number_of names held other) (same_term (Sym x) other)
+same_value names held (Op code) other =
+    settled_by (number_of names held (Op code)) (number_of names held other) (same_term (Op code) other)
+
+pub record Sound (names : List (List ℕ × ℕ)) (held : Held) : Type 0 where
+  whole : Table held.0
+  ready : Ready held
+  within : all_in names held.0 ≡ true
+
+abbrev pub flat_of : List (List ℕ × ℕ) → Held → List (List ℕ × Term)
+flat_of names held = names_mean names held.0
+
+pub record Found (names : List (List ℕ × ℕ)) (held : Held) (t : Term) (k : ℕ) : Type 0 where
+  inside : below k (count held.0) ≡ true
+  means : written held.0 k ≡ replace (flat_of names held) t
+
+not_app : (p f a : Term) → is_app p ≡ false → same_term p (App f a) ≡ false
+not_app (Hole _) f a e = refl
+not_app (Var _) f a e = refl
+not_app (Num _) f a e = refl
+not_app (Sym _) f a e = refl
+not_app (Op _) f a e = refl
+not_app (App _ _) f a e = absurd (grind only e)
+
+place_by_is : (held : Held) (row : Row) → Ready held → place_by held row ≡ place_of zero row held.0
+place_by_is held row ready = quick_place (spot (length held.1)) held.0 held.1 row ready.distinct ready.indexed
+
+row_found : (names : List (List ℕ × ℕ)) (held : Held) (row : Row) (k : ℕ) → Sound names held
+    → place_by held row ≡ Some k
+    → (below k (count held.0) ≡ true) × (written held.0 k ≡ row_means (all_mean [] held.0) row)
+row_found names held row k sound e =
+    let (i, far, there) = place_finds zero row held.0 k (sym (place_by_is held row sound.ready) ∙ e) in
+    let same : i ≡ k = omega only far in
+    let at : row_at k held.0 ≡ Some row = ap (λ it. row_at it held.0) (sym same) ∙ there in
+    (row_at_in k held.0 row at, sound.whole.good.reads k row at)
+
+row_missing : (names : List (List ℕ × ℕ)) (held : Held) (row : Row) (k : ℕ) → Sound names held
+    → place_by held row ≡ None → row_at k held.0 ≡ Some row → ⊥
+row_missing names held row k sound e at =
+    not_there zero row held.0 k (sym (place_by_is held row sound.ready) ∙ e) at
+
+leaf_missing : (names : List (List ℕ × ℕ)) (held : Held) (t : Term) (k : ℕ) → Sound names held → is_app t ≡ false
+    → place_by held (Leaf t) ≡ None → below k (count held.0) ≡ true → written held.0 k ≡ t → ⊥
+leaf_missing names held t k sound plain e inside means =
+    let (row, at) = row_exists k held.0 inside in
+    let is = leaf_of (all_mean [] held.0) row t plain (sym (sound.whole.good.reads k row at) ∙ means) in
+    row_missing names held (Leaf t) k sound e (at ∙ ap Some is)
+
+value_at : (names : List (List ℕ × ℕ)) (held : Held) (x : List ℕ) (at : ℕ)
+    → named x names ≡ Some at → replace (flat_of names held) (Var x) ≡ written held.0 at
+value_at names held x at e =
+    ap (λ it. elim it [ None ↦ Var x | Some bound ↦ bound ]) (named_means names held.0 x at e)
+
+value_free : (names : List (List ℕ × ℕ)) (held : Held) (x : List ℕ)
+    → named x names ≡ None → replace (flat_of names held) (Var x) ≡ Var x
+value_free names held x e =
+    ap (λ it. elim it [ None ↦ Var x | Some bound ↦ bound ]) (unnamed_means names held.0 x e)
+
+pub number_found : (names : List (List ℕ × ℕ)) (held : Held) (t : Term) (k : ℕ) → Sound names held
+    → number_of names held t ≡ Some k → Found names held t k
+number_found names held (Hole x) k sound e =
+    let (inside, means) = row_found names held (Leaf (Hole x)) k sound e in record { inside = inside; means = means }
+number_found names held (Var x) k sound e =
+    elim (found_or_not (named x names)) [
+      | inl (at, here) ↦
+          let same : at ≡ k = grind only (e, here) in
+          record {
+            inside = ap (λ it. below it (count held.0)) (sym same) ∙ all_known names held.0 sound.within x at here;
+            means = ap (written held.0) (sym same) ∙ sym (value_at names held x at here);
+          }
+      | inr free ↦
+          let (inside, means) = row_found names held (Leaf (Var x)) k sound (grind only (e, free)) in
+          record { inside = inside; means = means ∙ sym (value_free names held x free) }
+    ]
+number_found names held (Num n) k sound e =
+    let (inside, means) = row_found names held (Leaf (Num n)) k sound e in record { inside = inside; means = means }
+number_found names held (Sym x) k sound e =
+    let (inside, means) = row_found names held (Leaf (Sym x)) k sound e in record { inside = inside; means = means }
+number_found names held (Op code) k sound e =
+    let (inside, means) = row_found names held (Leaf (Op code)) k sound e in record { inside = inside; means = means }
+number_found names held (App f a) k sound e =
+    elim (some_or_none (number_of names held f)) [
+      | inr none ↦ absurd (grind only (e, none))
+      | inl (head, is_f) ↦ elim (some_or_none (number_of names held a)) [
+          | inr none ↦ absurd (grind only (e, is_f, none))
+          | inl (last, is_a) ↦
+              let one = number_found names held f head sound is_f in
+              let two = number_found names held a last sound is_a in
+              let (inside, means) = row_found names held (Pair head last) k sound (grind only (e, is_f, is_a)) in
+              record {
+                inside = inside;
+                means =
+                  means
+                    ∙ ap (λ it. App it (written held.0 last)) one.means
+                    ∙ ap (App (replace (flat_of names held) f)) two.means;
+              }
+        ]
+    ]
+
+pub number_missing : (names : List (List ℕ × ℕ)) (held : Held) (t : Term) (k : ℕ) → Sound names held
+    → number_of names held t ≡ None → below k (count held.0) ≡ true
+    → written held.0 k ≡ replace (flat_of names held) t → ⊥
+number_missing names held (Hole x) k sound e inside means = leaf_missing names held (Hole x) k sound refl e inside means
+number_missing names held (Var x) k sound e inside means =
+    elim (found_or_not (named x names)) [
+      | inl (at, here) ↦ grind only (e, here)
+      | inr free ↦
+          leaf_missing names held (Var x) k sound refl (grind only (e, free)) inside (means ∙ value_free names held x free)
+    ]
+number_missing names held (Num n) k sound e inside means = leaf_missing names held (Num n) k sound refl e inside means
+number_missing names held (Sym x) k sound e inside means = leaf_missing names held (Sym x) k sound refl e inside means
+number_missing names held (Op code) k sound e inside means = leaf_missing names held (Op code) k sound refl e inside means
+number_missing names held (App f a) k sound e inside means =
+    let (row, at) = row_exists k held.0 inside in
+    let fits = sound.whole.good.closed k row at in
+    let (h, l, pair, head, last) =
+      pair_of (all_mean [] held.0) (count held.0) row (replace (flat_of names held) f) (replace (flat_of names held) a) fits
+        (sym (sound.whole.good.reads k row at) ∙ means) in
+    let (in_h, in_l) =
+      and_is (below h (count held.0)) (below l (count held.0)) (ap (fits_in (count held.0)) (sym pair) ∙ fits) in
+    elim (some_or_none (number_of names held f)) [
+      | inr none ↦ number_missing names held f h sound none in_h head
+      | inl (one, is_f) ↦ elim (some_or_none (number_of names held a)) [
+          | inr none ↦ number_missing names held a l sound none in_l last
+          | inl (two, is_a) ↦
+              let first = number_found names held f one sound is_f in
+              let second = number_found names held a two sound is_a in
+              let whole : Whole held.0 = record { good = sound.whole.good; distinct = sound.whole.distinct } in
+              let heads : h ≡ one =
+                once held.0 whole (replace (flat_of names held) f) h one in_h first.inside head first.means in
+              let lasts : l ≡ two =
+                once held.0 whole (replace (flat_of names held) a) l two in_l second.inside last second.means in
+              let same : Pair h l ≡ Pair one two = cc only (heads, lasts) in
+              row_missing names held (Pair one two) k sound (grind only (e, is_f, is_a)) (at ∙ ap Some (pair ∙ same))
+        ]
+    ]
+
+bare : (names : List (List ℕ × ℕ)) (held : Held) (t : Term) → is_app t ≡ false
+    → number_of names held t ≡ None → replace (flat_of names held) t ≡ t
+bare names held (Hole x) plain e = refl
+bare names held (Num n) plain e = refl
+bare names held (Sym x) plain e = refl
+bare names held (Op code) plain e = refl
+bare names held (App _ _) plain e = absurd (grind only plain)
+bare names held (Var x) plain e =
+    elim (found_or_not (named x names)) [
+      | inl (at, here) ↦ absurd (grind only (e, here))
+      | inr free ↦ value_free names held x free
+    ]
+
+pub settles : (names : List (List ℕ × ℕ)) (held : Held) (a b : Term) (neither : Bool) → Sound names held
+    → (number_of names held a ≡ None → number_of names held b ≡ None
+        → neither ≡ same_term (replace (flat_of names held) a) (replace (flat_of names held) b))
+    → settled_by (number_of names held a) (number_of names held b) neither
+        ≡ same_term (replace (flat_of names held) a) (replace (flat_of names held) b)
+settles names held a b neither sound rest =
+    let one = replace (flat_of names held) a in
+    let two = replace (flat_of names held) b in
+    elim (some_or_none (number_of names held a)) [
+      | inl (h, is_a) ↦
+          let first = number_found names held a h sound is_a in
+          elim (some_or_none (number_of names held b)) [
+            | inl (l, is_b) ↦
+                let second = number_found names held b l sound is_b in
+                let by : settled_by (number_of names held a) (number_of names held b) neither ≡ eqb h l =
+                  grind only (is_a, is_b) in
+                by
+                  ∙ tells held.0 sound.whole.good sound.whole.distinct h l first.inside second.inside
+                  ∙ ap (λ it. same_term it (written held.0 l)) first.means
+                  ∙ ap (same_term one) second.means
+            | inr none_b ↦
+                let by : settled_by (number_of names held a) (number_of names held b) neither ≡ false =
+                  grind only (is_a, none_b) in
+                elim (cases (same_term one two)) [
+                  | inr apart ↦ by ∙ sym apart
+                  | inl same ↦
+                      absurd (number_missing names held b h sound none_b first.inside (first.means ∙ same_term_is one two same))
+                ]
+          ]
+      | inr none_a ↦ elim (some_or_none (number_of names held b)) [
+          | inl (l, is_b) ↦
+              let second = number_found names held b l sound is_b in
+              let by : settled_by (number_of names held a) (number_of names held b) neither ≡ false =
+                grind only (none_a, is_b) in
+              elim (cases (same_term one two)) [
+                | inr apart ↦ by ∙ sym apart
+                | inl same ↦
+                    absurd
+                      (number_missing names held a l sound none_a second.inside (second.means ∙ sym (same_term_is one two same)))
+              ]
+          | inr none_b ↦
+              let by : settled_by (number_of names held a) (number_of names held b) neither ≡ neither =
+                grind only (none_a, none_b) in
+              by ∙ rest none_a none_b
+        ]
+    ]
+
+leaf_settles : (names : List (List ℕ × ℕ)) (held : Held) (a b : Term) → is_app a ≡ false
+    → number_of names held a ≡ None → number_of names held b ≡ None
+    → same_term a b ≡ same_term (replace (flat_of names held) a) (replace (flat_of names held) b)
+leaf_settles names held a (App g y) plain none_a none_b =
+    not_app a g y plain
+      ∙ sym (not_app a (replace (flat_of names held) g) (replace (flat_of names held) y) plain)
+      ∙ ap (λ it. same_term it (App (replace (flat_of names held) g) (replace (flat_of names held) y)))
+          (sym (bare names held a plain none_a))
+leaf_settles names held a (Hole x) plain none_a none_b =
+    let one = bare names held a plain none_a in let two = bare names held (Hole x) refl none_b in
+    ap (λ it. same_term it (Hole x)) (sym one) ∙ ap (same_term (replace (flat_of names held) a)) (sym two)
+leaf_settles names held a (Var x) plain none_a none_b =
+    let one = bare names held a plain none_a in let two = bare names held (Var x) refl none_b in
+    ap (λ it. same_term it (Var x)) (sym one) ∙ ap (same_term (replace (flat_of names held) a)) (sym two)
+leaf_settles names held a (Num n) plain none_a none_b =
+    let one = bare names held a plain none_a in let two = bare names held (Num n) refl none_b in
+    ap (λ it. same_term it (Num n)) (sym one) ∙ ap (same_term (replace (flat_of names held) a)) (sym two)
+leaf_settles names held a (Sym x) plain none_a none_b =
+    let one = bare names held a plain none_a in let two = bare names held (Sym x) refl none_b in
+    ap (λ it. same_term it (Sym x)) (sym one) ∙ ap (same_term (replace (flat_of names held) a)) (sym two)
+leaf_settles names held a (Op code) plain none_a none_b =
+    let one = bare names held a plain none_a in let two = bare names held (Op code) refl none_b in
+    ap (λ it. same_term it (Op code)) (sym one) ∙ ap (same_term (replace (flat_of names held) a)) (sym two)
+
+app_settles : (names : List (List ℕ × ℕ)) (held : Held) (f x b : Term)
+    → ((g : Term) → same_value names held f g ≡ same_term (replace (flat_of names held) f) (replace (flat_of names held) g))
+    → ((y : Term) → same_value names held x y ≡ same_term (replace (flat_of names held) x) (replace (flat_of names held) y))
+    → number_of names held (App f x) ≡ None → number_of names held b ≡ None
+    → elim b [ App g y ↦ same_value names held f g && same_value names held x y | unlike ↦ false ]
+        ≡ same_term (replace (flat_of names held) (App f x)) (replace (flat_of names held) b)
+app_settles names held f x (App g y) heads lasts none_a none_b =
+    let one = heads g in let two = lasts y in cc only (one, two)
+app_settles names held f x (Hole z) heads lasts none_a none_b =
+    ap (same_term (App (replace (flat_of names held) f) (replace (flat_of names held) x))) (sym (bare names held (Hole z) refl none_b))
+app_settles names held f x (Var z) heads lasts none_a none_b =
+    ap (same_term (App (replace (flat_of names held) f) (replace (flat_of names held) x))) (sym (bare names held (Var z) refl none_b))
+app_settles names held f x (Num n) heads lasts none_a none_b =
+    ap (same_term (App (replace (flat_of names held) f) (replace (flat_of names held) x))) (sym (bare names held (Num n) refl none_b))
+app_settles names held f x (Sym z) heads lasts none_a none_b =
+    ap (same_term (App (replace (flat_of names held) f) (replace (flat_of names held) x))) (sym (bare names held (Sym z) refl none_b))
+app_settles names held f x (Op code) heads lasts none_a none_b =
+    ap (same_term (App (replace (flat_of names held) f) (replace (flat_of names held) x))) (sym (bare names held (Op code) refl none_b))
+
+pub same_value_is : (names : List (List ℕ × ℕ)) (held : Held) (a b : Term) → Sound names held
+    → same_value names held a b ≡ same_term (replace (flat_of names held) a) (replace (flat_of names held) b)
+same_value_is names held (Hole x) b sound =
+    settles names held (Hole x) b (same_term (Hole x) b) sound (leaf_settles names held (Hole x) b refl)
+same_value_is names held (Var x) b sound =
+    settles names held (Var x) b (same_term (Var x) b) sound (leaf_settles names held (Var x) b refl)
+same_value_is names held (Num n) b sound =
+    settles names held (Num n) b (same_term (Num n) b) sound (leaf_settles names held (Num n) b refl)
+same_value_is names held (Sym x) b sound =
+    settles names held (Sym x) b (same_term (Sym x) b) sound (leaf_settles names held (Sym x) b refl)
+same_value_is names held (Op code) b sound =
+    settles names held (Op code) b (same_term (Op code) b) sound (leaf_settles names held (Op code) b refl)
+same_value_is names held (App f x) b sound =
+    settles names held (App f x) b
+      (elim b [ App g y ↦ same_value names held f g && same_value names held x y | unlike ↦ false ])
+      sound (app_settles names held f x b (λ g. same_value_is names held f g sound) (λ y. same_value_is names held x y sound))
