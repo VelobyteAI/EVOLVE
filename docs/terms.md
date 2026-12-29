@@ -9,12 +9,18 @@ the files that `init` writes you accept this:
 - **Graphide checks every pull request and every push to the default branch, and the default branch when somebody starts it by hand, and signs the result.** It gets the
   repository at that commit. What it keeps is said in [its own terms](https://graphide.com/docs/data).
 - **Careful examines shared packages for hostile code.** Yours is listed only after it found nothing. VelobyteAI hands it the source of
-  the package, in a private repository of its own. Your repository gives Careful no access. We have found no page of Careful's that says
-  what it keeps. Packages of VelobyteAI's own projects can be listed before it is done with them, and a finding takes any package back.
+  the package, in a private repository of its own. Your repository gives Careful no access.
+  Careful told us on 28 December 2026 that it holds the source in memory while it checks it, neither stores nor runs it, and **sends it to
+  outside providers of AI models, who may keep it for a limited time under terms of their own**. Careful does not train models with it. It
+  did not say whether those providers do. It keeps the signed result until its deletion is asked for: the name of
+  that private repository, commits, the paths of the files with the name of your package in them, their digests, the verdict and its
+  findings, which can quote a little of the code. The name of your repository is not handed over, unless a file of the package has it.
+  It has no public page about this yet.
+  Packages of VelobyteAI's own projects can be listed before it is done with them, and a finding takes any package back.
 - **VelobyteAI, which runs evocompiler.com, gets the results** listed below. It keeps them, those of failed runs included, to run
   the library and to learn from. Only packages that are listed, and whether a commit passed, are shown to others.
 - **It keeps them until you ask for their deletion.** Ask with [an issue in EVOLVE](https://github.com/VelobyteAI/EVOLVE/issues) that names
-  your repository. A person does it.
+  your repository. A person does it, and also asks Careful to delete its results for your packages. Copies that others took stay under their license.
 
 ## Keep it private
 
