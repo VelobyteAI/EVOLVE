@@ -944,3 +944,240 @@ fitting rows (App f a) n s whole inside known =
     app_case rows f a n s row at means closed known
       (λ m r in_m known_r. fitting rows f m r whole in_m known_r)
       (λ m r in_m known_r. fitting rows a m r whole in_m known_r)
+
+abbrev pub backward : ℕ → List Row → Bool
+backward size [] = true
+backward size (row ∷ rest) = fits_in size row && backward (suc size) rest
+
+pub record Table (rows : List Row) : Type 0 where
+  good : Good rows
+  distinct : Distinct rows
+  back : backward zero rows ≡ true
+
+abbrev pub moved : List (List ℕ × ℕ) → List Row → List ℕ → Row → List Row × ℕ
+moved names table moves (Leaf t) = number names table t
+moved names table moves (Pair f a) = enter table (Pair (kept_at zero f moves) (kept_at zero a moves))
+
+abbrev pub shift : List (List ℕ × ℕ) → List Row → List ℕ → List Row → List Row × List ℕ
+shift names table moves [] = (table, moves)
+shift names table moves (row ∷ rest) =
+    let next = moved names table moves row in
+    shift names next.0 (moves ++ [ next.1 ]) rest
+
+abbrev pub put : List (List ℕ × ℕ) → List Row → List Row × List ℕ
+put names rows = shift names rows [] rows
+
+plus_none : (n : ℕ) → n + zero ≡ n
+plus_none n = omega
+
+none_plus : (n : ℕ) → zero + n ≡ n
+none_plus n = omega
+
+plus_next : (n m : ℕ) → n + suc m ≡ suc n + m
+plus_next n m = omega
+
+backward_last : (size : ℕ) (rows : List Row) (last : Row) → backward size rows ≡ true
+    → fits_in (size + count rows) last ≡ true → backward size (rows ++ [ last ]) ≡ true
+backward_last size [] last e fits =
+    let here : fits_in size last ≡ true = ap (λ n. fits_in n last) (sym (plus_none size)) ∙ fits in
+    grind only (here)
+backward_last size (row ∷ rest) last e fits =
+    let (first, later) = and_is (fits_in size row) (backward (suc size) rest) e in
+    let end = backward_last (suc size) rest last later
+      (ap (λ n. fits_in n last) (sym (plus_next size (count rest))) ∙ fits) in
+    grind only (first, end)
+
+enter_table : (rows : List Row) (row : Row) → Table rows → fits_in (count rows) row ≡ true → Table (enter rows row).0
+enter_table rows row table fits = record {
+  good = (enter_good rows row table.good fits).0;
+  distinct = enter_distinct rows row table.distinct;
+  back = elim (found_or_not (place_of zero row rows)) [
+    | inl (at, e) ↦
+        let kept : (enter rows row).0 ≡ rows = grind only (e) in
+        ap (backward zero) kept ∙ table.back
+    | inr e ↦
+        let new : (enter rows row).0 ≡ rows ++ [ row ] = grind only (e) in
+        ap (backward zero) new
+          ∙ backward_last zero rows row table.back (ap (λ n. fits_in n row) (none_plus (count rows)) ∙ fits)
+  ];
+}
+
+pub number_table : (names : List (List ℕ × ℕ)) (rows : List Row) (t : Term)
+    → Table rows → Known names rows → Table (number names rows t).0
+number_table names rows (Hole x) table known = enter_table rows (Leaf (Hole x)) table refl
+number_table names rows (Num n) table known = enter_table rows (Leaf (Num n)) table refl
+number_table names rows (Sym x) table known = enter_table rows (Leaf (Sym x)) table refl
+number_table names rows (Op code) table known = enter_table rows (Leaf (Op code)) table refl
+number_table names rows (Var x) table known =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦
+          let kept : (number names rows (Var x)).0 ≡ rows = grind only (e) in
+          subst Table (sym kept) table
+      | inr e ↦
+          let new : (number names rows (Var x)).0 ≡ (enter rows (Leaf (Var x))).0 = grind only (e) in
+          subst Table (sym new) (enter_table rows (Leaf (Var x)) table refl)
+    ]
+number_table names rows (App f a) table known =
+    let head = number names rows f in
+    let last = number names head.0 a in
+    let left = numbered_right names rows f table.good known in
+    let known_then = known_later names rows f known in
+    let right = numbered_right names head.0 a left.good known_then in
+    let (more, grown) = numbered_grows names head.0 a in
+    let reach : below head.1 (count last.0) ≡ true =
+      ap (λ it. below head.1 (count it)) grown ∙ below_rows head.0 more head.1 left.inside in
+    let fits : fits_in (count last.0) (Pair head.1 last.1) ≡ true = grind only (reach, right.inside) in
+    enter_table last.0 (Pair head.1 last.1)
+      (number_table names head.0 a (number_table names rows f table known) known_then) fits
+
+count_more : {A : Type 0} (items : List A) (last : A) → count (items ++ [ last ]) ≡ suc (count items)
+count_more items last = omega only (length-append items [ last ])
+
+last_or_not : {A : Type 0} (k : ℕ) (items : List A) (last : A)
+    → below k (count (items ++ [ last ])) ≡ true → (below k (count items) ≡ true) ⊎ (k ≡ count items)
+last_or_not zero [] last e = inr refl
+last_or_not (suc k) [] last e = absurd (grind only e)
+last_or_not zero (_ ∷ rest) last e = inl refl
+last_or_not (suc k) (_ ∷ rest) last e =
+    elim (last_or_not k rest last e) [
+      | inl old ↦ inl old
+      | inr here ↦ inr (ap suc here)
+    ]
+
+kept_front : {A : Type 0} (other : A) (front back : List A) (n : ℕ)
+    → below n (count front) ≡ true → kept_at other n (front ++ back) ≡ kept_at other n front
+kept_front other [] back n e = absurd (grind only e)
+kept_front other (it ∷ rest) back zero e = refl
+kept_front other (it ∷ rest) back (suc n) e = kept_front other rest back n e
+
+kept_end : {A : Type 0} (other : A) (front : List A) (last : A) → kept_at other (count front) (front ++ [ last ]) ≡ last
+kept_end other [] last = refl
+kept_end other (_ ∷ rest) last = kept_end other rest last
+
+names_grown : (names : List (List ℕ × ℕ)) (rows more : List Row) → Known names rows
+    → (x : List ℕ) → lookup x (names_mean names (rows ++ more)) ≡ lookup x (names_mean names rows)
+names_grown names rows more known x =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦
+          named_means names (rows ++ more) x at e
+            ∙ ap Some (entered_stays rows more at (known x at e))
+            ∙ sym (named_means names rows x at e)
+      | inr e ↦ unnamed_means names (rows ++ more) x e ∙ sym (unnamed_means names rows x e)
+    ]
+
+pub record Shifted (names : List (List ℕ × ℕ)) (values : List (List ℕ × Term)) (table : List Row) (moves : List ℕ)
+    (before : List Term) : Type 0 where
+  whole : Table table
+  known : Known names table
+  holds : (x : List ℕ) → lookup x (names_mean names table) ≡ lookup x values
+  as_many : count moves ≡ count before
+  inside : (k : ℕ) → below k (count before) ≡ true → below (kept_at zero k moves) (count table) ≡ true
+  means : (k : ℕ) → below k (count before) ≡ true → written table (kept_at zero k moves) ≡ replace values (at_place k before)
+
+pub record Moved (values : List (List ℕ × Term)) (table : List Row) (next : List Row × ℕ) (t : Term) : Type 0 where
+  whole : Table next.0
+  inside : below next.1 (count next.0) ≡ true
+  means : written next.0 next.1 ≡ replace values t
+  grows : Grown table next.0
+
+moved_right : (names : List (List ℕ × ℕ)) (values : List (List ℕ × Term)) (table : List Row) (moves : List ℕ)
+    (before : List Term) (row : Row) → Shifted names values table moves before → fits_in (count before) row ≡ true
+    → Moved values table (moved names table moves row) (row_means before row)
+moved_right names values table moves before (Leaf t) so_far fits =
+    let right = numbered_right names table t so_far.whole.good so_far.known in
+    record {
+      whole = number_table names table t so_far.whole so_far.known;
+      inside = right.inside;
+      means = right.means ∙ replace_agrees (names_mean names table) values so_far.holds t;
+      grows = numbered_grows names table t;
+    }
+moved_right names values table moves before (Pair f a) so_far fits =
+    let (in_f, in_a) = and_is (below f (count before)) (below a (count before)) fits in
+    let head = so_far.inside f in_f in
+    let last = so_far.inside a in_a in
+    let row = Pair (kept_at zero f moves) (kept_at zero a moves) in
+    let closed : fits_in (count table) (Pair (kept_at zero f moves) (kept_at zero a moves)) ≡ true = grind only (head, last) in
+    record {
+      whole = enter_table table row so_far.whole closed;
+      inside = (enter_good table row so_far.whole.good closed).1;
+      means =
+        enter_means table row so_far.whole.good
+          ∙ ap (λ it. App it (written table (kept_at zero a moves))) (so_far.means f in_f)
+          ∙ ap (App (replace values (at_place f before))) (so_far.means a in_a);
+      grows = entered_grows table row;
+    }
+
+shifted_more : (names : List (List ℕ × ℕ)) (values : List (List ℕ × Term)) (table : List Row) (moves : List ℕ)
+    (before : List Term) (next : List Row × ℕ) (t : Term)
+    → Shifted names values table moves before → Moved values table next t
+    → Shifted names values next.0 (moves ++ [ next.1 ]) (before ++ [ t ])
+shifted_more names values table moves before next t so_far step =
+    let (more, grown) = step.grows in
+    record {
+      whole = step.whole;
+      known = λ x at e. ap (λ it. below at (count it)) grown ∙ below_rows table more at (so_far.known x at e);
+      holds = λ x.
+        ap (λ it. lookup x (names_mean names it)) grown ∙ names_grown names table more so_far.known x ∙ so_far.holds x;
+      as_many = count_more moves next.1 ∙ ap suc so_far.as_many ∙ sym (count_more before t);
+      inside = λ k e.
+        elim (last_or_not k before t e) [
+          | inl old ↦
+              let there : below k (count moves) ≡ true = ap (below k) so_far.as_many ∙ old in
+              ap (λ it. below it (count next.0)) (kept_front zero moves [ next.1 ] k there)
+                ∙ ap (λ it. below (kept_at zero k moves) (count it)) grown
+                ∙ below_rows table more (kept_at zero k moves) (so_far.inside k old)
+          | inr here ↦
+              let end = here ∙ sym so_far.as_many in
+              ap (λ it. below (kept_at zero it (moves ++ [ next.1 ])) (count next.0)) end
+                ∙ ap (λ it. below it (count next.0)) (kept_end zero moves next.1)
+                ∙ step.inside
+        ];
+      means = λ k e.
+        elim (last_or_not k before t e) [
+          | inl old ↦
+              let there : below k (count moves) ≡ true = ap (below k) so_far.as_many ∙ old in
+              ap (written next.0) (kept_front zero moves [ next.1 ] k there)
+                ∙ ap (λ it. written it (kept_at zero k moves)) grown
+                ∙ entered_stays table more (kept_at zero k moves) (so_far.inside k old)
+                ∙ so_far.means k old
+                ∙ ap (replace values) (sym (at_front before [ t ] k old))
+          | inr here ↦
+              let end = here ∙ sym so_far.as_many in
+              ap (λ it. written next.0 (kept_at zero it (moves ++ [ next.1 ]))) end
+                ∙ ap (written next.0) (kept_end zero moves next.1)
+                ∙ step.means
+                ∙ ap (replace values) (sym (ap (λ it. at_place it (before ++ [ t ])) here ∙ at_end before t))
+        ];
+    }
+
+shift_right : (names : List (List ℕ × ℕ)) (values : List (List ℕ × Term)) (table : List Row) (moves : List ℕ)
+    (before : List Term) (rows : List Row) → Shifted names values table moves before → backward (count before) rows ≡ true
+    → Shifted names values (shift names table moves rows).0 (shift names table moves rows).1 (all_mean before rows)
+shift_right names values table moves before [] so_far back = so_far
+shift_right names values table moves before (row ∷ rest) so_far back =
+    let (fits, later) = and_is (fits_in (count before) row) (backward (suc (count before)) rest) back in
+    let next = moved names table moves row in
+    let step = moved_right names values table moves before row so_far fits in
+    let after = shifted_more names values table moves before next (row_means before row) so_far step in
+    shift_right names values next.0 (moves ++ [ next.1 ]) (before ++ [ row_means before row ]) rest after
+      (ap (λ n. backward n rest) (count_more before (row_means before row)) ∙ later)
+
+pub put_table : (names : List (List ℕ × ℕ)) (rows : List Row) → Table rows → Known names rows
+    → Shifted names (names_mean names rows) (put names rows).0 (put names rows).1 (all_mean [] rows)
+put_table names rows table known =
+    shift_right names (names_mean names rows) rows [] [] rows
+      (record {
+        whole = table;
+        known = known;
+        holds = λ x. refl;
+        as_many = refl;
+        inside = λ k e. absurd (grind only e);
+        means = λ k e. absurd (grind only e);
+      })
+      table.back
+
+pub put_means : (names : List (List ℕ × ℕ)) (rows : List Row) (n : ℕ) → Table rows → Known names rows
+    → below n (count rows) ≡ true
+    → written (put names rows).0 (kept_at zero n (put names rows).1) ≡ replace (names_mean names rows) (written rows n)
+put_means names rows n table known inside =
+    (put_table names rows table known).means n (ap (below n) (mean_size rows) ∙ inside)

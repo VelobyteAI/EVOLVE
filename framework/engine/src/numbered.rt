@@ -83,3 +83,45 @@ pub fn number(names: &[(Vec<u8>, u64)], rows: Vec<Row>, term: &Term) -> (Vec<Row
         Term::Op(code) => enter(rows, Row::Leaf(Term::Op(*code))),
     }
 }
+
+pub fn kept_number(n: u64, moves: &[u64]) -> u64
+    ensures { result ≡ twin.kept_at 0 n moves.now }
+{
+    match moves {
+        [] => 0,
+        [it, rest @ ..] => {
+            if n == 0 {
+                *it
+            } else {
+                kept_number(n - 1, rest)
+            }
+        }
+    }
+}
+
+pub fn moved(names: &[(Vec<u8>, u64)], table: Vec<Row>, moves: &[u64], row: &Row) -> (Vec<Row>, u64)
+    ensures { result ≡ twin.moved names.now table moves.now row.now }
+{
+    match row {
+        Row::Leaf(t) => number(names, table, t),
+        Row::Pair(f, a) => {
+            let head = kept_number(*f, moves);
+            let last = kept_number(*a, moves);
+            enter(table, Row::Pair(head, last))
+        }
+    }
+}
+
+pub fn shift(names: &[(Vec<u8>, u64)], table: Vec<Row>, moves: Vec<u64>, rows: &[Row]) -> (Vec<Row>, Vec<u64>)
+    ensures { result ≡ twin.shift names.now table moves rows.now }
+{
+    match rows {
+        [] => (table, moves),
+        [row, rest @ ..] => {
+            let (next, at) = moved(names, table, &moves, row);
+            let mut longer = moves;
+            longer.push(at);
+            shift(names, next, longer, rest)
+        }
+    }
+}
