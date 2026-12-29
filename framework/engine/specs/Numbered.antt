@@ -3,9 +3,10 @@ from Rattle.evolve.specs.Terms use fit, lookup, mentions, replace, same_name, sa
 from Rattle.evolve.specs.Wires use flatten
 from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
 from Rattle.core.specs.Traits.Cmp use list_eq
-from Prim.Native.Nat use suc, zero, ◌<◌
+from Prim.Native.Nat use suc, zero, ◌%◌, ◌*◌, ◌<◌
 from native.Bool use eqb-eq-true_iff
-from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, set
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from native.Nat use mod-lt
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
@@ -1356,3 +1357,156 @@ index_grown spot rows spots row room indexed = λ k other at.
             ∙ ap (has_number bucket) here
             ∙ number_back (get_or spots (spot row) []) (count rows)
     ]
+
+abbrev pub mix : ℕ → ℕ → ℕ
+mix h byte = (h * 257 + byte + 1) % 2147483647
+
+abbrev pub over_name : ℕ → List ℕ → ℕ
+over_name h [] = h
+over_name h (byte ∷ rest) = over_name (mix h byte) rest
+
+abbrev pub term_mark : Term → ℕ
+term_mark (Hole x) = over_name 1 x
+term_mark (Var x) = over_name 2 x
+term_mark (Num n) = n % 2147483647
+term_mark (Sym x) = over_name 3 x
+term_mark (Op code) = mix 5 code
+term_mark (App _ _) = 0
+
+abbrev pub row_mark : Row → ℕ
+row_mark (Leaf t) = term_mark t
+row_mark (Pair f a) = mix (f % 2147483647) (a % 2147483647)
+
+abbrev pub spot : ℕ → Row → ℕ
+spot size row = row_mark row % size
+
+abbrev pub Held : Type 0
+Held = List Row × List (List ℕ)
+
+abbrev pub enter_by : Held → Row → Held × ℕ
+enter_by held row =
+    let at = spot (length held.1) row in
+    elim (find_in held.0 row (get_or held.1 at [])) [
+      | Some k ↦ (held, k)
+      | None ↦
+          ((held.0 ++ [ row ], set held.1 at (get_or held.1 at [] ++ [ count held.0 ])), count held.0)
+    ]
+
+abbrev pub number_by : List (List ℕ × ℕ) → Held → Term → Held × ℕ
+number_by names held (Hole x) = enter_by held (Leaf (Hole x))
+number_by names held (Var x) = elim (named x names) [ Some at ↦ (held, at) | None ↦ enter_by held (Leaf (Var x)) ]
+number_by names held (Num n) = enter_by held (Leaf (Num n))
+number_by names held (Sym x) = enter_by held (Leaf (Sym x))
+number_by names held (Op code) = enter_by held (Leaf (Op code))
+number_by names held (App f a) =
+    let head = number_by names held f in
+    let last = number_by names head.0 a in
+    enter_by last.0 (Pair head.1 last.1)
+
+abbrev pub number_all_by : List (List ℕ × ℕ) → Held → List (List ℕ × Term) → List (List ℕ × ℕ) × Held
+number_all_by names held [] = (names, held)
+number_all_by names held (wire ∷ rest) =
+    let next = number_by names held wire.1 in
+    number_all_by (names ++ [ (wire.0, next.1) ]) next.0 rest
+
+pub record Ready (held : Held) : Type 0 where
+  distinct : Distinct held.0
+  indexed : Indexed (spot (length held.1)) held.0 held.1
+  room : zero < length held.1
+
+pub record Same (plain : List Row × ℕ) (next : Held × ℕ) : Type 0 where
+  ready : Ready next.0
+  same : (next.0.0, next.1) ≡ plain
+
+enter_same : (held : Held) (row : Row) → Ready held → Same (enter held.0 row) (enter_by held row)
+enter_same held row ready =
+    let at = spot (length held.1) row in
+    let bucket = get_or held.1 at [] in
+    let quick : find_in held.0 row (get_or held.1 (spot (length held.1) row) []) ≡ place_of zero row held.0 =
+      quick_place (spot (length held.1)) held.0 held.1 row ready.distinct ready.indexed in
+    elim (found_or_not (find_in held.0 row (get_or held.1 (spot (length held.1) row) []))) [
+      | inl (k, e) ↦
+          let by : enter_by held row ≡ (held, k) = grind only (e) in
+          let there : place_of zero row held.0 ≡ Some k = sym quick ∙ e in
+          let plain : enter held.0 row ≡ (held.0, k) = grind only (there) in
+          record {
+            ready = subst (λ it. Ready it.0) (sym by) ready;
+            same = ap (λ it. (it.0.0, it.1)) by ∙ sym plain;
+          }
+      | inr e ↦
+          let grown : Held = (held.0 ++ [ row ], set held.1 at (bucket ++ [ count held.0 ])) in
+          let by : enter_by held row ≡ ((held.0 ++ [ row ], set held.1 at (bucket ++ [ count held.0 ])), count held.0) =
+            grind only (e) in
+          let there : place_of zero row held.0 ≡ None = sym quick ∙ e in
+          let plain : enter held.0 row ≡ (held.0 ++ [ row ], count held.0) = grind only (there) in
+          let kept : length (set held.1 at (bucket ++ [ count held.0 ])) ≡ length held.1 =
+            length-set held.1 at (bucket ++ [ count held.0 ]) in
+          record {
+            ready = subst (λ it. Ready it.0) (sym by) (record {
+              distinct = subst Distinct (ap (λ it. it.0) plain) (enter_distinct held.0 row ready.distinct);
+              indexed = subst (λ size. Indexed (spot size) (held.0 ++ [ row ]) (set held.1 at (bucket ++ [ count held.0 ]))) (sym kept)
+                (index_grown (spot (length held.1)) held.0 held.1 row (mod-lt (row_mark row) ready.room) ready.indexed);
+              room = subst (λ size. zero < size) (sym kept) ready.room;
+            });
+            same = ap (λ it. (it.0.0, it.1)) by ∙ sym plain;
+          }
+    ]
+
+pub number_same : (names : List (List ℕ × ℕ)) (held : Held) (t : Term)
+    → Ready held → Same (number names held.0 t) (number_by names held t)
+number_same names held (Hole x) ready = enter_same held (Leaf (Hole x)) ready
+number_same names held (Num n) ready = enter_same held (Leaf (Num n)) ready
+number_same names held (Sym x) ready = enter_same held (Leaf (Sym x)) ready
+number_same names held (Op code) ready = enter_same held (Leaf (Op code)) ready
+number_same names held (Var x) ready =
+    elim (found_or_not (named x names)) [
+      | inl (at, e) ↦
+          let by : number_by names held (Var x) ≡ (held, at) = grind only (e) in
+          let plain : number names held.0 (Var x) ≡ (held.0, at) = grind only (e) in
+          record {
+            ready = subst (λ it. Ready it.0) (sym by) ready;
+            same = ap (λ it. (it.0.0, it.1)) by ∙ sym plain;
+          }
+      | inr e ↦
+          let by : number_by names held (Var x) ≡ enter_by held (Leaf (Var x)) = grind only (e) in
+          let plain : number names held.0 (Var x) ≡ enter held.0 (Leaf (Var x)) = grind only (e) in
+          let one = enter_same held (Leaf (Var x)) ready in
+          record {
+            ready = subst (λ it. Ready it.0) (sym by) one.ready;
+            same = ap (λ it. (it.0.0, it.1)) by ∙ one.same ∙ sym plain;
+          }
+    ]
+number_same names held (App f a) ready =
+    let head = number_by names held f in
+    let last = number_by names head.0 a in
+    let first = number_same names held f ready in
+    let second = number_same names head.0 a first.ready in
+    let third = enter_same last.0 (Pair head.1 last.1) second.ready in
+    record {
+      ready = third.ready;
+      same =
+        third.same
+          ∙ ap (λ it. enter it.0 (Pair head.1 it.1)) second.same
+          ∙ ap (λ it. enter (number names it.0 a).0 (Pair it.1 (number names it.0 a).1)) first.same;
+    }
+
+pub number_all_same : (names : List (List ℕ × ℕ)) (held : Held) (wires : List (List ℕ × Term)) → Ready held
+    → Ready (number_all_by names held wires).1
+      × (((number_all_by names held wires).0, (number_all_by names held wires).1.0) ≡ number_all names held.0 wires)
+number_all_same names held [] ready = (ready, refl)
+number_all_same names held (wire ∷ rest) ready =
+    let next = number_by names held wire.1 in
+    let one = number_same names held wire.1 ready in
+    let (after, same) = number_all_same (names ++ [ (wire.0, next.1) ]) next.0 rest one.ready in
+    (after, same ∙ ap (λ it. number_all (names ++ [ (wire.0, it.1) ]) it.0 rest) one.same)
+
+abbrev pub blanks : ℕ → List (List ℕ)
+blanks zero = []
+blanks (suc n) = blanks n ++ [ [] ]
+
+pub blank_ready : (n : ℕ) → Ready ([], blanks (suc n))
+blank_ready n = record {
+  distinct = λ i j row e. absurd (grind only e);
+  indexed = λ k row e. absurd (grind only e);
+  room = (let size = length-append (blanks n) [ [] ] in omega only size);
+}

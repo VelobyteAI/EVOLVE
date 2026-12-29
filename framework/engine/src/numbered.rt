@@ -160,10 +160,19 @@ pub fn mentioned(names: &[Vec<u8>], before: Vec<bool>, rows: &[Row]) -> Vec<bool
     }
 }
 
+pub fn copy_row(row: &Row) -> Row
+    ensures { result ≡ row.now }
+{
+    match row {
+        Row::Leaf(t) => Row::Leaf(t.clone()),
+        Row::Pair(f, a) => Row::Pair(*f, *a),
+    }
+}
+
 pub fn row_at(n: u64, rows: &[Row]) -> Option<Row>
     ensures { result ≡ twin.row_at n rows.now }
 {
-    if (n as usize) < rows.len() { Some(rows[n as usize].clone()) } else { None }
+    if (n as usize) < rows.len() { Some(copy_row(&rows[n as usize])) } else { None }
 }
 
 pub fn fit_by(rows: &[Row], pattern: &Term, n: u64, bound: Vec<(Vec<u8>, u64)>) -> Option<Vec<(Vec<u8>, u64)>>
@@ -201,5 +210,82 @@ pub fn fit_by(rows: &[Row], pattern: &Term, n: u64, bound: Vec<(Vec<u8>, u64)>) 
             }
             _ => None,
         },
+    }
+}
+
+pub fn is_row(rows: &[Row], row: &Row, k: u64) -> bool
+    ensures { result ≡ twin.is_row rows.now row.now k }
+{
+    if (k as usize) < rows.len() { same_row(row, &rows[k as usize]) } else { false }
+}
+
+pub fn find_in(rows: &[Row], row: &Row, numbers: &[u64]) -> Option<u64>
+    ensures { result ≡ twin.find_in rows.now row.now numbers.now }
+{
+    match numbers {
+        [] => None,
+        [first, rest @ ..] => {
+            if is_row(rows, row, *first) {
+                Some(*first)
+            } else {
+                find_in(rows, row, rest)
+            }
+        }
+    }
+}
+
+pub fn mix(h: u32, byte: u32) -> u32
+    ensures { result ≡ twin.mix h byte }
+{
+    (((h as u64) * 257 + (byte as u64) + 1) % 2147483647) as u32
+}
+
+pub fn over_name(h: u32, name: &[u8]) -> u32
+    ensures { result ≡ twin.over_name h name.now }
+{
+    match name {
+        [] => h,
+        [byte, rest @ ..] => over_name(mix(h, *byte as u32), rest),
+    }
+}
+
+pub fn term_mark(term: &Term) -> u32
+    ensures { result ≡ twin.term_mark term.now }
+{
+    match term {
+        Term::Hole(x) => over_name(1, x),
+        Term::Var(x) => over_name(2, x),
+        Term::Num(n) => (*n % 2147483647) as u32,
+        Term::Sym(x) => over_name(3, x),
+        Term::Op(code) => mix(5, *code as u32),
+        Term::App(_, _) => 0,
+    }
+}
+
+pub fn row_mark(row: &Row) -> u32
+    ensures { result ≡ twin.row_mark row.now }
+{
+    match row {
+        Row::Leaf(t) => term_mark(t),
+        Row::Pair(f, a) => mix((*f % 2147483647) as u32, (*a % 2147483647) as u32),
+    }
+}
+
+pub fn enter_by(held: (Vec<Row>, Vec<Vec<u64>>), row: Row) -> ((Vec<Row>, Vec<Vec<u64>>), u64)
+    requires { 0 < length held.1 }
+    ensures { result ≡ twin.enter_by held row }
+{
+    let (rows, spots) = held;
+    let at = (row_mark(&row) as usize) % spots.len();
+    match find_in(&rows, &row, &spots[at]) {
+        Some(k) => ((rows, spots), k),
+        None => {
+            let next = count(&rows);
+            let mut grown = rows;
+            grown.push(row);
+            let mut filled = spots;
+            filled[at].push(next);
+            ((grown, filled), next)
+        }
     }
 }
