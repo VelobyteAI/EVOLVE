@@ -5,7 +5,7 @@ from Rattle.evolve.types use App, Hole, Leaf, Num, Op, Pair, Row, Sym, Term, Var
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Prim.Native.Nat use suc, zero
 from native.Bool use eqb-eq-true_iff
-from native.List use length, length-append
+from native.List use get_elem?, get_or, length, length-append
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
@@ -172,9 +172,7 @@ stays names rows t n e =
     ap (λ it. written it n) grown ∙ entered_stays rows more n e
 
 abbrev pub row_at : ℕ → List Row → Option Row
-row_at n [] = None
-row_at zero (row ∷ rest) = Some row
-row_at (suc n) (row ∷ rest) = row_at n rest
+row_at n rows = get_elem? rows n
 
 same_row_is : (one other : Row) → same_row one other ≡ true → one ≡ other
 same_row_is (Leaf t) (Leaf u) e = ap Leaf (same_term_is t u e)
@@ -615,9 +613,7 @@ folded leaf pair (Sym x) = leaf (Sym x)
 folded leaf pair (Op code) = leaf (Op code)
 
 abbrev pub kept_at : {A : Type 0} → A → ℕ → List A → A
-kept_at other n [] = other
-kept_at other zero (it ∷ rest) = it
-kept_at other (suc n) (it ∷ rest) = kept_at other n rest
+kept_at other n items = get_or items n other
 
 abbrev pub row_keeps : {A : Type 0} → (Term → A) → (A → A → A) → List A → Row → A
 row_keeps leaf pair before (Leaf t) = folded leaf pair t
