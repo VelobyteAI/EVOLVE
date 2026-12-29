@@ -280,6 +280,7 @@ program, an agent or a person can hold it open.
 | `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
 | `everywhere SITE` | The statements that fit any term of the sort at this site. `offers SITE` only counts them. |
 | `changes` | The offers that the last step lost and gained. |
+| `misses SITE` | The statements that almost fit there: where the form parts, what stands there and what is wanted. [What to do then](#go-from-a-miss-to-a-rewrite). |
 | `enable SITE WAY` | What stands between a transformation and this site: for each premise, the statements that would give it, and the restriction that would, with how many of the remaining choices it keeps. |
 | `sufficient ATOM` | Each statement that gives this fact, what it would set the open parameters to, and what it needs in turn. Also each equation that turns it into a fact that is proved. |
 | `lacking ATOM` | Why a fact is refused as unproved: the smallest facts under it that nothing gives, and with which numbers each of them holds. |
@@ -340,6 +341,39 @@ names the comparison that a value has to meet, and `tied` what has to hold betwe
 An answer that may be incomplete says so: `domain` names the statements that could
 give more values, `class` says whether it is exhausted, and `offers` lists apart the
 equations that fit everywhere.
+
+### Go from a miss to a rewrite
+
+`misses SITE` shows what almost fits and proves nothing. What you do next follows from the reply. Say `scale_sum` gives `(plus x (shift x k))` a
+better form, and the program has `(plus a (shift b 3))`:
+
+```
+(misses (yield) (same-head 1)
+  (miss sums.scale_sum 0 forth (fits 4 of 5)
+    (parts (yield 101) (stands b) (wanted a) (since x (yield 01)))))
+```
+
+- **`fails`:** with these values it can never be taken. Leave it. That goes for two different numbers, too.
+- **`parts` with `since`:** two places have to hold the same value, and either can be the odd one. If a statement in the library says that they are the
+  same, rewrite one of them by it first. If it only holds under a condition, state the wider form with the condition as a premise:
+
+  ```
+  (package sums_more
+    (use sums)
+    (know scale_sum_of ((x Nat) (y Nat) (k Nat)) ((same y x)) ((same (sums.plus x (sums.shift y k)) (sums.lean x k)))))
+  ```
+
+  Then `enable` shows whether the program meets the condition, here `(same b a)`.
+- **`(exchanged fits)`:** first comes a rewrite by a statement that lets the two arguments change places, as `algebra.add_commutes` with
+  `algebra.swap` allows for `add`. If there is none for this operation, state it, and expect that it may be false.
+- **`(fits-below SITE)`:** something stands between. Look for a statement that moves it outward, or state one.
+- **`asks`:** the form is not all. These premises are left to prove once it fits.
+- **None of these:** the term is another one, and the statement is not for it.
+
+**Never let the caller promise something so that a rewrite fits.** Whether two inputs are the same, only the caller can know. `(assume ATOM)` changes the
+problem, and the result then holds only for callers who keep the promise. If the contract does not say it already, the rewrite is not for this program.
+
+What you state goes into a package of your library, with its proof beside it. `evolve admit` checks the proof.
 
 ## Select
 
