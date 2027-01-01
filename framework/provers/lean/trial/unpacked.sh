@@ -14,7 +14,7 @@ failed=0 broken=0
 for ((level = 0; level < levels; level++)); do
   rm -rf "${small:?}"/*
   mkdir "$small/home"
-  EVOLVE_HOME="$small/home" "$evolve" kept "$small.kept" > /dev/null 2>&1 || broken=1
+  EVOLVE_HOME="$small/home" "$evolve" kept "$small.kept" > "$small.said" 2>&1 || { printf 'at level %s the proofs were not taken over (status %s): %s\n' "$level" "$?" "$(tail -n 3 "$small.said")"; broken=1; }
   rm -rf "${small:?}"/home/work/bazel-out/k8-fastbuild/bin/*
   free="$((EVOLVE_SMALL * level / levels))"
   head -c "$((($(df --output=avail -B1024 "$small" | tail -n 1) - free) * 1024))" /dev/zero > "$small/filler"
