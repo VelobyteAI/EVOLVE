@@ -172,6 +172,8 @@ Most of what a small package takes is loading its imports, once to compile it an
 Every `evolve admit NAME` with `EVOLVE_WAITING=DIR` then uses them, in this home or in one that `beside` made from it, and as many at once as you like. `DIR` must not exist.
 `evolve lend` goes on until its standard input ends. Then everything that it started ends too.
 
+A copy counts to the process that lends and not to the `admit` that asked. So put the limit of time and memory around `evolve lend` too, if packages come from hands that you don't know: without one, a proof in a copy can take all the memory and processors there are.
+
 - The first package that rests on a set of modules and packages has it loaded, and all that rest on the same get copies. At most `MOST` processes stay. Another one takes the place of the one that nobody asked for longest, unless that was asked
   within 10 seconds. None starts while less than `FREE_BYTES` of memory are free, and one that nobody asked for `IDLE_MS` ends; 0 means never.
 - Copies compile packages and read definitions, and decide nothing. If there is none, or it ends without an answer, `admit` does what it does without them. Whether the compiled file holds what its text says is compared by a new process, and a new
