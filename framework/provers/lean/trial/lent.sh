@@ -194,8 +194,7 @@ tried finds_notes 'one that would find them'
 tried writes 'one that writes wherever it can' copies
 tried spawns 'one that leaves a program running'
 tried finds_writes 'one that would find that' copies
-tried reaches 'one that would reach a process outside' copies
-grep -q '^(verified reaches)' "$place/said" || tail -n 5 "$place/home/lean/reaches"/{heard,heard.ended,printed}
+tried reaches 'one that would reach a process outside'
 kill -0 "$outsider" && printf 'and that process still runs\n'
 stop_below "$$" "$outsider"
 tried alike 'and one after it' copies
