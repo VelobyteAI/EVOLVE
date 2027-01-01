@@ -65,6 +65,8 @@ name_of() {
 
 bash "$here/tree.sh" "$tree"
 "$tree/evolve" build > /dev/null
+source "$here/inside.sh"
+stay_inside "$out/inside"
 while IFS= read -r file; do
   case="${file%.*}"
   answer every "$file" > "$out/reply" 2>&1

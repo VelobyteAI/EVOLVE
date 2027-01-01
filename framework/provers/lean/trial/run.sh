@@ -8,6 +8,9 @@ trap '[ -n "${done:-}" ] || { printf "the trial stopped after:\n"; tail -n 60 "$
 cp -R "$here/library" "$trial/library"
 printf 'library library\nprover lean\n' > "$trial/evolve.host"
 export EVOLVE_HOST="$trial"
+[ -e "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}" ] || "$evolve" toolchain "${EVOLVE_LEAN_DIR:-$HOME/.local/share/evolve/lean}" > /dev/null
+source "$here/../../../scenarios/inside.sh"
+stay_inside "$trial/inside"
 {
   for name in words word_facts evens; do
     "$evolve" declare "$name" 2>&1 | sed "s|$trial|TRIAL|"
