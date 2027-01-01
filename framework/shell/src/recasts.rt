@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 
+use evolve::shared::Shared;
 use crate::answers::{add_entry, entries_in, entries_of};
 use crate::packages::{filled, is_revoked};
 use crate::print::{put, put_number, put_refusal, put_step, put_term};
@@ -12,7 +13,7 @@ use evolve::sorts::{clashes, well_sorted};
 use evolve::terms::{fill, lookup, replace, same_term};
 use evolve::roles::{is_hole, spine};
 use evolve::unify::{holes, resolve, unify};
-use evolve::wires::{fit_in, flatten};
+use evolve::wires::flatten;
 use evolve::{Binder, Impl, Know, Library, Refusal, Rest, Site, State, Step, Term, Verdict};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -453,7 +454,7 @@ enum Goal<'a> {
 fn finished(rest: &Library, state: State, spelled: Vec<Step>, goal: &Goal, depth: u64) -> Result<Part, Refusal> {
     match goal {
         Goal::Reach(right) => {
-            let reached = replace(&flatten(&state.wires), &state.out);
+            let reached = state.wires.written_out(&state.out);
             if !same_term(&reached, right) {
                 return Err(Refusal::EndsAt(reached));
             }
@@ -527,7 +528,7 @@ fn split(
         _ => return Err(Refusal::Unreadable(b"cases are (cases TERM (STEPS) (STEPS)...)".to_vec())),
     };
     let term = match term_of(&items[1], &open_scope(&state)) {
-        Ok(found) => replace(&flatten(&state.wires), &found),
+        Ok(found) => state.wires.written_out(&found),
         Err(message) => return Err(Refusal::Unreadable(message)),
     };
     let nat = Term::Op(evolve::NAT);
@@ -545,7 +546,7 @@ fn split(
             asked.out = term.clone();
             asked.goal = term.clone();
             asked.sort = nat;
-            asked.wires = Vec::new();
+            asked.wires = Shared::none();
             asked.moves = Vec::new();
             asked.picks = Vec::new();
             asked.bodies = Vec::new();
@@ -937,10 +938,10 @@ fn instead_of(library: &Library, state: &State, step: &Step, recast: &Recast, de
             let choice = impl_of(library, name)?;
             let setting = setting_of(library, state, depth);
             let subject = evolve::sites::part(&evolve::course::holder(state, site.wire)?, &site.path)?;
-            let bound = fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, &subject, Vec::new())?;
+            let bound = setting.shared.fit(&choice.pattern, &subject)?;
             let mut values = Vec::new();
             for entry in &bound {
-                values.push((entry.0.clone(), replace(&setting.flat, &entry.1)));
+                values.push((entry.0.clone(), setting.shared.written_out(&entry.1)));
             }
             match shown(library, recast, depth).ok()? {
                 Shown::Function(part) => {
@@ -1010,8 +1011,8 @@ pub fn put_instead(out: &mut Vec<u8>, library: &Library, recasts: &[Recast], sta
                 put(out, b"))");
             }
             None => {
-                let here = replace(&flatten(&now.wires), &now.out);
-                let there = replace(&flatten(&wanted.wires), &wanted.out);
+                let here = now.wires.written_out(&now.out);
+                let there = wanted.wires.written_out(&wanted.out);
                 if picks(step) {
                     put(out, b" (same contract))");
                     continue;

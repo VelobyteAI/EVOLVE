@@ -1,0 +1,209 @@
+use std::rc::Rc;
+
+use crate::terms::{has_name, same_name, same_term};
+use crate::{Stand, Term, Way};
+
+ghost { use Rattle.evolve.specs.Standing as twin };
+
+pub fn is_named(term: &Term, name: &Vec<u8>) -> bool
+    ensures { result ≡ twin.is_named term.now name.now }
+{
+    match term {
+        Term::Var(x) => same_name(x, name),
+        _ => false,
+    }
+}
+
+pub fn is_plain(outside: &[Vec<u8>], term: &Term) -> bool
+    ensures { result ≡ twin.is_plain outside.now term.now }
+{
+    match term {
+        Term::Var(x) => has_name(outside, x),
+        Term::App(_, _) => false,
+        _ => true,
+    }
+}
+
+pub fn is_shut(loose: &[Vec<u8>], term: &Term) -> bool
+    ensures { result ≡ twin.is_shut loose.now term.now }
+{
+    match term {
+        Term::Var(x) => !has_name(loose, x),
+        _ => true,
+    }
+}
+
+pub fn agrees(rows: &[Rc<Stand>], outside: &[Vec<u8>], before: u64, value: &Term, said: &Term, way: &Way) -> bool
+    ensures { result ≡ twin.agrees rows.now outside.now before value.now said.now way.now }
+{
+    match way {
+        Way::Plain => same_term(value, said) && is_plain(outside, value),
+        Way::At(place) => {
+            if *place < before && *place < rows.len() as u64 {
+                let row = &rows[*place as usize];
+                is_named(value, &row.name) && same_term(said, &row.shown)
+            } else {
+                false
+            }
+        }
+        Way::Both(left, right) => match value {
+            Term::App(f, a) => match said {
+                Term::App(g, b) => agrees(rows, outside, before, f, g, left) && agrees(rows, outside, before, a, b, right),
+                _ => false,
+            },
+            _ => false,
+        },
+        Way::As(place, rest) => {
+            if *place < before && *place < rows.len() as u64 {
+                let row = &rows[*place as usize];
+                is_named(said, &row.name) && agrees(rows, outside, before, value, &row.settled, rest)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+pub fn shuts(rows: &[Rc<Stand>], loose: &[Vec<u8>], value: &Term, way: &Way) -> bool
+    ensures { result ≡ twin.shuts rows.now loose.now value.now way.now }
+{
+    match way {
+        Way::Plain => is_shut(loose, value),
+        Way::At(place) => {
+            if *place < rows.len() as u64 {
+                rows[*place as usize].closed
+            } else {
+                false
+            }
+        }
+        Way::Both(left, right) => match value {
+            Term::App(f, a) => shuts(rows, loose, f, left) && shuts(rows, loose, a, right),
+            _ => false,
+        },
+        Way::As(_, rest) => shuts(rows, loose, value, rest),
+    }
+}
+
+pub fn is_like(rows: &[Rc<Stand>], at: u64, row: &Stand) -> bool
+    ensures { result ≡ twin.is_like rows.now at row.now }
+{
+    if row.like <= at && row.like < rows.len() as u64 {
+        let other = &rows[row.like as usize];
+        row.closed && is_named(&row.shown, &other.name) && same_term(&other.settled, &row.settled)
+    } else {
+        false
+    }
+}
+
+pub fn stands(rows: &[Rc<Stand>], outside: &[Vec<u8>], loose: &[Vec<u8>], at: u64, row: &Stand) -> bool
+    ensures { result ≡ twin.stands rows.now outside.now loose.now at row.now }
+{
+    agrees(rows, outside, at, &row.value, &row.settled, &row.way)
+        && (same_term(&row.shown, &row.settled) || is_like(rows, at, row))
+        && (!row.closed || shuts(rows, loose, &row.value, &row.way))
+}
+
+pub fn all_stand(rows: &[Rc<Stand>], outside: &[Vec<u8>], loose: &[Vec<u8>], at: u64, rest: &[Rc<Stand>]) -> bool
+    requires { at + length rest.now < 2 ^ 64 }
+    ensures { result ≡ twin.all_stand rows.now outside.now loose.now at rest.now }
+{
+    match rest {
+        [] => true,
+        [row, more @ ..] => stands(rows, outside, loose, at, row) && all_stand(rows, outside, loose, at + 1, more),
+    }
+}
+
+pub fn all_apart(taken: Vec<Vec<u8>>, rows: &[Rc<Stand>]) -> bool
+    ensures { result ≡ twin.all_apart taken rows.now }
+{
+    match rows {
+        [] => true,
+        [row, more @ ..] => {
+            if has_name(&taken, &row.name) {
+                false
+            } else {
+                let mut grown = taken;
+                grown.push(row.name.clone());
+                all_apart(grown, more)
+            }
+        }
+    }
+}
+
+pub fn replaced(rows: Vec<Rc<Stand>>, changed: &[(u64, Rc<Stand>)]) -> Vec<Rc<Stand>>
+    ensures { result ≡ twin.replaced rows changed.now }
+{
+    match changed {
+        [] => rows,
+        [one, more @ ..] => {
+            let mut next = rows;
+            if (one.0 as usize) < next.len() {
+                next[one.0 as usize] = one.1.clone();
+            }
+            replaced(next, more)
+        }
+    }
+}
+
+pub fn marked(marks: Vec<bool>, changed: &[(u64, Rc<Stand>)]) -> Vec<bool>
+    ensures { result ≡ twin.marked marks changed.now }
+{
+    match changed {
+        [] => marks,
+        [one, more @ ..] => {
+            let mut next = marks;
+            if (one.0 as usize) < next.len() {
+                next[one.0 as usize] = true;
+            }
+            marked(next, more)
+        }
+    }
+}
+
+pub fn unmarked(rows: &[Rc<Stand>]) -> Vec<bool>
+    ensures { result ≡ twin.unmarked rows.now }
+{
+    vec![false; rows.len()]
+}
+
+fn is_marked(marks: &[bool], place: u64) -> bool
+    ensures { result ≡ twin.is_marked marks.now place }
+{
+    if (place as usize) < marks.len() { marks[place as usize] } else { false }
+}
+
+pub fn is_clear(marks: &[bool], way: &Way) -> bool
+    ensures { result ≡ twin.is_clear marks.now way.now }
+{
+    match way {
+        Way::Plain => true,
+        Way::At(place) => !is_marked(marks, *place),
+        Way::Both(left, right) => is_clear(marks, left) && is_clear(marks, right),
+        Way::As(place, rest) => !is_marked(marks, *place) && is_clear(marks, rest),
+    }
+}
+
+pub fn still_stand(rows: &[Rc<Stand>], outside: &[Vec<u8>], loose: &[Vec<u8>], marks: &[bool], at: u64, rest: &[Rc<Stand>]) -> bool
+    requires { at + length rest.now < 2 ^ 64 }
+    ensures { result ≡ twin.still_stand rows.now outside.now loose.now marks.now at rest.now }
+{
+    match rest {
+        [] => true,
+        [row, more @ ..] => {
+            let is_untouched = !is_marked(marks, at) && is_clear(marks, &row.way) && !is_marked(marks, row.like);
+            (is_untouched || stands(rows, outside, loose, at, row)) && still_stand(rows, outside, loose, marks, at + 1, more)
+        }
+    }
+}
+
+pub fn amended(rows: &[Rc<Stand>], outside: &[Vec<u8>], loose: &[Vec<u8>], changed: &[(u64, Rc<Stand>)]) -> Option<Vec<Rc<Stand>>>
+    ensures { result ≡ twin.amended rows.now outside.now loose.now changed.now }
+{
+    let next = replaced(rows.to_vec(), changed);
+    let marks = marked(unmarked(rows), changed);
+    if still_stand(&next, outside, loose, &marks, 0, &next) {
+        Some(next)
+    } else {
+        None
+    }
+}

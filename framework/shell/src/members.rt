@@ -92,7 +92,7 @@ fn in_order(term: &Term) -> Term {
 
 fn names_of(state: &State) -> Vec<Vec<u8>> {
     let mut names: Vec<Vec<u8>> = state.inputs.iter().chain(state.params.iter()).map(|binder| binder.name.clone()).collect();
-    names.extend(state.wires.iter().map(|wire| wire.0.clone()));
+    names.extend(state.wires.iter().map(|wire| wire.name.clone()));
     names.extend(state.named.iter().map(|one| one.name.clone()));
     names
 }
@@ -155,12 +155,10 @@ fn about(record: &Record, goal: &Term) -> Entries {
 
 fn marked(state: &State, site: &Site) -> Option<Term> {
     let changed = swap(&holder(state, site.wire)?, &site.path, &Term::Var(here()))?;
-    let mut wires = state.wires.clone();
-    if site.wire == wires.len() as u64 {
-        return Some(replace(&flatten(&wires), &changed));
+    if site.wire == state.wires.len() as u64 {
+        return Some(state.wires.written_out(&changed));
     }
-    wires[site.wire as usize].1 = changed;
-    Some(replace(&flatten(&wires), &state.out))
+    Some(state.wires.with(site.wire as usize, changed).written_out(&state.out))
 }
 
 fn arguments(atom: &Term) -> Vec<Term> {
@@ -277,9 +275,9 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn of(knows: &'a [Know], record: &'a Record, state: &State) -> Reader<'a> {
-        let flat = flatten(&state.wires);
-        let mut given: Vec<Term> = state.hyps.iter().map(|atom| replace(&flat, atom)).collect();
-        given.extend(state.derived.iter().map(|fact| replace(&flat, &fact.0)));
+        let flat = &state.wires;
+        let mut given: Vec<Term> = state.hyps.iter().map(|atom| flat.written_out(atom)).collect();
+        given.extend(state.derived.iter().map(|fact| flat.written_out(&fact.0)));
         let open = state.params.iter().map(|binder| binder.name.clone()).collect();
         Reader { knows, record, given, kept: BTreeMap::new(), tried: BTreeMap::new(), busy: Vec::new(), uses: Vec::new(), cut: usize::MAX, open, lacks: Vec::new() }
     }
@@ -400,8 +398,8 @@ impl<'a> Reader<'a> {
 
 fn promises(state: &State, whole: &Term) -> Vec<Term> {
     let result = [(result_name(), whole.clone())];
-    let flat = flatten(&state.wires);
-    state.ensure.iter().map(|atom| replace(&flat, &replace(&result, atom))).collect()
+    let flat = &state.wires;
+    state.ensure.iter().map(|atom| flat.written_out(&replace(&result, atom))).collect()
 }
 
 fn still_open(name: &[u8]) -> Vec<u8> {
@@ -601,7 +599,7 @@ fn put_needs(out: &mut Vec<u8>, premises: &[Term], names: &[(Vec<u8>, Term)]) {
 pub fn show_place(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
     let state = &desk.now().state;
     let now = match holder(state, site.wire).and_then(|held| part(&held, &site.path)) {
-        Some(term) => replace(&flatten(&state.wires), &term),
+        Some(term) => state.wires.written_out(&term),
         None => return Err(word(b"there is no such site")),
     };
     let whole = match marked(state, site) {

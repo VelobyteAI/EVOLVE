@@ -91,6 +91,9 @@ bash framework/scenarios/run.sh
 bash framework/admission/trial.sh
 ```
 
+These two and the trial of Lean put a `gh` and a `curl` in front that refuse, so no test reaches GitHub or the network by mistake. A test that needs an
+answer from one of them brings its own.
+
 - The engine is Rattle. The command and the admission script are Bash. Add no
   other language.
 - `README.md` and `docs/start.md` are read on main by people whose project stands on the newest release. They say only what that

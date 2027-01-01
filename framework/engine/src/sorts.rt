@@ -1,7 +1,9 @@
 #![dialect(Rust)]
 
-use crate::terms::{fill, fit, lookup, same_term};
-use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SUB};
+use crate::numbers::decide;
+use crate::terms::{fill, fit, lookup, replace, same_term};
+use crate::wires::flatten;
+use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SAME, SUB};
 
 fn arrow(from: Term, to: Term) -> Term {
     Term::App(Box::new(Term::App(Box::new(Term::Op(FN)), Box::new(from))), Box::new(to))
@@ -34,7 +36,7 @@ pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
                         }
                         Some(sort)
                     }
-                    None => sort_of(library, state, &lookup(&state.wires, name)?),
+                    None => sort_of(library, state, state.wires.get(name)?),
                 },
             },
         },
@@ -134,11 +136,126 @@ fn settled_but_open(sort: &Term) -> bool {
     }
 }
 
+fn names_shared(state: &State, sort: &Term) -> bool {
+    match sort {
+        Term::Var(name) => state.wires.iter().any(|wire| &wire.name == name),
+        Term::App(f, a) => names_shared(state, f) || names_shared(state, a),
+        _ => false,
+    }
+}
+
+fn written_out(state: &State, sort: Term) -> Term {
+    if names_shared(state, &sort) {
+        state.wires.opened(&sort).unwrap_or(Term::Hole(Vec::new()))
+    } else {
+        sort
+    }
+}
+
 pub fn clashes(library: &Library, state: &State, value: &Term, wanted: &Term) -> bool {
     match sort_of(library, state, value) {
-        Some(found) => are_apart(&found, wanted),
+        Some(found) => are_apart(&written_out(state, found), &written_out(state, wanted.clone())),
         None => false,
     }
+}
+
+fn has_hole(term: &Term) -> bool {
+    match term {
+        Term::Hole(_) => true,
+        Term::App(f, a) => has_hole(f) || has_hole(a),
+        _ => false,
+    }
+}
+
+fn spine(term: &Term) -> (&Term, Vec<&Term>) {
+    let mut given = Vec::new();
+    let mut head = term;
+    while let Term::App(f, a) = head {
+        given.push(&**a);
+        head = f;
+    }
+    given.reverse();
+    (head, given)
+}
+
+fn sort_of_part(library: &Library, state: &State, term: &Term) -> Option<Term> {
+    if let Some(sort) = sort_of(library, state, term) {
+        return Some(sort);
+    }
+    let (head, given) = spine(term);
+    let Term::Sym(name) = head else { return None };
+    let mean = library.means.iter().find(|mean| &mean.name == name)?;
+    if given.len() >= mean.binders.len() {
+        return None;
+    }
+    let mut bindings = Vec::new();
+    for (binder, value) in mean.binders.iter().zip(&given) {
+        bindings.push((binder.name.clone(), (*value).clone()));
+    }
+    let mut sort = fill(&bindings, &mean.sort);
+    for binder in mean.binders[given.len()..].iter().rev() {
+        sort = arrow(fill(&bindings, &binder.sort), sort);
+    }
+    Some(sort)
+}
+
+fn takes_sort(library: &Library, head: &Term, position: usize) -> bool {
+    match head {
+        Term::Op(code) => *code == FN,
+        Term::Sym(name) => match library.means.iter().find(|mean| &mean.name == name) {
+            Some(mean) => match mean.binders.get(position) {
+                Some(binder) => same_term(&binder.sort, &Term::Op(crate::TYPE)),
+                None => false,
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn agree(
+    library: &Library,
+    wanted: &Term,
+    found: &Term,
+    known: Vec<(Vec<u8>, Term)>,
+) -> Option<Vec<(Vec<u8>, Term)>> {
+    if let Term::Hole(name) = wanted {
+        return match lookup(&known, name) {
+            Some(bound) => agree(library, &bound, found, known),
+            None => {
+                let mut grown = known;
+                grown.push((name.clone(), found.clone()));
+                Some(grown)
+            }
+        };
+    }
+    if !is_rigid(wanted) || !is_rigid(found) {
+        return Some(known);
+    }
+    let ((head, left), (other, right)) = (spine(wanted), spine(found));
+    if !same_term(head, other) || left.len() != right.len() {
+        return None;
+    }
+    let mut grown = known;
+    for (position, (one, two)) in left.iter().zip(&right).enumerate() {
+        if takes_sort(library, head, position) {
+            grown = agree(library, one, two, grown)?;
+        } else if let Term::Hole(name) = one {
+            match lookup(&grown, name) {
+                Some(bound) if are_unequal(&bound, two) => return None,
+                Some(_) => {}
+                None => grown.push((name.clone(), (*two).clone())),
+            }
+        } else if are_unequal(one, two) {
+            return None;
+        }
+    }
+    Some(grown)
+}
+
+fn are_unequal(left: &Term, right: &Term) -> bool {
+    let half = Term::App(Box::new(Term::Op(SAME)), Box::new(left.clone()));
+    decide(&Term::App(Box::new(half), Box::new(right.clone()))) == Some(false)
 }
 
 pub fn misplaced(
@@ -150,15 +267,18 @@ pub fn misplaced(
     let mut known = bindings.to_vec();
     for binder in binders {
         let Some(value) = lookup(bindings, &binder.name) else { continue };
-        let wanted = fill(&known, &binder.sort);
-        if !settled_but_open(&wanted) {
+        let wanted = written_out(state, fill(&known, &binder.sort));
+        let Some(found) = sort_of_part(library, state, &value) else { continue };
+        let found = written_out(state, found);
+        if has_hole(&found) {
             continue;
         }
-        let Some(found) = sort_of(library, state, &value) else { continue };
-        if !settled(&found) {
-            continue;
-        }
-        match fit(&wanted, &found, known) {
+        let grown = if settled_but_open(&wanted) && settled(&found) {
+            fit(&wanted, &found, known)
+        } else {
+            agree(library, &wanted, &found, known)
+        };
+        match grown {
             Some(grown) => known = grown,
             None => return Some(binder.name.clone()),
         }

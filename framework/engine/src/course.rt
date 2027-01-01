@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 
+use crate::shared::Shared;
 use std::rc::Rc;
 
 use crate::sites::{part, swap};
@@ -8,10 +9,9 @@ use crate::solve::{first, prove};
 use crate::sorts::{clashes, misplaced};
 use crate::terms::{fill, has_term, lookup, replace, same_name, same_term};
 use crate::unify::{concludes, hidden};
-use crate::wires::{fit_in, flatten};
-use crate::roles::{index_of, of_impl, of_know};
+use crate::roles::{extended, index_of, of_impl, of_know};
 use crate::{
-    Plain, Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Turn, Verdict, BY, GIVEN,
+    Gap, Plain, Binder, Impl, Index, Know, Library, Move, Need, Problem, Refusal, Role, Scene, Setting, Site, State, Step, Term, Turn, Verdict, BY, GIVEN,
     SAME,
 };
 
@@ -252,11 +252,9 @@ pub fn setting_of(library: &Library, state: &State, depth: u64) -> Setting {
             _ => None,
         },
         own,
-        wires: state.wires.clone(),
-        flat: flatten(&state.wires),
         free,
-        reach: state.wires.len() as u64,
         depth,
+        shared: state.wires.clone(),
     }
 }
 
@@ -276,11 +274,50 @@ pub fn indexed(roles: &[Role]) -> Rc<Index> {
 }
 
 pub fn scene_of(index: &Rc<Index>, state: &State) -> Scene {
-    Scene {
-        index: index.clone(),
-        wires: state.wires.clone(),
-        flat: flatten(&state.wires),
-        reach: state.wires.len() as u64,
+    let lists = state.wires.lists();
+    Scene { index: index.clone(), wires: lists.values, flat: lists.flat, reach: state.wires.len() as u64 }
+}
+
+pub struct Finder {
+    pub index: Rc<Index>,
+    pub reach: u64,
+}
+
+impl Finder {
+    pub fn of(roles: &[Role]) -> Finder {
+        Finder { index: indexed(roles), reach: reach_of(roles) }
+    }
+
+    pub fn take(&mut self, roles: &[Role]) {
+        let index = std::mem::replace(&mut self.index, indexed(&[]));
+        let index = Rc::try_unwrap(index).unwrap_or_else(|shared| shared.as_ref().clone());
+        self.index = Rc::new(extended(index, roles));
+        self.reach = self.reach.max(reach_of(roles));
+    }
+}
+
+fn reach_of(roles: &[Role]) -> u64 {
+    roles.iter().map(|role| depth_of(&role.pattern)).max().unwrap_or(0)
+}
+
+fn depth_of(term: &Term) -> u64 {
+    match term {
+        Term::App(f, a) => depth_of(f).max(depth_of(a)) + 1,
+        _ => 0,
+    }
+}
+
+impl Gap {
+    pub fn frame(&self) -> Term {
+        let mut frame = if self.wire == self.wires.len() as u64 {
+            self.wires.written_out(&self.holed)
+        } else {
+            self.wires.with(self.wire as usize, self.holed.clone()).written_out(&self.out)
+        };
+        for change in &self.changes {
+            frame = replace(std::slice::from_ref(change), &frame);
+        }
+        frame
     }
 }
 
@@ -349,14 +386,7 @@ pub fn has_binder(binders: &[Binder], name: &Vec<u8>) -> bool {
 }
 
 pub fn wire_index(state: &State, name: &Vec<u8>) -> Option<u64> {
-    let mut index: u64 = 0;
-    for wire in &state.wires {
-        if same_name(&wire.0, name) {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
+    state.wires.place_of(name).map(|place| place as u64)
 }
 
 pub fn taken_here(state: &State, name: &Vec<u8>) -> bool {
@@ -446,18 +476,22 @@ pub fn holder(state: &State, wire: u64) -> Option<Term> {
     if wire == count {
         Some(state.out.clone())
     } else if wire < count {
-        Some(state.wires[wire as usize].1.clone())
+        Some(state.wires[wire as usize].value.clone())
     } else {
         None
     }
 }
 
-fn hold(state: &mut State, wire: u64, term: Term) {
+fn hold(state: &mut State, wire: u64, term: Term) -> Result<(), Refusal> {
+    if let Some(name) = state.wires.defined_later(wire as usize, &term) {
+        return Err(Refusal::Shortened(name));
+    }
     if wire == state.wires.len() as u64 {
         state.out = term;
     } else {
-        state.wires[wire as usize].1 = term;
+        state.wires = state.wires.with(wire as usize, term);
     }
+    Ok(())
 }
 
 pub fn start(problem: &Problem) -> Result<State, Refusal> {
@@ -466,7 +500,7 @@ pub fn start(problem: &Problem) -> Result<State, Refusal> {
         params: Vec::new(),
         hyps: problem.assume.clone(),
         duties: problem.require.clone(),
-        wires: Vec::new(),
+        wires: Shared::none(),
         out: problem.out.clone(),
         goal: problem.out.clone(),
         sort: problem.sort.clone(),
@@ -490,33 +524,36 @@ pub fn start(problem: &Problem) -> Result<State, Refusal> {
         }
         state.params.push(binder.clone());
     }
+    let mut seen = Vec::new();
     for wire in &problem.wires {
-        if taken(&state, &wire.0) {
+        if taken(&state, &wire.0) || crate::terms::has_name(&seen, &wire.0) {
             return Err(Refusal::NameTaken(wire.0.clone()));
         }
-        state.wires.push((wire.0.clone(), wire.1.clone()));
+        seen.push(wire.0.clone());
     }
-    let flat = flatten(&state.wires);
-    state.goal = replace(&flat, &problem.out);
+    state.wires = Shared::of(problem.wires.clone(), problem.written, Vec::new(), Vec::new());
+    state.wires = named_right(&state)?;
+    let flat = state.wires.clone();
+    state.goal = flat.written_out(&problem.out);
     state.hyps = Vec::new();
     for atom in &problem.assume {
-        state.hyps.push(replace(&flat, atom));
+        state.hyps.push(flat.written_out(atom));
     }
     state.duties = Vec::new();
     for atom in &problem.require {
-        state.duties.push(replace(&flat, atom));
+        state.duties.push(flat.written_out(atom));
     }
     state.ensure = Vec::new();
     for atom in &problem.ensure {
-        state.ensure.push(replace(&flat, atom));
+        state.ensure.push(flat.written_out(atom));
     }
     Ok(state)
 }
 
-fn inlined(flat: &[(Vec<u8>, Term)], bindings: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Term)> {
+fn inlined(shared: &Shared, bindings: &[(Vec<u8>, Term)]) -> Vec<(Vec<u8>, Term)> {
     let mut settled = Vec::new();
     for entry in bindings {
-        settled.push((entry.0.clone(), replace(flat, &entry.1)));
+        settled.push((entry.0.clone(), shared.written_out(&entry.1)));
     }
     settled
 }
@@ -569,7 +606,7 @@ fn inlined_along(state: &State, term: &Term, path: &[u8]) -> Term {
                 Term::App(f.clone(), Box::new(inlined_along(state, a, &path[1..])))
             }
         }
-        Term::Var(name) => match lookup(&state.wires, name) {
+        Term::Var(name) => match state.wires.get(name) {
             Some(held) => inlined_along(state, &held, path),
             None => term.clone(),
         },
@@ -609,7 +646,7 @@ pub fn rewrite(
         None => return Err(Refusal::NoSite),
     };
     let mut bindings =
-        match fit_in(&setting.wires, &setting.flat, setting.reach, &pattern, &subject, Vec::new()) {
+        match setting.shared.fit(&pattern, &subject) {
             Some(found) => found,
             None => return Err(Refusal::NoFit),
         };
@@ -629,7 +666,7 @@ pub fn rewrite(
         if let Some(name) = unknown_name(state, &fresh, &entry.1) {
             return Err(Refusal::Unbound(name));
         }
-        let value = replace(&setting.flat, &entry.1);
+        let value = setting.shared.written_out(&entry.1);
         bindings.push((entry.0.clone(), value));
     }
     if let Some(name) = misplaced(library, state, &rule.binders, &bindings) {
@@ -637,7 +674,7 @@ pub fn rewrite(
     }
     let mut found: Vec<(Vec<u8>, Term)> = Vec::new();
     let mut ready: Vec<Term> = Vec::new();
-    let settled = inlined(&setting.flat, &bindings);
+    let settled = inlined(&setting.shared, &bindings);
     for premise in &rule.premises {
         let atom = fill(&settled, premise);
         if !mentions(&atom, &state.params) && !mentions(&atom, &fresh) {
@@ -665,19 +702,19 @@ pub fn rewrite(
             found.push((binder.name.clone(), Term::Var(binder.name.clone())));
         }
     }
+    let arguments = inlined(&setting.shared, &bindings);
     let mut next = state.clone();
     for binder in &fresh {
         let mut sort = Term::Op(crate::TYPE);
         if let Term::Hole(origin) = &binder.sort {
             for declared in &rule.binders {
                 if same_name(&declared.name, origin) {
-                    sort = fill(&bindings, &declared.sort);
+                    sort = fill(&arguments, &declared.sort);
                 }
             }
         }
         next.params.push(Binder { name: binder.name.clone(), sort });
     }
-    let arguments = inlined(&setting.flat, &bindings);
     let mut premises = Vec::new();
     for premise in &rule.premises {
         let atom = fill(&arguments, premise);
@@ -691,33 +728,27 @@ pub fn rewrite(
         Some(term) => term,
         None => return Err(Refusal::NoSite),
     };
-    let frame = if site.wire == state.wires.len() as u64 {
-        replace(&setting.flat, &holed)
-    } else {
-        let mut wires = state.wires.clone();
-        wires[site.wire as usize].1 = holed;
-        replace(&flatten(&wires), &state.out)
-    };
+    let gap = Gap { wires: state.wires.clone(), wire: site.wire, holed, out: state.out.clone(), changes: Vec::new() };
     let mut ordered = Vec::new();
     for binder in &rule.binders {
         if let Some(value) = lookup(&arguments, &binder.name) {
             ordered.push((binder.name.clone(), value));
         }
     }
-    next.moves.push(Move {
-        frame,
+    next.moves.push(Rc::new(Move {
+        gap,
         rule: rule.name.clone(),
         conclusion: index,
         forth,
         arguments: ordered,
         premises,
         found,
-    });
+    }));
     let changed = match swap(&held, &site.path, &fill(&bindings, &target)) {
         Some(term) => term,
         None => return Err(Refusal::NoSite),
     };
-    hold(&mut next, site.wire, changed);
+    hold(&mut next, site.wire, changed)?;
     let mut kept = Vec::new();
     for pick in &state.picks {
         if !below(site, &pick.0) {
@@ -751,7 +782,10 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
     if let Some(unknown) = unknown_name(state, &[], value) {
         return Err(Refusal::Unbound(unknown));
     }
-    let value = replace(&flatten(&state.wires), value);
+    let value = state.wires.written_out(value);
+    if let Some(hidden) = state.wires.names_in(&value).first() {
+        return Err(Refusal::Shortened(hidden.clone()));
+    }
     let mut sole = Vec::new();
     for binder in &state.params {
         if same_name(&binder.name, name) {
@@ -777,10 +811,11 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
     for duty in &state.duties {
         next.duties.push(replace(&change, duty));
     }
-    next.wires = Vec::new();
-    for wire in &state.wires {
-        next.wires.push((wire.0.clone(), replace(&change, &wire.1)));
+    let mut wires = Vec::new();
+    for wire in state.wires.iter() {
+        wires.push((wire.name.clone(), replace(&change, &wire.value)));
     }
+    next.wires = state.wires.again(wires);
     next.out = replace(&change, &state.out);
     next.goal = replace(&change, &state.goal);
     next.ensure = Vec::new();
@@ -789,6 +824,8 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
     }
     next.moves = Vec::new();
     for made in &state.moves {
+        let mut gap = made.gap.clone();
+        gap.changes.push((name.clone(), value.clone()));
         let mut arguments = Vec::new();
         for entry in &made.arguments {
             arguments.push((entry.0.clone(), replace(&change, &entry.1)));
@@ -797,15 +834,15 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
         for premise in &made.premises {
             premises.push(replace(&change, premise));
         }
-        next.moves.push(Move {
-            frame: replace(&change, &made.frame),
+        next.moves.push(Rc::new(Move {
+            gap,
             rule: made.rule.clone(),
             conclusion: made.conclusion,
             forth: made.forth,
             arguments,
             premises,
             found: made.found.clone(),
-        });
+        }));
     }
     next.derived = Vec::new();
     for fact in &state.derived {
@@ -872,7 +909,7 @@ fn open(state: &State, name: &Vec<u8>, sort: &Term) -> Result<State, Refusal> {
         return Err(Refusal::Unbound(unknown));
     }
     let mut next = state.clone();
-    next.params.push(Binder { name: name.clone(), sort: sort.clone() });
+    next.params.push(Binder { name: name.clone(), sort: state.wires.written_out(sort) });
     Ok(next)
 }
 
@@ -881,7 +918,7 @@ fn restrict(library: &Library, state: &State, atom: &Term, depth: u64) -> Result
         return Err(Refusal::Unbound(unknown));
     }
     let mut next = state.clone();
-    next.duties.push(replace(&flatten(&state.wires), atom));
+    next.duties.push(state.wires.written_out(atom));
     settle(library, &next, depth)?;
     Ok(next)
 }
@@ -903,7 +940,7 @@ fn pick(library: &Library, state: &State, site: &Site, name: &Vec<u8>, depth: u6
         Some(term) => term,
         None => return Err(Refusal::NoSite),
     };
-    match fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, &subject, Vec::new()) {
+    match setting.shared.fit(&choice.pattern, &subject) {
         Some(bindings) => {
             if let Some(name) = misplaced(library, state, &choice.binders, &bindings) {
                 return Err(Refusal::WrongSort(name));
@@ -956,7 +993,7 @@ pub fn turned(
         if let Some(name) = unknown_name(state, &[], &entry.1) {
             return Err(Refusal::Unbound(name));
         }
-        let value = replace(&setting.flat, &entry.1);
+        let value = setting.shared.written_out(&entry.1);
         bindings.push((entry.0.clone(), value));
     }
     if let Some(name) = misplaced(library, state, &rule.binders, &bindings) {
@@ -1078,7 +1115,7 @@ pub fn opened(state: &State, site: &Site, term: &Term, sort: &Term, names: &[Vec
         inner.out = Term::App(Box::new(inner.out), Box::new(Term::Var(name.clone())));
         index += 1;
     }
-    inner.goal = replace(&flatten(&state.wires), &inner.out);
+    inner.goal = state.wires.written_out(&inner.out);
     let last = state.wires.len() as u64;
     let ahead = vec![0u8; names.len()];
     inner.picks = Vec::new();
@@ -1118,14 +1155,14 @@ fn outward(step: &Step) -> Option<&Step> {
 fn spoken(state: &State, binder: &Binder) -> bool {
     let names = std::slice::from_ref(binder);
     let mut found = mentions(&state.out, names) || mentions(&state.goal, names);
-    for wire in &state.wires {
-        found = found || mentions(&wire.1, names);
+    for wire in state.wires.iter() {
+        found = found || mentions(&wire.value, names);
     }
     for other in &state.params {
         found = found || mentions(&other.sort, names);
     }
     for made in &state.moves {
-        found = found || mentions(&made.frame, names);
+        found = found || mentions(&made.gap.frame(), names);
         for entry in &made.arguments {
             found = found || mentions(&entry.1, names);
         }
@@ -1195,7 +1232,7 @@ fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64
     if let Some(name) = unknown_name(state, &[], atom) {
         return Err(Refusal::Unbound(name));
     }
-    let goal = replace(&setting.flat, atom);
+    let goal = setting.shared.written_out(atom);
     let (enough, step) = turned(library, state, &setting, &goal, turn)?;
     match judged(&setting, &enough) {
         Verdict::Proved(proof) => {
@@ -1213,7 +1250,7 @@ fn stated(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<S
     if let Some(name) = unknown_name(state, &[], atom) {
         return Err(Refusal::Unbound(name));
     }
-    let goal = replace(&setting.flat, atom);
+    let goal = setting.shared.written_out(atom);
     match judged(&setting, &goal) {
         Verdict::Proved(proof) => {
             let mut next = state.clone();
@@ -1225,8 +1262,8 @@ fn stated(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<S
     }
 }
 
-fn shared(flat: &[(Vec<u8>, Term)], whole: &Term, name: &Vec<u8>, term: &Term) -> Term {
-    if same_term(&replace(flat, term), whole) {
+fn shared(flat: &Shared, whole: &Term, name: &Vec<u8>, term: &Term) -> Term {
+    if same_term(&flat.written_out(term), whole) {
         return Term::Var(name.clone());
     }
     match term {
@@ -1249,29 +1286,30 @@ fn share(state: &State, name: &Vec<u8>, site: &Site) -> Result<State, Refusal> {
         Some(Term::App(f, a)) => Term::App(f, a),
         _ => return Err(Refusal::NoSite),
     };
-    let flat = flatten(&state.wires);
-    let whole = replace(&flat, &subject);
+    let flat = &state.wires;
+    let whole = flat.written_out(&subject);
     let mut next = state.clone();
-    next.wires = Vec::new();
+    let mut wires = Vec::new();
     let mut index: u64 = 0;
-    for wire in &state.wires {
+    for wire in state.wires.iter() {
         if index == site.wire {
-            next.wires.push((name.clone(), subject.clone()));
+            wires.push((name.clone(), subject.clone()));
         }
         if index >= site.wire {
-            next.wires.push((wire.0.clone(), shared(&flat, &whole, name, &wire.1)));
+            wires.push((wire.name.clone(), shared(flat, &whole, name, &wire.value)));
         } else {
-            next.wires.push((wire.0.clone(), wire.1.clone()));
+            wires.push((wire.name.clone(), wire.value.clone()));
         }
         index += 1;
     }
     if index == site.wire {
-        next.wires.push((name.clone(), subject));
+        wires.push((name.clone(), subject));
     }
-    next.out = shared(&flat, &whole, name, &state.out);
+    next.wires = state.wires.again(wires);
+    next.out = shared(flat, &whole, name, &state.out);
     next.picks = Vec::new();
     for earlier in &state.picks {
-        let spot = moved(state, &flat, &whole, site.wire, &earlier.0);
+        let spot = moved(state, flat, &whole, site.wire, &earlier.0);
         let mut known = false;
         for other in &next.picks {
             if same_site(&other.0, &spot) {
@@ -1288,7 +1326,7 @@ fn share(state: &State, name: &Vec<u8>, site: &Site) -> Result<State, Refusal> {
     next.bodies = Vec::new();
     for body in &state.bodies {
         let mut placed = body.clone();
-        placed.site = moved(state, &flat, &whole, site.wire, &body.site);
+        placed.site = moved(state, flat, &whole, site.wire, &body.site);
         placed.steps = Vec::new();
         for step in &body.steps {
             placed.steps.push(after(&Step::Share(name.clone(), site.clone()), step));
@@ -1303,7 +1341,7 @@ fn share(state: &State, name: &Vec<u8>, site: &Site) -> Result<State, Refusal> {
     Ok(next)
 }
 
-fn moved(state: &State, flat: &[(Vec<u8>, Term)], whole: &Term, place: u64, site: &Site) -> Site {
+fn moved(state: &State, flat: &Shared, whole: &Term, place: u64, site: &Site) -> Site {
     if site.wire < place {
         return site.clone();
     }
@@ -1311,7 +1349,7 @@ fn moved(state: &State, flat: &[(Vec<u8>, Term)], whole: &Term, place: u64, site
         let mut length = 0;
         while length <= site.path.len() {
             if let Some(term) = part(&held, &site.path[..length]) {
-                if same_term(&replace(flat, &term), whole) {
+                if same_term(&flat.written_out(&term), whole) {
                     return Site { wire: place, path: site.path[length..].to_vec() };
                 }
             }
@@ -1344,10 +1382,10 @@ pub fn same_program(left: &State, right: &State) -> bool {
     {
         return false;
     }
-    for wire in &left.wires {
-        match lookup(&right.wires, &wire.0) {
+    for wire in left.wires.iter() {
+        match right.wires.get(&wire.name) {
             Some(term) => {
-                if !same_term(&term, &wire.1) {
+                if !same_term(&term, &wire.value) {
                     return false;
                 }
             }
@@ -1398,7 +1436,7 @@ pub fn same_program(left: &State, right: &State) -> bool {
 
 fn held_name(state: &State, site: &Site) -> Vec<u8> {
     if (site.wire as usize) < state.wires.len() {
-        state.wires[site.wire as usize].0.clone()
+        state.wires[site.wire as usize].name.clone()
     } else {
         Vec::new()
     }
@@ -1538,7 +1576,25 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
         Step::Slice(steps) => slice(library, state, steps, depth)?,
         Step::Within(site, names, inner) => within(library, state, site, names, inner, depth)?,
     };
-    Ok((rebuilt(library, next, depth)?, spelled))
+    let mut next = rebuilt(library, next, depth)?;
+    next.wires = named_right(&next)?;
+    Ok((next, spelled))
+}
+
+fn named_right(state: &State) -> Result<Shared, Refusal> {
+    let open = names_of(&state.params);
+    let mut outside = names_of(&state.inputs);
+    outside.extend_from_slice(&open);
+    outside.extend(state.named.iter().map(|one| one.name.clone()));
+    let wires = state.wires.clone().within(outside, open);
+    if let Some(name) = wires.too_large_and_open() {
+        return Err(Refusal::Shortened(name.clone()));
+    }
+    wires.righted().ok_or(Refusal::Misnamed)
+}
+
+fn names_of(binders: &[Binder]) -> Vec<Vec<u8>> {
+    binders.iter().map(|binder| binder.name.clone()).collect()
 }
 
 pub fn review(library: &Library, state: &State, depth: u64) -> Vec<Need> {
@@ -1644,7 +1700,7 @@ pub fn domain(
         }
     }
     for atom in extra {
-        posed.push(replace(&setting.flat, atom));
+        posed.push(setting.shared.written_out(atom));
     }
     let mut pending: Vec<Term> = Vec::new();
     let mut failed: Vec<Need> = Vec::new();

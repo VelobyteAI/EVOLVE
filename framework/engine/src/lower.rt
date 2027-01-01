@@ -5,7 +5,7 @@ use crate::sites::part;
 use crate::near::judged;
 use crate::terms::{fill, replace, same_name};
 use crate::roles::spine;
-use crate::wires::{expose, fit_in};
+
 use crate::{Impl, Library, Refusal, Setting, Site, State, Step, Term, Verdict, FN};
 
 #[derive(Clone, Drop)]
@@ -47,7 +47,7 @@ pub fn package_of(name: &Vec<u8>) -> Vec<u8> {
 }
 
 fn head_of(setting: &Setting, term: &Term) -> Term {
-    spine(&expose(setting.reach, &setting.wires, &spine(term)))
+    spine(&setting.shared.exposed(&spine(term)))
 }
 
 fn owner_of(setting: &Setting, term: &Term) -> Option<Vec<u8>> {
@@ -72,7 +72,7 @@ fn premises_hold(
     let mut proofs = Vec::new();
     let mut atoms = Vec::new();
     for premise in &choice.premises {
-        let atom = replace(&setting.flat, &fill(bindings, premise));
+        let atom = setting.shared.written_out(&fill(bindings, premise));
         match judged(setting, &atom) {
             Verdict::Proved(proof) => {
                 proofs.push(proof);
@@ -90,7 +90,7 @@ pub fn default_impl(library: &Library, setting: &Setting, term: &Term, total: bo
     for choice in library.impls.as_ref() {
         if owned(&owner, &choice.name) && (choice.total || !total) {
             if let Some(bindings) =
-                fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, term, Vec::new())
+                setting.shared.fit(&choice.pattern, term)
             {
                 if premises_hold(setting, choice, &bindings).is_ok() {
                     return Some(choice.clone());
@@ -308,7 +308,7 @@ fn applied(setting: &Setting, state: &State, term: &Term) -> Option<(Vec<u8>, u6
         count += 1;
         rest = f;
     }
-    if let Term::Var(name) = &expose(setting.reach, &setting.wires, rest) {
+    if let Term::Var(name) = &setting.shared.exposed(rest) {
         for binder in &state.inputs {
             if same_name(&binder.name, name) && count > 0 && arity(&binder.sort) == count {
                 return Some((name.clone(), count));
@@ -456,7 +456,7 @@ fn node_at(
             None => return Err(Refusal::NoCover(site.clone(), term.clone())),
         },
     };
-    let bindings = match fit_in(&setting.wires, &setting.flat, setting.reach, &choice.pattern, term, Vec::new()) {
+    let bindings = match setting.shared.fit(&choice.pattern, term) {
         Some(found) => found,
         None => return Err(Refusal::NoFit),
     };
@@ -483,7 +483,7 @@ fn node_at(
         }
     }
     let variable = if site.path.len() == 0 && (site.wire as usize) < state.wires.len() {
-        state.wires[site.wire as usize].0.clone()
+        state.wires[site.wire as usize].name.clone()
     } else {
         fresh(work)
     };
@@ -536,8 +536,8 @@ fn reached(used: &[Site], site: &Site) -> bool {
     false
 }
 
-fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64) -> Option<State> {
-    let owner = owner_of(&setting_of(library, state, depth), term);
+fn unfold(library: &Library, setting: &Setting, state: &State, site: &Site, term: &Term) -> Option<State> {
+    let owner = owner_of(setting, term);
     if owner.is_none() {
         return None;
     }
@@ -545,9 +545,15 @@ fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64
         if owned(&owner, &rule.name) {
             let mut index: u64 = 0;
             for conclusion in &rule.conclusions {
-                if sides(conclusion).is_some() {
+                let fits = match sides(conclusion) {
+                    Some((left, _)) => {
+                        setting.shared.fit(&left, term).is_some()
+                    }
+                    None => false,
+                };
+                if fits {
                     let step = Step::Rewrite(site.clone(), rule.name.clone(), index, true, Vec::new());
-                    if let Ok((next, _)) = apply(library, state, &step, depth) {
+                    if let Ok((next, _)) = apply(library, state, &step, setting.depth) {
                         if next.params.len() == state.params.len() {
                             return Some(next);
                         }
@@ -560,7 +566,7 @@ fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64
     None
 }
 
-fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) -> Option<State> {
+fn repair(library: &Library, setting: &Setting, state: &State, site: &Site, fuel: u64) -> Option<State> {
     if fuel == 0 {
         return None;
     }
@@ -574,30 +580,28 @@ fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) 
     };
     match &term {
         Term::Var(name) => match wire_index(state, name) {
-            Some(index) => repair(library, state, &Site { wire: index, path: Vec::new() }, depth, fuel - 1),
+            Some(index) => repair(library, setting, state, &Site { wire: index, path: Vec::new() }, fuel - 1),
             None => None,
         },
         Term::App(_, _) => {
             let mut left = site.clone();
             left.path.push(0u8);
-            if let Some(next) = repair(library, state, &left, depth, fuel - 1) {
+            if let Some(next) = repair(library, setting, state, &left, fuel - 1) {
                 return Some(next);
             }
             let mut right = site.clone();
             right.path.push(1u8);
-            if let Some(next) = repair(library, state, &right, depth, fuel - 1) {
+            if let Some(next) = repair(library, setting, state, &right, fuel - 1) {
                 return Some(next);
             }
-            let setting = setting_of(library, state, depth);
-            if default_impl(library, &setting, &term, state.total).is_none() {
-                return unfold(library, state, site, &term, depth);
+            if default_impl(library, setting, &term, state.total).is_none() {
+                return unfold(library, setting, state, site, &term);
             }
             None
         }
         Term::Sym(_) => {
-            let setting = setting_of(library, state, depth);
-            if default_impl(library, &setting, &term, state.total).is_none() {
-                return unfold(library, state, site, &term, depth);
+            if default_impl(library, setting, &term, state.total).is_none() {
+                return unfold(library, setting, state, site, &term);
             }
             None
         }
@@ -606,6 +610,9 @@ fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) 
 }
 
 pub fn lower(library: &Library, state: &State, depth: u64) -> Result<Lowered, Refusal> {
+    if let Some(name) = state.wires.shortened() {
+        return Err(Refusal::Shortened(name.clone()));
+    }
     lower_at(library, state, depth, 0)
 }
 
@@ -620,7 +627,8 @@ fn lower_at(library: &Library, state: &State, depth: u64, level: u64) -> Result<
                     return Err(Refusal::Endless(site));
                 }
                 fuel -= 1;
-                match repair(library, &current, &site, depth, 256) {
+                let setting = setting_of(library, &current, depth);
+                match repair(library, &setting, &current, &site, 256) {
                     Some(next) => {
                         current = next;
                     }

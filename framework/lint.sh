@@ -44,7 +44,7 @@ while IFS= read -r file; do
 done < <(ours -name '*.sh'; printf 'evolve\n')
 while IFS= read -r file; do
   case "$file" in
-    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | framework/provers/*/*.lean | */reply | framework/provers/*/trial/forged/*/*.text | framework/provers/*/trial/lake/* | */problem | */case/log | framework/admission/settings | framework/admission/agents | framework/admission/*.yml | framework/scenarios/packages | framework/race/library | library/SHARE) ;;
+    *.rt | *.antt | *.sh | *.evolve | *.ask | *.log | *.reply | *.input | *.session | framework/provers/*/*.lean | framework/provers/*/*.c | */reply | framework/provers/*/trial/forged/*/*.text | framework/provers/*/trial/lake/* | */problem | */case/log | framework/admission/settings | framework/admission/agents | framework/admission/*.yml | framework/scenarios/packages | framework/race/library | library/SHARE) ;;
     *) refuse "$file is of no known kind" ;;
   esac
 done < <(ours)
@@ -52,7 +52,7 @@ refuse_where $'\t| +$' 'has a tab or a trailing space' ours \( -name '*.rt' -o -
 while IFS= read -r package; do
   name="$(basename "$package")"
   head -n 1 "$package/package.evolve" 2> /dev/null | grep -qx "(package $name" || refuse "$package does not declare itself"
-  if grep -rlE "\b($name::|Rattle\.$name\.|${name}_bound)|b?\"$name\"" framework --exclude-dir=scenarios --include='*.rt' --include='*.sh' --include='*.antt' evolve \
+  if grep -rlE "(^|[^A-Za-z0-9_:])(::)?$name::|\b(Rattle\.$name\.|${name}_bound)|b?\"$name\"" framework --exclude-dir=scenarios --include='*.rt' --include='*.sh' --include='*.antt' evolve \
     | grep -v '^framework/admission/trial.sh$' | grep .; then
     refuse "the framework names the package $name"
   fi

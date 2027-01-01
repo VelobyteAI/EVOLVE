@@ -63,8 +63,15 @@ name_of() {
   printf '%s/%s' "$(basename "$(dirname "$1")")" "$(basename "$1")"
 }
 
+says_engine() {
+  printf 'engine   %s, %s\n' "$(sha256sum < "$1" | cut -c1-8)" "$2"
+}
+
 bash "$here/tree.sh" "$tree"
-"$tree/evolve" build > /dev/null
+engine="$("$tree/evolve" build | tail -n 1)"
+says_engine "$engine" 'with the plain finder, and not the one that evolve.config names'
+source "$here/inside.sh"
+stay_inside "$out/inside"
 while IFS= read -r file; do
   case="${file%.*}"
   answer every "$file" > "$out/reply" 2>&1
@@ -83,7 +90,7 @@ done < <(cases)
 
 if [ -n "$adopt" ]; then
   "$tree/evolve" realize -p "$here/self/problem" -l "$here/self/in_place.log" chosen "$out/chosen" > /dev/null
-  EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" "$tree/evolve" build > /dev/null
+  says_engine "$(EVOLVE_HOME="$out/home" EVOLVE_FINDER="$out/chosen" "$tree/evolve" build | tail -n 1)" 'with the finder realized from self/in_place.log'
   while IFS= read -r file; do
     answer "" "$file" > "$out/reply" 2>&1
     settle "$out/reply"
@@ -96,6 +103,9 @@ if [ -n "$adopt" ]; then
     fi
   done < <(cases)
   [ "$failed" -ne 0 ] || printf 'same     every question under the engine built from the realized finder\n'
+else
+  printf 'left out the engine built from the realized finder. To try it too, add --adopt\n'
 fi
+says_engine "$engine" 'as at the start'
 rm -rf "$out"
 exit "$failed"

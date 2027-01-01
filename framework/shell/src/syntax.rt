@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 
+use evolve::shared::Shared;
 use evolve::{Binder, Every, Impl, Know, Mean, Opener, Problem, Site, State, Step, Term, Turn};
 use std::collections::BTreeMap;
 
@@ -58,7 +59,14 @@ pub struct Scope {
     pub own: Vec<Vec<u8>>,
     pub holes: Vec<Vec<u8>>,
     pub vars: Vec<Vec<u8>>,
+    pub wires: Shared,
     pub open: bool,
+}
+
+impl Scope {
+    fn has_var(&self, name: &[u8]) -> bool {
+        contains(&self.vars, name) || self.wires.place_of(&name.to_vec()).is_some()
+    }
 }
 
 pub fn word(bytes: &[u8]) -> Vec<u8> {
@@ -296,7 +304,7 @@ fn atom_term(name: &[u8], scope: &Scope) -> Result<Term, Vec<u8>> {
     if contains(&scope.holes, name) {
         return Ok(Term::Hole(name.to_vec()));
     }
-    if contains(&scope.vars, name) {
+    if scope.has_var(name) {
         return Ok(Term::Var(name.to_vec()));
     }
     if let Some(code) = builtin(name) {
@@ -368,7 +376,7 @@ fn binders_of(sexp: &Sexp, scope: &mut Scope, as_holes: bool) -> Result<Vec<Bind
         if !is_plain_name(name) {
             return Err(fault(b"this binder name is reserved or malformed:", name));
         }
-        if contains(&scope.holes, name) || contains(&scope.vars, name) {
+        if contains(&scope.holes, name) || scope.has_var(name) {
             return Err(fault(b"this name is bound twice:", name));
         }
         let sort = term_of(&pair[1], scope)?;
@@ -418,7 +426,7 @@ fn decl_of(items: &[Sexp], package: &[u8], own: &[Vec<u8>]) -> Result<Decl, Vec<
     if !is_plain_name(name) {
         return Err(fault(b"this declaration name is reserved or malformed:", name));
     }
-    let mut scope = Scope { package: package.to_vec(), own: own.to_vec(), holes: Vec::new(), vars: Vec::new(), open: false };
+    let mut scope = Scope { package: package.to_vec(), own: own.to_vec(), holes: Vec::new(), vars: Vec::new(), wires: Shared::none(), open: false };
     if kind.as_slice() == b"mean" {
         if items.len() != 4 {
             return Err(fault(b"a mean is (mean NAME (BINDERS) SORT):", name));
@@ -601,7 +609,7 @@ pub fn copy(sexp: &Sexp) -> Sexp {
 }
 
 pub fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
-    let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: false };
+    let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), wires: Shared::none(), open: false };
     let inputs = match field(items, b"inputs") {
         Some(found) => binders_of(&rest_as_list(found), &mut scope, false)?,
         None => Vec::new(),
@@ -619,7 +627,7 @@ pub fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
                 return Err(word(b"a wire is a name and a term"));
             }
             let name = atom_of(&pair[0], b"a wire starts with its name")?;
-            if !is_plain_name(name) || contains(&scope.vars, name) {
+            if !is_plain_name(name) || scope.has_var(name) {
                 return Err(fault(b"this wire name is reserved, malformed or already bound:", name));
             }
             let term = term_of(&pair[1], &scope)?;
@@ -669,7 +677,7 @@ pub fn problem_of(items: &[Sexp]) -> Result<Problem, Vec<u8>> {
             return Err(word(b"a problem holds inputs, params, wires, assume, require, yield, ensure and promise"));
         }
     }
-    Ok(Problem { inputs, params, assume, require, wires, out, sort, ensure, total })
+    Ok(Problem { inputs, params, assume, require, wires, out, sort, ensure, total, written: 0 })
 }
 
 pub fn site_of(sexp: &Sexp, state: &State) -> Result<Site, Vec<u8>> {
@@ -680,18 +688,10 @@ pub fn site_of(sexp: &Sexp, state: &State) -> Result<Site, Vec<u8>> {
     let name = atom_of(&items[0], b"a site starts with a wire name or yield")?;
     let mut wire: u64 = state.wires.len() as u64;
     if name.as_slice() != b"yield" {
-        let mut index: u64 = 0;
-        let mut found = false;
-        for known in &state.wires {
-            if known.0.as_slice() == name.as_slice() {
-                wire = index;
-                found = true;
-            }
-            index += 1;
-        }
-        if !found {
-            return Err(fault(b"this site names no wire:", name));
-        }
+        wire = match state.wires.place_of(name) {
+            Some(place) => place as u64,
+            None => return Err(fault(b"this site names no wire:", name)),
+        };
     }
     let path = if items.len() == 2 { path_of(&items[1])? } else { Vec::new() };
     Ok(Site { wire, path })
@@ -747,16 +747,14 @@ pub fn turn_of(items: &[Sexp], scope: &Scope) -> Result<Turn, Vec<u8>> {
 }
 
 pub fn open_scope(state: &State) -> Scope {
-    let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: true };
+    let mut scope = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), wires: Shared::none(), open: true };
     for binder in &state.inputs {
         scope.vars.push(binder.name.clone());
     }
     for binder in &state.params {
         scope.vars.push(binder.name.clone());
     }
-    for wire in &state.wires {
-        scope.vars.push(wire.0.clone());
-    }
+    scope.wires = state.wires.clone();
     for named in &state.named {
         scope.vars.push(named.name.clone());
     }
@@ -850,7 +848,7 @@ pub fn step_of(sexp: &Sexp, state: &State) -> Result<Step, Vec<u8>> {
         if !is_plain_name(name) {
             return Err(fault(b"this name is reserved or malformed:", name));
         }
-        let mut own = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), open: true };
+        let mut own = Scope { package: Vec::new(), own: Vec::new(), holes: Vec::new(), vars: Vec::new(), wires: Shared::none(), open: true };
         let binders = binders_of(&items[2], &mut own, false)?;
         let term = term_of(&items[3], &own)?;
         let mut named = evolve::Named { name: name.clone(), binders, term, steps: Vec::new() };

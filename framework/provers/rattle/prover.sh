@@ -5,6 +5,7 @@ judged_at_once=24
 prover_is_shared=1
 prover_settings=()
 prover_packages=(evolve untold)
+witness_stands=""
 package_file='(package\.evolve|src/[A-Za-z0-9_/]+\.rt|case/(problem|log)|(specs|proofs|lemmas)/[A-Za-z0-9_/]+\.antt)'
 
 proved_here() {
@@ -176,6 +177,74 @@ prove_ahead() {
   done
 }
 
+is_caller() {
+  [[ "$1" =~ ^(call[1-9][0-9]*|exact_copy)$ ]]
+}
+
+note_bound() {
+  printf '%s\n' "$2" > "$home/bound/$1_bound.key"
+  mark_settled "$1"
+}
+
+seek_bound() {
+  local name="$1" bound="$home/bound/$1_bound" place part answers said grounds known
+  local -a below=()
+  bound_below "$name"
+  for part in "${below[@]}"; do
+    [[ "$part" == *_bound ]] && is_caller "${part%_bound}" || continue
+    seek_bound "${part%_bound}"
+    [ -z "$why" ] || return 0
+  done
+  answers_rest_on "$name"
+  place="$bound"
+  if [ ! -d "$bound" ] || ! is_answered "$name" "$answers"; then
+    place="$home/asked/${name}_bound"
+    said="$(write_bound "$name" "$place" 2>&1)" || { why="${said#evolve: }"; return 0; }
+    disclosed_before "$place/proofs/Lib.antt"
+  fi
+  seek_proof "${name}_bound" "$place" "${below[@]}"
+  if [ -n "$why" ]; then
+    why="what it declares is not proved here: $why"
+    rm -rf "$home/asked"
+    return 0
+  fi
+  if [ "$place" != "$bound" ]; then
+    rm -rf "$bound" "$bound.key"
+    mkdir -p "$home/bound"
+    mv -T "$place" "$bound"
+    toolchain_place "$work" "${name}_bound" "$bound"
+  fi
+  note_bound "$name" "$answers"
+}
+
+seek_verdict() {
+  local name="$1" grounds
+  local -a below=()
+  if [ -z "$witness_stands" ]; then
+    witness_stands=no
+    seek_proof cli "$root/framework/filter"
+    [ -n "$why" ] || seek_proof witness "$root/framework/witness" cli
+    [ -n "$why" ] || witness_stands=yes
+  fi
+  why=""
+  bound_below "$name"
+  [ "$witness_stands" = yes ] && has_verdict "$name" "${below[@]}" "${name}_bound" cli witness || why="Rattle has given no verdict on it here"
+}
+
+lacks_proof() {
+  local name="$1" said grounds
+  why=""
+  if is_caller "$name" || ! is_settled "$name"; then
+    said="$(screen_package "$name" 2>&1)" || { why="${said#evolve: }"; return 0; }
+    closure_of "$name"
+    seek_proof "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
+    [ -z "$why" ] && ! is_caller "$name" || return 0
+    seek_bound "$name"
+    [ -z "$why" ] || return 0
+  fi
+  seek_verdict "$name"
+}
+
 prove_package() {
   local name="$1" bound part answers
   [ -z "${proved[$name]:-}" ] || return 0
@@ -197,8 +266,7 @@ prove_package() {
     write_bound "$name" "$bound"
   fi
   written_crate lib "${name}_bound" "$bound" "${crates[@]}"
-  printf '%s\n' "$answers" > "$bound.key"
-  mark_settled "$name"
+  note_bound "$name" "$answers"
   proved[$name]=1
 }
 
@@ -253,6 +321,10 @@ mark_judged() {
   done
 }
 
+has_verdict() {
+  is_judged "${@:2}" || [ "$(cat "$home/linked/$1" 2> /dev/null || true)" = "$(older_stamp_of "$root/framework/witness" "${@:2}")" ]
+}
+
 judge_together() {
   local name part
   local -a batch=() crates=() below=()
@@ -264,10 +336,7 @@ judge_together() {
     if [ -n "$name" ]; then
       prove_package "$name"
       bound_below "$name"
-      ! is_judged "${below[@]}" "${name}_bound" cli witness || continue
-      if [ -f "$home/linked/$name" ]; then
-        [ "$(< "$home/linked/$name")" != "$(older_stamp_of "$root/framework/witness" "${below[@]}" "${name}_bound" cli witness)" ] || continue
-      fi
+      ! has_verdict "$name" "${below[@]}" "${name}_bound" cli witness || continue
       batch+=("$name")
       for part in "${below[@]}" "${name}_bound"; do
         [ -z "${seen[$part]:-}" ] || continue
@@ -285,7 +354,7 @@ judge_together() {
 }
 
 verify_package() {
-  local name="$1" older
+  local name="$1"
   prove_package "$name"
   local -a below=()
   bound_below "$name"
@@ -293,14 +362,11 @@ verify_package() {
   crate lib cli "$root/framework/filter"
   crate bin witness "$root/framework/witness" cli
   local -a all=("${crates[@]}" "${name}_bound" cli witness)
-  if ! is_judged "${all[@]}"; then
-    older="$(older_stamp_of "$root/framework/witness" "${all[@]}")"
-    if [ "$(cat "$home/linked/$name" 2> /dev/null || true)" != "$older" ]; then
-      open_toolchain
-      link_crates witness "${all[@]}" > /dev/null
-    fi
-    mark_judged "${all[@]}"
+  if ! has_verdict "$name" "${all[@]}"; then
+    open_toolchain
+    link_crates witness "${all[@]}" > /dev/null
   fi
+  mark_judged "${all[@]}"
   attest "$name" "$(stage_package "$name")" "${closure[@]:0:${#closure[@]}-1}"
   attest "${name}_bound" "$home/bound/${name}_bound" "${crates[@]}"
 }
@@ -332,11 +398,15 @@ disclose() {
   [ -n "$told" ]
 }
 
+disclosed_before() {
+  known="$home/disclosed/$(sha256sum < "$1" | cut -d' ' -f1)"
+  [ ! -f "$known" ] || cp "$known" "$1"
+}
+
 written_crate() {
   local proofs="$3/proofs/Lib.antt" status round message="$home/messages/$2" known told=""
   mkdir -p "$home/messages"
-  known="$home/disclosed/$(sha256sum < "$proofs" | cut -d' ' -f1)"
-  [ ! -f "$known" ] || cp "$known" "$proofs"
+  disclosed_before "$proofs"
   for round in 1 2 3 4; do
     set +e
     (set -e; crate "$@") > "$message" 2>&1

@@ -199,6 +199,7 @@ which is why there is a file to commit.
 | `prover NAME` | Who proves the packages, `rattle` if it is left out, or [`lean`](lean.md). One line. |
 | `lake DIR` | For Lean: the Lake project whose Lean version and dependencies are used. One line. |
 | `base MODULE` | For Lean: a module of that Lake project on which packages may [build](lean.md#build-on-the-modules-that-you-have). Any number of lines. |
+| `definitions plain` | For Lean: a package that defines anything holds [plain definitions](lean.md#allow-plain-definitions-only) and nothing else. |
 | `author LOGIN` | Someone whose pull requests are decided unasked, beside everyone with write access. `author *` means anyone. |
 
 **The contract is the boundary, not a filter.** A pull request is merged if it only adds

@@ -13,6 +13,8 @@ if [ "$part" = all ]; then
   rm -rf "$trial"
   exit "$failed"
 fi
+source "$root/framework/scenarios/inside.sh"
+stay_inside "$trial/inside"
 export GIT_AUTHOR_NAME=trial GIT_AUTHOR_EMAIL=trial@example.invalid
 export GIT_COMMITTER_NAME=trial GIT_COMMITTER_EMAIL=trial@example.invalid
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null

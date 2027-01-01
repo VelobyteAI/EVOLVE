@@ -1,0 +1,435 @@
+from Rattle.evolve.specs.Laws use Bindings, cases, same_name_is, same_name_itself, same_term_is
+from Rattle.evolve.specs.Standing use
+    agrees, all_apart, all_stand, is_like, is_named, is_plain, is_shut, nth, shuts, stands
+from Rattle.evolve.specs.Terms use has_name, lookup, mentions, replace, same_name, same_term
+from Rattle.evolve.specs.Wires use flatten
+from Rattle.evolve.types use App, As, At, Both, Hole, Num, Op, Plain, Stand, Sym, Term, Var, Way
+from Prim.Native.Nat use suc, zero, ◌<◌, ◌≤◌
+from native.Bool use leb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌,
+    ◌≡◌, ◌⊎◌
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b e = (refl, e)
+both false b e = absurd (grind only (e))
+
+either : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either true b e = inl refl
+either false b e = inr e
+
+abbrev pub is_found : Option Term → Bool
+is_found found = elim found [ None ↦ false | Some _ ↦ true ]
+
+abbrev pub is_known : Bindings → List (List ℕ) → Term → Bool
+is_known acc outside (Hole _) = true
+is_known acc outside (Var x) = is_found (lookup x acc) || has_name outside x
+is_known acc outside (Num _) = true
+is_known acc outside (Sym _) = true
+is_known acc outside (Op _) = true
+is_known acc outside (App f a) = is_known acc outside f && is_known acc outside a
+
+abbrev pub Unbound : Bindings → List (List ℕ) → Type 0
+Unbound acc names = (x : List ℕ) → has_name names x ≡ true → lookup x acc ≡ None
+
+lookup_end : (acc : Bindings) (name : List ℕ) (value : Term) (x : List ℕ)
+    → lookup x (acc ++ [ (name, value) ])
+      ≡ elim (lookup x acc) [ None ↦ cond (same_name name x) (Some value) None | Some found ↦ Some found ]
+lookup_end [] name value x = refl
+lookup_end (entry ∷ rest) name value x =
+    elim (cases (same_name entry.0 x)) [
+      | inl here ↦ grind only (here)
+      | inr there ↦ grind only (there, lookup_end rest name value x)
+    ]
+
+still_found : (acc : Bindings) (name : List ℕ) (value : Term) (x : List ℕ) (found : Term)
+    → lookup x acc ≡ Some found → lookup x (acc ++ [ (name, value) ]) ≡ Some found
+still_found acc name value x found e = grind only (lookup_end acc name value x, e)
+
+mod _ (acc : Bindings) (outside : List (List ℕ)) (name : List ℕ) (value : Term) (free : Unbound acc outside) (away : has_name outside name ≡ false) where
+  stays : (t : Term) → is_known acc outside t ≡ true
+      → (replace (acc ++ [ (name, value) ]) t ≡ replace acc t) × (is_known (acc ++ [ (name, value) ]) outside t ≡ true)
+  stays (Hole x) known = (refl, refl)
+  stays (Num n) known = (refl, refl)
+  stays (Sym x) known = (refl, refl)
+  stays (Op code) known = (refl, refl)
+  stays (App f a) known =
+      let parts = both (is_known acc outside f) (is_known acc outside a) known in
+      let head = stays f parts.0 in
+      let last = stays a parts.1 in
+      (cc only (head.0, last.0), grind only (head.1, last.1))
+  stays (Var x) known = go (lookup x acc) refl
+    where
+      later : lookup x (acc ++ [ (name, value) ])
+          ≡ elim (lookup x acc) [ None ↦ cond (same_name name x) (Some value) None | Some found ↦ Some found ]
+      later = lookup_end acc name value x
+      go : (found : Option Term) → lookup x acc ≡ found
+          → (replace (acc ++ [ (name, value) ]) (Var x) ≡ replace acc (Var x))
+            × (is_known (acc ++ [ (name, value) ]) outside (Var x) ≡ true)
+      go (Some found) e =
+          let after : lookup x (acc ++ [ (name, value) ]) ≡ Some found = grind only (later, e) in
+          (grind only (after, e), grind only (after))
+      go None e =
+          let out : has_name outside x ≡ true = grind only (known, e) in
+          elim (cases (same_name name x)) [
+            | inl same ↦ absurd (grind only (away, out, same_name_is name x same))
+            | inr other ↦
+                let after : lookup x (acc ++ [ (name, value) ]) ≡ None = grind only (later, e, other) in
+                (grind only (after, e), grind only (after, out))
+          ]
+
+pub record Good (acc : Bindings) (outside loose : List (List ℕ)) (row : Stand) : Type 0 where
+  pub value : Term
+  pub held : lookup row.name acc ≡ Some value
+  pub settled : replace acc row.settled ≡ value
+  pub shown : replace acc row.shown ≡ value
+  pub settled_known : is_known acc outside row.settled ≡ true
+  pub shown_known : is_known acc outside row.shown ≡ true
+  pub closed : row.closed ≡ true → mentions value loose ≡ false
+
+abbrev pub Right : List Stand → Bindings → List (List ℕ) → List (List ℕ) → ℕ → Type 0
+Right rows acc outside loose at =
+    (place : ℕ) (row : Stand) → nth place rows ≡ Some row → ltb place at ≡ true → Good acc outside loose row
+
+is_var : (t : Term) (name : List ℕ) → is_named t name ≡ true → t ≡ Var name
+is_var (Var x) name e = ap Var (same_name_is x name e)
+is_var (Hole x) name e = absurd (grind only (e))
+is_var (Num n) name e = absurd (grind only (e))
+is_var (Sym x) name e = absurd (grind only (e))
+is_var (Op code) name e = absurd (grind only (e))
+is_var (App f a) name e = absurd (grind only (e))
+
+names_value : (acc : Bindings) (outside : List (List ℕ)) (name : List ℕ) (value : Term) (t : Term)
+    → lookup name acc ≡ Some value → is_named t name ≡ true
+    → (replace acc t ≡ value) × (is_known acc outside t ≡ true)
+names_value acc outside name value t held e =
+    let is = is_var t name e in
+    let named : replace acc (Var name) ≡ value = grind only (held) in
+    let known : is_known acc outside (Var name) ≡ true = grind only (held) in
+    (ap (replace acc) is ∙ named, ap (is_known acc outside) is ∙ known)
+
+mod _ (rows : List Stand) (acc : Bindings) (outside loose : List (List ℕ)) (at : ℕ) (right : Right rows acc outside loose at) (free : Unbound acc outside) where
+  plain_known : (t : Term) → is_plain outside t ≡ true → is_known acc outside t ≡ true
+  plain_known (Var x) e = grind only (e)
+  plain_known (Hole x) e = refl
+  plain_known (Num n) e = refl
+  plain_known (Sym x) e = refl
+  plain_known (Op code) e = refl
+  plain_known (App f a) e = absurd (grind only (e))
+
+  agreed : (way : Way) (value said : Term) → agrees rows outside at value said way ≡ true
+      → (replace acc value ≡ replace acc said) × (is_known acc outside said ≡ true)
+  agreed Plain value said e =
+      let parts = both (same_term value said) (is_plain outside value) e in
+      let is = same_term_is value said parts.0 in
+      (ap (replace acc) is, ap (is_known acc outside) (sym is) ∙ plain_known value parts.1)
+  agreed (Both left right_way) value said e = go (agreed left) (agreed right_way) value said e
+    where
+      go : ((v s : Term) → agrees rows outside at v s left ≡ true → (replace acc v ≡ replace acc s) × (is_known acc outside s ≡ true))
+          → ((v s : Term) → agrees rows outside at v s right_way ≡ true → (replace acc v ≡ replace acc s) × (is_known acc outside s ≡ true))
+          → (v s : Term) → agrees rows outside at v s (Both left right_way) ≡ true
+          → (replace acc v ≡ replace acc s) × (is_known acc outside s ≡ true)
+      go one other (App f a) (App g b) e =
+          let parts = both (agrees rows outside at f g left) (agrees rows outside at a b right_way) e in
+          let head = one f g parts.0 in
+          let last = other a b parts.1 in
+          (cc only (head.0, last.0), grind only (head.1, last.1))
+      go one other (App f a) (Var x) e = absurd (grind only (e))
+      go one other (App f a) (Hole x) e = absurd (grind only (e))
+      go one other (App f a) (Num x) e = absurd (grind only (e))
+      go one other (App f a) (Sym x) e = absurd (grind only (e))
+      go one other (App f a) (Op x) e = absurd (grind only (e))
+      go one other (Var x) s e = absurd (grind only (e))
+      go one other (Hole x) s e = absurd (grind only (e))
+      go one other (Num x) s e = absurd (grind only (e))
+      go one other (Sym x) s e = absurd (grind only (e))
+      go one other (Op x) s e = absurd (grind only (e))
+  agreed (At place) value said e = go (nth place rows) refl
+    where
+      go : (found : Option Stand) → nth place rows ≡ found
+          → (replace acc value ≡ replace acc said) × (is_known acc outside said ≡ true)
+      go None is = absurd (grind only (e, is))
+      go (Some row) is =
+          let parts = both (ltb place at) (is_named value row.name && same_term said row.shown) (grind only (e, is)) in
+          let inner = both (is_named value row.name) (same_term said row.shown) parts.1 in
+          let good = right place row is parts.0 in
+          let named = names_value acc outside row.name good.value value good.held inner.0 in
+          let shown = same_term_is said row.shown inner.1 in
+          (
+            named.0 ∙ sym good.shown ∙ ap (replace acc) (sym shown),
+            ap (is_known acc outside) shown ∙ good.shown_known
+          )
+  agreed (As place rest) value said e = go (agreed rest value) (nth place rows) refl
+    where
+      go : ((s : Term) → agrees rows outside at value s rest ≡ true → (replace acc value ≡ replace acc s) × (is_known acc outside s ≡ true))
+          → (found : Option Stand) → nth place rows ≡ found
+          → (replace acc value ≡ replace acc said) × (is_known acc outside said ≡ true)
+      go under None is = absurd (grind only (e, is))
+      go under (Some row) is =
+          let parts =
+            both (ltb place at) (is_named said row.name && agrees rows outside at value row.settled rest) (grind only (e, is))
+          in
+          let inner = both (is_named said row.name) (agrees rows outside at value row.settled rest) parts.1 in
+          let good = right place row is parts.0 in
+          let named = names_value acc outside row.name good.value said good.held inner.0 in
+          ((under row.settled inner.1).0 ∙ good.settled ∙ sym named.0, named.1)
+
+  shut_leaf : (t : Term) → is_plain outside t ≡ true → is_shut loose t ≡ true → mentions (replace acc t) loose ≡ false
+  shut_leaf (Var x) plain e = grind only (free x plain, e)
+  shut_leaf (Hole x) plain e = refl
+  shut_leaf (Num n) plain e = refl
+  shut_leaf (Sym x) plain e = refl
+  shut_leaf (Op code) plain e = refl
+  shut_leaf (App f a) plain e = absurd (grind only (plain))
+
+  abbrev Shuts : Way → Type 0
+  Shuts way = (v s : Term) → agrees rows outside at v s way ≡ true → shuts rows loose v way ≡ true
+      → mentions (replace acc v) loose ≡ false
+
+  shut : (way : Way) → Shuts way
+  shut Plain value said e closed =
+      shut_leaf value (both (same_term value said) (is_plain outside value) e).1 closed
+  shut (Both left right_way) value said e closed = go (shut left) (shut right_way) value said e closed
+    where
+      go : Shuts left → Shuts right_way → Shuts (Both left right_way)
+      go one other (App f a) (App g b) e closed =
+          let parts = both (agrees rows outside at f g left) (agrees rows outside at a b right_way) e in
+          let shuts_both = both (shuts rows loose f left) (shuts rows loose a right_way) closed in
+          let head = one f g parts.0 shuts_both.0 in
+          let last = other a b parts.1 shuts_both.1 in
+          grind only (head, last)
+      go one other (App f a) (Var x) e closed = absurd (grind only (e))
+      go one other (App f a) (Hole x) e closed = absurd (grind only (e))
+      go one other (App f a) (Num x) e closed = absurd (grind only (e))
+      go one other (App f a) (Sym x) e closed = absurd (grind only (e))
+      go one other (App f a) (Op x) e closed = absurd (grind only (e))
+      go one other (Var x) s e closed = absurd (grind only (e))
+      go one other (Hole x) s e closed = absurd (grind only (e))
+      go one other (Num x) s e closed = absurd (grind only (e))
+      go one other (Sym x) s e closed = absurd (grind only (e))
+      go one other (Op x) s e closed = absurd (grind only (e))
+  shut (At place) value said e closed = go (nth place rows) refl
+    where
+      go : (found : Option Stand) → nth place rows ≡ found → mentions (replace acc value) loose ≡ false
+      go None is = absurd (grind only (e, is))
+      go (Some row) is =
+          let parts = both (ltb place at) (is_named value row.name && same_term said row.shown) (grind only (e, is)) in
+          let inner = both (is_named value row.name) (same_term said row.shown) parts.1 in
+          let good = right place row is parts.0 in
+          let named = names_value acc outside row.name good.value value good.held inner.0 in
+          ap (λ it. mentions it loose) named.0 ∙ good.closed (grind only (closed, is))
+  shut (As place rest) value said e closed = go (shut rest value) (nth place rows) refl
+    where
+      go : ((s : Term) → agrees rows outside at value s rest ≡ true → shuts rows loose value rest ≡ true → mentions (replace acc value) loose ≡ false)
+          → (found : Option Stand) → nth place rows ≡ found → mentions (replace acc value) loose ≡ false
+      go under None is = absurd (grind only (e, is))
+      go under (Some row) is =
+          let parts =
+            both (ltb place at) (is_named said row.name && agrees rows outside at value row.settled rest) (grind only (e, is))
+          in
+          let inner = both (is_named said row.name) (agrees rows outside at value row.settled rest) parts.1 in
+          under row.settled inner.1 closed
+
+not_true : (a : Bool) → not a ≡ true → a ≡ false
+not_true true e = absurd (grind only (e))
+not_true false e = refl
+
+before_or_here : (place at : ℕ) → ltb place (suc at) ≡ true → (ltb place at ≡ true) ⊎ (place ≡ at)
+before_or_here place at e =
+    elim (cases (ltb place at)) [
+      | inl less ↦ inl less
+      | inr more ↦
+          let below : place < suc at = (ltb-eq-true_iff place (suc at)).0 e in
+          let above : at ≤ place = (ltb-eq-false_iff place at).0 more in
+          inr (omega only (below, above))
+    ]
+
+within_next : (place at : ℕ) → leb place at ≡ true → ltb place (suc at) ≡ true
+within_next place at e =
+    let near : place ≤ at = (leb-eq-true_iff place at).0 e in
+    (ltb-eq-true_iff place (suc at)).1 (omega only near)
+
+mod _ (rows : List Stand) (acc : Bindings) (outside loose : List (List ℕ)) (at : ℕ) (row : Stand) (right : Right rows acc outside loose at) (free : Unbound acc outside) (here : nth at rows ≡ Some row) (new : lookup row.name acc ≡ None) (away : has_name outside row.name ≡ false) (stood : stands rows outside loose at row ≡ true) where
+  abbrev value : Term
+  value = replace acc row.value
+
+  abbrev grown : Bindings
+  grown = acc ++ [ (row.name, value) ]
+
+  later : (known : Stand) → Good acc outside loose known → Good grown outside loose known
+  later known good =
+      let settled = stays acc outside row.name value free away known.settled good.settled_known in
+      let shown = stays acc outside row.name value free away known.shown good.shown_known in
+      record {
+        value = good.value;
+        held = still_found acc row.name value known.name good.value good.held;
+        settled = settled.0 ∙ good.settled;
+        shown = shown.0 ∙ good.shown;
+        settled_known = settled.1;
+        shown_known = shown.1;
+        closed = good.closed;
+      }
+
+  held_here : lookup row.name grown ≡ Some value
+  held_here = grind only (lookup_end acc row.name value row.name, new, same_name_itself row.name)
+
+  this : Good grown outside loose row
+  this =
+      let rest =
+        both (agrees rows outside at row.value row.settled row.way && (same_term row.shown row.settled || is_like rows at row))
+          (not row.closed || shuts rows loose row.value row.way) stood
+      in
+      let parts =
+        both (agrees rows outside at row.value row.settled row.way) (same_term row.shown row.settled || is_like rows at row) rest.0
+      in
+      let same = agreed rows acc outside loose at right free row.way row.value row.settled parts.0 in
+      let settled = stays acc outside row.name value free away row.settled same.1 in
+      let is_settled : replace grown row.settled ≡ value = settled.0 ∙ sym same.0 in
+      let closed : row.closed ≡ true → mentions value loose ≡ false =
+        λ e. elim (either (not row.closed) (shuts rows loose row.value row.way) rest.1) [
+          | inl unclosed ↦ absurd (grind only (unclosed, e))
+          | inr shutting ↦ shut rows acc outside loose at right free row.way row.value row.settled parts.0 shutting
+        ]
+      in
+      let is_shown : (replace grown row.shown ≡ value) × (is_known grown outside row.shown ≡ true) =
+        elim (either (same_term row.shown row.settled) (is_like rows at row) parts.1) [
+          | inl plain ↦
+              let is = same_term_is row.shown row.settled plain in
+              (ap (replace grown) is ∙ is_settled, ap (is_known grown outside) is ∙ settled.1)
+          | inr like ↦ named like (nth row.like rows) refl same.0
+        ]
+      in
+      record {
+        value = value;
+        held = held_here;
+        settled = is_settled;
+        shown = is_shown.0;
+        settled_known = settled.1;
+        shown_known = is_shown.1;
+        closed = closed;
+      }
+    where
+      named : is_like rows at row ≡ true → (found : Option Stand) → nth row.like rows ≡ found
+          → replace acc row.value ≡ replace acc row.settled
+          → (replace grown row.shown ≡ value) × (is_known grown outside row.shown ≡ true)
+      named like None is same = absurd (grind only (like, is))
+      named like (Some other) is same =
+          let parts =
+            both (leb row.like at) (row.closed && is_named row.shown other.name && same_term other.settled row.settled) (grind only (like, is))
+          in
+          let inner = both (row.closed && is_named row.shown other.name) (same_term other.settled row.settled) parts.1 in
+          let name = (both row.closed (is_named row.shown other.name) inner.0).1 in
+          let equal = same_term_is other.settled row.settled inner.1 in
+          elim (before_or_here row.like at (within_next row.like at parts.0)) [
+            | inl less ↦
+                let good = right row.like other is less in
+                let known = still_found acc row.name value other.name good.value good.held in
+                let found = names_value grown outside other.name good.value row.shown known name in
+                (found.0 ∙ sym good.settled ∙ ap (replace acc) equal ∙ sym same, found.1)
+            | inr is_here ↦
+                let it : other ≡ row = grind only (is, here, is_here) in
+                names_value grown outside other.name value row.shown (ap (λ o. lookup o.name grown) it ∙ held_here) name
+          ]
+
+  one_more : Right rows grown outside loose (suc at)
+  one_more place known is less =
+      elim (before_or_here place at less) [
+        | inl earlier ↦ later known (right place known is earlier)
+        | inr same ↦
+            let it : row ≡ known = grind only (here, is, same) in
+            subst (λ o. Good grown outside loose o) it this
+      ]
+
+abbrev pub said : List Stand → Bindings
+said [] = []
+said (row ∷ rest) = (row.name, row.value) ∷ said rest
+
+abbrev pub all_written_out : List Stand → Bindings
+all_written_out rows = flatten [] (said rows)
+
+nth_next : (seen rest : List Stand) (row : Stand) → nth (length seen) (seen ++ row ∷ rest) ≡ Some row
+nth_next [] rest row = refl
+nth_next (first ∷ seen) rest row = nth_next seen rest row
+
+nth_inside : (place : ℕ) (rows : List Stand) (row : Stand) → nth place rows ≡ Some row → place < length rows
+nth_inside place [] row e = absurd (grind only (e))
+nth_inside zero (first ∷ rows) row e = omega
+nth_inside (suc place) (first ∷ rows) row e = let less = nth_inside place rows row e in omega only less
+
+has_name_end : (names : List (List ℕ)) (name x : List ℕ) → has_name (names ++ [ name ]) x ≡ (has_name names x || same_name name x)
+has_name_end [] name x = grind
+has_name_end (first ∷ rest) name x = grind only (has_name_end rest name x)
+
+abbrev Taken : List (List ℕ) → List (List ℕ) → Bindings → Type 0
+Taken taken outside acc = (x : List ℕ) → has_name taken x ≡ false → (lookup x acc ≡ None) × (has_name outside x ≡ false)
+
+mod _ (acc : Bindings) (outside taken : List (List ℕ)) (name : List ℕ) (value : Term) (known : Taken taken outside acc) (free : Unbound acc outside) (new : has_name taken name ≡ false) where
+  taken_more : Taken (taken ++ [ name ]) outside (acc ++ [ (name, value) ])
+  taken_more x e =
+      let was : has_name taken x ≡ false = grind only (e, has_name_end taken name x) in
+      let other : same_name name x ≡ false = grind only (e, has_name_end taken name x) in
+      let before = known x was in
+      (grind only (lookup_end acc name value x, before.0, other), before.1)
+
+  free_more : Unbound (acc ++ [ (name, value) ]) outside
+  free_more x e =
+      elim (cases (same_name name x)) [
+        | inl same ↦ absurd (grind only (same_name_is name x same, (known name new).1, e))
+        | inr other ↦ grind only (lookup_end acc name value x, free x e, other)
+      ]
+
+mod _ (rows : List Stand) (outside loose : List (List ℕ)) where
+  abbrev Whole : Bindings → ℕ → Type 0
+  Whole acc at = Right rows acc outside loose at × Unbound acc outside
+
+  onward : (rest seen : List Stand) (acc : Bindings) (taken : List (List ℕ)) → rows ≡ seen ++ rest
+      → Whole acc (length seen) → Taken taken outside acc → all_apart taken rest ≡ true
+      → all_stand rows outside loose (length seen) rest ≡ true → Whole (flatten acc (said rest)) (length rows)
+  onward [] seen acc taken is whole known apart stand =
+      let all : length seen ≡ length rows = ap length (sym (append-nil seen)) ∙ ap length (sym is) in
+      subst (Whole acc) all whole
+  onward (row ∷ more) seen acc taken is whole known apart stand =
+      let new : has_name taken row.name ≡ false = grind only (apart, cases (has_name taken row.name)) in
+      let apart_more : all_apart (taken ++ [ row.name ]) more ≡ true = grind only (apart, new) in
+      let parts = both (stands rows outside loose (length seen) row) (all_stand rows outside loose (suc (length seen)) more) stand in
+      let here : nth (length seen) rows ≡ Some row = ap (nth (length seen)) is ∙ nth_next seen more row in
+      let fresh = known row.name new in
+      let grown = one_more rows acc outside loose (length seen) row whole.0 whole.1 here fresh.0 fresh.1 parts.0 in
+      let value = replace acc row.value in
+      let next : suc (length seen) ≡ length (seen ++ [ row ]) = omega only (length-append seen [ row ]) in
+      onward more (seen ++ [ row ]) (acc ++ [ (row.name, value) ]) (taken ++ [ row.name ])
+        (is ∙ sym (append_assoc seen [ row ] more))
+        (
+          subst (Right rows (acc ++ [ (row.name, value) ]) outside loose) next grown,
+          free_more acc outside taken row.name value known whole.1 new
+        )
+        (taken_more acc outside taken row.name value known whole.1 new)
+        apart_more
+        (subst (λ n. all_stand rows outside loose n more ≡ true) next parts.1)
+
+  whole : all_apart outside rows ≡ true → all_stand rows outside loose 0 rows ≡ true → Whole (all_written_out rows) (length rows)
+  whole apart stand =
+      onward rows [] [] outside refl ((λ place row is less. absurd (nothing place less)), λ x e. refl) (λ x e. (refl, e)) apart stand
+    where
+      nothing : (place : ℕ) → ltb place 0 ≡ true → ⊥
+      nothing place less = let below : place < 0 = (ltb-eq-true_iff place 0).0 less in omega only below
+
+  pub every_name_opens_right : all_apart outside rows ≡ true → all_stand rows outside loose 0 rows ≡ true
+      → (place : ℕ) (row : Stand) → nth place rows ≡ Some row → Good (all_written_out rows) outside loose row
+  every_name_opens_right apart stand place row is =
+      (whole apart stand).0 place row is ((ltb-eq-true_iff place (length rows)).1 (nth_inside place rows row is))
+
+  pub what_agrees_means_the_same : all_apart outside rows ≡ true → all_stand rows outside loose 0 rows ≡ true
+      → (value result : Term) (way : Way) → agrees rows outside (length rows) value result way ≡ true
+      → replace (all_written_out rows) value ≡ replace (all_written_out rows) result
+  what_agrees_means_the_same apart stand value result way e =
+      let all = whole apart stand in (agreed rows (all_written_out rows) outside loose (length rows) all.0 all.1 way value result e).0
+
+  pub nothing_loose_behind_a_name : all_apart outside rows ≡ true → all_stand rows outside loose 0 rows ≡ true
+      → (value result : Term) (way : Way) → agrees rows outside (length rows) value result way ≡ true
+      → shuts rows loose value way ≡ true → mentions (replace (all_written_out rows) value) loose ≡ false
+  nothing_loose_behind_a_name apart stand value result way e closed =
+      let all = whole apart stand in shut rows (all_written_out rows) outside loose (length rows) all.0 all.1 way value result e closed

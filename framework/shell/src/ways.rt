@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::answers::{inlined, offers_in, put_way, terms_of_match};
+use crate::answers::{inlined, offers_at, put_way, terms_of_match};
 use crate::desk::Desk;
 use crate::print::{put, put_bindings, put_sexp, put_site};
 use crate::syntax::{site_of, word, Sexp};
@@ -99,12 +99,14 @@ pub fn more(library: &Library, setting: &Setting, found: &Match, premises: &[Ter
     }
 }
 
-pub fn show_ways(desk: &Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
-    let state = &desk.now().state;
+pub fn show_ways(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
+    let last = desk.frames.len() - 1;
+    let frame = desk.frames[last].clone();
+    let state = &frame.state;
     let site = site_of(&ask[0], state)?;
     let mut wanted = Vec::new();
     put_sexp(&mut wanted, &ask[1]);
-    for offer in &offers_in(&desk.library, desk.now(), &Some(site.clone())) {
+    for offer in &offers_at(desk, last, &site) {
         let mut way = Vec::new();
         put_way(&mut way, &desk.library, &offer.found);
         if way != wanted || !same_site(&offer.site, &site) {

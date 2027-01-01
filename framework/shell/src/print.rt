@@ -270,7 +270,7 @@ pub fn put_package(out: &mut Vec<u8>, package: &Package) {
 pub fn put_site(out: &mut Vec<u8>, site: &Site, state: &State) {
     out.push(b'(');
     if (site.wire as usize) < state.wires.len() {
-        put(out, &state.wires[site.wire as usize].0);
+        put(out, &state.wires[site.wire as usize].name);
     } else {
         put(out, b"yield");
     }
@@ -294,6 +294,31 @@ pub fn put_need(out: &mut Vec<u8>, need: &Need) {
     }
     put_term(out, &need.atom, b"");
     out.push(b')');
+}
+
+pub fn put_behind(out: &mut Vec<u8>, state: &State, needs: &[Need]) {
+    let open = needs.iter().filter(|need| matches!(need.verdict, Verdict::Unknown | Verdict::Unfinished));
+    put_names_behind(out, state, &open.map(|need| &need.atom).collect::<Vec<_>>(), b"\n    ");
+}
+
+pub fn put_names_behind(out: &mut Vec<u8>, state: &State, atoms: &[&Term], space: &[u8]) {
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for atom in atoms {
+        for name in state.wires.names_in(atom) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    if names.len() > 0 {
+        put(out, space);
+        put(out, b"(behind");
+        for name in &names {
+            out.push(b' ');
+            put(out, name);
+        }
+        out.push(b')');
+    }
 }
 
 pub fn put_bindings(out: &mut Vec<u8>, bindings: &[(Vec<u8>, Term)]) {
@@ -437,6 +462,12 @@ pub fn put_refusal(out: &mut Vec<u8>, refusal: &Refusal, state: Option<&State>) 
             out.push(b')');
         }
         Refusal::NoChoice => put(out, b"(no-choice-of-parameters-is-left)"),
+        Refusal::Shortened(name) => {
+            put(out, b"(stands-by-name ");
+            put(out, name);
+            put(out, b" (limits (written 0)))");
+        }
+        Refusal::Misnamed => put(out, b"(a-name-would-stand-for-another-value)"),
         Refusal::BareInput => put(out, b"(the-yield-is-an-input-that-cannot-be-copied)"),
         Refusal::Spent(name) => {
             put(out, b"(given-away-twice ");

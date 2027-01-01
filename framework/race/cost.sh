@@ -32,9 +32,9 @@ draw_work() {
       if [ "$file" = "$case.ask" ]; then grep -vE '^(realize|run)' "$file" | sed 's/.*/(ask &)/' || true; else cat "$file"; fi
     } > "$into/$number"
   done
-  for size in 20 40 80; do
+  for size in 200 400 800; do
     number=$((number + 1))
-    bash "$root/framework/race/library" "$((size + RANDOM % size))" "$((10 + RANDOM % 20))" 4 > "$into/$number"
+    bash "$root/framework/race/library" "$((size + RANDOM % size))" "$((40 + RANDOM % 20))" 8 > "$into/$number"
   done
 }
 

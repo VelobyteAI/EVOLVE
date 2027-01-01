@@ -1,0 +1,153 @@
+#![dialect(Rust)]
+
+use crate::{covers, refresh, scan, size, visits, Board};
+use evolve::course::{holder, scene_of, Finder};
+use evolve::shared::Shared;
+use evolve::sites::part;
+use evolve::terms::same_term;
+use evolve::{Match, Site, State, Term};
+use std::rc::Rc;
+
+pub type Boards = Rc<Vec<Rc<Board>>>;
+
+pub struct Made<T> {
+    pub found: T,
+    pub matched: u64,
+}
+
+pub fn holders(state: &State) -> Vec<Term> {
+    let mut terms = Vec::new();
+    for wire in state.wires.iter() {
+        terms.push(wire.value.clone());
+    }
+    terms.push(state.out.clone());
+    terms
+}
+
+pub fn below(board: &Rc<Board>, path: &[u8]) -> Option<Rc<Board>> {
+    if path.is_empty() {
+        return Some(board.clone());
+    }
+    let mut found: &Board = board;
+    for turn in path {
+        match found {
+            Board::Fork(_, left, right) => found = if *turn == 0 { left } else { right },
+            Board::Leaf(_) => return None,
+        }
+    }
+    Some(Rc::new(found.clone()))
+}
+
+pub fn sites(state: &State) -> u64 {
+    state.wires.size() + size(&state.out)
+}
+
+pub fn draw(finder: &Finder, state: &State) -> Made<Boards> {
+    let scene = scene_of(&finder.index, state);
+    let found = Rc::new(holders(state).iter().map(|term| Rc::new(scan(&scene, term))).collect());
+    Made { found, matched: sites(state) }
+}
+
+pub fn draw_part(finder: &Finder, state: &State, site: &Site) -> Option<Made<Rc<Board>>> {
+    let subject = part(&holder(state, site.wire)?, &site.path)?;
+    let found = Rc::new(scan(&scene_of(&finder.index, state), &subject));
+    Some(Made { found, matched: size(&subject) })
+}
+
+pub fn redraw(finder: &Finder, old: (&State, &Boards), state: &State) -> Made<Boards> {
+    if !state.wires.is_alongside(&old.0.wires) {
+        return redraw_named(finder, old, state);
+    }
+    let moved = state.wires.moved_since(&old.0.wires);
+    let mut met = state.wires.met_by(&moved, finder.reach);
+    met.push(!same_term(&old.0.out, &state.out) || state.wires.is_met(&state.out, &moved, finder.reach));
+    let scene = scene_of(&finder.index, state);
+    let (mut boards, mut matched) = (Vec::new(), 0);
+    let terms = state.wires.iter().map(|wire| &wire.value).chain(std::iter::once(&state.out));
+    for ((term, held), is_met) in terms.zip(old.1.iter()).zip(met) {
+        if is_met {
+            matched += size(term);
+            boards.push(kept_if_same(scan(&scene, term), held));
+        } else {
+            boards.push(held.clone());
+        }
+    }
+    Made { found: Rc::new(boards), matched }
+}
+
+fn redraw_named(finder: &Finder, old: (&State, &Boards), state: &State) -> Made<Boards> {
+    let (before, scene) = (scene_of(&finder.index, old.0), scene_of(&finder.index, state));
+    let names = state.wires.stirred(&old.0.wires);
+    let covered = covers(&names, &before, &scene);
+    let (mut boards, mut matched) = (Vec::new(), 0);
+    for (place, term) in holders(state).iter().enumerate() {
+        boards.push(match earlier(old, state, place) {
+            Some((known, held)) => {
+                matched += if covered { visits(&names, &known, term) } else { size(term) };
+                kept_if_same(refresh(covered, &scene, &names, &known, term, &held), &held)
+            }
+            None => {
+                matched += size(term);
+                Rc::new(scan(&scene, term))
+            }
+        });
+    }
+    Made { found: Rc::new(boards), matched }
+}
+
+fn kept_if_same(made: Board, held: &Rc<Board>) -> Rc<Board> {
+    if same_board(&made, held) { held.clone() } else { Rc::new(made) }
+}
+
+fn earlier(old: (&State, &Boards), new: &State, place: usize) -> Option<(Term, Rc<Board>)> {
+    if place == new.wires.len() {
+        return Some((old.0.out.clone(), old.1[old.0.wires.len()].clone()));
+    }
+    let index = old.0.wires.place_of(&new.wires[place].name)?;
+    Some((old.0.wires[index].value.clone(), old.1[index].clone()))
+}
+
+pub fn differing(finder: &Finder, old: (&State, &Boards), new: (&State, &Boards)) -> Vec<usize> {
+    let (before, after) = (&old.0.wires, &new.0.wires);
+    let mut met = after.met_by(&after.moved_since(before), finder.reach);
+    met.push(true);
+    let mut found = Vec::new();
+    for (place, (one, other)) in old.1.iter().zip(new.1.iter()).enumerate() {
+        if !Rc::ptr_eq(one, other) || met[place] && says_other(one, before, after) {
+            found.push(place);
+        }
+    }
+    found
+}
+
+fn says_other(board: &Board, before: &Shared, after: &Shared) -> bool {
+    let (here, below) = match board {
+        Board::Leaf(here) => (here, None),
+        Board::Fork(here, left, right) => (here, Some((left, right))),
+    };
+    here.iter().any(|found| found.bindings.iter().any(|entry| !before.writes_alike(after, &entry.1)))
+        || below.is_some_and(|(left, right)| says_other(left, before, after) || says_other(right, before, after))
+}
+
+fn same_board(one: &Board, other: &Board) -> bool {
+    match (one, other) {
+        (Board::Leaf(some), Board::Leaf(others)) => same_matches(some, others),
+        (Board::Fork(some, left, right), Board::Fork(others, below, beside)) => {
+            same_matches(some, others) && same_board(left, below) && same_board(right, beside)
+        }
+        _ => false,
+    }
+}
+
+fn same_matches(some: &[Match], others: &[Match]) -> bool {
+    some.len() == others.len() && some.iter().zip(others.iter()).all(|(one, other)| same_match(one, other))
+}
+
+fn same_match(one: &Match, other: &Match) -> bool {
+    one.kind == other.kind
+        && one.conclusion == other.conclusion
+        && one.anchor == other.anchor
+        && one.rule == other.rule
+        && one.bindings.len() == other.bindings.len()
+        && one.bindings.iter().zip(other.bindings.iter()).all(|(some, others)| some.0 == others.0 && same_term(&some.1, &others.1))
+}

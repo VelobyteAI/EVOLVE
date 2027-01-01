@@ -1,9 +1,11 @@
 #![targets("x86_64-linux")]
 
 use evolve::roles::join;
-use evolve::terms::{has_name, lookup, mentions, same_term};
+use evolve::terms::{has_name, lookup, mentions, same_name, same_term};
 use evolve::{Match, Scene, Term};
 use std::rc::Rc;
+
+pub mod whole;
 
 ghost { use Rattle.board.specs.Board as twin };
 
@@ -31,27 +33,52 @@ pub fn stands(stirred: &[Vec<u8>], old: &Term, new: &Term) -> bool
     same_term(old, new) && !mentions(new, stirred)
 }
 
-pub fn renew(scene: &Scene, stirred: &[Vec<u8>], old: &Term, new: &Term, board: &Board) -> Board
-    ensures { result ≡ twin.renew scene.now stirred.now old.now new.now board.now }
+fn scanned(scene: &Scene, stirred: &[Vec<u8>], old: &Term, new: &Term) -> Option<Board>
+    ensures { result ≡ twin.scanned scene.now stirred.now old.now new.now }
 {
     if stands(stirred, old, new) {
-        return board.clone();
+        None
+    } else {
+        Some(scan(scene, new))
     }
+}
+
+fn or_old(found: Option<Board>, board: &Board) -> Board
+    ensures { result ≡ twin.or_old found board.now }
+{
+    match found {
+        None => board.clone(),
+        Some(new) => new,
+    }
+}
+
+fn renewed(scene: &Scene, stirred: &[Vec<u8>], old: &Term, new: &Term, board: &Board) -> Option<Board>
+    ensures { result ≡ twin.renewed scene.now stirred.now old.now new.now board.now }
+{
     match new {
         Term::App(f, a) => match old {
             Term::App(g, b) => match board {
                 Board::Fork(_, left, right) => {
+                    let below = renewed(scene, stirred, g, f, left);
+                    let beside = renewed(scene, stirred, b, a, right);
+                    if below.is_none() && beside.is_none() {
+                        return None;
+                    }
                     let here = chosen::chosen(scene, new);
-                    let below = renew(scene, stirred, g, f, left);
-                    let beside = renew(scene, stirred, b, a, right);
-                    Board::Fork(Rc::new(here), Box::new(below), Box::new(beside))
+                    Some(Board::Fork(Rc::new(here), Box::new(or_old(below, left)), Box::new(or_old(beside, right))))
                 }
-                _ => scan(scene, new),
+                _ => scanned(scene, stirred, old, new),
             },
-            _ => scan(scene, new),
+            _ => scanned(scene, stirred, old, new),
         },
-        _ => scan(scene, new),
+        _ => scanned(scene, stirred, old, new),
     }
+}
+
+pub fn renew(scene: &Scene, stirred: &[Vec<u8>], old: &Term, new: &Term, board: &Board) -> Board
+    ensures { result ≡ twin.renew scene.now stirred.now old.now new.now board.now }
+{
+    or_old(renewed(scene, stirred, old, new, board), board)
 }
 
 fn same_found(one: &Option<Term>, other: &Option<Term>) -> bool
@@ -91,27 +118,59 @@ fn all_settled(stirred: &[Vec<u8>], old: &Scene, new: &Scene, entries: &[(Vec<u8
     }
 }
 
-pub fn covers(stirred: &[Vec<u8>], old: &Scene, new: &Scene) -> bool
-    ensures { result ≡ twin.covers stirred.now old.now new.now }
+fn all_found_settled(stirred: &[Vec<u8>], old: &Scene, new: &Scene) -> bool
+    ensures { result ≡ twin.all_found_settled stirred.now old.now new.now }
 {
-    old.reach == new.reach
-        && all_settled(stirred, old, new, &old.wires)
+    all_settled(stirred, old, new, &old.wires)
         && all_settled(stirred, old, new, &new.wires)
         && all_settled(stirred, old, new, &old.flat)
         && all_settled(stirred, old, new, &new.flat)
 }
 
+fn keeps(stirred: &[Vec<u8>], closed: bool, old: &Term, new: &Term) -> bool
+    ensures { result ≡ twin.keeps stirred.now closed old.now new.now }
+{
+    same_term(old, new) && (!closed || !mentions(new, stirred))
+}
+
+fn lined(stirred: &[Vec<u8>], closed: bool, old: &[(Vec<u8>, Term)], new: &[(Vec<u8>, Term)]) -> bool
+    ensures { result ≡ twin.lined stirred.now closed old.now new.now }
+{
+    match old {
+        [] => match new {
+            [] => true,
+            _ => false,
+        },
+        [one, before @ ..] => match new {
+            [] => false,
+            [other, after @ ..] => {
+                same_name(&one.0, &other.0)
+                    && (keeps(stirred, closed, &one.1, &other.1) || has_name(stirred, &one.0))
+                    && lined(stirred, closed, before, after)
+            }
+        },
+    }
+}
+
+pub fn covers(stirred: &[Vec<u8>], old: &Scene, new: &Scene) -> bool
+    ensures { result ≡ twin.covers stirred.now old.now new.now }
+{
+    old.reach == new.reach
+        && ((lined(stirred, true, &old.wires, &new.wires) && lined(stirred, false, &old.flat, &new.flat))
+            || all_found_settled(stirred, old, new))
+}
+
 pub fn refresh(
-    before: &Scene,
+    covered: bool,
     scene: &Scene,
     stirred: &[Vec<u8>],
     old: &Term,
     new: &Term,
     board: &Board,
 ) -> Board
-    ensures { result ≡ twin.refresh before.now scene.now stirred.now old.now new.now board.now }
+    ensures { result ≡ twin.refresh covered scene.now stirred.now old.now new.now board.now }
 {
-    if covers(stirred, before, scene) {
+    if covered {
         renew(scene, stirred, old, new, board)
     } else {
         scan(scene, new)
@@ -119,15 +178,21 @@ pub fn refresh(
 }
 
 pub fn visits(stirred: &[Vec<u8>], old: &Term, new: &Term) -> u64 {
-    if stands(stirred, old, new) {
-        return 0;
+    visited(stirred, old, new).unwrap_or(0)
+}
+
+fn visited(stirred: &[Vec<u8>], old: &Term, new: &Term) -> Option<u64> {
+    if let (Term::App(g, b), Term::App(f, a)) = (old, new) {
+        let (below, beside) = (visited(stirred, g, f), visited(stirred, b, a));
+        if below.is_none() && beside.is_none() {
+            return None;
+        }
+        return Some(below.unwrap_or(0).saturating_add(beside.unwrap_or(0)).saturating_add(1));
     }
-    match new {
-        Term::App(f, a) => match old {
-            Term::App(g, b) => visits(stirred, g, f).saturating_add(visits(stirred, b, a)).saturating_add(1),
-            _ => size(new),
-        },
-        _ => 1,
+    if stands(stirred, old, new) {
+        None
+    } else {
+        Some(size(new))
     }
 }
 

@@ -1,13 +1,13 @@
 from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
 from Rattle.evolve.specs.Roles use
-    admits, among, candidates, classes, find, index_of, is_hole, is_var, kept, key_of, keys, look, opened, play,
-    play_all, spine
+    admits, among, begun, candidates, classes, extended, find, index_of, is_hole, is_var, kept, key_of, keys, look, named,
+    opened, play, play_all, spine, unseen, widened
 from Rattle.evolve.specs.Terms use has_name, has_term, lookup, mentions, replace, same_name, same_term
 from Rattle.evolve.specs.Wires use expose, fit_in, is_wire
-from Rattle.evolve.types use App, Hole, Num, Op, Role, Scene, Sym, Term, Var
+from Rattle.evolve.types use App, Class, Hole, Num, Op, Role, Scene, Sym, Term, Var
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
 from native.Bool use eqb-eq-true_iff
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, sym, ◌∙◌
@@ -142,6 +142,103 @@ look_is_kept roles key =
           grind only
             (not_named, among_named roles (keys [] roles) (opened roles) key, unnamed roles [] key not_named)
     ]
+
+kept_append : (key : Term) (old new : List Role) → kept key (old ++ new) ≡ kept key old ++ kept key new
+kept_append key [] new = refl
+kept_append key (role ∷ rest) new =
+    elim (cases (admits key role)) [
+      | inl holds ↦ grind only (holds, kept_append key rest new)
+      | inr fails ↦ grind only (fails, kept_append key rest new)
+    ]
+
+opened_append : (old new : List Role) → opened (old ++ new) ≡ opened old ++ opened new
+opened_append [] new = refl
+opened_append (role ∷ rest) new =
+    elim (cases (is_hole (spine role.pattern))) [
+      | inl hole ↦ grind only (hole, opened_append rest new)
+      | inr solid ↦ grind only (solid, opened_append rest new)
+    ]
+
+keys_append : (old new : List Role) (seen : List Term) → keys seen (old ++ new) ≡ keys (keys seen old) new
+keys_append [] new seen = refl
+keys_append (role ∷ rest) new seen =
+    elim (cases (is_hole (spine role.pattern) || has_term seen (spine role.pattern))) [
+      | inl skip ↦ grind only (skip, keys_append rest new seen)
+      | inr add ↦ grind only (add, keys_append rest new (seen ++ [ spine role.pattern ]))
+    ]
+
+keys_unseen : (roles : List Role) (seen : List Term) → keys seen roles ≡ seen ++ unseen seen roles
+keys_unseen [] seen = sym (append-nil seen)
+keys_unseen (role ∷ rest) seen =
+    let h = spine role.pattern in
+    elim (cases (is_hole h || has_term seen h)) [
+      | inl skip ↦ grind only (skip, keys_unseen rest seen)
+      | inr add ↦
+          grind only (add, keys_unseen rest (seen ++ [ h ]), append_assoc seen [ h ] (unseen (seen ++ [ h ]) rest))
+    ]
+
+classes_append : (roles : List Role) (some more : List Term)
+    → classes roles (some ++ more) ≡ classes roles some ++ classes roles more
+classes_append roles [] more = refl
+classes_append roles (key ∷ some) more = ap (λ rest. record { key = key; roles = kept key roles } ∷ rest) (classes_append roles some more)
+
+named_classes : (roles : List Role) (ks : List Term) → named (classes roles ks) ≡ ks
+named_classes roles [] = refl
+named_classes roles (key ∷ rest) = ap (λ it. key ∷ it) (named_classes roles rest)
+
+widened_classes : (old new : List Role) (ks : List Term) → widened new (classes old ks) ≡ classes (old ++ new) ks
+widened_classes old new [] = refl
+widened_classes old new (key ∷ rest) = grind only (kept_append key old new, widened_classes old new rest)
+
+abbrev none_seen : (ks seen : List Term) → Type 0
+none_seen [] seen = ⊤
+none_seen (key ∷ rest) seen = (has_term seen key ≡ false) × none_seen rest seen
+
+has_term_less : (seen more : List Term) (t : Term) → has_term (seen ++ more) t ≡ false → has_term seen t ≡ false
+has_term_less seen more t misses =
+    elim (cases (has_term seen t)) [
+      | inl has ↦ absurd (grind only (has_term_front seen more t has, misses))
+      | inr not ↦ not
+    ]
+
+none_seen_less : (ks seen more : List Term) → none_seen ks (seen ++ more) → none_seen ks seen
+none_seen_less [] seen more none = tt
+none_seen_less (key ∷ rest) seen more (here, later) = (has_term_less seen more key here, none_seen_less rest seen more later)
+
+either_false : (a b : Bool) → (a || b) ≡ false → b ≡ false
+either_false true b e = absurd (grind only e)
+either_false false b e = e
+
+either_way : (b : Bool) (head : Term) (skipped added seen : List Term) → (b ≡ true → none_seen skipped seen)
+    → (b ≡ false → none_seen (head ∷ added) seen) → none_seen (cond b skipped (head ∷ added)) seen
+either_way true head skipped added seen skip add = skip refl
+either_way false head skipped added seen skip add = add refl
+
+unseen_is_new : (roles : List Role) (seen : List Term) → none_seen (unseen seen roles) seen
+unseen_is_new [] seen = tt
+unseen_is_new (role ∷ rest) seen =
+    let h = spine role.pattern in
+    either_way (is_hole h || has_term seen h) h (unseen seen rest) (unseen (seen ++ [ h ]) rest) seen
+      (λ skip. unseen_is_new rest seen)
+      (λ add.
+        (either_false (is_hole h) (has_term seen h) add,
+          none_seen_less (unseen (seen ++ [ h ]) rest) seen [ h ] (unseen_is_new rest (seen ++ [ h ]))))
+
+begun_classes : (old new : List Role) (ks : List Term) → none_seen ks (keys [] old)
+    → begun (opened old) new ks ≡ classes (old ++ new) ks
+begun_classes old new [] none = refl
+begun_classes old new (key ∷ rest) (here, later) =
+    grind only (kept_append key old new, unnamed old [] key here, begun_classes old new rest later)
+
+pub extended_is_index : (old new : List Role) → extended (index_of old) new ≡ index_of (old ++ new)
+extended_is_index old new =
+    let known = keys [] old in
+    let fresh = unseen known new in
+    let all : keys [] (old ++ new) ≡ known ++ fresh = keys_append old new [] ∙ keys_unseen new known in
+    let seen : unseen (named (classes old known)) new ≡ fresh = ap (λ it. unseen it new) (named_classes old known) in
+    grind only
+      (all, seen, widened_classes old new known, begun_classes old new fresh (unseen_is_new new known),
+        classes_append (old ++ new) known fresh, opened_append old new)
 
 abbrev pub Bindings : Type 0
 Bindings = List (List ℕ × Term)
