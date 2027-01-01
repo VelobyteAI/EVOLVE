@@ -536,8 +536,8 @@ fn reached(used: &[Site], site: &Site) -> bool {
     false
 }
 
-fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64) -> Option<State> {
-    let owner = owner_of(&setting_of(library, state, depth), term);
+fn unfold(library: &Library, setting: &Setting, state: &State, site: &Site, term: &Term) -> Option<State> {
+    let owner = owner_of(setting, term);
     if owner.is_none() {
         return None;
     }
@@ -545,9 +545,15 @@ fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64
         if owned(&owner, &rule.name) {
             let mut index: u64 = 0;
             for conclusion in &rule.conclusions {
-                if sides(conclusion).is_some() {
+                let fits = match sides(conclusion) {
+                    Some((left, _)) => {
+                        fit_in(&setting.wires, &setting.flat, setting.reach, &left, term, Vec::new()).is_some()
+                    }
+                    None => false,
+                };
+                if fits {
                     let step = Step::Rewrite(site.clone(), rule.name.clone(), index, true, Vec::new());
-                    if let Ok((next, _)) = apply(library, state, &step, depth) {
+                    if let Ok((next, _)) = apply(library, state, &step, setting.depth) {
                         if next.params.len() == state.params.len() {
                             return Some(next);
                         }
@@ -560,7 +566,7 @@ fn unfold(library: &Library, state: &State, site: &Site, term: &Term, depth: u64
     None
 }
 
-fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) -> Option<State> {
+fn repair(library: &Library, setting: &Setting, state: &State, site: &Site, fuel: u64) -> Option<State> {
     if fuel == 0 {
         return None;
     }
@@ -574,30 +580,28 @@ fn repair(library: &Library, state: &State, site: &Site, depth: u64, fuel: u64) 
     };
     match &term {
         Term::Var(name) => match wire_index(state, name) {
-            Some(index) => repair(library, state, &Site { wire: index, path: Vec::new() }, depth, fuel - 1),
+            Some(index) => repair(library, setting, state, &Site { wire: index, path: Vec::new() }, fuel - 1),
             None => None,
         },
         Term::App(_, _) => {
             let mut left = site.clone();
             left.path.push(0u8);
-            if let Some(next) = repair(library, state, &left, depth, fuel - 1) {
+            if let Some(next) = repair(library, setting, state, &left, fuel - 1) {
                 return Some(next);
             }
             let mut right = site.clone();
             right.path.push(1u8);
-            if let Some(next) = repair(library, state, &right, depth, fuel - 1) {
+            if let Some(next) = repair(library, setting, state, &right, fuel - 1) {
                 return Some(next);
             }
-            let setting = setting_of(library, state, depth);
-            if default_impl(library, &setting, &term, state.total).is_none() {
-                return unfold(library, state, site, &term, depth);
+            if default_impl(library, setting, &term, state.total).is_none() {
+                return unfold(library, setting, state, site, &term);
             }
             None
         }
         Term::Sym(_) => {
-            let setting = setting_of(library, state, depth);
-            if default_impl(library, &setting, &term, state.total).is_none() {
-                return unfold(library, state, site, &term, depth);
+            if default_impl(library, setting, &term, state.total).is_none() {
+                return unfold(library, setting, state, site, &term);
             }
             None
         }
@@ -620,7 +624,8 @@ fn lower_at(library: &Library, state: &State, depth: u64, level: u64) -> Result<
                     return Err(Refusal::Endless(site));
                 }
                 fuel -= 1;
-                match repair(library, &current, &site, depth, 256) {
+                let setting = setting_of(library, &current, depth);
+                match repair(library, &setting, &current, &site, 256) {
                     Some(next) => {
                         current = next;
                     }
