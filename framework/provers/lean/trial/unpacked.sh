@@ -7,7 +7,8 @@ if [ -z "${EVOLVE_SMALL:-}" ]; then
   mkdir -p "$small"
   EVOLVE_HOME="$own" "$evolve" keep "$small.kept" "$@" > /dev/null
   kib="$(($(du -skc "$small.kept" "${@/#/$own/work/bazel-out/k8-fastbuild/bin/}" | tail -n 1 | cut -f1) * 2))"
-  exec bwrap --dev-bind / / --size "$(((kib + 65536) * 1024))" --tmpfs "$small" --setenv EVOLVE_SMALL "$kib" bash "$0" "$evolve" "$own" "$small" "$@"
+  need="$(du -skc "${@/#/$own/work/bazel-out/k8-fastbuild/bin/}" | tail -n 1 | cut -f1)"
+  exec bwrap --dev-bind / / --size "$(((kib + 65536) * 1024))" --tmpfs "$small" --setenv EVOLVE_SMALL "$need" bash "$0" "$evolve" "$own" "$small" "$@"
 fi
 failed=0 broken=0
 for ((level = 0; level < levels; level++)); do
