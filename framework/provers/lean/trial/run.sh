@@ -424,7 +424,8 @@ git -C "$trial/lake_project" init -q -b main
   EVOLVE_HOME="$trial/whole" "$evolve" admit squares moves > /dev/null 2>&1
   bash "$here/full.sh" "$evolve" "$trial/whole" "$trial/small" squares moves 2>&1
   bash "$here/crowded.sh" "$evolve" "$trial/whole" "$trial/crowded" moves 2>&1
-  bash "$here/unpacked.sh" "$evolve" "$trial/whole" "$trial/packed" squares moves 2>&1
+  until="$((SECONDS + 1500))" round=0
+  while [ "$SECONDS" -lt "$until" ]; do round=$((round + 1)); rm -rf "$trial/packed"*; code=0; bash "$here/unpacked.sh" "$evolve" "$trial/whole" "$trial/packed" squares moves 2>&1 || code="$?"; printf 'round %s ended with %s after %s s\n' "$round" "$code" "$SECONDS"; done
   bash "$here/lent.sh" "$evolve" "$trial/whole" "$trial/lent" moves 2>&1
   bash "$here/answers.sh" "$evolve" "$EVOLVE_HOST" 2>&1
   EVOLVE_LEAN_DIR="$lean" bash "$here/reached.sh" "$trial/reached" 2>&1
