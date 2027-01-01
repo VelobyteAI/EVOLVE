@@ -6,7 +6,9 @@ shift 3
 if [ -z "${EVOLVE_SMALL:-}" ]; then
   mkdir -p "$small"
   EVOLVE_HOME="$own" "$evolve" keep "$small.kept" "$@" > /dev/null
-  kib="$(($(du -skc "$small.kept" "${@/#/$own/work/bazel-out/k8-fastbuild/bin/}" | tail -n 1 | cut -f1) * 2))"
+  EVOLVE_HOME="$small.taken" "$evolve" kept "$small.kept" > /dev/null || exit 1
+  kib="$(($(du -sk "$small.taken" | cut -f1) * 2))"
+  rm -rf "${small:?}.taken"
   need="$(du -skc "${@/#/$own/work/bazel-out/k8-fastbuild/bin/}" | tail -n 1 | cut -f1)"
   exec bwrap --dev-bind / / --size "$(((kib + 65536) * 1024))" --tmpfs "$small" --setenv EVOLVE_SMALL "$need" bash "$0" "$evolve" "$own" "$small" "$@"
 fi
@@ -14,7 +16,7 @@ failed=0 broken=0
 for ((level = 0; level < levels; level++)); do
   rm -rf "${small:?}"/*
   mkdir "$small/home"
-  EVOLVE_HOME="$small/home" "$evolve" kept "$small.kept" > /dev/null 2>&1 || broken=1
+  EVOLVE_HOME="$small/home" "$evolve" kept "$small.kept" > "$small.said" 2>&1 || { printf 'at level %s the proofs were not taken over (status %s): %s\n' "$level" "$?" "$(tail -n 3 "$small.said")"; broken=1; }
   rm -rf "${small:?}"/home/work/bazel-out/k8-fastbuild/bin/*
   free="$((EVOLVE_SMALL * level / levels))"
   head -c "$((($(df --output=avail -B1024 "$small" | tail -n 1) - free) * 1024))" /dev/zero > "$small/filler"
@@ -26,4 +28,5 @@ for ((level = 0; level < levels; level++)); do
   done
 done
 [ "$failed" -ge 3 ] || { printf 'the disk was full only %s times\n' "$failed"; broken=1; }
-[ "$broken" -ne 0 ] || printf 'proofs unpacked on a full disk are whole once there is room\n'
+[ "$broken" -eq 0 ] || exit 1
+printf 'proofs unpacked on a full disk are whole once there is room\n'
