@@ -1,0 +1,616 @@
+#![dialect(Rust)]
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ops::Deref;
+use std::rc::Rc;
+
+use crate::standing::{agrees, all_apart, all_stand, amended};
+use crate::terms::{has_name, same_term};
+use crate::wires::fit_in;
+use crate::{Stand, Term, Way};
+
+type Entry = (Vec<u8>, Term);
+
+const OPENED: u64 = 65_536;
+
+#[derive(Clone, Drop)]
+pub struct Lists {
+    pub values: Rc<Vec<Entry>>,
+    pub flat: Rc<Vec<Entry>>,
+}
+
+struct Told {
+    stands: Rc<Vec<Rc<Stand>>>,
+    lists: Lists,
+}
+
+#[derive(Clone, Drop)]
+struct Written {
+    term: Term,
+    way: Way,
+    size: u64,
+    full: u64,
+    print: u64,
+    open: bool,
+    asks: Vec<u64>,
+}
+
+#[derive(Clone, Drop)]
+struct Note {
+    size: u64,
+    reads: Vec<(usize, u64)>,
+    asks: Vec<u64>,
+    settled_size: u64,
+    settled_print: u64,
+    shown_size: u64,
+    shown_print: u64,
+    full: u64,
+    by_name: bool,
+}
+
+#[derive(Clone, Drop)]
+pub struct Shared {
+    places: Rc<BTreeMap<Vec<u8>, usize>>,
+    stands: Rc<Vec<Rc<Stand>>>,
+    notes: Rc<Vec<Rc<Note>>>,
+    prints: Rc<BTreeMap<u64, Vec<usize>>>,
+    limit: u64,
+    outside: Rc<Vec<Vec<u8>>>,
+    open: Rc<Vec<Vec<u8>>>,
+    apart: bool,
+    size: u64,
+    stood: Option<Rc<Vec<Rc<Stand>>>>,
+    since: Vec<usize>,
+    told: Rc<RefCell<Option<Told>>>,
+}
+
+impl Deref for Shared {
+    type Target = [Rc<Stand>];
+
+    fn deref(&self) -> &[Rc<Stand>] {
+        &self.stands
+    }
+}
+
+fn mixed(one: u64, other: u64) -> u64 {
+    (one ^ (other >> 29)).wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(other).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+}
+
+fn print_of(kind: u64, text: &[u8]) -> u64 {
+    let mut print = kind;
+    for byte in text {
+        print = mixed(print, *byte as u64);
+    }
+    print
+}
+
+fn leaf(term: Term) -> Written {
+    let print = match &term {
+        Term::Hole(name) => print_of(1, name),
+        Term::Var(name) => print_of(2, name),
+        Term::Sym(name) => print_of(3, name),
+        Term::Num(number) => mixed(4, *number),
+        Term::Op(code) => mixed(5, *code as u64),
+        Term::App(_, _) => 6,
+    };
+    Written { term, way: Way::Plain, size: 1, full: 1, print, open: false, asks: Vec::new() }
+}
+
+fn size_of(term: &Term) -> u64 {
+    match term {
+        Term::App(f, a) => size_of(f).saturating_add(size_of(a)).saturating_add(1),
+        _ => 1,
+    }
+}
+
+fn add_place(places: &mut Vec<usize>, place: usize) {
+    if !places.contains(&place) {
+        places.push(place);
+    }
+}
+
+fn names_nothing(term: &Term, room: u64) -> Option<u64> {
+    match term {
+        Term::Var(_) => None,
+        Term::App(f, a) => names_nothing(a, names_nothing(f, room.checked_sub(1)?)?),
+        _ => room.checked_sub(1),
+    }
+}
+
+fn is_same_stand(one: &Stand, other: &Stand) -> bool {
+    one.closed == other.closed && one.like == other.like && same_term(&one.shown, &other.shown) && same_term(&one.settled, &other.settled) && is_same_way(&one.way, &other.way)
+}
+
+fn is_same_way(one: &Way, other: &Way) -> bool {
+    match (one, other) {
+        (Way::Plain, Way::Plain) => true,
+        (Way::At(place), Way::At(there)) => place == there,
+        (Way::Both(left, right), Way::Both(below, beside)) => is_same_way(left, below) && is_same_way(right, beside),
+        (Way::As(place, rest), Way::As(there, more)) => place == there && is_same_way(rest, more),
+        _ => false,
+    }
+}
+
+impl Shared {
+    pub fn none() -> Shared {
+        Shared::of(Vec::new(), 0, Vec::new(), Vec::new())
+    }
+
+    pub fn of(values: Vec<Entry>, limit: u64, outside: Vec<Vec<u8>>, open: Vec<Vec<u8>>) -> Shared {
+        let mut places = BTreeMap::new();
+        for (place, value) in values.iter().enumerate() {
+            places.entry(value.0.clone()).or_insert(place);
+        }
+        let mut made = Shared {
+            places: Rc::new(places),
+            stands: Rc::new(Vec::new()),
+            notes: Rc::new(Vec::new()),
+            prints: Rc::new(BTreeMap::new()),
+            limit,
+            outside: Rc::new(outside),
+            open: Rc::new(open),
+            apart: true,
+            size: 0,
+            stood: None,
+            since: Vec::new(),
+            told: Rc::new(RefCell::new(None)),
+        };
+        for (name, value) in values {
+            let place = made.stands.len();
+            let (stand, note) = made.settle(place, name, value);
+            if note.settled_size > limit {
+                Rc::make_mut(&mut made.prints).entry(note.settled_print).or_default().push(place);
+            }
+            made.size = made.size.saturating_add(note.size);
+            Rc::make_mut(&mut made.stands).push(Rc::new(stand));
+            Rc::make_mut(&mut made.notes).push(Rc::new(note));
+        }
+        made.apart = limit == 0 || all_apart((*made.outside).clone(), &made.stands);
+        made
+    }
+
+    pub fn again(&self, values: Vec<Entry>) -> Shared {
+        Shared::of(values, self.limit, (*self.outside).clone(), (*self.open).clone())
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        self.stands.iter().map(|stand| (stand.name.clone(), stand.value.clone())).collect()
+    }
+
+    pub fn within(self, outside: Vec<Vec<u8>>, open: Vec<Vec<u8>>) -> Shared {
+        if self.limit == 0 || *self.outside == outside && *self.open == open {
+            return self;
+        }
+        Shared::of(self.entries(), self.limit, outside, open)
+    }
+
+    pub fn righted(mut self) -> Option<Shared> {
+        if self.limit == 0 {
+            return Some(self);
+        }
+        if !self.apart {
+            return None;
+        }
+        if let Some(stood) = &self.stood {
+            if self.since.len() > 0 {
+                let changed: Vec<(u64, Rc<Stand>)> = self.since.iter().map(|place| (*place as u64, self.stands[*place].clone())).collect();
+                self.stands = Rc::new(amended(stood, &self.outside, &self.open, &changed)?);
+            }
+        } else if !all_stand(&self.stands, &self.outside, &self.open, 0, &self.stands) {
+            return None;
+        }
+        self.stood = Some(self.stands.clone());
+        self.since = Vec::new();
+        Some(self)
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn place_of(&self, name: &Vec<u8>) -> Option<usize> {
+        self.places.get(name).copied()
+    }
+
+    pub fn is_alongside(&self, other: &Shared) -> bool {
+        Rc::ptr_eq(&self.places, &other.places)
+    }
+
+    pub fn too_large_and_open(&self) -> Option<&Vec<u8>> {
+        if self.limit == 0 {
+            return None;
+        }
+        let place = self.stands.iter().zip(self.notes.iter()).position(|(stand, note)| !stand.closed && note.settled_size > OPENED)?;
+        Some(&self.stands[place].name)
+    }
+
+    pub fn lists(&self) -> Lists {
+        let mut kept = self.told.borrow_mut();
+        let lists = match kept.take() {
+            Some(known) => self.brought_up(known),
+            None => Lists {
+                values: Rc::new(self.entries()),
+                flat: Rc::new(self.stands.iter().map(|stand| (stand.name.clone(), stand.shown.clone())).collect()),
+            },
+        };
+        *kept = Some(Told { stands: self.stands.clone(), lists: lists.clone() });
+        lists
+    }
+
+    fn brought_up(&self, known: Told) -> Lists {
+        let Told { stands, mut lists } = known;
+        if Rc::ptr_eq(&stands, &self.stands) {
+            return lists;
+        }
+        for (place, (stand, held)) in self.stands.iter().zip(stands.iter()).enumerate() {
+            if !Rc::ptr_eq(stand, held) {
+                Rc::make_mut(&mut lists.values)[place].1 = stand.value.clone();
+                Rc::make_mut(&mut lists.flat)[place].1 = stand.shown.clone();
+            }
+        }
+        lists
+    }
+
+    pub fn exposed(&self, term: &Term) -> Term {
+        let mut term = term;
+        while let Term::Var(name) = term {
+            match self.get(name) {
+                Some(value) => term = value,
+                None => break,
+            }
+        }
+        term.clone()
+    }
+
+    pub fn fit(&self, pattern: &Term, subject: &Term) -> Option<Vec<Entry>> {
+        let lists = self.lists();
+        fit_in(&lists.values, &lists.flat, self.stands.len() as u64, pattern, subject, Vec::new())
+    }
+
+    fn meet_all(&self, term: &Term, met: &mut Vec<usize>) {
+        match term {
+            Term::Var(name) => {
+                if let Some(place) = self.place_of(name) {
+                    add_place(met, place);
+                }
+            }
+            Term::App(f, a) => {
+                self.meet_all(f, met);
+                self.meet_all(a, met);
+            }
+            _ => {}
+        }
+    }
+
+    fn explore(&self, place: usize, level: u64, reach: u64, levels: &mut BTreeMap<usize, u64>) {
+        if levels.get(&place).is_some_and(|known| *known <= level) {
+            return;
+        }
+        levels.insert(place, level);
+        if level > reach {
+            return;
+        }
+        for read in &self.notes[place].reads {
+            self.explore(read.0, level.saturating_add(read.1), reach, levels);
+        }
+    }
+
+    pub fn moved_since(&self, before: &Shared) -> Vec<bool> {
+        let pairs = self.stands.iter().zip(before.stands.iter());
+        pairs.map(|(stand, known)| !Rc::ptr_eq(stand, known) && !is_same_stand(stand, known)).collect()
+    }
+
+    pub fn met_by(&self, moved: &[bool], reach: u64) -> Vec<bool> {
+        let mut levels: Vec<u64> = Vec::new();
+        let mut met = Vec::new();
+        for (place, note) in self.notes.iter().enumerate() {
+            let mut level = u64::MAX;
+            let mut is_met = moved[place];
+            for read in &note.reads {
+                if moved[read.0] {
+                    level = 0;
+                } else {
+                    level = level.min(levels[read.0].saturating_add(read.1));
+                }
+                is_met = is_met || moved[read.0] || levels[read.0] <= reach;
+            }
+            levels.push(level);
+            met.push(is_met);
+        }
+        met
+    }
+
+    pub fn is_met(&self, term: &Term, moved: &[bool], reach: u64) -> bool {
+        let mut names = Vec::new();
+        self.meet_all(term, &mut names);
+        let mut levels = BTreeMap::new();
+        for place in &names {
+            self.explore(*place, 0, reach, &mut levels);
+        }
+        levels.keys().any(|place| moved[*place])
+    }
+
+    pub fn get(&self, name: &Vec<u8>) -> Option<&Term> {
+        self.places.get(name).and_then(|place| self.stands.get(*place)).map(|stand| &stand.value)
+    }
+
+    pub fn written_out(&self, term: &Term) -> Term {
+        let before = self.stands.len();
+        let made = self.written(term, before);
+        if self.limit == 0 || agrees(&self.stands, &self.outside, before as u64, term, &made.term, &made.way) {
+            made.term
+        } else {
+            term.clone()
+        }
+    }
+
+    pub fn opened(&self, term: &Term) -> Option<Term> {
+        if self.written(term, self.stands.len()).full > OPENED {
+            return None;
+        }
+        Some(self.open(term))
+    }
+
+    fn open(&self, term: &Term) -> Term {
+        match term {
+            Term::Var(name) => match self.get(name) {
+                Some(value) => self.open(value),
+                None => term.clone(),
+            },
+            Term::App(f, a) => Term::App(Box::new(self.open(f)), Box::new(self.open(a))),
+            _ => term.clone(),
+        }
+    }
+
+    fn written(&self, term: &Term, before: usize) -> Written {
+        match term {
+            Term::Var(name) => match self.places.get(name) {
+                Some(place) if *place < before => self.shown(*place),
+                _ => Written { open: has_name(&self.open, name), ..leaf(term.clone()) },
+            },
+            Term::App(f, a) => {
+                let whole = self.joined(f, a, before);
+                let mut asks = whole.asks.clone();
+                if self.is_long(&whole) {
+                    asks.push(whole.print);
+                }
+                match self.equal_to(&whole, before) {
+                    Some(place) => Written { way: Way::As(place as u64, Box::new(whole.way)), asks, ..self.by_name(place, whole.full) },
+                    None => Written { asks, ..whole },
+                }
+            }
+            _ => leaf(term.clone()),
+        }
+    }
+
+    fn shown(&self, place: usize) -> Written {
+        let (stand, note) = (&self.stands[place], &self.notes[place]);
+        Written {
+            term: stand.shown.clone(),
+            way: Way::At(place as u64),
+            size: note.shown_size,
+            full: note.full,
+            print: note.shown_print,
+            open: !stand.closed,
+            asks: Vec::new(),
+        }
+    }
+
+    fn joined(&self, f: &Term, a: &Term, before: usize) -> Written {
+        let f = self.written(f, before);
+        let mut a = self.written(a, before);
+        let mut asks = f.asks;
+        asks.append(&mut a.asks);
+        Written {
+            asks,
+            size: f.size.saturating_add(a.size).saturating_add(1),
+            full: f.full.saturating_add(a.full).saturating_add(1),
+            print: mixed(mixed(7, f.print), a.print),
+            open: f.open || a.open,
+            way: Way::Both(Box::new(f.way), Box::new(a.way)),
+            term: Term::App(Box::new(f.term), Box::new(a.term)),
+        }
+    }
+
+    fn by_name(&self, place: usize, full: u64) -> Written {
+        Written { full, ..leaf(Term::Var(self.stands[place].name.clone())) }
+    }
+
+    fn is_long(&self, whole: &Written) -> bool {
+        self.limit > 0 && !whole.open && whole.size > self.limit
+    }
+
+    fn equal_to(&self, whole: &Written, before: usize) -> Option<usize> {
+        if !self.is_long(whole) {
+            return None;
+        }
+        let places = self.prints.get(&whole.print)?;
+        places.iter().copied().find(|place| *place < before && same_term(&self.stands[*place].settled, &whole.term))
+    }
+
+    fn settle(&self, place: usize, name: Vec<u8>, value: Term) -> (Stand, Note) {
+        let settled = match &value {
+            Term::App(f, a) => self.joined(f, a, place),
+            term => self.written(term, place),
+        };
+        let stays = self.limit == 0 || settled.size <= self.limit || settled.open && settled.size <= OPENED;
+        let like = if stays { place } else { self.equal_to(&settled, place).unwrap_or(place) };
+        let shown = if stays {
+            settled.clone()
+        } else if like == place {
+            leaf(Term::Var(name.clone()))
+        } else {
+            self.by_name(like, settled.full)
+        };
+        let mut asks = settled.asks.clone();
+        if self.is_long(&settled) {
+            asks.push(settled.print);
+        }
+        let mut reads = Vec::new();
+        self.gather_reads(&value, 0, place, &mut reads);
+        let note = Note {
+            size: size_of(&value),
+            reads,
+            asks,
+            settled_size: settled.size,
+            settled_print: settled.print,
+            shown_size: shown.size,
+            shown_print: shown.print,
+            full: settled.full,
+            by_name: !stays,
+        };
+        let stand = Stand { name, value, settled: settled.term, shown: shown.term, way: settled.way, like: like as u64, closed: !settled.open };
+        (stand, note)
+    }
+
+    fn gather_reads(&self, term: &Term, depth: u64, before: usize, reads: &mut Vec<(usize, u64)>) {
+        match term {
+            Term::Var(name) => {
+                if let Some(place) = self.place_of(name) {
+                    if place < before {
+                        reads.push((place, depth));
+                    }
+                }
+            }
+            Term::App(f, a) => {
+                self.gather_reads(f, depth + 1, before, reads);
+                self.gather_reads(a, depth + 1, before, reads);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn names_in(&self, term: &Term) -> Vec<Vec<u8>> {
+        let mut found = Vec::new();
+        self.gather(term, &mut found);
+        found
+    }
+
+    fn gather(&self, term: &Term, found: &mut Vec<Vec<u8>>) {
+        match term {
+            Term::Var(name) => {
+                if self.get(name).is_some() && !has_name(found, name) {
+                    found.push(name.clone());
+                }
+            }
+            Term::App(f, a) => {
+                self.gather(f, found);
+                self.gather(a, found);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn defined_later(&self, place: usize, term: &Term) -> Option<Vec<u8>> {
+        self.names_in(term).into_iter().find(|name| self.places.get(name).is_some_and(|defined| *defined >= place))
+    }
+
+    pub fn shortened(&self) -> Option<&Vec<u8>> {
+        let place = self.notes.iter().position(|note| note.by_name)?;
+        Some(&self.stands[place].name)
+    }
+
+    pub fn standing(&self) -> Option<Rc<BTreeMap<Vec<u8>, usize>>> {
+        if self.limit == 0 {
+            None
+        } else {
+            Some(self.places.clone())
+        }
+    }
+
+    pub fn with(&self, place: usize, term: Term) -> Shared {
+        let mut made = self.clone();
+        let mut moved = vec![false; self.stands.len()];
+        let mut prints: Vec<u64> = Vec::new();
+        let mut term = Some(term);
+        for index in place..self.stands.len() {
+            let (known, noted) = (&self.stands[index], &self.notes[index]);
+            let is_reached = noted.reads.iter().any(|read| moved[read.0]) || prints.len() > 0 && noted.asks.iter().any(|print| prints.contains(print));
+            if index > place && !is_reached {
+                continue;
+            }
+            let (stand, note) = made.settle(index, known.name.clone(), term.take().unwrap_or(known.value.clone()));
+            if index > place && is_same_stand(&stand, known) {
+                continue;
+            }
+            moved[index] = true;
+            for (size, print) in [(noted.settled_size, noted.settled_print), (note.settled_size, note.settled_print)] {
+                if size > self.limit {
+                    prints.push(print);
+                }
+            }
+            made.enter(index, stand, note);
+        }
+        made
+    }
+
+    fn enter(&mut self, index: usize, stand: Stand, note: Note) {
+        let noted = self.notes[index].clone();
+        if note.settled_print != noted.settled_print {
+            if noted.settled_size > self.limit {
+                if let Some(places) = Rc::make_mut(&mut self.prints).get_mut(&noted.settled_print) {
+                    places.retain(|other| *other != index);
+                }
+            }
+            if note.settled_size > self.limit {
+                let places = Rc::make_mut(&mut self.prints).entry(note.settled_print).or_default();
+                places.push(index);
+                places.sort();
+            }
+        }
+        self.size = self.size.saturating_sub(noted.size).saturating_add(note.size);
+        Rc::make_mut(&mut self.stands)[index] = Rc::new(stand);
+        Rc::make_mut(&mut self.notes)[index] = Rc::new(note);
+        if !self.since.contains(&index) {
+            self.since.push(index);
+        }
+    }
+
+    pub fn writes_alike(&self, other: &Shared, term: &Term) -> bool {
+        match term {
+            Term::Var(name) => match (self.places.get(name), other.places.get(name)) {
+                (Some(place), Some(there)) => {
+                    let (one, two) = (&self.stands[*place], &other.stands[*there]);
+                    Rc::ptr_eq(one, two) || same_term(&one.shown, &two.shown)
+                }
+                (None, None) => true,
+                _ => false,
+            },
+            Term::App(_, _) => names_nothing(term, self.limit).is_some() || self.limit == 0 && names_nothing(term, u64::MAX).is_some() || same_term(&self.written_out(term), &other.written_out(term)),
+            _ => true,
+        }
+    }
+
+    fn reads(&self, term: &Term, marked: &[bool]) -> bool {
+        match term {
+            Term::Var(name) => self.places.get(name).is_some_and(|place| marked[*place]),
+            Term::App(f, a) => self.reads(f, marked) || self.reads(a, marked),
+            _ => false,
+        }
+    }
+
+    pub fn stirred(&self, before: &Shared) -> Vec<Vec<u8>> {
+        let mut marked = vec![false; self.stands.len()];
+        let mut names = Vec::new();
+        for (index, stand) in self.stands.iter().enumerate() {
+            let stays = match before.places.get(&stand.name) {
+                Some(place) => {
+                    let known = &before.stands[*place];
+                    (Rc::ptr_eq(known, stand) || same_term(&known.value, &stand.value)) && !self.reads(&stand.value, &marked)
+                }
+                None => false,
+            };
+            if !stays {
+                marked[index] = true;
+                names.push(stand.name.clone());
+            }
+        }
+        for stand in before.stands.iter() {
+            if self.get(&stand.name).is_none() {
+                names.push(stand.name.clone());
+            }
+        }
+        names
+    }
+}

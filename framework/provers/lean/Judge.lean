@@ -31,6 +31,10 @@ def parse (words : List String) : Except String Form := do
   | [[one]] => return one
   | _ => throw "not one form"
 
+/-- A form is made of the signs that every reader of it, here and elsewhere, takes for the same. -/
+def signOutside (text : String) : Option Char :=
+  text.toList.find? fun c => !(c.isAlphanum && c.toNat < 128 || c == '_' || c == '.' || c == '(' || c == ')' || c == ' ' || c == '\n')
+
 def nat := mkConst ``Nat
 
 def natDiv (a b : Expr) : Expr := mkApp6 (mkConst ``HDiv.hDiv [Level.zero, Level.zero, Level.zero]) nat nat nat (mkApp2 (mkConst ``instHDiv [Level.zero]) nat (mkConst ``Nat.instDiv)) a b
@@ -40,7 +44,7 @@ def natMod (a b : Expr) : Expr := mkApp6 (mkConst ``HMod.hMod [Level.zero, Level
 def mkNatLT (a b : Expr) : Expr := mkApp4 (mkConst ``LT.lt [Level.zero]) nat (mkConst ``instLTNat) a b
 
 def digits? (word : String) : Option Nat :=
-  if !word.isEmpty && word.all (fun c => '0' ≤ c && c ≤ '9') then word.toNat? else none
+  if !word.isEmpty && word.all (fun c => '0' ≤ c && c ≤ '9') && (word == "0" || word.front != '0') then word.toNat? else none
 
 def isPlain (word : String) : Bool :=
   !word.isEmpty && !word.front.isDigit && word.all fun c => c.isAlphanum && c.toNat < 128 || c == '_'
@@ -49,6 +53,17 @@ def ownWords : List String :=
   ["Nat", "Bytes", "Prop", "Type", "fn", "same", "le", "lt", "add", "mul", "sub", "div", "mod", "not", "Held", "Ghost"]
 
 abbrev Scope := List (String × Expr)
+
+def byKernel (said : Except Kernel.Exception Expr) : MetaM Expr :=
+  match said with
+  | .ok it => return it
+  | .error problem => throwKernelException problem
+
+def equal (a b : Expr) : MetaM Expr := do
+  let (env, context) := (← getEnv, ← getLCtx)
+  let type ← byKernel (Kernel.check env context a)
+  let .sort level ← byKernel (Kernel.whnf env context (← byKernel (Kernel.check env context type))) | throwError "same compares what has no type"
+  return mkApp3 (mkConst ``Eq [level]) type a b
 
 partial def asType (home : String) (scope : Scope) : Form → MetaM Expr
   | .atom "Nat" => return nat
@@ -71,9 +86,9 @@ where
         let name := match word.splitOn "." with
           | [package, local_] => Name.mkSimple package |>.str local_
           | _ => Name.mkSimple home |>.str word
-        unless (← getEnv).contains name do throwError "nothing is called {name}"
-        mkConstWithLevelParams name
-    | .list [.atom "same", a, b] => do mkEq (← asTerm home scope a) (← asTerm home scope b)
+        let some info := (← getEnv).toKernelEnv.find? name | throwError "nothing is called {name}"
+        return mkConst name (info.levelParams.map mkLevelParam)
+    | .list [.atom "same", a, b] => do equal (← asTerm home scope a) (← asTerm home scope b)
     | .list [.atom "fn", a, b] => asType home scope (.list [.atom "fn", a, b])
     | .list [.atom "add", a, b] => return mkNatAdd (← asTerm home scope a) (← asTerm home scope b)
     | .list [.atom "mul", a, b] => return mkNatMul (← asTerm home scope a) (← asTerm home scope b)
@@ -90,7 +105,7 @@ partial def under {α} (home : String) (binders : List Form) (scope : Scope) (se
   match binders with
   | [] => k scope seen
   | .list [.atom name, sort] :: rest => do
-    unless isPlain name && !ownWords.contains name do throwError "{name} cannot name a value"
+    unless isPlain name && !ownWords.contains name && (scope.lookup name).isNone do throwError "{name} cannot name a value"
     withLocalDeclD (Name.mkSimple name) (← asType home scope sort) fun value =>
       under home rest ((name, value) :: scope) (seen.push value) k
   | _ => throwError "a binder is a name and a sort"
@@ -117,7 +132,7 @@ def declared (home : String) : Form → MetaM (Option (String × Expr))
   | .list (.atom kind :: _) => throwError "Lean packages have no `{kind}` yet"
   | _ => throwError "not a declaration"
 
-def isOnSide (base : Environment) (name : Name) : ConstantInfo → Bool
+def isOnSide (base : Kernel.Environment) (name : Name) : ConstantInfo → Bool
   | .thmInfo _ => isMade name && isUnder name.getPrefix
   | _ => false
 where
@@ -134,27 +149,68 @@ where
     | _ => false
   isUnder : Name → Bool
     | .anonymous => false
-    | .str above part => base.contains (.str above part) || isUnder above
+    | .str above part => (base.find? (.str above part)).isSome || isUnder above
     | .num above _ => isUnder above
 
 def allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
+def added (env : Kernel.Environment) (decl : Declaration) : Except Kernel.Exception Kernel.Environment :=
+  env.addDecl (maxRecDepth.set (maxHeartbeats.set {} 0) 10000) decl
+
+def restsOnAllowed (name : Name) : CoreM Unit := do
+  for one in ← collectAxioms name do unless allowed.contains one do throwError "{name} rests on the axiom {one}"
+
+def holdsByItself (env : Kernel.Environment) (proved : TheoremVal) : CoreM Unit := do
+  let own := proved.name.str "by_itself"
+  match added env (.thmDecl { proved with name := own, all := [own] }) with
+  | .ok env => setEnv (.ofKernelEnv env); restsOnAllowed own
+  | .error _ => throwError "the proof that comes with {proved.name} does not hold"
+
+/-- Lean gives a definition whose value needs a proof a numbered theorem for each, as `110 : ℝ` needs that 110 is at least 2. Such a theorem adds no meaning, and the kernel checks it like any other. -/
+def isProofWithin (definitions : List Name) : ConstantInfo → Bool
+  | .thmInfo { name := .str above last, .. } => definitions.contains above && last.startsWith "_proof_" && last.length > 7 && (last.drop 7).all Char.isDigit
+  | _ => false
+
+/-- A value with those theorems replaced by their proofs, as it stood before Lean gave them names. -/
+def withProofs (within : Std.HashMap Name Expr) (value : Expr) : Expr :=
+  value.replace fun one => match one.getAppFn with
+    | .const name _ => within[name]?.map fun proof => (proof.beta one.getAppArgs)
+    | _ => none
+
+/-- Where definitions are plain, a package that has any holds these and nothing else: `read` is what its text was read as. -/
+def requirePlain (home : String) (parts : List Form) (constants : List ConstantInfo) (read : Option String) : MetaM Unit := do
+  let meant := parts.filterMap fun part => match part with | .list (.atom "mean" :: .atom name :: .list binders :: _) => some s!"{name} {binders.length}" | _ => none
+  if meant.isEmpty then return
+  if parts.any fun part => match part with | .list (.atom "know" :: _) => true | _ => false then throwError "{home} defines and proves, and where definitions are plain that takes two packages"
+  let some read := read | throwError "nobody read the definitions of {home}"
+  let read := read.splitOn "\n" |>.filter (!·.isEmpty)
+  unless read == meant do throwError "the text of {home} defines, each with its number of parameters, {", ".intercalate read}, and it declares {", ".intercalate meant}"
+  let names := meant.map fun one => (Name.mkSimple home).str (one.splitOn " ").head!
+  let (proofs, others) := constants.partition (isProofWithin names)
+  for one in proofs do restsOnAllowed one.name
+  let held := others.map (·.name)
+  unless held.length == names.length && names.all held.contains do throwError "{home} holds {", ".intercalate (held.map toString)}, and it declares {", ".intercalate (names.map toString)}"
+
 def judge (home : String) (form : Form) : MetaM Unit := do
   let .list (.atom "package" :: .atom named :: parts) := form | throwError "not a package"
   unless named == home do throwError "the package says that it is {named}"
+  let said := parts.filterMap fun part => match part with | .list (.atom _ :: .atom name :: _ :: _) => some ((Name.mkSimple home).str name) | _ => none
   for part in parts do
+    if let .list (_ :: _ :: .list binders :: _) := part then for binder in binders do
+      if let .list (.atom name :: _) := binder then if said.contains ((Name.mkSimple home).str name) then throwError "{name} names a value and something that {home} declares"
     if let some (name, type) ← declared home part then
+      for one in type.getUsedConstants do
+        if one.getRoot == Name.mkSimple home && !said.contains one then throwError "{name} speaks of {one}, which the package does not declare"
       let full := Name.mkSimple home |>.str name
-      let some info := (← getEnv).find? full | throwError "{full} is declared and not there"
+      let some info := (← getEnv).toKernelEnv.find? full | throwError "{full} is declared and not there"
       unless info.levelParams.isEmpty do throwError "{full} speaks of universes"
       let isKnow := match part with | .list (.atom "know" :: _) => true | _ => false
       let check := Declaration.thmDecl { name := full.str "asked", levelParams := [], type, value := mkConst full }
       let ask := Declaration.defnDecl { name := full.str "asked", levelParams := [], type, value := mkConst full, hints := .opaque, safety := .safe }
-      match (← getEnv).addDeclCore 0 10000 (if isKnow then check else ask) none with
+      match added (← getEnv).toKernelEnv (if isKnow then check else ask) with
       | .ok _ => pure ()
-      | .error _ => throwError "{full} is not what the package declares, which is {← ppExpr type}"
-      let axioms ← collectAxioms full
-      for one in axioms do unless allowed.contains one do throwError "{full} rests on the axiom {one}"
+      | .error _ => throwError "{full} is not what the package declares, which is {← try ppExpr type catch _ => pure (format (toString type))}"
+      restsOnAllowed full
   IO.println s!"(verified {home})"
 
 structure Tongue where
@@ -195,21 +251,23 @@ where
     return none
   spelled (e : Expr) : OptionT MetaM String := do
   let both := fun (word : String) (a b : Expr) => return s!"({word} {← written tongue names a} {← written tongue names b})"
-  match e.getAppFnArgs with
-  | (``Nat, #[]) => return "Nat"
-  | (``List, #[.const ``Nat _]) => return "Bytes"
-  | (``Eq, #[_, a, b]) => both "same" a b
-  | (``LE.le, #[.const ``Nat _, _, a, b]) => both "le" a b
-  | (``LT.lt, #[.const ``Nat _, _, a, b]) => both "lt" a b
-  | (``GE.ge, #[.const ``Nat _, _, a, b]) => both "le" b a
-  | (``GT.gt, #[.const ``Nat _, _, a, b]) => both "lt" b a
-  | (``Not, #[a]) => return s!"(not {← written tongue names a})"
-  | (``OfNat.ofNat, #[.const ``Nat _, .lit (.natVal n), _]) => return toString n
-  | (operator, #[.const ``Nat _, .const ``Nat _, .const ``Nat _, _, a, b]) =>
-    match operators.lookup operator with
-    | some word => both word a b
+  let given := e.getAppArgs
+  let name := e.getAppFn.constName?.getD .anonymous
+  let isOfNat := fun (count of : Nat) => given.size == count && (given.extract 0 of).all (·.isConstOf ``Nat)
+  if name == ``Nat && given.isEmpty then return "Nat"
+  else if name == ``List && isOfNat 1 1 then return "Bytes"
+  else if name == ``Eq && given.size == 3 then both "same" given[1]! given[2]!
+  else if name == ``Not && given.size == 1 then return s!"(not {← written tongue names given[0]!})"
+  else if name == ``LE.le && isOfNat 4 1 then both "le" given[2]! given[3]!
+  else if name == ``LT.lt && isOfNat 4 1 then both "lt" given[2]! given[3]!
+  else if name == ``GE.ge && isOfNat 4 1 then both "le" given[3]! given[2]!
+  else if name == ``GT.gt && isOfNat 4 1 then both "lt" given[3]! given[2]!
+  else if name == ``OfNat.ofNat && isOfNat 3 1 && given[1]!.isRawNatLit then written tongue names given[1]!
+  else if isOfNat 6 3 then
+    match operators.lookup name with
+    | some word => both word given[4]! given[5]!
     | none => failure
-  | _ =>
+  else
     match e with
     | .lit (.natVal n) => return toString n
     | .sort .zero => return "Prop"
@@ -370,21 +428,134 @@ def Text.line (text : Text) (line : String) : Except String Text := do
       levelParams := ← params.mapM name, isUnsafe := false })
   | _ => throw s!"not a line of a package: {line.take 80}"
 
-def readText (home : String) : IO Text := do
+/-- The number that begins at a place, as `digits?` reads one, and the place after it. -/
+def numberAt (bytes : ByteArray) (start : Nat) : Option (Nat × Nat) := Id.run do
+  let mut at_ := start
+  let mut number := 0
+  while at_ < bytes.size && 48 ≤ bytes.get! at_ && bytes.get! at_ ≤ 57 do
+    number := 10 * number + (bytes.get! at_ - 48).toNat
+    at_ := at_ + 1
+  if at_ == start || at_ > start + 1 && bytes.get! start == 48 then return none
+  return some (number, at_)
+
+/-- Nearly every line of a long proof applies one term to another. Such a line is read here, and any other by `Text.line`. -/
+def appliedAt (bytes : ByteArray) (start : Nat) : Option (Nat × Nat × Nat) := do
+  guard (start + 4 < bytes.size && bytes.get! start == 101 && bytes.get! (start + 1) == 32 && bytes.get! (start + 2) == 97 && bytes.get! (start + 3) == 32)
+  let (f, middle) ← numberAt bytes (start + 4)
+  guard (middle < bytes.size && bytes.get! middle == 32)
+  let (a, last) ← numberAt bytes (middle + 1)
+  guard (last < bytes.size && bytes.get! last == 10)
+  return (f, a, last + 1)
+
+def endOfLine (bytes : ByteArray) (start : Nat) : Nat := Id.run do
+  let mut at_ := start
+  while at_ < bytes.size && bytes.get! at_ != 10 do at_ := at_ + 1
+  return at_
+
+def textIn (home written : String) : IO Text := do
+  let bytes := written.toUTF8
+  let refuse := fun {α : Type} (problem : String) => (throw (IO.userError s!"{home}: {problem}") : IO α)
   let mut text : Text := {}
-  for line in (← IO.FS.readFile s!"{home}.text").splitOn "\n" do
-    unless line.isEmpty do
-      match text.line line with
-      | .ok next => text := next
-      | .error problem => throw (IO.userError s!"{home}: {problem}")
+  let mut at_ := 0
+  while at_ < bytes.size do
+    if let some (f, a, next) := appliedAt bytes at_ then
+      let some one := text.terms[f]? | refuse s!"nothing has the number {f}"
+      let some other := text.terms[a]? | refuse s!"nothing has the number {a}"
+      text := { text with terms := text.terms.push (.app one other) }
+      at_ := next
+    else
+      let last := endOfLine bytes at_
+      if last > at_ then
+        match text.line (String.fromUTF8! (bytes.extract at_ last)) with
+        | .ok next => text := next
+        | .error problem => refuse problem
+      at_ := last + 1
+  let mut given : NameSet := {}
+  for info in text.constants do
+    if given.contains info.name then refuse s!"{info.name} is given twice"
+    given := given.insert info.name
   return text
 
-def replayed (env : Kernel.Environment) (text : Text) : IO Kernel.Environment :=
-  env.replay (Std.HashMap.ofList (text.constants.toList.map fun info => (info.name, info)))
+def isProvedAlready (env : Kernel.Environment) (info : ConstantInfo) : Bool :=
+  match info, env.find? info.name with
+  | .thmInfo mine, some (.thmInfo there) => mine.type == there.type && mine.levelParams == there.levelParams
+  | _, _ => false
+
+structure Replaying where
+  env : Kernel.Environment
+  left : NameSet
+  made : Array ConstantInfo := #[]
+  proofs : Array (Name × Task (Except Kernel.Exception Kernel.Environment)) := #[]
+
+/-- Adds a constant after all that it speaks of, and asks the kernel about it. A theorem is only what it states to all that follows, so its proof is checked beside the rest, in the environment
+that was there when it was added. So a proof that rests on itself finds nothing there. No verdict comes before the kernel accepted every proof. -/
+partial def replayOne (news : Std.HashMap Name ConstantInfo) (name : Name) (state : Replaying) : IO Replaying := do
+  unless state.left.contains name do return state
+  let some info := news[name]? | throw (IO.userError s!"{name} is not there")
+  let mut state := { state with left := match info with | .inductInfo it => it.all.foldl (·.erase ·) state.left | _ => state.left.erase name }
+  for one in info.getUsedConstantsAsSet do state ← replayOne news one state
+  let add := fun (state : Replaying) (decl : Declaration) => do
+    match added state.env decl with
+    | .ok env => return { state with env }
+    | .error why => throw (IO.userError (← (why.toMessageData {}).toString))
+  match info with
+  | .thmInfo it =>
+    let (before, decl) := (state.env, Declaration.thmDecl it)
+    match before.addDeclWithoutChecking decl with
+    | .ok env => return { state with env, proofs := state.proofs.push (name, Task.spawn fun _ => added before decl) }
+    | .error why => throw (IO.userError (← (why.toMessageData {}).toString))
+  | .defnInfo it => add state (.defnDecl it)
+  | .axiomInfo it => add state (.axiomDecl it)
+  | .opaqueInfo it => add state (.opaqueDecl it)
+  | .quotInfo _ => add state .quotDecl
+  | .ctorInfo _ | .recInfo _ => return { state with made := state.made.push info }
+  | .inductInfo it =>
+    let mut types := []
+    for one in it.all do
+      let some (.inductInfo each) := news[one]? | throw (IO.userError s!"{one} is no type")
+      for used in each.type.getUsedConstantsAsSet do state ← replayOne news used state
+      let mut ctors := []
+      for ctor in each.ctors do
+        let some info := news[ctor]? | throw (IO.userError s!"{ctor} is not there")
+        for used in info.getUsedConstantsAsSet do state ← replayOne news used state
+        ctors := { name := ctor, type := info.type } :: ctors
+      types := { name := one, type := each.type, ctors := ctors.reverse } :: types
+    add state (.inductDecl it.levelParams it.numParams types.reverse false)
+
+/-- What the kernel makes itself out of an inductive type has to be what the text says of it. -/
+def isMadeSo (env : Kernel.Environment) (info : ConstantInfo) : Bool :=
+  match info, env.find? info.name with
+  | .ctorInfo said, some (.ctorInfo made) => said == made
+  | .recInfo said, some (.recInfo made) => said == made
+  | _, _ => false
+
+def replayed (env : Kernel.Environment) (text : Text) : IO Kernel.Environment := do
+  let news : Std.HashMap Name ConstantInfo := Std.HashMap.ofList ((text.constants.toList.filter (!isProvedAlready env ·)).map fun info => (info.name, info))
+  let mut state : Replaying := { env, left := news.fold (fun all name _ => all.insert name) {} }
+  for info in text.constants do state ← replayOne news info.name state
+  for info in state.made do unless isMadeSo state.env info do throw (IO.userError s!"{info.name} is not what its type gives")
+  for (name, proof) in state.proofs do
+    if let .error why := proof.get then throw (IO.userError s!"the proof of {name}: {← (why.toMessageData {}).toString}")
+  return state.env
+
+/-- What a line of the package's own text says, as another program read it, is what is judged under its name. -/
+def requireValues (home : String) (judged : Text) (said : Option Text) : MetaM Unit := do
+  let some said := said | throwError "nobody read what the definitions of {home} say"
+  let meant : Std.HashMap Name ConstantInfo := Std.HashMap.ofList (said.constants.toList.map fun info => (info.name, info))
+  let definitions := judged.constants.toList.filterMap fun info => if info matches .defnInfo _ then some info.name else none
+  let within : Std.HashMap Name Expr := Std.HashMap.ofList (judged.constants.toList.filterMap fun info => if isProofWithin definitions info then info.value? (allowOpaque := true) |>.map (info.name, ·) else none)
+  for info in judged.constants do
+    match info, meant[info.name]? with
+    | .defnInfo here, some (.defnInfo there) =>
+      unless here.type == there.type && withProofs within here.value == there.value && here.levelParams == there.levelParams do throwError "{info.name} is not what its line in the text of {home} says"
+    | .thmInfo _, none =>
+      let needed := judged.constants.toList.any fun one => one.name == info.name.getPrefix && (one.value?.map (·.getUsedConstantsAsSet.contains info.name)).getD false
+      unless within.contains info.name && needed do throwError "{info.name} is a theorem that its definition in {home} does not need"
+    | _, _ => throwError "{info.name} is not a definition that the text of {home} gives"
 
 structure Bench where
-  env : Kernel.Environment
   texts : Std.HashMap String Text := {}
+  below : Std.HashMap (List Name × List String) Kernel.Environment := {}
 
 def packageOf : Name → Option String
   | .str `Evolve package => some package
@@ -393,43 +564,115 @@ def packageOf : Name → Option String
 def rootOf (name : Name) : Name :=
   ((privateToUserName? name).getD name).getRoot
 
-def Bench.take (bench : Bench) (isLake : Bool) (text : Text) (home file : String) (used : List String) : IO Bench := do
+partial def Bench.on (bench : Bench) (modules : List Name) (used : List String) : IO (Kernel.Environment × Bench) := do
+  if let some env := bench.below[(modules, used)]? then return (env, bench)
+  let (env, bench) ← match used with
+    | [] => pure ((← importModules (modules.toArray.map fun module => { module }) {}).toKernelEnv, bench)
+    | last :: before =>
+      let (env, bench) ← bench.on modules before
+      pure (← replayed env ((bench.texts.get? last).getD {}), bench)
+  return (env, { bench with below := bench.below.insert (modules, used) env })
+
+def outside (isLake : Bool) (texts : List Text) : List Name :=
+  let named := texts.flatMap (·.imports.toList) |>.filter fun module => module != `Init && isLake && (packageOf module).isNone
+  `Init :: (named.toArray.qsort Name.lt).toList.eraseReps
+
+def Bench.take (bench : Bench) (isLake isPlain : Bool) (text : Text) (home file : String) (used : List String) : IO Bench := do
   let refuse := fun {α : Type} (why : String) => (throw (IO.userError why) : IO α)
-  let next := fun env => { env, texts := bench.texts.insert home text : Bench }
-  if file == "=" then return next (← replayed bench.env text)
+  let next := fun (bench : Bench) => { bench with texts := bench.texts.insert home text }
+  if file == "=" then return next bench
   let mine := (`Evolve).str home
   for one in used do unless bench.texts.contains one do refuse s!"{one} is not there for {home}"
   for one in text.imports do
-    let isKnown := match packageOf one with | some package => used.contains package | none => one == `Init || isLake && one.getRoot != `Evolve
+    let isKnown := match packageOf one with | some package => used.contains package | none => one == `Init || isLake && one.getRoot != `Evolve && one.getRoot != `EvolveProver
     unless isKnown do refuse s!"{home} imports {one}, which it does not declare to use"
-  let known := Environment.ofKernelEnv bench.env
+  let (base, bench) ← bench.on (outside isLake (text :: used.map fun one => (bench.texts.get? one).getD {})) used.reverse
   for info in text.constants do
     let name := info.name
     let shown := (privateToUserName? name).getD name
     let isPrivate := privatePrefix? name == some (.num (`_private ++ mine) 0)
-    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide known shown info do refuse s!"{name} is declared outside of {home}"
+    unless isPrivate || shown.getRoot == Name.mkSimple home || isOnSide base shown info do refuse s!"{name} is declared outside of {home}"
     for one in info.getUsedConstantsAsSet do
       let root := (rootOf one).toString
       if root != home && bench.texts.contains root && !used.contains root then refuse s!"{home} speaks of {one}, which it does not declare to use"
-  let env ← try replayed bench.env text catch e => refuse s!"the kernel refuses {home}: {e}"
+  let env ← try replayed base text catch e => refuse s!"the kernel refuses {home}: {e}"
+  for info in text.constants do
+    if let .thmInfo proved := info then
+      if isProvedAlready base info then
+        let _ ← (holdsByItself env proved).toIO { fileName := file, fileMap := default } { env := .ofKernelEnv env }
   let direct := text.imports.toList.filterMap packageOf
   let shared := direct.flatMap fun one => ((bench.texts.get? one).getD {}).constants.toList
   let run ← if file == "-" then
       pure (declare home direct (tongueOf home (home :: direct) (text.constants.toList ++ shared)) (text.constants.filter fun info => !isPrivateName info.name))
-    else match parse (tokens (← IO.FS.readFile file)) with
-      | .ok form => pure (judge home form)
+    else
+      let written ← IO.FS.readFile file
+      if let some sign := signOutside written then refuse s!"{home}: a form has no {repr sign} in it"
+      match parse (tokens written) with
+      | .ok form =>
+        let read ← if ← System.FilePath.pathExists s!"{home}.definitions" then some <$> IO.FS.readFile s!"{home}.definitions" else pure none
+        let said ← if ← System.FilePath.pathExists s!"{home}.values" then some <$> (IO.FS.readFile s!"{home}.values" >>= textIn home) else pure none
+        pure do
+          if let .list (_ :: _ :: parts) := form then if isPlain then
+            requirePlain home parts text.constants.toList read
+            if parts.any fun part => match part with | .list (.atom "mean" :: _) => true | _ => false then requireValues home text said
+          judge home form
       | .error problem => refuse s!"{home}: {problem}"
   let _ ← run.toIO { fileName := file, fileMap := default } { env := .ofKernelEnv env }
-  return next env
+  return next bench
 
+structure Step where
+  home : String
+  file : String
+  used : List String
+  text : Text
+
+def judged (isLake isPlain : Bool) (steps : List Step) : IO UInt32 := do
+  let mut bench : Bench := {}
+  for step in steps do
+    try bench ← bench.take isLake isPlain step.text step.home step.file step.used
+    catch e => IO.eprintln s!"{e}"; return 1
+  return 0
+
+elab "this_file" : term => return mkStrLit (← getFileName)
+
+/-- What this program says when it judges only the packages of one set of modules. -/
+def saidOf (args : List String) (set : Nat) : IO (List String) := do
+  let start := if args.contains "--compiled" then #["--"] else #["--run", this_file, "--"]
+  let child ← IO.Process.spawn { cmd := (← IO.appPath).toString, args := start ++ args.toArray ++ #["--set", toString set], stdin := .null, stdout := .piped }
+  let said ← child.stdout.readToEnd
+  let _ ← child.wait
+  return said.splitOn "\n"
+
+def planned : IO (List Step) := do
+  let mut steps : List Step := []
+  for line in (← IO.FS.readFile "plan").splitOn "\n" do
+    if let home :: file :: used := line.splitOn " " then
+      steps := { home, file, used, text := ← textIn home (← IO.FS.readFile s!"{home}.text") } :: steps
+  return steps.reverse
+
+/-- A package is judged with the modules that it and what it uses import, and with no others.
+Lean gives an import back only when its process ends, so each set of modules has a process of its own.
+This one takes the first set, after the others have ended, so that no two are held at once. -/
 def main (args : List String) : IO UInt32 := do
   initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
-  let mut steps := []
-  for line in (← IO.FS.readFile "plan").splitOn "\n" do
-    if let home :: file :: used := line.splitOn " " then steps := (home, file, used, ← readText home) :: steps
-  let outside := (steps.toArray.flatMap fun (_, _, _, text) => text.imports).filter fun module => (packageOf module).isNone
-  let mut bench : Bench := { env := (← importModules ((#[`Init] ++ outside.filter (args.contains "--lake" || · == `Init)).map fun module => { module }) {}).toKernelEnv }
-  for (home, file, used, text) in steps.reverse do
-    try bench ← bench.take (args.contains "--lake") text home file used
-    catch e => IO.eprintln s!"{e}"; return 1
+  let isLake := args.contains "--lake"
+  let steps ← planned
+  let texts := steps.foldl (fun texts step => texts.insert step.home step.text) ({} : Std.HashMap String Text)
+  let modulesOf := fun (step : Step) => outside isLake (step.text :: step.used.map fun one => (texts.get? one).getD {})
+  let asked := steps.filter (·.file != "=")
+  let sets := (asked.map modulesOf).eraseDups
+  let only := fun (set : List Name) => judged isLake (args.contains "--plain") (steps.map fun step => if modulesOf step == set then step else { step with file := "=" })
+  if let some set := (args.dropWhile (· != "--set"))[1]? then
+    match set.toNat?.bind (sets[·]?) with
+    | some set => return ← only set
+    | none => IO.eprintln s!"there is no set {set}"; return 1
+  let first :: rest := sets | return 0
+  if rest.isEmpty then return ← only first
+  let others := (← (List.range rest.length).mapM fun one => saidOf args (one + 1)).flatten
+  let (mine, _) ← IO.FS.withIsolatedStreams (isolateStderr := false) (only first)
+  let said := others ++ mine.splitOn "\n"
+  for step in asked do
+    let verdict := s!"(verified {step.home})"
+    unless said.contains verdict do return 1
+    IO.println verdict
   return 0

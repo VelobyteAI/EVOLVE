@@ -1,0 +1,343 @@
+use crate::terms::{mentions, same_name, same_term};
+use crate::{Row, Term};
+
+ghost { use Rattle.evolve.specs.Numbered as twin };
+
+pub fn same_row(one: &Row, other: &Row) -> bool
+    ensures { result ≡ twin.same_row one.now other.now }
+{
+    match (one, other) {
+        (Row::Leaf(a), Row::Leaf(b)) => same_term(a, b),
+        (Row::Pair(f, a), Row::Pair(g, b)) => *f == *g && *a == *b,
+        _ => false,
+    }
+}
+
+pub fn place_of(at: u64, row: &Row, rows: &[Row]) -> Option<u64>
+    requires { at + length rows.now < 2 ^ 64 }
+    ensures { result ≡ twin.place_of at row.now rows.now }
+{
+    match rows {
+        [] => None,
+        [known, rest @ ..] => {
+            if same_row(row, known) {
+                Some(at)
+            } else {
+                place_of(at + 1, row, rest)
+            }
+        }
+    }
+}
+
+pub fn count(rows: &[Row]) -> u64
+    ensures { result ≡ twin.count rows.now }
+{
+    rows.len() as u64
+}
+
+pub fn enter(rows: Vec<Row>, row: Row) -> (Vec<Row>, u64)
+    ensures { result ≡ twin.enter rows row }
+{
+    match place_of(0, &row, &rows) {
+        Some(at) => (rows, at),
+        None => {
+            let at = count(&rows);
+            let mut grown = rows;
+            grown.push(row);
+            (grown, at)
+        }
+    }
+}
+
+pub fn named(name: &Vec<u8>, names: &[(Vec<u8>, u64)]) -> Option<u64>
+    ensures { result ≡ twin.named name.now names.now }
+{
+    match names {
+        [] => None,
+        [first, rest @ ..] => {
+            if same_name(&first.0, name) {
+                Some(first.1)
+            } else {
+                named(name, rest)
+            }
+        }
+    }
+}
+
+pub fn number(names: &[(Vec<u8>, u64)], rows: Vec<Row>, term: &Term) -> (Vec<Row>, u64)
+    ensures { result ≡ twin.number names.now rows term.now }
+{
+    match term {
+        Term::Var(x) => match named(x, names) {
+            Some(at) => (rows, at),
+            None => enter(rows, Row::Leaf(Term::Var(x.clone()))),
+        },
+        Term::App(f, a) => {
+            let (some, head) = number(names, rows, f);
+            let (all, last) = number(names, some, a);
+            enter(all, Row::Pair(head, last))
+        }
+        Term::Hole(x) => enter(rows, Row::Leaf(Term::Hole(x.clone()))),
+        Term::Num(n) => enter(rows, Row::Leaf(Term::Num(*n))),
+        Term::Sym(x) => enter(rows, Row::Leaf(Term::Sym(x.clone()))),
+        Term::Op(code) => enter(rows, Row::Leaf(Term::Op(*code))),
+    }
+}
+
+pub fn kept_number(n: u64, moves: &[u64]) -> u64
+    ensures { result ≡ twin.kept_at 0 n moves.now }
+{
+    if (n as usize) < moves.len() { moves[n as usize] } else { 0 }
+}
+
+pub fn moved(names: &[(Vec<u8>, u64)], table: Vec<Row>, moves: &[u64], row: &Row) -> (Vec<Row>, u64)
+    ensures { result ≡ twin.moved names.now table moves.now row.now }
+{
+    match row {
+        Row::Leaf(t) => number(names, table, t),
+        Row::Pair(f, a) => {
+            let head = kept_number(*f, moves);
+            let last = kept_number(*a, moves);
+            enter(table, Row::Pair(head, last))
+        }
+    }
+}
+
+pub fn shift(names: &[(Vec<u8>, u64)], table: Vec<Row>, moves: Vec<u64>, rows: &[Row]) -> (Vec<Row>, Vec<u64>)
+    ensures { result ≡ twin.shift names.now table moves rows.now }
+{
+    match rows {
+        [] => (table, moves),
+        [row, rest @ ..] => {
+            let (next, at) = moved(names, table, &moves, row);
+            let mut longer = moves;
+            longer.push(at);
+            shift(names, next, longer, rest)
+        }
+    }
+}
+
+pub fn number_all(names: Vec<(Vec<u8>, u64)>, rows: Vec<Row>, wires: &[(Vec<u8>, Term)]) -> (Vec<(Vec<u8>, u64)>, Vec<Row>)
+    ensures { result ≡ twin.number_all names rows wires.now }
+{
+    match wires {
+        [] => (names, rows),
+        [wire, rest @ ..] => {
+            let (next, at) = number(&names, rows, &wire.1);
+            let mut longer = names;
+            longer.push((wire.0.clone(), at));
+            number_all(longer, next, rest)
+        }
+    }
+}
+
+pub fn kept_flag(n: u64, flags: &[bool]) -> bool
+    ensures { result ≡ twin.kept_at false n flags.now }
+{
+    if (n as usize) < flags.len() { flags[n as usize] } else { false }
+}
+
+pub fn row_mentions(names: &[Vec<u8>], before: &[bool], row: &Row) -> bool
+    ensures { result ≡ twin.row_mentions names.now before.now row.now }
+{
+    match row {
+        Row::Leaf(t) => mentions(t, names),
+        Row::Pair(f, a) => kept_flag(*f, before) || kept_flag(*a, before),
+    }
+}
+
+pub fn mentioned(names: &[Vec<u8>], before: Vec<bool>, rows: &[Row]) -> Vec<bool>
+    ensures { result ≡ twin.mentioned names.now before rows.now }
+{
+    match rows {
+        [] => before,
+        [row, rest @ ..] => {
+            let flag = row_mentions(names, &before, row);
+            let mut longer = before;
+            longer.push(flag);
+            mentioned(names, longer, rest)
+        }
+    }
+}
+
+pub fn copy_row(row: &Row) -> Row
+    ensures { result ≡ row.now }
+{
+    match row {
+        Row::Leaf(t) => Row::Leaf(t.clone()),
+        Row::Pair(f, a) => Row::Pair(*f, *a),
+    }
+}
+
+pub fn row_at(n: u64, rows: &[Row]) -> Option<Row>
+    ensures { result ≡ twin.row_at n rows.now }
+{
+    if (n as usize) < rows.len() { Some(copy_row(&rows[n as usize])) } else { None }
+}
+
+pub fn fit_by(rows: &[Row], pattern: &Term, n: u64, bound: Vec<(Vec<u8>, u64)>) -> Option<Vec<(Vec<u8>, u64)>>
+    ensures { result ≡ twin.fit_by rows.now pattern.now n bound }
+{
+    match pattern {
+        Term::Hole(x) => match named(x, &bound) {
+            None => {
+                let mut grown = bound;
+                grown.push((x.clone(), n));
+                Some(grown)
+            }
+            Some(at) => {
+                if at == n {
+                    Some(bound)
+                } else {
+                    None
+                }
+            }
+        },
+        Term::App(f, a) => match row_at(n, rows) {
+            Some(Row::Pair(g, b)) => match fit_by(rows, f, g, bound) {
+                None => None,
+                Some(grown) => fit_by(rows, a, b, grown),
+            },
+            _ => None,
+        },
+        _ => match row_at(n, rows) {
+            Some(Row::Leaf(t)) => {
+                if same_term(pattern, &t) {
+                    Some(bound)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+    }
+}
+
+pub fn is_row(rows: &[Row], row: &Row, k: u64) -> bool
+    ensures { result ≡ twin.is_row rows.now row.now k }
+{
+    if (k as usize) < rows.len() { same_row(row, &rows[k as usize]) } else { false }
+}
+
+pub fn find_in(rows: &[Row], row: &Row, numbers: &[u64]) -> Option<u64>
+    ensures { result ≡ twin.find_in rows.now row.now numbers.now }
+{
+    match numbers {
+        [] => None,
+        [first, rest @ ..] => {
+            if is_row(rows, row, *first) {
+                Some(*first)
+            } else {
+                find_in(rows, row, rest)
+            }
+        }
+    }
+}
+
+pub fn mix(h: u32, byte: u32) -> u32
+    ensures { result ≡ twin.mix h byte }
+{
+    (((h as u64) * 257 + (byte as u64) + 1) % 2147483647) as u32
+}
+
+pub fn over_name(h: u32, name: &[u8]) -> u32
+    ensures { result ≡ twin.over_name h name.now }
+{
+    match name {
+        [] => h,
+        [byte, rest @ ..] => over_name(mix(h, *byte as u32), rest),
+    }
+}
+
+pub fn term_mark(term: &Term) -> u32
+    ensures { result ≡ twin.term_mark term.now }
+{
+    match term {
+        Term::Hole(x) => over_name(1, x),
+        Term::Var(x) => over_name(2, x),
+        Term::Num(n) => (*n % 2147483647) as u32,
+        Term::Sym(x) => over_name(3, x),
+        Term::Op(code) => mix(5, *code as u32),
+        Term::App(_, _) => 0,
+    }
+}
+
+pub fn row_mark(row: &Row) -> u32
+    ensures { result ≡ twin.row_mark row.now }
+{
+    match row {
+        Row::Leaf(t) => term_mark(t),
+        Row::Pair(f, a) => mix((*f % 2147483647) as u32, (*a % 2147483647) as u32),
+    }
+}
+
+pub fn enter_by(held: (Vec<Row>, Vec<Vec<u64>>), row: Row) -> ((Vec<Row>, Vec<Vec<u64>>), u64)
+    requires { 0 < length held.1 }
+    ensures { (result ≡ twin.enter_by held row) × (length result.0.1 ≡ length held.1) }
+{
+    let (rows, spots) = held;
+    let at = (row_mark(&row) as usize) % spots.len();
+    match find_in(&rows, &row, &spots[at]) {
+        Some(k) => ((rows, spots), k),
+        None => {
+            let next = count(&rows);
+            let mut grown = rows;
+            grown.push(row);
+            let mut filled = spots;
+            filled[at].push(next);
+            ((grown, filled), next)
+        }
+    }
+}
+
+pub fn number_by(names: &[(Vec<u8>, u64)], held: (Vec<Row>, Vec<Vec<u64>>), term: &Term) -> ((Vec<Row>, Vec<Vec<u64>>), u64)
+    requires { 0 < length held.1 }
+    ensures { (result ≡ twin.number_by names.now held term.now) × (length result.0.1 ≡ length held.1) }
+{
+    match term {
+        Term::Var(x) => match named(x, names) {
+            Some(at) => (held, at),
+            None => enter_by(held, Row::Leaf(Term::Var(x.clone()))),
+        },
+        Term::App(f, a) => {
+            let (some, head) = number_by(names, held, f);
+            let (all, last) = number_by(names, some, a);
+            enter_by(all, Row::Pair(head, last))
+        }
+        Term::Hole(x) => enter_by(held, Row::Leaf(Term::Hole(x.clone()))),
+        Term::Num(n) => enter_by(held, Row::Leaf(Term::Num(*n))),
+        Term::Sym(x) => enter_by(held, Row::Leaf(Term::Sym(x.clone()))),
+        Term::Op(code) => enter_by(held, Row::Leaf(Term::Op(*code))),
+    }
+}
+
+pub fn number_all_by(
+    names: Vec<(Vec<u8>, u64)>,
+    held: (Vec<Row>, Vec<Vec<u64>>),
+    wires: &[(Vec<u8>, Term)],
+) -> (Vec<(Vec<u8>, u64)>, (Vec<Row>, Vec<Vec<u64>>))
+    requires { 0 < length held.1 }
+    ensures { result ≡ twin.number_all_by names held wires.now }
+{
+    match wires {
+        [] => (names, held),
+        [wire, rest @ ..] => {
+            let (next, at) = number_by(&names, held, &wire.1);
+            let mut longer = names;
+            longer.push((wire.0.clone(), at));
+            number_all_by(longer, next, rest)
+        }
+    }
+}
+
+pub fn blanks(n: u64) -> Vec<Vec<u64>>
+    ensures { result ≡ twin.blanks n }
+{
+    if n == 0 {
+        Vec::new()
+    } else {
+        let mut some = blanks(n - 1);
+        some.push(Vec::new());
+        some
+    }
+}

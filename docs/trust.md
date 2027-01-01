@@ -91,6 +91,25 @@ executable. The record covers the problem, the selection, the plan, the library
 entries, the source of every crate that was proved and the executable. It guards
 against drift, and not against someone who can rewrite the record.
 
+**Of names under the limit `written`.** A large shared value then stands by its name in premises. After every step a function goes through all
+shared values, and a step that it does not pass is refused. Rattle proves that the function computes `all_apart`, `all_stand` and `agrees` of
+`framework/engine/specs/Standing.antt`, and these theorems say what a yes means, for every program:
+
+| Theorem | Says |
+| --- | --- |
+| `every_name_opens_right` | With the names in it replaced by their values, what stands for a shared value is that value written out. |
+| `what_agrees_means_the_same` | The same for a premise that is asked: with its names replaced, it is the premise that was meant. |
+| `nothing_loose_behind_a_name` | A value that stands by its name depends on no open parameter. |
+
+A premise that does not pass is asked as it was given, with nothing written out. Not covered, and only tested against sessions without the limit:
+that the names of inputs and parameters handed to the function are all there are, that sorts are written out whole, up to 65,536 parts, and that
+`bind` and `share` make the session forget what it remembered under a name that can now mean something else, and that `changes` says every offer
+that differs after a step. It looks again at every value whose own matches changed or whose bindings are written differently than before the step. That has no
+proof; it was compared with two full `offers` after each step of many sessions. The theorems speak of one table of names. Assumptions
+and derived facts are written with names once and kept while the values behind the names are rewritten. They stay true because every step keeps its value
+equal, which is what the steps are checked for and not what these theorems say. Under the limit the matcher can
+miss a place where one binder stands for the same value twice, once spelled out and once by its name. `misses` says so with `(equal)`.
+
 ## What is not proved
 
 - **That a meaning is the one you want.** `text.clean` means its AnTT definition
@@ -124,6 +143,8 @@ against drift, and not against someone who can rewrite the record.
 
 ## What is trusted
 
+- **The home of your checkout.** `--proved` believes the stamps in `.evolve`, as `admit` does. Someone who can write there can
+  forge one.
 - **Whoever gives you finished proofs.** `evolve kept FILE` believes that the proofs in the
   file are the prover's, and so are its verdicts on the programs that packages were linked into. It compares each with the exact sources, the packages under it
   and the toolchain, so a proof or a verdict of something else never counts, but it cannot tell a
@@ -133,7 +154,7 @@ against drift, and not against someone who can rewrite the record.
 | Part | What a fault there could do |
 | --- | --- |
 | Rattle and AnTT at the pinned release, every file of which is checked against the pinned manifest before a build, and all that [their threat model](https://github.com/anthropics/rattle) trusts | Accept a false proof, or build a program other than the one proved |
-| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed. Before they claim anything they compare the stamp of every proof with the sources it is about | Report a package or a program as verified when a step was skipped |
+| `evolve` and `framework/toolchain/rattle.sh`, which choose what Rattle is given and decide that a step passed. Before they claim anything they compare the stamp of every proof with the sources it is about | Report a package or a program as verified, or let a package into `--proved`, when a step was skipped |
 | `framework/filter`, whose statement says what reading and writing a stream means | Make the claim about a program's output mean less than it reads |
 | The engine, for what it alone decides: whether an entry is canonical, whether a contribution is new, the order and names of crates | Send a contribution down the wrong lane. It cannot make a statement true |
 | `framework/admission/admit.sh`, the workflow that calls it, the runner and GitHub | Merge something other than what was verified |
@@ -144,6 +165,30 @@ sandbox with no network, no credentials and a read-only view of the checkout, so
 a contribution that broke the prover could forge its own verdict and nothing
 else. One that broke the prover and Bubblewrap could forge the decision that the
 publisher acts on. Keep the machine lane to contributors you would let open a pull request.
+
+## What a verdict of Lean rests on
+
+A project whose packages [Lean proves](lean.md) has the same engine and the same home. In place of Rattle, its verdicts rest on this:
+
+- **Only the text of a package counts.** EVOLVE compiles it itself, in a sandbox, with the packages under it as it compiled them. Nothing compiled that a package brings along is read.
+- **The kernel checks everything again.** The judge is a process of its own that never opens a compiled file of a package. It reads its constants as plain text, replays each through
+  Lean's kernel, compares every entry with the statement that `package.evolve` gives, and allows three axioms.
+- **What the compiling process answers is checked, never believed.** Its answer has a channel of its own, so what a proof prints can't get into it. A program inside a proof runs in that process and can still
+  write there, or put another text in place of the true one. The judge replays and compares whatever comes, so that gains nothing. Only the lines about steps and times are passed on unchecked, and no
+  verdict reads them.
+- **A compiled file holds what its text says**, or the package is refused by name. Another process compares all constants that the text gives. It gives none that are unsafe or partial, and no recursors,
+  of which the process only asks that their type is in the same file. Such a file also holds what no text shows, such as simp sets, instances and syntax. A program inside a proof can forge all of
+  that. It can make a later proof fail or mislead whoever writes it. It changes no verdict: the judge never opens the file, makes the recursors itself from the types, and refuses a proof that names
+  a constant it wasn't given.
+- **A definition above a forged one** may come out as something else than its text seems to say. With `definitions plain` it is then refused, since it differs from its own reading, in which no other
+  package's compiled file is open. Without that line nothing notices, as with whatever stands before a definition in its own file.
+- **A definition says what its line says**, where `evolve.host` has `definitions plain`. A list names the kinds of terms that a definition may be made of, and none of them runs code. One process
+  elaborates each definition from that text alone, another compiles the file, and the judge compares type and value term by term. Without that line in `evolve.host` a definition means what
+  compiling its package made of it, and what stands before it in the file can change that.
+- **Verdicts come from `rules.sh` alone.** It runs as a process of its own and reads the project's settings itself. Whoever starts it can ask for the wrong thing, and nothing false counts by that.
+
+Trusted remain Lean's kernel, Lean's elaborator for what a definition's text means, Lean and the dependencies such as Mathlib as they were built, Bubblewrap, the files in
+`framework/provers/lean`, and whoever can write to `EVOLVE_HOME`, since the verdicts are kept there.
 
 ## Limits, by kind
 

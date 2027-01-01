@@ -36,7 +36,7 @@ pub fn sort_of(library: &Library, state: &State, term: &Term) -> Option<Term> {
                         }
                         Some(sort)
                     }
-                    None => sort_of(library, state, &lookup(&state.wires, name)?),
+                    None => sort_of(library, state, state.wires.get(name)?),
                 },
             },
         },
@@ -138,7 +138,7 @@ fn settled_but_open(sort: &Term) -> bool {
 
 fn names_shared(state: &State, sort: &Term) -> bool {
     match sort {
-        Term::Var(name) => state.wires.iter().any(|wire| &wire.0 == name),
+        Term::Var(name) => state.wires.iter().any(|wire| &wire.name == name),
         Term::App(f, a) => names_shared(state, f) || names_shared(state, a),
         _ => false,
     }
@@ -146,7 +146,7 @@ fn names_shared(state: &State, sort: &Term) -> bool {
 
 fn written_out(state: &State, sort: Term) -> Term {
     if names_shared(state, &sort) {
-        replace(&flatten(&state.wires), &sort)
+        state.wires.opened(&sort).unwrap_or(Term::Hole(Vec::new()))
     } else {
         sort
     }

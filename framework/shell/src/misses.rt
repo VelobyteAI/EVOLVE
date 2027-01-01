@@ -3,6 +3,7 @@
 use crate::desk::Desk;
 use crate::print::{put, put_number, put_site, put_term};
 use crate::syntax::word;
+use evolve::shared::Shared;
 use evolve::course::{holder, is_test, sides, wire_index};
 use evolve::numbers::decide;
 use evolve::sites::part;
@@ -28,12 +29,13 @@ struct Parting {
     stands: Term,
     wanted: Term,
     fixed: Option<(Vec<u8>, Site)>,
+    equal: bool,
     below: Option<(Site, Premises)>,
 }
 
 struct Comparison<'a> {
     state: &'a State,
-    flat: &'a [(Vec<u8>, Term)],
+    flat: &'a Shared,
     premises: &'a [Term],
     bound: Vec<Bound>,
     partings: Vec<Parting>,
@@ -90,7 +92,7 @@ fn exposed(state: &State, site: &Site, term: &Term) -> (Site, Term) {
         };
         let Some(index) = index else { break };
         at = Site { wire: index, path: Vec::new() };
-        now = state.wires[index as usize].1.clone();
+        now = state.wires[index as usize].value.clone();
     }
     (at, now)
 }
@@ -103,7 +105,7 @@ fn is_same_head(one: &Term, other: &Term) -> bool {
 }
 
 impl<'a> Comparison<'a> {
-    fn of(state: &'a State, flat: &'a [(Vec<u8>, Term)], premises: &'a [Term]) -> Comparison<'a> {
+    fn of(state: &'a State, flat: &'a Shared, premises: &'a [Term]) -> Comparison<'a> {
         Comparison { state, flat, premises, bound: Vec::new(), partings: Vec::new(), fit: 0 }
     }
 
@@ -116,7 +118,7 @@ impl<'a> Comparison<'a> {
     }
 
     fn judged(&self) -> Premises {
-        let values: Vec<(Vec<u8>, Term)> = self.bound.iter().map(|one| (one.name.clone(), replace(self.flat, &one.value))).collect();
+        let values: Vec<(Vec<u8>, Term)> = self.bound.iter().map(|one| (one.name.clone(), self.flat.written_out(&one.value))).collect();
         let mut fails = Vec::new();
         let mut asks = Vec::new();
         for premise in self.premises {
@@ -155,12 +157,15 @@ impl<'a> Comparison<'a> {
             match known {
                 None => self.bound.push(Bound { name: name.clone(), value: term.clone(), at: site.clone() }),
                 Some((value, at)) => {
-                    if !same_term(&replace(self.flat, &value), &replace(self.flat, term)) {
+                    let lists = self.flat.lists();
+                    if !same_term(&replace(&lists.flat, &value), &replace(&lists.flat, term)) {
+                        let equal = same_term(&self.flat.written_out(&value), &self.flat.written_out(term));
                         self.partings.push(Parting {
                             at: site.clone(),
                             stands: term.clone(),
                             wanted: value,
                             fixed: Some((name.clone(), at)),
+                            equal,
                             below: None,
                         });
                         return;
@@ -175,7 +180,7 @@ impl<'a> Comparison<'a> {
         let (stands, arguments) = spine(&now);
         if !is_same_head(&wanted, &stands) || patterns.len() != arguments.len() {
             let below = if looks_below && !patterns.is_empty() { self.fits_below(pattern, &at, &now) } else { None };
-            self.partings.push(Parting { at, stands: now, wanted: pattern.clone(), fixed: None, below });
+            self.partings.push(Parting { at, stands: now, wanted: pattern.clone(), fixed: None, equal: false, below });
             return;
         }
         self.fit += 1;
@@ -217,7 +222,7 @@ fn has_same_head(pattern: &Term, term: &Term) -> bool {
     patterns.len() == arguments.len() && is_same_head(&wanted, &stands)
 }
 
-fn missed(state: &State, flat: &[(Vec<u8>, Term)], know: &Know, way: Vec<u8>, pattern: &Term, site: &Site, term: &Term) -> Option<Miss> {
+fn missed(state: &State, flat: &Shared, know: &Know, way: Vec<u8>, pattern: &Term, site: &Site, term: &Term) -> Option<Miss> {
     let mut found = Comparison::of(state, flat, &know.premises);
     found.compare(pattern, site, term, true);
     if found.partings.is_empty() {
@@ -298,6 +303,9 @@ fn put_miss(out: &mut Vec<u8>, state: &State, miss: &Miss) {
             put_site(out, at, state);
             out.push(b')');
         }
+        if parting.equal {
+            put(out, b" (equal)");
+        }
         if let Some((at, premises)) = &parting.below {
             put(out, b" (fits-below ");
             put_site(out, at, state);
@@ -321,7 +329,7 @@ pub fn show_misses(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
         None => return Err(word(b"there is no such site")),
     };
     let (at, term) = exposed(state, site, &held);
-    let flat = flatten(&state.wires);
+    let flat = &state.wires;
     let mut misses = Vec::new();
     let mut same_head = 0;
     for know in desk.library.knows.iter() {
@@ -336,7 +344,7 @@ pub fn show_misses(desk: &Desk, site: &Site) -> Result<Vec<u8>, Vec<u8>> {
                     continue;
                 }
                 same_head += 1;
-                if let Some(miss) = missed(state, &flat, know, way, &pattern, &at, &term) {
+                if let Some(miss) = missed(state, flat, know, way, &pattern, &at, &term) {
                     misses.push(miss);
                 }
             }

@@ -1,0 +1,210 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Amending ⦃this_target : ThisTarget⦄ where
+
+from Rattle.evolve.specs.Standing use
+    agrees, all_stand, amended, is_clear, is_like, is_marked, is_named, is_untouched, marked, nth, replaced, shuts, stands,
+    still_stand, unmarked
+from Rattle.evolve.specs.Laws use cases
+from Rattle.evolve.specs.Terms use same_term
+from Rattle.evolve.types use App, As, At, Both, Hole, Num, Op, Plain, Stand, Sym, Term, Var, Way
+from Prim.Native.Nat use suc, zero, ◌+◌
+from native.List use get_elem?, get_or, length, length-replicate, length-set, set
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, ltb, not, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+
+and_is : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+and_is true true e = (refl, refl)
+and_is true false e = absurd (grind only e)
+and_is false b e = absurd (grind only e)
+
+both_hold : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+both_hold a b first second = grind only (first, second)
+
+not_so : (b : Bool) → not b ≡ true → b ≡ false
+not_so true e = absurd (grind only e)
+not_so false e = refl
+
+abbrev Kept : List Bool → List Stand → List Stand → Type 0
+Kept marks old new = (k : ℕ) → is_marked marks k ≡ false → nth k new ≡ nth k old
+
+under_name : (name_of : Stand → Bool) (one other : Stand → Bool) → ((row : Stand) → one row ≡ other row) → (found : Option Stand)
+    → elim found [ None ↦ false | Some row ↦ name_of row && one row ] ≡ elim found [ None ↦ false | Some row ↦ name_of row && other row ]
+under_name name_of one other same None = refl
+under_name name_of one other same (Some row) = ap (λ it. name_of row && it) (same row)
+
+agrees_kept : (marks : List Bool) (old new : List Stand) → Kept marks old new → (outside : List (List ℕ)) (before : ℕ)
+    → (value said : Term) (way : Way) → is_clear marks way ≡ true
+    → agrees new outside before value said way ≡ agrees old outside before value said way
+agrees_kept marks old new kept outside before value said Plain clear = refl
+agrees_kept marks old new kept outside before value said (At place) clear =
+    ap (λ found. ltb place before && elim found [ None ↦ false | Some row ↦ is_named value row.name && same_term said row.shown ])
+      (kept place (not_so (is_marked marks place) clear))
+agrees_kept marks old new kept outside before value said (As place rest) clear =
+    let (free, later) = and_is (not (is_marked marks place)) (is_clear marks rest) clear in
+    ap (λ found. ltb place before && elim found [ None ↦ false | Some row ↦ is_named said row.name && agrees new outside before value row.settled rest ])
+        (kept place (not_so (is_marked marks place) free))
+      ∙ ap (λ it. ltb place before && it)
+          (under_name (λ row. is_named said row.name) (λ row. agrees new outside before value row.settled rest)
+            (λ row. agrees old outside before value row.settled rest)
+            (λ row. agrees_kept marks old new kept outside before value row.settled rest later) (nth place old))
+agrees_kept marks old new kept outside before (Hole x) said (Both left right) clear = refl
+agrees_kept marks old new kept outside before (Var x) said (Both left right) clear = refl
+agrees_kept marks old new kept outside before (Num n) said (Both left right) clear = refl
+agrees_kept marks old new kept outside before (Sym x) said (Both left right) clear = refl
+agrees_kept marks old new kept outside before (Op code) said (Both left right) clear = refl
+agrees_kept marks old new kept outside before (App f v) (Hole x) (Both left right) clear = refl
+agrees_kept marks old new kept outside before (App f v) (Var x) (Both left right) clear = refl
+agrees_kept marks old new kept outside before (App f v) (Num n) (Both left right) clear = refl
+agrees_kept marks old new kept outside before (App f v) (Sym x) (Both left right) clear = refl
+agrees_kept marks old new kept outside before (App f v) (Op code) (Both left right) clear = refl
+agrees_kept marks old new kept outside before (App f v) (App g w) (Both left right) clear =
+    let (first, second) = and_is (is_clear marks left) (is_clear marks right) clear in
+    let one = agrees_kept marks old new kept outside before f g left first in
+    let two = agrees_kept marks old new kept outside before v w right second in
+    cc only (one, two)
+
+shuts_kept : (marks : List Bool) (old new : List Stand) → Kept marks old new → (loose : List (List ℕ)) (value : Term) (way : Way)
+    → is_clear marks way ≡ true → shuts new loose value way ≡ shuts old loose value way
+shuts_kept marks old new kept loose value Plain clear = refl
+shuts_kept marks old new kept loose value (At place) clear =
+    ap (λ found. elim found [ None ↦ false | Some row ↦ row.closed ]) (kept place (not_so (is_marked marks place) clear))
+shuts_kept marks old new kept loose value (As place rest) clear =
+    let (_, later) = and_is (not (is_marked marks place)) (is_clear marks rest) clear in
+    shuts_kept marks old new kept loose value rest later
+shuts_kept marks old new kept loose (Hole x) (Both left right) clear = refl
+shuts_kept marks old new kept loose (Var x) (Both left right) clear = refl
+shuts_kept marks old new kept loose (Num n) (Both left right) clear = refl
+shuts_kept marks old new kept loose (Sym x) (Both left right) clear = refl
+shuts_kept marks old new kept loose (Op code) (Both left right) clear = refl
+shuts_kept marks old new kept loose (App f v) (Both left right) clear =
+    let (first, second) = and_is (is_clear marks left) (is_clear marks right) clear in
+    let one = shuts_kept marks old new kept loose f left first in
+    let two = shuts_kept marks old new kept loose v right second in
+    cc only (one, two)
+
+like_kept : (marks : List Bool) (old new : List Stand) → Kept marks old new → (at : ℕ) (row : Stand)
+    → is_marked marks row.like ≡ false → is_like new at row ≡ is_like old at row
+like_kept marks old new kept at row free =
+    ap (λ found. leb row.like at
+          && elim found [ None ↦ false | Some other ↦ row.closed && is_named row.shown other.name && same_term other.settled row.settled ])
+      (kept row.like free)
+
+stands_kept : (marks : List Bool) (old new : List Stand) → Kept marks old new → (outside loose : List (List ℕ)) (at : ℕ) (row : Stand)
+    → is_clear marks row.way ≡ true → is_marked marks row.like ≡ false
+    → stands new outside loose at row ≡ stands old outside loose at row
+stands_kept marks old new kept outside loose at row clear free =
+    let one = agrees_kept marks old new kept outside at row.value row.settled row.way clear in
+    let two = like_kept marks old new kept at row free in
+    let three = shuts_kept marks old new kept loose row.value row.way clear in
+    ap (λ it. it && (same_term row.shown row.settled || is_like new at row) && (not row.closed || shuts new loose row.value row.way)) one
+      ∙ ap (λ it. agrees old outside at row.value row.settled row.way && (same_term row.shown row.settled || it)
+            && (not row.closed || shuts new loose row.value row.way)) two
+      ∙ ap (λ it. agrees old outside at row.value row.settled row.way && (same_term row.shown row.settled || is_like old at row)
+            && (not row.closed || it)) three
+
+each_stands : (rows : List Stand) (outside loose : List (List ℕ)) (at : ℕ) (rest : List Stand)
+    → all_stand rows outside loose at rest ≡ true → (k : ℕ) (row : Stand) → get_elem? rest k ≡ Some row
+    → stands rows outside loose (at + k) row ≡ true
+each_stands rows outside loose at [] holds k row found = absurd (grind only found)
+each_stands rows outside loose at (first ∷ more) holds zero row found =
+    let (here, _) = and_is (stands rows outside loose at first) (all_stand rows outside loose (suc at) more) holds in
+    let same : first ≡ row = cc only found in
+    let place : at + zero ≡ at = omega in
+    ap (λ it. stands rows outside loose it row) place ∙ ap (stands rows outside loose at) (sym same) ∙ here
+each_stands rows outside loose at (first ∷ more) holds (suc k) row found =
+    let (_, later) = and_is (stands rows outside loose at first) (all_stand rows outside loose (suc at) more) holds in
+    let place : at + suc k ≡ suc at + k = omega in
+    ap (λ it. stands rows outside loose it row) place ∙ each_stands rows outside loose (suc at) more later k row found
+
+all_of_each : (rows : List Stand) (outside loose : List (List ℕ)) (at : ℕ) (rest : List Stand)
+    → ((k : ℕ) (row : Stand) → get_elem? rest k ≡ Some row → stands rows outside loose (at + k) row ≡ true)
+    → all_stand rows outside loose at rest ≡ true
+all_of_each rows outside loose at [] each = refl
+all_of_each rows outside loose at (first ∷ more) each =
+    let start : at ≡ at + zero = omega in
+    let here = ap (λ it. stands rows outside loose it first) start ∙ each zero first refl in
+    let later = all_of_each rows outside loose (suc at) more (λ k row found.
+      (let place : suc at + k ≡ at + suc k = omega in
+        ap (λ it. stands rows outside loose it row) place ∙ each (suc k) row found)) in
+    both_hold (stands rows outside loose at first) (all_stand rows outside loose (suc at) more) here later
+
+abbrev checked : List Stand → List (List ℕ) → List (List ℕ) → List Bool → ℕ → Stand → Bool
+checked rows outside loose marks at row =
+    is_untouched marks at row || stands rows outside loose at row
+
+each_checked : (rows : List Stand) (outside loose : List (List ℕ)) (marks : List Bool) (at : ℕ) (rest : List Stand)
+    → still_stand rows outside loose marks at rest ≡ true → (k : ℕ) (row : Stand) → get_elem? rest k ≡ Some row
+    → checked rows outside loose marks (at + k) row ≡ true
+each_checked rows outside loose marks at [] holds k row found = absurd (grind only found)
+each_checked rows outside loose marks at (first ∷ more) holds zero row found =
+    let (here, _) = and_is (checked rows outside loose marks at first) (still_stand rows outside loose marks (suc at) more) holds in
+    let same : first ≡ row = cc only found in
+    let place : at + zero ≡ at = omega in
+    ap (λ it. checked rows outside loose marks it row) place ∙ ap (checked rows outside loose marks at) (sym same) ∙ here
+each_checked rows outside loose marks at (first ∷ more) holds (suc k) row found =
+    let (_, later) = and_is (checked rows outside loose marks at first) (still_stand rows outside loose marks (suc at) more) holds in
+    let place : at + suc k ≡ suc at + k = omega in
+    ap (λ it. checked rows outside loose marks it row) place ∙ each_checked rows outside loose marks (suc at) more later k row found
+
+keeps_mark : (marks : List Bool) (i k : ℕ) → get_or marks k false ≡ true → get_or (set marks i true) k false ≡ true
+keeps_mark [] i k e = e
+keeps_mark (mark ∷ more) zero zero e = refl
+keeps_mark (mark ∷ more) zero (suc k) e = e
+keeps_mark (mark ∷ more) (suc i) zero e = e
+keeps_mark (mark ∷ more) (suc i) (suc k) e = keeps_mark more i k e
+
+stays_marked : (marks : List Bool) (changed : List (ℕ × Stand)) (k : ℕ)
+    → get_or marks k false ≡ true → get_or (marked marks changed) k false ≡ true
+stays_marked marks [] k e = e
+stays_marked marks (one ∷ more) k e = stays_marked (set marks one.0 true) more k (keeps_mark marks one.0 k e)
+
+one_kept : (rows : List Stand) (marks : List Bool) → length marks ≡ length rows → (i k : ℕ) (row : Stand)
+    → get_or (set marks i true) k false ≡ false → get_elem? (set rows i row) k ≡ get_elem? rows k
+one_kept [] marks same i k row e = refl
+one_kept (first ∷ rest) [] same i k row e = absurd (omega only same)
+one_kept (first ∷ rest) (mark ∷ more) same zero zero row e = absurd (grind only e)
+one_kept (first ∷ rest) (mark ∷ more) same zero (suc k) row e = refl
+one_kept (first ∷ rest) (mark ∷ more) same (suc i) zero row e = refl
+one_kept (first ∷ rest) (mark ∷ more) same (suc i) (suc k) row e = one_kept rest more (omega only same) i k row e
+
+rest_kept : (rows : List Stand) (marks : List Bool) (changed : List (ℕ × Stand)) → length marks ≡ length rows
+    → (k : ℕ) → is_marked (marked marks changed) k ≡ false → nth k (replaced rows changed) ≡ nth k rows
+rest_kept rows marks [] same k e = refl
+rest_kept rows marks (one ∷ more) same k e =
+    let sizes : length (set marks one.0 true) ≡ length (set rows one.0 one.1) =
+      length-set marks one.0 true ∙ same ∙ sym (length-set rows one.0 one.1) in
+    let later = rest_kept (set rows one.0 one.1) (set marks one.0 true) more sizes k e in
+    elim (cases (get_or (set marks one.0 true) k false)) [
+      | inl marked_now ↦ (let stays = stays_marked (set marks one.0 true) more k marked_now in absurd (grind only (e, stays)))
+      | inr free ↦ later ∙ one_kept rows marks same one.0 k one.1 free
+    ]
+
+pub amended_stands : (rows : List Stand) (outside loose : List (List ℕ)) (changed : List (ℕ × Stand)) (made : List Stand)
+    → all_stand rows outside loose zero rows ≡ true → amended rows outside loose changed ≡ Some made
+    → all_stand made outside loose zero made ≡ true
+amended_stands rows outside loose changed made held is =
+    let new = replaced rows changed in
+    let marks = marked (unmarked rows) changed in
+    elim (cases (still_stand new outside loose marks zero new)) [
+      | inr fails ↦ absurd (grind only (is, fails))
+      | inl still ↦
+          let same : replaced rows changed ≡ made = grind only (is, still) in
+          let kept : Kept (marked (unmarked rows) changed) rows (replaced rows changed) =
+            rest_kept rows (unmarked rows) changed (length-replicate (length rows) false) in
+          let every : all_stand new outside loose zero new ≡ true =
+            all_of_each new outside loose zero new (λ k row found.
+              (let start : zero + k ≡ k = omega in
+                let looked = ap (λ it. checked new outside loose marks it row) (sym start) ∙ each_checked new outside loose marks zero new still k row found in
+                ap (λ it. stands new outside loose it row) start
+                  ∙ elim (cases (is_untouched marks k row)) [
+                    | inr touched ↦ grind only (looked, touched)
+                    | inl quiet ↦
+                        let (rest, free) = and_is (not (is_marked marks k) && is_clear marks row.way) (not (is_marked marks row.like)) quiet in
+                        let (old, clear) = and_is (not (is_marked marks k)) (is_clear marks row.way) rest in
+                        let there : get_elem? rows k ≡ Some row = sym (kept k (not_so (is_marked marks k) old)) ∙ found in
+                        stands_kept marks rows new kept outside loose k row clear (not_so (is_marked marks row.like) free)
+                          ∙ ap (λ it. stands rows outside loose it row) (sym start)
+                          ∙ each_stands rows outside loose zero rows held k row there
+                  ])) in
+          ap (λ it. all_stand it outside loose zero it) (sym same) ∙ every
+    ]

@@ -278,6 +278,7 @@ program, an agent or a person can hold it open.
 | Question | Answer |
 | --- | --- |
 | `offers [SITE]` | Every rewrite, fact and implementation that fits, with what it binds, what it leaves open and what each premise needs. |
+| `becomes SITE` | The same for this site alone, and for each rewrite that is ready the term that it leaves there. |
 | `everywhere SITE` | The statements that fit any term of the sort at this site. `offers SITE` only counts them. |
 | `changes` | The offers that the last step lost and gained. |
 | `misses SITE` | The statements that almost fit there: where the form parts, what stands there and what is wanted. [What to do then](#go-from-a-miss-to-a-rewrite). |
@@ -473,7 +474,8 @@ Commands that build take turns in one `EVOLVE_HOME`: a second one waits for the 
 
 The first command of a version proves and builds EVOLVE's engine, which takes minutes. It is then kept in `~/.cache/evolve/engines` for
 your other checkouts and worktrees, up to three versions. An empty `EVOLVE_HOME` starts from there. Each part is taken only if everything
-it was made from is the same, and anything else is proved again. `EVOLVE_ENGINES` names another place, and an empty value turns this off. Like
+it was made from is the same, and anything else is proved again. A kept engine that is cut or damaged is named and not used, and
+the one that is built instead takes its place. `EVOLVE_ENGINES` names another place, and an empty value turns this off. Like
 `EVOLVE_HOME`, let nobody write there whom you do not trust.
 Give each its own home to run them side by side.
 
@@ -489,6 +491,30 @@ Give each its own home to run them side by side.
 
 Permission is separate from proof. Revoking an entry changes no statement, and the
 programs that rest on it are kept.
+
+## Use only what is proved here
+
+`ask` and `session` read every package of the library, also one that nobody has proved yet, so that you can try an entry before you
+prove it. `realize` proves what it uses. If you act on the answers without realizing anything, say `--proved`:
+
+```sh
+./evolve session --proved -p PROBLEM
+./evolve proved
+./evolve proved text_swap
+```
+
+- A package takes part if this home has a current proof of it and of everything under it. For Rattle that is the proof of its files,
+  the proof of what its entry declares, and the verdict on both. The question is the one `admit` asks before it proves something, so what
+  `admit` would prove or judge again is left out.
+- What is left out is named on standard error, with the reason. `evolve proved` prints a line for each package, or for each that you name.
+- Nothing is proved to answer this, and no prover is started: the files are compared with those that the proofs rest on. Run `evolve admit NAME` for what is missing. `admit` proves the files of what `NAME` rests on
+  too, and need not reach a verdict on what those packages declare, so name them as well.
+- A `(package ...)` that is handed in as a form ends the session with status 1, and `ask` refuses it. `(assume ATOM)` stays, since it is
+  the caller's promise and no statement of the library.
+- A home does one thing at a time, so this question waits while something is proved in it. To keep a home free, prove in one on top of it: `evolve beside HOME`
+  starts that, `EVOLVE_HOME=HOME evolve admit NAME` proves there, and `evolve take HOME NAME` takes the finished proofs over. It believes that home, as `kept`
+  believes a file, and is for packages that Lean proves.
+- The library is read once, when the session starts. What is proved or changed later does not reach a session that is open.
 
 ## Keep a library of your own
 

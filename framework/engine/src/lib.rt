@@ -7,14 +7,16 @@ pub mod course;
 pub mod lower;
 pub mod named;
 pub mod near;
-pub mod needs;
 pub mod novelty;
+pub mod numbered;
 pub mod numbers;
 pub mod retire;
 pub mod roles;
+pub mod shared;
 pub mod sites;
 pub mod solve;
 pub mod sorts;
+pub mod standing;
 pub mod terms;
 pub mod unify;
 pub mod wires;
@@ -53,6 +55,31 @@ pub enum Term {
     Sym(Vec<u8>),
     Op(u8),
     App(Box<Term>, Box<Term>),
+}
+
+#[derive(Clone, Drop)]
+pub enum Way {
+    Plain,
+    At(u64),
+    Both(Box<Way>, Box<Way>),
+    As(u64, Box<Way>),
+}
+
+#[derive(Clone, Drop)]
+pub struct Stand {
+    pub name: Vec<u8>,
+    pub value: Term,
+    pub settled: Term,
+    pub shown: Term,
+    pub way: Way,
+    pub like: u64,
+    pub closed: bool,
+}
+
+#[derive(Clone, Drop)]
+pub enum Row {
+    Leaf(Term),
+    Pair(u64, u64),
 }
 
 #[derive(Clone, Drop)]
@@ -144,8 +171,8 @@ pub struct Match {
 #[derive(Clone, Drop)]
 pub struct Scene {
     pub index: Rc<Index>,
-    pub wires: Vec<(Vec<u8>, Term)>,
-    pub flat: Vec<(Vec<u8>, Term)>,
+    pub wires: Rc<Vec<(Vec<u8>, Term)>>,
+    pub flat: Rc<Vec<(Vec<u8>, Term)>>,
     pub reach: u64,
 }
 
@@ -157,11 +184,9 @@ pub struct Setting {
     pub own_facts: usize,
     pub near: Option<Rc<near::Near>>,
     pub own: Vec<Term>,
-    pub wires: Vec<(Vec<u8>, Term)>,
-    pub flat: Vec<(Vec<u8>, Term)>,
     pub free: Vec<Vec<u8>>,
-    pub reach: u64,
     pub depth: u64,
+    pub shared: shared::Shared,
 }
 
 #[derive(Clone, Drop)]
@@ -231,6 +256,7 @@ pub struct Problem {
     pub sort: Term,
     pub ensure: Vec<Term>,
     pub total: bool,
+    pub written: u64,
 }
 
 #[derive(Clone, Drop)]
@@ -259,8 +285,17 @@ pub enum Step {
 }
 
 #[derive(Clone, Drop)]
+pub struct Gap {
+    pub wires: shared::Shared,
+    pub wire: u64,
+    pub holed: Term,
+    pub out: Term,
+    pub changes: Vec<(Vec<u8>, Term)>,
+}
+
+#[derive(Clone, Drop)]
 pub struct Move {
-    pub frame: Term,
+    pub gap: Gap,
     pub rule: Vec<u8>,
     pub conclusion: u64,
     pub forth: bool,
@@ -275,12 +310,12 @@ pub struct State {
     pub params: Vec<Binder>,
     pub hyps: Vec<Term>,
     pub duties: Vec<Term>,
-    pub wires: Vec<(Vec<u8>, Term)>,
+    pub wires: shared::Shared,
     pub out: Term,
     pub goal: Term,
     pub sort: Term,
     pub ensure: Vec<Term>,
-    pub moves: Vec<Move>,
+    pub moves: Vec<Rc<Move>>,
     pub picks: Vec<(Site, Vec<u8>)>,
     pub derived: Vec<(Term, Term)>,
     pub total: bool,
@@ -322,6 +357,8 @@ pub enum Refusal {
     NoCover(Site, Term),
     Endless(Site),
     BareInput,
+    Shortened(Vec<u8>),
+    Misnamed,
     Spent(Vec<u8>),
     Conflict(u64, u64),
     NoChoice,

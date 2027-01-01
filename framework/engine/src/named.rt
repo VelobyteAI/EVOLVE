@@ -1,5 +1,6 @@
 #![dialect(Rust)]
 
+use crate::shared::Shared;
 use crate::course::{apply, has_binder, setting_of, taken};
 use crate::roles::spine;
 use crate::near::judged;
@@ -14,7 +15,7 @@ pub fn body(named: &Named, total: bool) -> State {
         params: Vec::new(),
         hyps: Vec::new(),
         duties: Vec::new(),
-        wires: Vec::new(),
+        wires: Shared::none(),
         out: named.term.clone(),
         goal: named.term.clone(),
         sort: Term::Op(crate::HELD),
@@ -166,7 +167,7 @@ pub fn everywhere(
     steps: &[Step],
     depth: u64,
 ) -> Result<State, Refusal> {
-    let goal = replace(&flatten(&state.wires), atom);
+    let goal = state.wires.written_out(atom);
     let head = match spine(&goal) {
         Term::Sym(found) => found,
         _ => return Err(Refusal::NoRule(Vec::new())),

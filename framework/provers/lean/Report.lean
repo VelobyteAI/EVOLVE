@@ -35,23 +35,24 @@ def belowUnit (env : Environment) (unit : Name) : Array Name := Id.run do
         if other != unit then below := below.insert other
   return below.toArray
 
-partial def axiomsOf (env : Environment) (name : Name) : StateM Found (Array Name) := do
+partial def settled (env : Environment) : List (Name × Bool) → Std.HashMap Name (Array Name) → Std.HashMap Name (Array Name)
+  | [], found => found
+  | (name, true) :: rest, found =>
+    let own : NameSet := match env.find? name with
+      | some (.axiomInfo _) => ({} : NameSet).insert name
+      | _ => {}
+    let all := (belowUnit env name).foldl (fun all one => (found.getD one #[]).foldl (·.insert ·) all) own
+    settled env rest (found.insert name all.toArray)
+  | (name, false) :: rest, found =>
+    if found.contains name then settled env rest found
+    else
+      let found := found.insert name #[]
+      let open_ := (belowUnit env name).toList.filter (!found.contains ·)
+      settled env (open_.reverse.map (·, false) ++ (name, true) :: rest) found
+
+def axiomsOf (env : Environment) (name : Name) : StateM Found (Array Name) := do
   let start := unitOf env name
-  let mut stack : List (Name × Bool) := [(start, false)]
-  while !stack.isEmpty do
-    let (name, isBack) := stack.head!
-    stack := stack.tail!
-    if isBack then
-      let mut all : NameSet := {}
-      let known := (← get).axioms
-      if let some info := env.find? name then
-        if info matches .axiomInfo _ then all := all.insert name
-      for one in belowUnit env name do for given in known.getD one #[] do all := all.insert given
-      modify fun found => { found with axioms := found.axioms.insert name all.toArray }
-    else unless (← get).axioms.contains name do
-      modify fun found => { found with axioms := found.axioms.insert name #[] }
-      stack := (name, true) :: stack
-      for one in belowUnit env name do unless (← get).axioms.contains one do stack := (one, false) :: stack
+  modify fun found => { axioms := settled env [(start, false)] found.axioms }
   return (← get).axioms.getD start #[]
 
 def isWritten (name : Name) : Bool :=
@@ -86,11 +87,13 @@ def kindOf : ConstantInfo → String
 def names (all : Array Name) : Json :=
   toJson ((all.map toString).qsort (· < ·)).toList.eraseReps
 
+set_option linter.deprecated false in
 unsafe def main (args : List String) : IO UInt32 := do
-  let recheck := args.contains "--recheck"
-  let wanted := (args.filter (· != "--recheck")).map String.toName
+  let alone := args.contains "--alone"
+  let recheck := alone || args.contains "--recheck"
+  let wanted := (args.filter (!·.startsWith "-")).map String.toName
   if wanted.isEmpty then
-    IO.eprintln "lake env lean --run Report.lean [--recheck] MODULE..."
+    IO.eprintln "lake env lean --run Report.lean [--recheck | --alone] MODULE..."
     return 2
   initSearchPath (← IO.appDir).parent.get! (((← IO.getEnv "LEAN_PATH").map System.SearchPath.parse).getD [])
   let here ← IO.FS.realPath (← IO.currentDir)
@@ -104,9 +107,9 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut mine : Std.HashSet Name := {}
   for module in env.header.moduleNames do if ← isLocal module then mine := mine.insert module
   let context : Core.Context := { fileName := "", fileMap := default, options := {} }
+  let own := (env.header.moduleNames.zip env.header.moduleData).filter fun (module, _) => mine.contains module && (!alone || wanted.contains module)
   let mut lines : Std.HashMap Name Nat := {}
-  for module in env.header.moduleNames, data in env.header.moduleData do
-    unless mine.contains module do continue
+  for (module, data) in own do
     for name in data.constNames do
       unless isWritten name do continue
       let (ranges, _) ← (MetaM.run' (findDeclarationRangesCore? name)).toIO context { env }
@@ -116,8 +119,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     | none => false
   let mut state : Found := {}
   let mut count := 0
-  for module in env.header.moduleNames, data in env.header.moduleData do
-    unless mine.contains module do continue
+  for (module, data) in own do
     for name in data.constNames.qsort Name.lt do
       let some info := env.find? name | continue
       let some line := lines[name]? | continue
@@ -130,18 +132,28 @@ unsafe def main (args : List String) : IO UInt32 := do
         ("type", toJson type), ("uses", names near.toArray), ("uses_outside", names far.toArray), ("axioms", names axioms)]).compress
   let modules := env.header.moduleNames.filter mine.contains
   let mut refused := #[]
+  if alone && own.size != wanted.length then refused := refused.push s!"{wanted}: not modules of this project"
   if recheck then
-    let mut outside : Std.HashSet Name := {}
-    for module in env.header.moduleNames, data in env.header.moduleData do
-      if mine.contains module then
-        for one in data.imports do unless mine.contains one.module do outside := outside.insert one.module
-    let mut checked := (← importModules (outside.toArray.map fun module => { module }) {}).toKernelEnv
-    for module in env.header.moduleNames, data in env.header.moduleData do
-      unless mine.contains module do continue
-      let mut news := {}
+    let mut below : Std.HashSet Name := {}
+    for (_, data) in own do
+      for one in data.imports do unless mine.contains one.module do below := below.insert one.module
+    let reached := fun (modules : Std.HashSet Name) => importModules (modules.toArray.map fun module => { module }) {}
+    let mut checked ← reached (if alone then {} else below)
+    let mut shown : Std.HashSet Name := {}
+    for (module, data) in own do
+      let mut news : Std.HashMap Name ConstantInfo := {}
       for name in data.constNames, info in data.constants do news := news.insert name info
-      try checked ← checked.replay news
+      let names := data.constNames.map privateToUserName
+      let shares := alone || data.constNames.any checked.contains || names.any shown.contains
+      below := below.insert module
+      try
+        if shares then
+          discard <| (← importModules data.imports {}).replay news
+          unless alone do checked ← reached below
+          shown := {}
+        else checked ← checked.replay news
       catch problem => refused := refused.push s!"{module}: {problem}"
+      unless shares do shown := shown.insertMany names
   IO.println (Json.mkObj [("lean", toJson Lean.versionString), ("local_modules", names modules), ("declarations", toJson count),
     ("trusted_modules", toJson (env.header.moduleNames.size - modules.size)),
     ("rechecked_by_the_kernel", toJson (recheck && refused.isEmpty)), ("refused", toJson refused)]).compress

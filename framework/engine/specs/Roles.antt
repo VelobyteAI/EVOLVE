@@ -27,6 +27,9 @@ spine (Sym x) = Sym x
 spine (Op code) = Op code
 spine (App f a) = spine f
 
+abbrev pub leads : Term → Term → Bool
+leads pattern key = is_hole (spine pattern) || same_term (spine pattern) key
+
 abbrev pub admits : Term → Role → Bool
 admits key role = is_hole (spine role.pattern) || same_term (spine role.pattern) key
 
@@ -50,6 +53,32 @@ classes roles (key ∷ rest) = record { key = key; roles = kept key roles } ∷ 
 
 abbrev pub index_of : List Role → Index
 index_of roles = record { classes = classes roles (keys [] roles); loose = opened roles; every = roles }
+
+abbrev pub unseen : List Term → List Role → List Term
+unseen seen [] = []
+unseen seen (role ∷ rest) =
+    cond (is_hole (spine role.pattern) || has_term seen (spine role.pattern)) (unseen seen rest)
+      (spine role.pattern ∷ unseen (seen ++ [ spine role.pattern ]) rest)
+
+abbrev pub named : List Class → List Term
+named [] = []
+named (class ∷ rest) = class.key ∷ named rest
+
+abbrev pub widened : List Role → List Class → List Class
+widened new [] = []
+widened new (class ∷ rest) = record { key = class.key; roles = class.roles ++ kept class.key new } ∷ widened new rest
+
+abbrev pub begun : List Role → List Role → List Term → List Class
+begun loose new [] = []
+begun loose new (key ∷ rest) = record { key = key; roles = loose ++ kept key new } ∷ begun loose new rest
+
+abbrev pub extended : Index → List Role → Index
+extended index new =
+    record {
+      classes = widened new index.classes ++ begun index.loose new (unseen (named index.classes) new);
+      loose = index.loose ++ opened new;
+      every = index.every ++ new
+    }
 
 abbrev pub among : List Class → List Role → Term → List Role
 among [] loose key = loose

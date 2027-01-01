@@ -1,6 +1,6 @@
 from Rattle.board.types use Board, Fork, Leaf
 from Rattle.evolve.specs.Roles use find
-from Rattle.evolve.specs.Terms use has_name, lookup, mentions, same_term
+from Rattle.evolve.specs.Terms use has_name, lookup, mentions, same_name, same_term
 from Rattle.evolve.types use App, Hole, Num, Op, Scene, Sym, Term, Var
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
@@ -16,22 +16,37 @@ scan scene (App f a) = Fork (find scene (App f a)) (scan scene f) (scan scene a)
 abbrev pub stands : List (List ℕ) → Term → Term → Bool
 stands stirred old new = same_term old new && not (mentions new stirred)
 
-abbrev pub renew : Scene → List (List ℕ) → Term → Term → Board → Board
-renew scene stirred old (Hole x) board = cond (stands stirred old (Hole x)) board (scan scene (Hole x))
-renew scene stirred old (Var x) board = cond (stands stirred old (Var x)) board (scan scene (Var x))
-renew scene stirred old (Num n) board = cond (stands stirred old (Num n)) board (scan scene (Num n))
-renew scene stirred old (Sym x) board = cond (stands stirred old (Sym x)) board (scan scene (Sym x))
-renew scene stirred old (Op code) board = cond (stands stirred old (Op code)) board (scan scene (Op code))
-renew scene stirred old (App f a) board =
-    cond (stands stirred old (App f a)) board
-      (elim old [
+abbrev pub scanned : Scene → List (List ℕ) → Term → Term → Option Board
+scanned scene stirred old new = cond (stands stirred old new) None (Some (scan scene new))
+
+abbrev pub or_old : Option Board → Board → Board
+or_old None board = board
+or_old (Some new) board = new
+
+abbrev pub is_same : Option Board → Bool
+is_same None = true
+is_same (Some new) = false
+
+abbrev pub renewed : Scene → List (List ℕ) → Term → Term → Board → Option Board
+renewed scene stirred old (Hole x) board = scanned scene stirred old (Hole x)
+renewed scene stirred old (Var x) board = scanned scene stirred old (Var x)
+renewed scene stirred old (Num n) board = scanned scene stirred old (Num n)
+renewed scene stirred old (Sym x) board = scanned scene stirred old (Sym x)
+renewed scene stirred old (Op code) board = scanned scene stirred old (Op code)
+renewed scene stirred old (App f a) board =
+    elim old [
         | App g b ↦ elim board [
             | Fork here left right ↦
-                Fork (find scene (App f a)) (renew scene stirred g f left) (renew scene stirred b a right)
-            | other ↦ scan scene (App f a)
+                cond (is_same (renewed scene stirred g f left) && is_same (renewed scene stirred b a right)) None
+                  (Some (Fork (find scene (App f a))
+                    (or_old (renewed scene stirred g f left) left) (or_old (renewed scene stirred b a right) right)))
+            | other ↦ scanned scene stirred (App g b) (App f a)
           ]
-        | other ↦ scan scene (App f a)
-      ])
+        | other ↦ scanned scene stirred other (App f a)
+      ]
+
+abbrev pub renew : Scene → List (List ℕ) → Term → Term → Board → Board
+renew scene stirred old new board = or_old (renewed scene stirred old new board) board
 
 abbrev pub same_found : Option Term → Option Term → Bool
 same_found None other = elim other [ None ↦ true | Some _ ↦ false ]
@@ -53,13 +68,32 @@ all_settled stirred old new [] = true
 all_settled stirred old new (entry ∷ rest) =
     settled stirred old new entry.0 && all_settled stirred old new rest
 
-abbrev pub covers : List (List ℕ) → Scene → Scene → Bool
-covers stirred old new =
-    eqb old.reach new.reach
-      && all_settled stirred old new old.wires
+abbrev pub all_found_settled : List (List ℕ) → Scene → Scene → Bool
+all_found_settled stirred old new =
+    all_settled stirred old new old.wires
       && all_settled stirred old new new.wires
       && all_settled stirred old new old.flat
       && all_settled stirred old new new.flat
+
+abbrev pub keeps : List (List ℕ) → Bool → Term → Term → Bool
+keeps stirred closed old new = same_term old new && (not closed || not (mentions new stirred))
+
+abbrev pub lined : List (List ℕ) → Bool → List (List ℕ × Term) → List (List ℕ × Term) → Bool
+lined stirred closed [] new = elim new [ [] ↦ true | _ ∷ _ ↦ false ]
+lined stirred closed (one ∷ before) new =
+    elim new [
+      | [] ↦ false
+      | other ∷ after ↦
+          same_name one.0 other.0
+            && (keeps stirred closed one.1 other.1 || has_name stirred one.0)
+            && lined stirred closed before after
+    ]
+
+abbrev pub covers : List (List ℕ) → Scene → Scene → Bool
+covers stirred old new =
+    eqb old.reach new.reach
+      && ((lined stirred true old.wires new.wires && lined stirred false old.flat new.flat)
+        || all_found_settled stirred old new)
 
 abbrev pub refresh : Bool → Scene → List (List ℕ) → Term → Term → Board → Board
 refresh covered scene stirred old new board =

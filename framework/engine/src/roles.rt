@@ -45,11 +45,20 @@ pub fn spine(term: &Term) -> Term
     }
 }
 
+fn leads(pattern: &Term, key: &Term) -> bool
+    ensures { result ≡ twin.leads pattern.now key.now }
+{
+    match pattern {
+        Term::App(f, _) => leads(f, key),
+        Term::Hole(_) => true,
+        _ => same_term(pattern, key),
+    }
+}
+
 pub fn admits(key: &Term, role: &Role) -> bool
     ensures { result ≡ twin.admits key.now role.now }
 {
-    let head = spine(&role.pattern);
-    is_hole(&head) || same_term(&head, key)
+    leads(&role.pattern, key)
 }
 
 pub fn kept(key: &Term, roles: &[Role]) -> Vec<Role>
@@ -100,6 +109,51 @@ pub fn index_of(roles: &[Role]) -> Index
     }
     let every = copy_roles(roles);
     Index { classes, loose: opened(roles), every }
+}
+
+fn unseen(classes: &[Class], roles: &[Role]) -> Vec<Term>
+    ensures { result ≡ twin.unseen (twin.named classes.now) roles.now }
+{
+    let mut seen = Vec::new();
+    for class in classes {
+        seen.push(class.key.clone());
+    }
+    let mut found = Vec::new();
+    for role in roles {
+        let head = spine(&role.pattern);
+        if !(is_hole(&head) || has_term(&seen, &head)) {
+            seen.push(head.clone());
+            found.push(head);
+        }
+    }
+    found
+}
+
+pub fn extended(index: Index, roles: &[Role]) -> Index
+    ensures { result ≡ twin.extended index roles.now }
+{
+    let Index { classes: known, loose, every } = index;
+    let fresh = unseen(&known, roles);
+    let mut classes = Vec::new();
+    for class in known {
+        let Class { key, roles: mut members } = class;
+        let mut more = kept(&key, roles);
+        members.append(&mut more);
+        classes.push(Class { key, roles: members });
+    }
+    for key in &fresh {
+        let mut members = copy_roles(&loose);
+        let mut more = kept(key, roles);
+        members.append(&mut more);
+        classes.push(Class { key: key.clone(), roles: members });
+    }
+    let mut loose = loose;
+    let mut open = opened(roles);
+    loose.append(&mut open);
+    let mut every = every;
+    let mut all = copy_roles(roles);
+    every.append(&mut all);
+    Index { classes, loose, every }
 }
 
 pub fn copy_roles(roles: &[Role]) -> Vec<Role>

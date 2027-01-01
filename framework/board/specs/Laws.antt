@@ -1,5 +1,5 @@
 from Rattle.board.specs.Board use
-    all_settled, covers, grow, is_clean, refresh, renew, same_found, scan, settled, stands
+    all_found_settled, all_settled, covers, grow, is_clean, keeps, is_same, lined, or_old, refresh, renew, renewed, same_found, scan, scanned, settled, stands
 from Rattle.board.types use Board, Fork, Leaf
 from Rattle.evolve.specs.Laws use Bindings, cases, find_is_every, play_all_append, same_name_is, same_term_is
 from Rattle.evolve.specs.Roles use candidates, find, index_of, key_of, look, play, play_all, spine
@@ -10,7 +10,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
 from native.Bool use eqb-eq-true_iff
-from std.Path use ap, refl, sym, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
 
 abbrev pub Clean : List (List ℕ) → Term → Type 0
 Clean names t = mentions t names ≡ false
@@ -22,6 +22,10 @@ and_true false b e = absurd (grind only (e))
 or_false : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
 or_false true b e = absurd (grind only (e))
 or_false false b e = (refl, e)
+
+or_true : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+or_true true b e = inl refl
+or_true false b e = inr e
 
 not_true : (a : Bool) → not a ≡ true → a ≡ false
 not_true true e = absurd (grind only (e))
@@ -281,33 +285,110 @@ mod _ (names : List (List ℕ)) (old new : Scene) (same : Agrees names old new) 
         let (equal, clean) = and_true (same_term a b) _ e in
         ap (scan old) (same_term_is a b equal) ∙ scans b (not_true (mentions b names) clean)
 
-    chosen_board : (a b : Term) (other : Board) → other ≡ scan new b
-        → cond (stands names a b) (scan old a) other ≡ scan new b
-    chosen_board a b other is =
+    abbrev Renewed : Term → Term → Option Board → Type 0
+    Renewed a b found = (or_old found (scan old a) ≡ scan new b) × (is_same found ≡ true → stands names a b ≡ true)
+
+    scanned_right : (a b : Term) → Renewed a b (scanned new names a b)
+    scanned_right a b =
         elim (cases (stands names a b)) [
-          | inl kept ↦ ap (λ it. cond it (scan old a) other) kept ∙ standing a b kept
-          | inr lost ↦ ap (λ it. cond it (scan old a) other) lost ∙ is
+          | inl stood ↦
+              let e : scanned new names a b ≡ None = ap (λ it. cond it None (Some (scan new b))) stood in
+              subst (λ it. Renewed a b it) (sym e) (standing a b stood, λ _. stood)
+          | inr moved ↦
+              let e : scanned new names a b ≡ Some (scan new b) = ap (λ it. cond it None (Some (scan new b))) moved in
+              subst (λ it. Renewed a b it) (sym e) (refl, λ no. absurd (grind only (no)))
         ]
 
+    both_stand : (g y f x : Term) → stands names g f ≡ true → stands names y x ≡ true → stands names (App g y) (App f x) ≡ true
+    both_stand g y f x first second = grind only (first, second)
+
+    joined_right : (g y f x : Term) (below beside : Option Board) → Renewed g f below → Renewed y x beside
+        → Renewed (App g y) (App f x)
+            (cond (is_same below && is_same beside) None
+              (Some (Fork (find new (App f x)) (or_old below (scan old g)) (or_old beside (scan old y)))))
+    joined_right g y f x None None one two =
+        let stood = both_stand g y f x (one.1 refl) (two.1 refl) in
+        (standing (App g y) (App f x) stood, λ _. stood)
+    joined_right g y f x None (Some _) one two = (cc only (one.0, two.0), λ no. absurd (grind only (no)))
+    joined_right g y f x (Some _) None one two = (cc only (one.0, two.0), λ no. absurd (grind only (no)))
+    joined_right g y f x (Some _) (Some _) one two = (cc only (one.0, two.0), λ no. absurd (grind only (no)))
+
+    renewed_right : (a b : Term) → Renewed a b (renewed new names a b (scan old a))
+    renewed_right a (Hole x) = scanned_right a (Hole x)
+    renewed_right a (Var x) = scanned_right a (Var x)
+    renewed_right a (Num x) = scanned_right a (Num x)
+    renewed_right a (Sym x) = scanned_right a (Sym x)
+    renewed_right a (Op x) = scanned_right a (Op x)
+    renewed_right (App g y) (App f x) = joined_right g y f x _ _ (renewed_right g f) (renewed_right y x)
+    renewed_right (Hole z) (App f x) = scanned_right (Hole z) (App f x)
+    renewed_right (Var z) (App f x) = scanned_right (Var z) (App f x)
+    renewed_right (Num z) (App f x) = scanned_right (Num z) (App f x)
+    renewed_right (Sym z) (App f x) = scanned_right (Sym z) (App f x)
+    renewed_right (Op z) (App f x) = scanned_right (Op z) (App f x)
+
     pub renew_is_scan : (a b : Term) → renew new names a b (scan old a) ≡ scan new b
-    renew_is_scan a (Hole x) = chosen_board a (Hole x) _ refl
-    renew_is_scan a (Var x) = chosen_board a (Var x) _ refl
-    renew_is_scan a (Num x) = chosen_board a (Num x) _ refl
-    renew_is_scan a (Sym x) = chosen_board a (Sym x) _ refl
-    renew_is_scan a (Op x) = chosen_board a (Op x) _ refl
-    renew_is_scan (App g y) (App f x) =
-        chosen_board (App g y) (App f x) _ (cc only (renew_is_scan g f, renew_is_scan y x))
-    renew_is_scan (Hole z) (App f x) = chosen_board (Hole z) (App f x) _ refl
-    renew_is_scan (Var z) (App f x) = chosen_board (Var z) (App f x) _ refl
-    renew_is_scan (Num z) (App f x) = chosen_board (Num z) (App f x) _ refl
-    renew_is_scan (Sym z) (App f x) = chosen_board (Sym z) (App f x) _ refl
-    renew_is_scan (Op z) (App f x) = chosen_board (Op z) (App f x) _ refl
+    renew_is_scan a b = (renewed_right a b).0
 
 same_found_is : (a b : Option Term) → same_found a b ≡ true → a ≡ b
 same_found_is None None e = refl
 same_found_is None (Some _) e = absurd (grind only (e))
 same_found_is (Some _) None e = absurd (grind only (e))
 same_found_is (Some x) (Some y) e = ap Some (same_term_is x y e)
+
+record Kept (names : List (List ℕ)) (closed : Bool) (one other : List ℕ × Term) (rest : Bool) : Type 0 where
+  name : one.0 ≡ other.0
+  term : has_name names one.0 ≡ false → keeps names closed one.1 other.1 ≡ true
+  later : rest ≡ true
+
+kept : (names : List (List ℕ)) (closed : Bool) (one other : List ℕ × Term) (rest : Bool)
+    → (same_name one.0 other.0 && (keeps names closed one.1 other.1 || has_name names one.0) && rest) ≡ true
+    → Kept names closed one other rest
+kept names closed one other rest e =
+    let (front, later) = and_true _ rest e in
+    let (named, either) = and_true (same_name one.0 other.0) _ front in
+    record {
+      name = same_name_is one.0 other.0 named;
+      term = λ free. elim (or_true _ (has_name names one.0) either) [
+        | inl keep ↦ keep
+        | inr stir ↦ absurd (cc only (free, stir))
+      ];
+      later = later;
+    }
+
+lined_same : (names : List (List ℕ)) (closed : Bool) (a b : Bindings) → lined names closed a b ≡ true
+    → (x : List ℕ) → has_name names x ≡ false → lookup x a ≡ lookup x b
+lined_same names closed [] [] e x free = refl
+lined_same names closed [] (_ ∷ _) e x free = absurd (cc only (e))
+lined_same names closed (_ ∷ _) [] e x free = absurd (cc only (e))
+lined_same names closed (one ∷ before) (other ∷ after) e x free =
+    let k = kept names closed one other (lined names closed before after) e in
+    elim (cases (same_name one.0 x)) [
+      | inl here ↦
+          let quiet : has_name names one.0 ≡ false = ap (has_name names) (same_name_is one.0 x here) ∙ free in
+          let term : one.1 ≡ other.1 =
+            same_term_is one.1 other.1 (and_true (same_term one.1 other.1) _ (k.term quiet)).0 in
+          let there : same_name other.0 x ≡ true = ap (λ it. same_name it x) (sym k.name) ∙ here in
+          grind only (here, there, term)
+      | inr differs ↦
+          let there : same_name other.0 x ≡ false = ap (λ it. same_name it x) (sym k.name) ∙ differs in
+          grind only (differs, there, lined_same names closed before after k.later x free)
+    ]
+
+lined_clean : (names : List (List ℕ)) (a b : Bindings) → lined names true a b ≡ true
+    → (x : List ℕ) (d : Term) → has_name names x ≡ false → lookup x b ≡ Some d → Clean names d
+lined_clean names [] [] e x d free is = absurd (cc only (is))
+lined_clean names [] (_ ∷ _) e x d free is = absurd (cc only (e))
+lined_clean names (_ ∷ _) [] e x d free is = absurd (cc only (e))
+lined_clean names (one ∷ before) (other ∷ after) e x d free is =
+    let k = kept names true one other (lined names true before after) e in
+    elim (cases (same_name other.0 x)) [
+      | inl here ↦
+          let quiet : has_name names one.0 ≡ false = ap (has_name names) (k.name ∙ same_name_is other.0 x here) ∙ free in
+          let found : other.1 ≡ d = grind only (is, here) in
+          let clean : not (mentions other.1 names) ≡ true = (and_true (same_term one.1 other.1) _ (k.term quiet)).1 in
+          ap (λ it. mentions it names) (sym found) ∙ not_true (mentions other.1 names) clean
+      | inr differs ↦ lined_clean names before after k.later x d free (grind only (is, differs))
+    ]
 
 mod _ (names : List (List ℕ)) (old new : Scene) where
   settled_at : (entries : Bindings) (x : List ℕ)
@@ -339,12 +420,11 @@ mod _ (names : List (List ℕ)) (old new : Scene) where
       let (wires, flat) = and_true _ (same_found (lookup x old.flat) (lookup x new.flat)) rest in
       record { wires = same_found_is _ _ wires; flat = same_found_is _ _ flat; clean = clean }
 
-  agrees : covers names old new ≡ true → Agrees names old new
-  agrees e =
+  agrees_found : old.reach ≡ new.reach → all_found_settled names old new ≡ true → Agrees names old new
+  agrees_found reach e =
       let (e1, new_flat) = and_true _ (all_settled names old new new.flat) e in
       let (e2, old_flat) = and_true _ (all_settled names old new old.flat) e1 in
-      let (e3, news) = and_true _ (all_settled names old new new.wires) e2 in
-      let (reach, olds) = and_true _ (all_settled names old new old.wires) e3 in
+      let (olds, news) = and_true _ (all_settled names old new new.wires) e2 in
       let wires_at : (x : List ℕ) → has_name names x ≡ false → lookup x old.wires ≡ lookup x new.wires =
         λ x free.
           elim (settled_at old.wires x olds) [
@@ -371,12 +451,23 @@ mod _ (names : List (List ℕ)) (old new : Scene) where
                 not_true (mentions d names) (ap (is_clean names) (sym is) ∙ (fine_if x free fine).clean)
             | inl gone ↦ absurd (cc only (gone, is))
           ] in
-      record {
-        reach = (eqb-eq-true_iff old.reach new.reach).0 reach;
-        wires = wires_at;
-        flat = flat_at;
-        closed = closed_at;
-      }
+      record { reach = reach; wires = wires_at; flat = flat_at; closed = closed_at }
+
+  agrees : covers names old new ≡ true → Agrees names old new
+  agrees e =
+      let (same, either) = and_true (eqb old.reach new.reach) _ e in
+      let reach = (eqb-eq-true_iff old.reach new.reach).0 same in
+      elim (or_true _ (all_found_settled names old new) either) [
+        | inl both ↦
+            let (wires, flat) = and_true _ (lined names false old.flat new.flat) both in
+            record {
+              reach = reach;
+              wires = lined_same names true old.wires new.wires wires;
+              flat = lined_same names false old.flat new.flat flat;
+              closed = lined_clean names old.wires new.wires wires;
+            }
+        | inr found ↦ agrees_found reach found
+      ]
 
   pub refresh_is_scan : (a b : Term) → old.index ≡ new.index → refresh (covers names old new) new names a b (scan old a) ≡ scan new b
   refresh_is_scan a b index =

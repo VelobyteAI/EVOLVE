@@ -1,0 +1,103 @@
+from Rattle.evolve.specs.Terms use has_name, same_name, same_term
+from Rattle.evolve.types use App, As, At, Both, Hole, Num, Op, Plain, Stand, Sym, Term, Var, Way
+from native.List use get_elem?, get_or, length, replicate, set
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
+
+abbrev pub nth : ℕ → List Stand → Option Stand
+
+
+nth n rows = get_elem? rows n
+
+abbrev pub is_named : Term → List ℕ → Bool
+is_named term name = elim term [ Var x ↦ same_name x name | other ↦ false ]
+
+abbrev pub is_plain : List (List ℕ) → Term → Bool
+is_plain outside term = elim term [ Var x ↦ has_name outside x | App _ _ ↦ false | other ↦ true ]
+
+abbrev pub is_shut : List (List ℕ) → Term → Bool
+is_shut loose term = elim term [ Var x ↦ not (has_name loose x) | other ↦ true ]
+
+abbrev pub agrees : List Stand → List (List ℕ) → ℕ → Term → Term → Way → Bool
+agrees rows outside before value said Plain = same_term value said && is_plain outside value
+agrees rows outside before value said (At place) =
+    ltb place before
+      && elim (nth place rows) [ None ↦ false | Some row ↦ is_named value row.name && same_term said row.shown ]
+agrees rows outside before value said (Both left right) =
+    elim value [
+      | App f a ↦ elim said [
+          | App g b ↦ agrees rows outside before f g left && agrees rows outside before a b right
+          | other ↦ false
+        ]
+      | other ↦ false
+    ]
+agrees rows outside before value said (As place rest) =
+    ltb place before
+      && elim (nth place rows) [
+        | None ↦ false
+        | Some row ↦ is_named said row.name && agrees rows outside before value row.settled rest
+      ]
+
+abbrev pub shuts : List Stand → List (List ℕ) → Term → Way → Bool
+shuts rows loose value Plain = is_shut loose value
+shuts rows loose value (At place) = elim (nth place rows) [ None ↦ false | Some row ↦ row.closed ]
+shuts rows loose value (Both left right) =
+    elim value [ App f a ↦ shuts rows loose f left && shuts rows loose a right | other ↦ false ]
+shuts rows loose value (As place rest) = shuts rows loose value rest
+
+abbrev pub is_like : List Stand → ℕ → Stand → Bool
+is_like rows at row =
+    leb row.like at
+      && elim (nth row.like rows) [
+        | None ↦ false
+        | Some other ↦ row.closed && is_named row.shown other.name && same_term other.settled row.settled
+      ]
+
+abbrev pub stands : List Stand → List (List ℕ) → List (List ℕ) → ℕ → Stand → Bool
+stands rows outside loose at row =
+    agrees rows outside at row.value row.settled row.way
+      && (same_term row.shown row.settled || is_like rows at row)
+      && (not row.closed || shuts rows loose row.value row.way)
+
+abbrev pub all_stand : List Stand → List (List ℕ) → List (List ℕ) → ℕ → List Stand → Bool
+all_stand rows outside loose at [] = true
+all_stand rows outside loose at (row ∷ more) =
+    stands rows outside loose at row && all_stand rows outside loose (suc at) more
+
+abbrev pub all_apart : List (List ℕ) → List Stand → Bool
+all_apart taken [] = true
+all_apart taken (row ∷ more) = cond (has_name taken row.name) false (all_apart (taken ++ [ row.name ]) more)
+
+abbrev pub replaced : List Stand → List (ℕ × Stand) → List Stand
+replaced rows [] = rows
+replaced rows (one ∷ more) = replaced (set rows one.0 one.1) more
+
+abbrev pub marked : List Bool → List (ℕ × Stand) → List Bool
+marked marks [] = marks
+marked marks (one ∷ more) = marked (set marks one.0 true) more
+
+abbrev pub unmarked : List Stand → List Bool
+unmarked rows = replicate (length rows) false
+
+abbrev pub is_marked : List Bool → ℕ → Bool
+is_marked marks place = get_or marks place false
+
+abbrev pub is_clear : List Bool → Way → Bool
+is_clear marks Plain = true
+is_clear marks (At place) = not (is_marked marks place)
+is_clear marks (Both left right) = is_clear marks left && is_clear marks right
+is_clear marks (As place rest) = not (is_marked marks place) && is_clear marks rest
+
+abbrev pub is_untouched : List Bool → ℕ → Stand → Bool
+is_untouched marks at row = not (is_marked marks at) && is_clear marks row.way && not (is_marked marks row.like)
+
+abbrev pub still_stand : List Stand → List (List ℕ) → List (List ℕ) → List Bool → ℕ → List Stand → Bool
+still_stand rows outside loose marks at [] = true
+still_stand rows outside loose marks at (row ∷ more) =
+    (is_untouched marks at row || stands rows outside loose at row)
+      && still_stand rows outside loose marks (suc at) more
+
+abbrev pub amended : List Stand → List (List ℕ) → List (List ℕ) → List (ℕ × Stand) → Option (List Stand)
+amended rows outside loose changed =
+    cond (still_stand (replaced rows changed) outside loose (marked (unmarked rows) changed) 0 (replaced rows changed))
+      (Some (replaced rows changed)) None

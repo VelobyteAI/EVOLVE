@@ -2,15 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.evolve.crate.given use
-    needs-weigh-given, retire-ahead-given,
+    retire-ahead-given,
     retire-copy_names-given, retire-copy_rests-given, retire-entries-given,
-    retire-offered-given, roles-copy_roles-given, roles-index_of-given, roles-join-given, roles-kept-given, roles-keys-given,
-    roles-look-given, roles-opened-given, roles-play_all-given, solve-all_options-given, solve-by_rules-given, solve-equations_in-given,
+    retire-offered-given, roles-copy_roles-given, roles-extended-given, roles-index_of-given, roles-join-given, roles-kept-given, roles-keys-given,
+    roles-look-given, roles-opened-given, roles-play_all-given, roles-unseen-given, solve-all_options-given, solve-by_rules-given, solve-equations_in-given,
     solve-first_option-given, solve-first_option_in-given, solve-fits-given, solve-known-given, solve-recall-given, terms-copy_bindings-given,
     terms-copy_terms-given, wires-flatten-given
-from Rattle.evolve.specs.Needs use weigh
 from Rattle.evolve.specs.Retire use entries, offered
-from Rattle.evolve.specs.Roles use among, classes, kept, keys, opened, play_all
+from Rattle.evolve.specs.Roles use among, begun, classes, kept, keys, named, opened, play_all, unseen, widened
 from Rattle.evolve.specs.Solve use all_options, by_rules, equations_in, first_option, first_option_in, fits, known, prove, prove_in, recall
 from Rattle.evolve.specs.Wires use flatten
 from RattleGenerated.Prelude use [], ◌++◌, ◌∷◌, ◌≡◌
@@ -88,13 +87,6 @@ terms-copy_terms = record {
   loop-term = λ now. now.copy ++ now.term-iterator ≡ now.terms.now;
 }
 
-abbrev pub needs-weigh {𝓁} : needs-weigh-given {𝓁, _}
-needs-weigh = record {
-  loop-premise = λ now.
-      now.needs ++ weigh now.setting.now now.premise-iterator now.bindings.now
-        ≡ weigh now.setting.now now.premises.now now.bindings.now;
-}
-
 abbrev pub roles-kept {𝓁} : roles-kept-given {𝓁, _}
 roles-kept = record {
   loop-role = λ now. now.found ++ kept now.key.now now.role-iterator ≡ kept now.key.now now.roles.now;
@@ -113,6 +105,20 @@ roles-keys = record {
 abbrev pub roles-index_of {𝓁} : roles-index_of-given {𝓁, _}
 roles-index_of = record {
   loop-key = λ now. now.classes ++ classes now.roles.now now.key-iterator ≡ classes now.roles.now now.named;
+}
+
+abbrev pub roles-unseen {𝓁} : roles-unseen-given {𝓁, _}
+roles-unseen = record {
+  loop-class = λ now. now.seen ++ named now.class-iterator ≡ named now.classes.now;
+  loop-role = λ now. now.found ++ unseen now.seen now.role-iterator ≡ unseen (named now.classes.now) now.roles.now;
+}
+
+abbrev pub roles-extended {𝓁} : roles-extended-given {𝓁, _}
+roles-extended = record {
+  loop-class = λ now. now.classes ++ widened now.roles.now now.class-iterator ≡ widened now.roles.now now.class-iterator-initial;
+  loop-key = λ now.
+      now.classes ++ begun now.loose now.roles.now now.key-iterator
+        ≡ now.classes-initial ++ begun now.loose now.roles.now now.fresh;
 }
 
 abbrev pub roles-copy_roles {𝓁} : roles-copy_roles-given {𝓁, _}

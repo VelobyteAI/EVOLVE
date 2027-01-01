@@ -1,0 +1,122 @@
+#![dialect(Rust)]
+
+use crate::answers::{everywhere_at, is_rewrite, offer_told, offers_at};
+use crate::desk::{refused, Desk};
+use crate::print::{put, put_number, put_refusal, put_step, put_term};
+use crate::syntax::{site_of, step_of, word, Sexp};
+use evolve::course::{apply, has_binder, holder, mentions, same_site};
+use evolve::sites::part;
+use evolve::{Refusal, Site, State, Step};
+
+struct Turned {
+    state: State,
+    step: Step,
+}
+
+fn turned(desk: &Desk, step: &Step) -> Result<Turned, Refusal> {
+    let state = &desk.now().state;
+    let taken = match apply(&desk.library, state, step, desk.depth) {
+        Err(Refusal::NameTaken(name)) => match desk.freed(step) {
+            Some(free) => apply(&desk.library, state, &free, desk.depth),
+            None => Err(Refusal::NameTaken(name)),
+        },
+        other => other,
+    };
+    taken.map(|(state, step)| Turned { state, step })
+}
+
+fn put_turned(out: &mut Vec<u8>, desk: &Desk, site: &Site, found: &Turned) {
+    let before = &desk.now().state;
+    put(out, b"(becomes ");
+    if let Some(term) = holder(&found.state, site.wire).and_then(|held| part(&held, &site.path)) {
+        put_term(out, &term, b"");
+    }
+    put(out, b" (by ");
+    put_step(out, &desk.library, before, &found.step, desk.depth);
+    out.push(b')');
+    let mut opened = found.state.params.clone();
+    opened.retain(|binder| !has_binder(&before.params, &binder.name));
+    if !opened.is_empty() {
+        put(out, b" (opens");
+        for binder in &opened {
+            out.push(b' ');
+            put(out, &binder.name);
+        }
+        out.push(b')');
+    }
+    let premises = found.state.moves.last().map(|made| made.premises.clone()).unwrap_or_default();
+    let mut waiting = premises.iter().filter(|atom| mentions(atom, &found.state.params)).peekable();
+    if waiting.peek().is_some() {
+        put(out, b" (needs");
+        for atom in waiting {
+            out.push(b' ');
+            put_term(out, atom, b"");
+        }
+        out.push(b')');
+    }
+    out.push(b')');
+}
+
+fn becoming(desk: &mut Desk, site: &Site) -> Vec<u8> {
+    let last = desk.frames.len() - 1;
+    let (frame, setting) = (desk.frames[last].clone(), desk.setting());
+    let mut out = b"(offers".to_vec();
+    for offer in &offers_at(desk, last, site) {
+        if !same_site(&offer.site, site) {
+            continue;
+        }
+        let told = offer_told(&mut desk.memo, &desk.library, &setting, &frame.state, offer, true);
+        put(&mut out, b"\n  ");
+        put(&mut out, &told.text);
+        if !is_rewrite(&desk.library, &offer.found) {
+            continue;
+        }
+        if let Some(given) = told.ready {
+            let found = &offer.found;
+            let step = Step::Rewrite(site.clone(), found.rule.clone(), found.conclusion, found.anchor == 0, given);
+            out.pop();
+            put(&mut out, b"\n    ");
+            match turned(desk, &step) {
+                Ok(found) => put_turned(&mut out, desk, site, &found),
+                Err(refusal) => {
+                    put(&mut out, b"(refused ");
+                    put_refusal(&mut out, &refusal, Some(&frame.state));
+                    out.push(b')');
+                }
+            }
+            out.push(b')');
+        }
+    }
+    everywhere_at(&mut out, desk, site);
+    put(&mut out, b")\n");
+    out
+}
+
+pub fn show_becomes(desk: &mut Desk, ask: &[Sexp]) -> Result<Vec<u8>, Vec<u8>> {
+    if ask.is_empty() {
+        return Err(word(b"becomes takes a site, and then a rule, an index, forth or back, and values"));
+    }
+    let site = site_of(&ask[0], &desk.now().state)?;
+    if ask.len() == 1 {
+        return Ok(becoming(desk, &site));
+    }
+    let mut form = vec![Sexp::Atom(b"rewrite".to_vec())];
+    form.extend(ask.iter().map(crate::syntax::copy));
+    let step = step_of(&Sexp::List(form), &desk.now().state)?;
+    Ok(match turned(desk, &step) {
+        Ok(found) => {
+            let mut out = Vec::new();
+            put_turned(&mut out, desk, &site, &found);
+            out.push(b'\n');
+            out
+        }
+        Err(refusal) => refused(0, &refusal),
+    })
+}
+
+pub fn show_reach(desk: &Desk) -> Vec<u8> {
+    let mut out = b"(reach ".to_vec();
+    put_number(&mut out, desk.finder.reach);
+    put(&mut out, b")\n");
+    out
+}

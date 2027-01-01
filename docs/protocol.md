@@ -8,13 +8,15 @@ one when its last parenthesis arrives, so the same program serves a file and a
 conversation. It keeps the open program in memory and nothing anywhere else.
 `./evolve build` prints its path, `./evolve session` starts it with the library
 and an optional problem and log, and `./evolve ask` asks one question.
+With `--proved` both hold [only what is proved here](guide.md#use-only-what-is-proved-here). A form then has to end with its line.
 
 ```
 (package NAME (use NAME...) DECLARATION...)   adopt a package
-(limits (depth N) (budget N) (forms N))
+(limits (depth N) (budget N) (forms N) (written N) (boards N) (parts N))
 (problem FIELD...)                            open a program, in place of any other
 (log STEP...)                                 take steps silently
 (do STEP...)                                  take steps and report each
+(take STEP...)                                take steps and report once
 (undo) (undo N)
 (instead K STEP...)                           replace step K by these steps, or by none
 (put SITE MEMBER)                             put a member in the place of what was chosen at a site
@@ -28,8 +30,11 @@ Packages that arrive one after another are adopted together at the next form of
 another kind, so their order does not matter among themselves.
 
 `do` answers `(done N (scanned S of T))` for each step, where `N` counts the
-steps so far, `T` the sites of the program and `S` the ones that were matched
-again. A step that cannot be taken gets `(refused N REASON)` and changes nothing.
+steps so far, `T` the sites of the program and `S` the ones that were matched since the last such answer. A step matches none. That happens
+when something asks what fits, such as `offers` or `changes`, and only where it can differ from what was known.
+A step that cannot be taken gets `(refused N REASON)`, and one that cannot be read `(error MESSAGE)`. Either ends the form and changes nothing, and
+the steps before it stand. `take` accepts and refuses as `do` does, and answers `(done N (scanned S of T) (took K))` once for the `K` steps that
+stand, followed by the refusal or the error if there is one.
 A session takes the statements of a package as they are written. That they are proved is what `evolve admit` finds out.
 If a rewrite would open a binder whose name is in use, as when the same statement is open at two places, the reason is `(name-taken NAME)`
 and `(as STEP)` follows it: the same step with free names, which can be taken as it is.
@@ -187,6 +192,9 @@ The reply to any question about a log that cannot be replayed is
 | `(ask state)` | `(state (inputs ...) (params ...) (wires ...) (yield ...) (moves N))` |
 | `(ask sites)` | `(sites (site SITE TERM)...)` |
 | `(ask offers)`, `(ask offers SITE)` | `(offers OFFER...)`, for every site or for the sites at and below one |
+| `(ask becomes SITE)` | As `(ask offers SITE)`, but only what applies at `SITE` itself. Each rewrite that is `ready` ends with `(becomes TERM (by STEP) (opens NAME...)? (needs ATOM...)?)`, or with `(refused REASON)` if the step cannot be taken. `TERM` is what stands at `SITE` after the step, and other uses of a shared value are left as they were. `STEP` is the step with every value spelled out. `opens` names the parameters that it leaves open, and `needs` the premises that wait for them |
+| `(ask becomes SITE RULE INDEX forth\|back (BINDER TERM)...)` | `(becomes ...)` as above for this rewrite, or `(refused 0 REASON)`. The step is taken and checked, and the program stays as it is. A binder whose name is in use gets a free one, which `STEP` shows |
+| `(ask reach)` | `(reach N)`: how many applications deep the deepest form is that a statement or an implementation here is matched by. `(f x y)` is 2 deep, and the name of a shared value adds nothing. What lies deeper at a site changes no match, but it can decide a premise. It needs no problem |
 | `(ask missing)` | `(missing NAME...)`: the names in the premises that nothing here proves, of what fits the program and of the program itself. A `refused` log names its own |
 | `(ask everywhere SITE)` | `(everywhere SITE WAY...)`: the statements that fit any term of the sort at this site |
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
@@ -201,7 +209,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask resting PACKAGE DEPTH (PARAMETER TERM)...)` | As `(ask candidates DEPTH (PARAMETER TERM)...)`, but only complete logs that a statement or an implementation of this package takes part in. Paths that cannot lead to the package are not followed, so the number of other selections does not matter much |
 | `(ask standing (log STEP...)...)` | `(standing (log STEP...)... (falls N REASON)...)`: those of the given logs that hold here, meet all of the problem and can be built, and for the others the first reason, by their number |
 | `(ask place SITE)` | `(place SITE TERM (stands yes\|open\|no) (asks ATOM (by RULE)? (member TERM chosen? (by RULE) (fits yes\|open\|no) (lacks ATOM...)? (opens ((BINDER SORT)...))? (needs ATOM...)?)...)...)`: `_` in `ATOM` stands for the place. The promise of the problem is followed down, through the entries that conclude it, to what they need of this place. `stands` says whether the entries give the promise for the program as it is, and `fits` whether they do with that member here. All that one entry needs has to hold together, so what stands at other places counts. `open` means that it depends on what is left open. `lacks` lists what no entry gives, over all the ways to the promise. An ask can hold names that only the conditions of an entry fix, and then nothing under it is more than `open`. Where an entry leaves the place free, `(any SORT (by RULE) (fits yes\|open) (needs TEST...)? (member ...)...)` says so once: anything of that sort may stand there that meets the comparisons, and the members are the inputs of that sort and what runs and gives it. `(given)` stands in place of `(by RULE)` where the caller supplies a member. They are there by their sort alone, and no property is proved of them. The names under `opens` are free in the program. Only entries are read: a promise that needs an equation or a law about any property is not seen |
-| `(ask misses SITE)` | `(misses SITE (same-head N (fit M (ask offers SITE))?) (miss RULE INDEX forth\|back (fits N of M) (exchanged fits PREMISES)? PREMISES (parts SITE (stands TERM) (wanted TERM) (since BINDER SITE)? (fits-below SITE PREMISES)?)...)...)`, with `PREMISES` as `(fails TEST...)? (asks ATOM...)?`: statements that almost fit. `same-head` counts the sides of statements whose head and number of arguments are those of the term there. `fit` of them have the form already, whatever their premises say, are left out here, and are found under `offers`. Each of the others is a `miss`, first those that fit with two arguments exchanged or one step further down, then those with the fewest partings, and those with a false comparison last. `(fits N of M)` counts the names, numbers and binders of that side that agree, a binder each time it stands there. `parts` says where the two part, what stands there and what is wanted, with `_` for what is still free. With `since`, a binder has its value from another site, and either of the two can be the odd one. `fits-below` is a site one step further down where the wanted form stands. `(exchanged fits)` means that the side fits if its last two arguments change places, which takes a statement that allows it. The library may have none. `fails` names what is false with the values found, two different numbers that part among it, and `asks` the premises that nobody has decided yet, with `_` for a value that is still missing. Under `exchanged` and `fits-below` they are said for the form as mended. Sites lead through shared values here and in `offers`. [What to do with a miss](guide.md#go-from-a-miss-to-a-rewrite) |
+| `(ask misses SITE)` | `(misses SITE (same-head N (fit M (ask offers SITE))?) (miss RULE INDEX forth\|back (fits N of M) (exchanged fits PREMISES)? PREMISES (parts SITE (stands TERM) (wanted TERM) (since BINDER SITE)? (equal)? (fits-below SITE PREMISES)?)...)...)`, with `PREMISES` as `(fails TEST...)? (asks ATOM...)?`: statements that almost fit. `same-head` counts the sides of statements whose head and number of arguments are those of the term there. `fit` of them have the form already, whatever their premises say, are left out here, and are found under `offers`. Each of the others is a `miss`, first those that fit with two arguments exchanged or one step further down, then those with the fewest partings, and those with a false comparison last. `(fits N of M)` counts the names, numbers and binders of that side that agree, a binder each time it stands there. `parts` says where the two part, what stands there and what is wanted, with `_` for what is still free. With `since`, a binder has its value from another site, and either of the two can be the odd one. `(equal)`, only under the limit `written`, says that the two are the same value, one spelled out and one by its name: `share` the one that is spelled out. `fits-below` is a site one step further down where the wanted form stands. `(exchanged fits)` means that the side fits if its last two arguments change places, which takes a statement that allows it. The library may have none. `fails` names what is false with the values found, two different numbers that part among it, and `asks` the premises that nobody has decided yet, with `_` for a value that is still missing. Under `exchanged` and `fits-below` they are said for the form as mended. Sites lead through shared values here and in `offers`. [What to do with a miss](guide.md#go-from-a-miss-to-a-rewrite) |
 | `(ask class SITE)` | `(class (form TERM (impl NAME NEED...)... (runs yes\|no))... (exhausted yes\|no))` |
 | `(ask general)` | `(general (step K restructured (by RECAST STEP... ...)...)... (step K of RULE (rewrite ...) (bind ...)... (needs NEED...))...)` |
 | `(ask apart STEP...)` | `(apart (compete I J)...)` |
@@ -257,6 +265,10 @@ with them, and a step takes them only if you put them behind it, as in `(rewrite
 without them opens the binders, so that a log means the same whatever the library has gained.
 Asked about one site, `offers` also takes values from a statement with conditions if facts settle them, trying at most 16 such statements for
 a premise and 64 steps for each, and going from what one of them gives to the next, at most four times. Without a site it leaves the premise open. `enable` shows every statement that gives it, with the same `gives` and what it needs.
+`(behind NAME...)` says which shared values stand by their names in the premises that are not proved. What such a premise says may well be
+provable from what the value is made of. It appears only under `written`. A step refused for such a premise says it too, as in `(refused 2 (unproved (P a)) (behind a))`:
+a larger `written` may help there, and nothing else about the refusal says so.
+
 A `fact` is a statement one of whose conclusions speaks of the term at the site.
 It changes nothing and tells a searcher what is known there.
 
@@ -309,6 +321,11 @@ the request declares this name, so it is misspelt or its package is missing.
 
 A request that cannot be read gets `(error WORDS)`.
 
+## How a command ends
+
+`evolve admit`, `beside`, `take`, `build` and `kept` exit with 0 if they did what was asked, and with 1 if a package is refused or the command can't be carried out. They exit with 75 if nothing
+could be decided: a file couldn't be written, mostly because the disk is full, or one of Lean's processes was ended from outside, for lack of memory for example. That says nothing about any package: ask again, but only a few times. A proof can end its own process as if it had been killed, and that looks the same from here. What was proved before still counts. Never record a claim as refused for a 75.
+
 ## Limits
 
 | Limit | Bounds | Default |
@@ -316,3 +333,12 @@ A request that cannot be read gets `(error WORDS)`.
 | `depth` | How many statements a derivation of one premise may nest | 6 |
 | `budget` | How many joint choices `domain` lists | 64 |
 | `forms` | How many equal forms of a term `admit` explores | 64 |
+| `boards` | For how many states a session remembers everything that fits. It changes no answer but the count after `scanned` | 4 |
+| `parts` | For how many single sites a session remembers what fits, likewise | 64 |
+
+`written N` is given before the problem. A shared value with more than N parts then stands by its name wherever a value is written out, so
+that a program whose values double from one to the next stays small. 0, the default, writes everything out. A step that would need such a
+value in full is refused with `(stands-by-name NAME (limits (written 0)))`, and so are `plan`, `realize` and `emit`. A log belongs to the
+N it was made under: keep the two together. Under another N each value still means the same, but a step can be refused, and `share` can find
+other equal places, so that a later step changes fewer or more of them. A value that depends on an open parameter is always written out, up to 65,536 parts.
+A step that opens a parameter in a larger one is refused the same way: give the parameter's value along with the step.
