@@ -471,6 +471,16 @@ fn unknown_name(state: &State, fresh: &[Binder], term: &Term) -> Option<Vec<u8>>
     }
 }
 
+fn sensible(library: &Library, state: &State, fresh: &[Binder], term: &Term) -> Result<(), Refusal> {
+    if let Some(name) = unknown_name(state, fresh, term) {
+        return Err(Refusal::Unbound(name));
+    }
+    if !crate::sorts::well_sorted(library, state, term) {
+        return Err(Refusal::IllSorted(term.clone()));
+    }
+    Ok(())
+}
+
 pub fn holder(state: &State, wire: u64) -> Option<Term> {
     let count = state.wires.len() as u64;
     if wire == count {
@@ -663,9 +673,7 @@ pub fn rewrite(
                 fresh.push(Binder { name: name.clone(), sort: Term::Hole(entry.0.clone()) });
             }
         }
-        if let Some(name) = unknown_name(state, &fresh, &entry.1) {
-            return Err(Refusal::Unbound(name));
-        }
+        sensible(library, state, &fresh, &entry.1)?;
         let value = setting.shared.written_out(&entry.1);
         bindings.push((entry.0.clone(), value));
     }
@@ -779,9 +787,7 @@ fn bind(library: &Library, state: &State, name: &Vec<u8>, value: &Term, depth: u
     if !has_binder(&state.params, name) {
         return Err(Refusal::NoParam(name.clone()));
     }
-    if let Some(unknown) = unknown_name(state, &[], value) {
-        return Err(Refusal::Unbound(unknown));
-    }
+    sensible(library, state, &[], value)?;
     let value = state.wires.written_out(value);
     if let Some(hidden) = state.wires.names_in(&value).first() {
         return Err(Refusal::Shortened(hidden.clone()));
@@ -914,9 +920,7 @@ fn open(state: &State, name: &Vec<u8>, sort: &Term) -> Result<State, Refusal> {
 }
 
 fn restrict(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<State, Refusal> {
-    if let Some(unknown) = unknown_name(state, &[], atom) {
-        return Err(Refusal::Unbound(unknown));
-    }
+    sensible(library, state, &[], atom)?;
     let mut next = state.clone();
     next.duties.push(state.wires.written_out(atom));
     settle(library, &next, depth)?;
@@ -990,9 +994,7 @@ pub fn turned(
         if !has_binder(&rule.binders, &entry.0) || lookup(&bindings, &entry.0).is_some() {
             return Err(Refusal::NotBinder(entry.0.clone()));
         }
-        if let Some(name) = unknown_name(state, &[], &entry.1) {
-            return Err(Refusal::Unbound(name));
-        }
+        sensible(library, state, &[], &entry.1)?;
         let value = setting.shared.written_out(&entry.1);
         bindings.push((entry.0.clone(), value));
     }
@@ -1229,9 +1231,7 @@ fn within(
 
 fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64) -> Result<State, Refusal> {
     let setting = setting_of(library, state, depth);
-    if let Some(name) = unknown_name(state, &[], atom) {
-        return Err(Refusal::Unbound(name));
-    }
+    sensible(library, state, &[], atom)?;
     let goal = setting.shared.written_out(atom);
     let (enough, step) = turned(library, state, &setting, &goal, turn)?;
     match judged(&setting, &enough) {
@@ -1247,9 +1247,7 @@ fn derive(library: &Library, state: &State, atom: &Term, turn: &Turn, depth: u64
 
 fn stated(library: &Library, state: &State, atom: &Term, depth: u64) -> Result<State, Refusal> {
     let setting = setting_of(library, state, depth);
-    if let Some(name) = unknown_name(state, &[], atom) {
-        return Err(Refusal::Unbound(name));
-    }
+    sensible(library, state, &[], atom)?;
     let goal = setting.shared.written_out(atom);
     match judged(&setting, &goal) {
         Verdict::Proved(proof) => {
@@ -1566,9 +1564,7 @@ pub fn apply(library: &Library, state: &State, step: &Step, depth: u64) -> Resul
         Step::Derive(atom, turn) => (derive(library, state, atom, turn, depth)?, step.clone()),
         Step::State(atom) => (stated(library, state, atom, depth)?, step.clone()),
         Step::Every(atom, names, steps) => {
-            if let Some(name) = unknown_name(state, &[], atom) {
-                return Err(Refusal::Unbound(name));
-            }
+            sensible(library, state, &[], atom)?;
             (crate::named::everywhere(library, state, atom, names, steps, depth)?, step.clone())
         }
         Step::Name(named) => (crate::named::name(library, state, named)?, step.clone()),

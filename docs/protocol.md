@@ -26,6 +26,8 @@ With `--proved` both hold [only what is proved here](guide.md#use-only-what-is-p
 (ask WORD ARGUMENT...)
 ```
 
+A `problem` replaces the one before. If it cannot be read, the answer is `(error MESSAGE)` and there is no problem until the next one.
+
 Packages that arrive one after another are adopted together at the next form of
 another kind, so their order does not matter among themselves.
 
@@ -33,7 +35,8 @@ another kind, so their order does not matter among themselves.
 steps so far, `T` the sites of the program and `S` the ones that were matched since the last such answer. A step matches none. That happens
 when something asks what fits, such as `offers` or `changes`, and only where it can differ from what was known.
 A step that cannot be taken gets `(refused N REASON)`, and one that cannot be read `(error MESSAGE)`. Either ends the form and changes nothing, and
-the steps before it stand. `take` accepts and refuses as `do` does, and answers `(done N (scanned S of T) (took K))` once for the `K` steps that
+the steps before it stand. A claim or a value that puts a term where another sort belongs is refused with `(badly-sorted TERM)`.
+`take` accepts and refuses as `do` does, and answers `(done N (scanned S of T) (took K))` once for the `K` steps that
 stand, followed by the refusal or the error if there is one.
 A session takes the statements of a package as they are written. That they are proved is what `evolve admit` finds out.
 If a rewrite would open a binder whose name is in use, as when the same statement is open at two places, the reason is `(name-taken NAME)`
@@ -198,7 +201,7 @@ The reply to any question about a log that cannot be replayed is
 | `(ask missing)` | `(missing NAME...)`: the names in the premises that nothing here proves, of what fits the program and of the program itself. A `refused` log names its own |
 | `(ask everywhere SITE)` | `(everywhere SITE WAY...)`: the statements that fit any term of the sort at this site |
 | `(ask changes)` | `(changes (lost OFFER)... (gained OFFER)...)`, between the last two states |
-| `(ask enable SITE WAY (BINDER TERM)...)`, with `WAY` as `offers` and `everywhere` print it, or `RULE INDEX forth\|back\|impl` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))` |
+| `(ask enable SITE WAY (BINDER TERM)...)`, with `WAY` as `offers` and `everywhere` print it, or `RULE INDEX forth\|back\|impl` | `(enable SITE WAY (need NEED (restrict ATOM ELIGIBLE) (by ...)...)... (together ELIGIBLE))`, or `(refused 0 REASON)` for a value of another sort |
 | `(ask lacking ATOM)` | `(lacking (gap ATOM (fails TEST...)? (holds ATOM...)?)...)`: what stands between the library and this fact, by the way with the fewest gaps. Under `fails` are the comparisons that a statement asks for and that are false, under `holds` the same atom with the numbers for which it is known, 16 at most and then `(more N)`. `(every ((NAME SORT)...) (given ATOM...) CLAIM)` stands under a fact about a function: the search never proves one by itself, so show the claim with `(state ATOM (NAMES) STEP...)`. `(lacking nothing)`: it is proved. `(lacking depth)`: it follows, but deeper than the request allows, so state its parts first. `(lacking waiting)`: it speaks of a parameter nobody has chosen. `(stopped goals)`: the descent ended before it had tried everything |
 | `(ask candidates)` | `(candidates (family RULE INDEX (count N) (open BINDER...)? (log STEP...)...)...)`: for each statement whose conclusion is the problem's first `ensure` about a parameter, every selection whose values the library lists, which meets all of the problem and which can be built. `open` names binders without a listed value. Nothing is ranked, and statements are not chained |
 | `(ask candidates DEPTH (PARAMETER TERM)...)` | `(candidates (depth N) (stopped depth\|budget\|goals)... (log STEP...)... (shape (PARAMETER TERM)... (opens NAME...) (needs ATOM...)?)... (gap ATOM (every ...))...)`: selections made by letting up to `DEPTH` statements rest on each other, so that parts are combined into wholes. A `log` is complete. Every complete one comes before the first `shape`, and shapes take only what these leave of the budget. A `shape` leaves the names under `opens` to the caller, and what they still have to satisfy is under `needs`. A `refused` one was found, but is not accepted as a log: ask for its `plan` to see why. A part of it may have no `impl`, for instance. What is open is also tried with the inputs of the problem that have its sort. `(PARAMETER TERM)` holds a part of the choice fixed; a new name in it stands for what is looked for. `stopped` comes first and says that the list is not complete: there may be more beyond the depth, beyond the number of choices given by `--budget`, or beyond the goals that were tried. If nothing is asked of the result, the conditions under `require` that speak of what is open are searched for; if there are none either, nothing was tried and it says `(stopped goals)`. If no `log` was found, `(gap ATOM (every ...))...` comes last: facts about functions that the search needed and could not prove, at most 16, as in `lacking` |
