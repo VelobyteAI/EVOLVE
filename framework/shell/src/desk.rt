@@ -765,12 +765,18 @@ impl Desk {
         Ok(reply)
     }
 
-    fn begin(&mut self, mut problem: Problem) {
-        problem.written = self.written;
+    fn leave_problem(&mut self) {
         self.marks = Vec::new();
         self.frames = Vec::new();
         self.memo = blank();
         self.rest = Vec::new();
+        self.wanted = None;
+        self.stopped = None;
+    }
+
+    fn begin(&mut self, mut problem: Problem) {
+        problem.written = self.written;
+        self.leave_problem();
         let problem = Rc::new(problem);
         self.wanted = Some(problem.clone());
         self.admit_anew();
@@ -1112,8 +1118,8 @@ impl Desk {
             return self.revoke(name, kind.as_slice() == b"revoke");
         }
         if kind.as_slice() == b"problem" {
-            let problem = problem_of(items)?;
-            self.begin(problem);
+            self.leave_problem();
+            self.begin(problem_of(items)?);
             return Ok(Vec::new());
         }
         if kind.as_slice() == b"ask" {
@@ -1214,7 +1220,12 @@ impl Desk {
     fn handle(&mut self, text: &[u8]) -> Vec<u8> {
         let forms = match read(text) {
             Ok(found) => found,
-            Err(message) => return error(&message),
+            Err(message) => {
+                if crate::syntax::first_name(text) == b"problem" {
+                    self.leave_problem();
+                }
+                return error(&message);
+            }
         };
         let mut out = Vec::new();
         for form in &forms {

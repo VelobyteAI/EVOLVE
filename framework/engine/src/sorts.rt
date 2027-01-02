@@ -3,7 +3,7 @@
 use crate::numbers::decide;
 use crate::terms::{fill, fit, lookup, replace, same_term};
 use crate::wires::flatten;
-use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, LE, LT, MOD, MUL, NAT, NOT, PROP, SAME, SUB};
+use crate::{Binder, Library, State, Term, ADD, BYTES, DIV, FN, GHOST, HELD, LE, LT, MOD, MUL, NAT, NOT, PROP, SAME, SUB, TYPE};
 
 fn arrow(from: Term, to: Term) -> Term {
     Term::App(Box::new(Term::App(Box::new(Term::Op(FN)), Box::new(from))), Box::new(to))
@@ -105,6 +105,13 @@ fn is_rigid(sort: &Term) -> bool {
         Term::Op(code) => *code == NAT || *code == BYTES || *code == FN || *code == PROP,
         Term::Sym(_) => true,
         Term::App(f, _) => is_rigid(f),
+        _ => false,
+    }
+}
+
+fn is_sort_of_sorts(sort: &Term) -> bool {
+    match sort {
+        Term::Op(code) => *code == TYPE || *code == HELD || *code == GHOST,
         _ => false,
     }
 }
@@ -229,6 +236,9 @@ fn agree(
             }
         };
     }
+    if (is_rigid(wanted) && is_sort_of_sorts(found)) || (is_sort_of_sorts(wanted) && is_rigid(found)) {
+        return None;
+    }
     if !is_rigid(wanted) || !is_rigid(found) {
         return Some(known);
     }
@@ -287,17 +297,26 @@ pub fn misplaced(
 }
 
 pub fn well_sorted(library: &Library, state: &State, term: &Term) -> bool {
-    match term {
-        Term::App(f, a) => {
-            if let Some(Term::App(from, _)) = sort_of(library, state, f) {
-                if let Term::App(_, wanted) = *from {
-                    if clashes(library, state, a, &wanted) {
-                        return false;
-                    }
+    let (head, given) = spine(term);
+    let binders = match head {
+        Term::Sym(name) => library.means.iter().find(|mean| &mean.name == name).map_or(&[][..], |mean| &mean.binders[..]),
+        _ => &[][..],
+    };
+    let bindings: Vec<(Vec<u8>, Term)> = binders.iter().zip(&given).map(|(binder, value)| (binder.name.clone(), (*value).clone())).collect();
+    if misplaced(library, state, binders, &bindings).is_some() {
+        return false;
+    }
+    let mut left = term;
+    for _ in bindings.len()..given.len() {
+        let Term::App(f, a) = left else { break };
+        if let Some(Term::App(from, _)) = sort_of(library, state, f) {
+            if let Term::App(_, wanted) = *from {
+                if clashes(library, state, a, &wanted) {
+                    return false;
                 }
             }
-            well_sorted(library, state, f) && well_sorted(library, state, a)
         }
-        _ => true,
+        left = f;
     }
+    given.iter().all(|value| well_sorted(library, state, value))
 }
